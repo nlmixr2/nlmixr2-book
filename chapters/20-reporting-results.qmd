@@ -1,0 +1,917 @@
+# Reporting and Documenting Results {#sec-reporting-results}
+
+A well-executed analysis is only useful if communicated clearly. This chapter covers best practices for documenting, reporting, and presenting pharmacometric analyses using nlmixr2.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Create comprehensive parameter tables with appropriate precision
+- Generate publication-quality diagnostic plots
+- Document model development decisions
+- Write clear model descriptions
+- Report uncertainty appropriately
+- Create reproducible analysis reports
+- Prepare regulatory-ready documentation
+- Generate automated reports with R Markdown/Quarto
+
+## Reporting Standards {#sec-reporting-standards}
+
+### Minimum Information Requirements
+
+Every pharmacometric analysis should report:
+
+1. **Objective**: Purpose of analysis
+2. **Data**: Description of dataset used
+3. **Model**: Structural and statistical model specification
+4. **Methods**: Estimation algorithm and software
+5. **Results**: Parameter estimates with uncertainty
+6. **Diagnostics**: Goodness-of-fit evaluation
+7. **Conclusions**: Interpretation and implications
+
+### Regulatory Expectations
+
+FDA/EMA expect:
+
+- Model development documented with rationale
+- All models tested reported (not just final)
+- Validation results (VPC, bootstrap, external if available)
+- Simulation code and results
+- Reproducible analysis
+
+## Parameter Reporting {#sec-parameter-reporting}
+
+### Parameter Tables
+
+**Standard format:**
+
+```r
+library(nlmixr2)
+
+# Fit model
+fit <- nlmixr(final_model, data, est = "focei")
+
+# Create parameter table
+create_param_table <- function(fit) {
+  # Fixed effects
+  fixed_df <- data.frame(
+    Parameter = names(fit$parFixed),
+    Estimate = fit$parFixed,
+    SE = fit$parFixedDf$SE,
+    RSE_percent = fit$parFixedDf$SE / abs(fit$parFixed) * 100,
+    CI_lower = fit$parFixed - 1.96 * fit$parFixedDf$SE,
+    CI_upper = fit$parFixed + 1.96 * fit$parFixedDf$SE
+  )
+
+  # Back-transform if log-scale
+  fixed_df$Estimate_Real <- ifelse(
+    grepl("^t", fixed_df$Parameter),
+    exp(fixed_df$Estimate),
+    fixed_df$Estimate
+  )
+
+  # Random effects (BSV)
+  omega_mat <- fit$omega
+  bsv_params <- diag(omega_mat)
+  bsv_df <- data.frame(
+    Parameter = paste0("BSV_", names(bsv_params)),
+    Variance = bsv_params,
+    SD = sqrt(bsv_params),
+    CV_percent = sqrt(bsv_params) * 100  # Approximate for small BSV
+  )
+
+  # Residual error
+  sigma_mat <- fit$sigma
+  res_df <- data.frame(
+    Parameter = rownames(sigma_mat),
+    Estimate = diag(sigma_mat)
+  )
+
+  return(list(
+    fixed = fixed_df,
+    random = bsv_df,
+    residual = res_df
+  ))
+}
+
+param_tables <- create_param_table(fit)
+
+# Display
+library(knitr)
+library(kableExtra)
+
+kable(param_tables$fixed,
+      digits = c(0, 3, 4, 1, 3, 3, 2),
+      caption = "Fixed Effects Parameter Estimates") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+```
+
+**Example output:**
+
+| Parameter | Estimate | SE | RSE (%) | 95% CI Lower | 95% CI Upper | Real Scale |
+|-----------|----------|-------|---------|--------------|--------------|------------|
+| tCL | 1.609 | 0.045 | 2.8 | 1.521 | 1.697 | 5.00 L/h |
+| tV | 2.996 | 0.038 | 1.3 | 2.921 | 3.071 | 20.0 L |
+| dCLdWT | 0.750 | 0.085 | 11.3 | 0.583 | 0.917 | - |
+
+### Presentation of Uncertainty
+
+**Fixed effects:**
+
+```r
+# Report estimate (RSE%)
+format_param <- function(estimate, rse) {
+  sprintf("%.3f (%.1f%%)", estimate, rse)
+}
+
+# Example
+cl_typical <- exp(fit$parFixed["tcl"])
+cl_rse <- fit$parFixedDf$SE[1] / fit$parFixed["tcl"] * 100
+
+cat(sprintf("Typical CL: %.2f L/h (RSE: %.1f%%)\n", cl_typical, cl_rse))
+```
+
+**Random effects (BSV):**
+
+```r
+# Report as CV% or variance
+bsv_cl <- sqrt(fit$omega["eta.cl", "eta.cl"])
+cv_cl <- bsv_cl * 100  # Approximate
+
+cat(sprintf("BSV in CL: %.1f%% CV\n", cv_cl))
+# Or: "ω²(CL) = 0.09 (30% CV)"
+```
+
+**Shrinkage:**
+
+```r
+# Report shrinkage for key parameters
+shrinkage_df <- data.frame(
+  Parameter = names(fit$shrinkage),
+  Shrinkage_percent = fit$shrinkage * 100
+)
+
+kable(shrinkage_df, digits = 1,
+      caption = "ETA Shrinkage")
+```
+
+## Model Description {#sec-model-description}
+
+### Structural Model
+
+**Mathematical notation:**
+
+For a two-compartment model with first-order absorption:
+
+$$
+\begin{aligned}
+\frac{dA_{\text{depot}}}{dt} &= -k_a \cdot A_{\text{depot}} \\
+\frac{dA_{\text{central}}}{dt} &= k_a \cdot A_{\text{depot}} - \left(\frac{CL}{V_1} + \frac{Q}{V_1}\right) \cdot A_{\text{central}} + \frac{Q}{V_2} \cdot A_{\text{periph}} \\
+\frac{dA_{\text{periph}}}{dt} &= \frac{Q}{V_1} \cdot A_{\text{central}} - \frac{Q}{V_2} \cdot A_{\text{periph}} \\
+C_p &= \frac{A_{\text{central}}}{V_1}
+\end{aligned}
+$$
+
+**Parameter definitions:**
+
+- $CL$: Clearance (L/h)
+- $V_1$: Central volume of distribution (L)
+- $Q$: Intercompartmental clearance (L/h)
+- $V_2$: Peripheral volume of distribution (L)
+- $k_a$: Absorption rate constant (h⁻¹)
+
+### Covariate Model
+
+```
+Individual parameter values were calculated as:
+
+$$CL_i = CL_{typ} \cdot \left(\frac{WT_i}{70}\right)^{0.75} \cdot \left(\frac{CrCL_i}{100}\right)^{\theta_{CL,CrCL}} \cdot e^{\eta_{CL,i}}$$
+
+$$V_{1,i} = V_{1,typ} \cdot \left(\frac{WT_i}{70}\right)^{1.0} \cdot e^{\theta_{V1,SEX} \cdot I_{SEX=F,i}} \cdot e^{\eta_{V1,i}}$$
+
+where:
+- $WT_i$ is body weight (kg) for individual $i$ (reference: 70 kg)
+- $CrCL_i$ is creatinine clearance (mL/min) (reference: 100 mL/min)
+- $I_{SEX=F,i}$ is an indicator (1 if female, 0 if male)
+- $\eta$ are between-subject random effects, assumed $\sim N(0, \Omega)$
+```
+
+### Statistical Model
+
+**Between-subject variability:**
+
+```
+Random effects were assumed normally distributed:
+
+$$\boldsymbol{\eta}_i \sim N(\mathbf{0}, \boldsymbol{\Omega})$$
+
+The omega matrix had the following structure:
+
+$$\boldsymbol{\Omega} = \begin{bmatrix}
+\omega^2_{CL} & 0 & 0 \\
+0 & \omega^2_{V1} & 0 \\
+0 & 0 & \omega^2_{ka}
+\end{bmatrix}$$
+
+(Diagonal structure; no correlations between parameters)
+```
+
+**Residual error:**
+
+```
+Observations were modeled with combined additive and proportional error:
+
+$$Y_{ij} = C_{p,ij} + \varepsilon_{add,ij} + C_{p,ij} \cdot \varepsilon_{prop,ij}$$
+
+where $\varepsilon_{add} \sim N(0, \sigma^2_{add})$ and $\varepsilon_{prop} \sim N(0, \sigma^2_{prop})$.
+```
+
+### Code Representation
+
+Include executable model code:
+
+````markdown
+```{r final-model}
+final_model <- function() {
+  ini({
+    # Fixed effects (typical values for 70 kg male, CrCL=100)
+    tcl <- log(5)      # Clearance (L/h)
+    tv1 <- log(20)     # Central volume (L)
+    tq <- log(2)       # Intercompartmental clearance (L/h)
+    tv2 <- log(30)     # Peripheral volume (L)
+    tka <- log(0.5)    # Absorption rate constant (1/h)
+
+    # Covariate effects
+    dCLdWT <- fix(0.75)        # Weight on CL (allometric)
+    dV1dWT <- fix(1.0)         # Weight on V1 (allometric)
+    dCLdCRCL <- 0.8            # Renal function on CL
+    dV1dSEX <- -0.2            # Sex effect on V1 (female)
+
+    # Between-subject variability
+    eta.cl ~ 0.09              # 30% CV
+    eta.v1 ~ 0.04              # 20% CV
+    eta.ka ~ 0.25              # 50% CV
+
+    # Residual error
+    add.sd <- 0.5
+    prop.sd <- 0.15
+  })
+
+  model({
+    # Individual parameters with covariates
+    CL <- exp(tcl) * (WT/70)^dCLdWT * (CRCL/100)^dCLdCRCL * exp(eta.cl)
+    V1 <- exp(tv1) * (WT/70)^dV1dWT * exp(dV1dSEX * (SEX==2)) * exp(eta.v1)
+    Q <- exp(tq)
+    V2 <- exp(tv2)
+    Ka <- exp(tka + eta.ka)
+
+    # Differential equations
+    d/dt(depot) = -Ka * depot
+    d/dt(central) = Ka*depot - (CL/V1 + Q/V1)*central + Q/V2*periph
+    d/dt(periph) = Q/V1*central - Q/V2*periph
+
+    # Observation
+    Cp = central / V1
+    Cp ~ add(add.sd) + prop(prop.sd)
+  })
+}
+```
+````
+
+## Diagnostic Plots {#sec-diagnostic-plots-reporting}
+
+### Standard GOF Plots
+
+Create publication-quality plots:
+
+```r
+library(ggplot2)
+library(gridExtra)
+
+fit_df <- as.data.frame(fit)
+
+# Custom theme
+theme_gof <- function() {
+  theme_bw() +
+    theme(
+      panel.grid.minor = element_blank(),
+      legend.position = "bottom",
+      axis.title = element_text(size = 12, face = "bold"),
+      plot.title = element_text(size = 14, face = "bold")
+    )
+}
+
+# DV vs IPRED
+p1 <- ggplot(fit_df, aes(x = IPRED, y = DV)) +
+  geom_point(alpha = 0.5, size = 2) +
+  geom_abline(slope = 1, intercept = 0, color = "red", size = 1) +
+  geom_smooth(method = "lm", se = TRUE, color = "blue", linetype = "dashed") +
+  labs(title = "A. Observations vs Individual Predictions",
+       x = "Individual Predictions (mg/L)",
+       y = "Observed Concentrations (mg/L)") +
+  theme_gof()
+
+# DV vs PRED
+p2 <- ggplot(fit_df, aes(x = PRED, y = DV)) +
+  geom_point(alpha = 0.5, size = 2) +
+  geom_abline(slope = 1, intercept = 0, color = "red", size = 1) +
+  geom_smooth(method = "lm", se = TRUE, color = "blue", linetype = "dashed") +
+  labs(title = "B. Observations vs Population Predictions",
+       x = "Population Predictions (mg/L)",
+       y = "Observed Concentrations (mg/L)") +
+  theme_gof()
+
+# CWRES vs TIME
+p3 <- ggplot(fit_df, aes(x = TIME, y = CWRES)) +
+  geom_point(alpha = 0.5, size = 2) +
+  geom_hline(yintercept = 0, color = "red", size = 1) +
+  geom_hline(yintercept = c(-2, 2), linetype = "dashed", color = "blue") +
+  geom_smooth(se = TRUE, color = "darkgreen") +
+  labs(title = "C. CWRES vs Time",
+       x = "Time (hours)",
+       y = "Conditional Weighted Residuals") +
+  theme_gof()
+
+# CWRES vs PRED
+p4 <- ggplot(fit_df, aes(x = PRED, y = CWRES)) +
+  geom_point(alpha = 0.5, size = 2) +
+  geom_hline(yintercept = 0, color = "red", size = 1) +
+  geom_hline(yintercept = c(-2, 2), linetype = "dashed", color = "blue") +
+  geom_smooth(se = TRUE, color = "darkgreen") +
+  labs(title = "D. CWRES vs Predictions",
+       x = "Population Predictions (mg/L)",
+       y = "Conditional Weighted Residuals") +
+  theme_gof()
+
+# Combine
+gof_combined <- grid.arrange(p1, p2, p3, p4, ncol = 2,
+                               top = "Goodness-of-Fit Plots")
+
+# Save
+ggsave("figures/gof_plots.png", gof_combined,
+       width = 12, height = 10, dpi = 300)
+```
+
+### VPC for Reporting
+
+```r
+library(vpc)
+
+# Generate VPC
+vpc_result <- vpc(fit, n = 1000, bins = "jenks")
+
+# Customize for publication
+vpc_plot <- plot(vpc_result) +
+  labs(title = "Visual Predictive Check",
+       x = "Time (hours)",
+       y = "Concentration (mg/L)") +
+  theme_bw() +
+  theme(
+    legend.position = c(0.85, 0.85),
+    legend.background = element_rect(fill = "white", color = "black"),
+    axis.title = element_text(size = 12, face = "bold"),
+    plot.title = element_text(size = 14, face = "bold")
+  )
+
+ggsave("figures/vpc.png", vpc_plot, width = 10, height = 6, dpi = 300)
+```
+
+### Individual Fits
+
+```r
+# Select representative individuals
+set.seed(123)
+sample_ids <- sample(unique(fit_df$ID), 16)
+
+fit_df %>%
+  filter(ID %in% sample_ids) %>%
+  ggplot(aes(x = TIME)) +
+  geom_point(aes(y = DV), size = 2) +
+  geom_line(aes(y = IPRED), color = "blue", size = 1) +
+  geom_line(aes(y = PRED), color = "red", linetype = "dashed") +
+  facet_wrap(~ID, ncol = 4, scales = "free_y") +
+  labs(title = "Individual Fits (Blue) vs Population Predictions (Red)",
+       x = "Time (hours)",
+       y = "Concentration (mg/L)") +
+  theme_bw() +
+  theme(
+    strip.background = element_rect(fill = "lightblue"),
+    strip.text = element_text(face = "bold")
+  )
+
+ggsave("figures/individual_fits.png", width = 12, height = 9, dpi = 300)
+```
+
+## Model Development Summary {#sec-model-development-summary}
+
+Document all models tested:
+
+```r
+# Create model development table
+model_dev <- data.frame(
+  Step = 1:6,
+  Model = c(
+    "Base: 1-compartment",
+    "Structural: 2-compartment",
+    "Absorption: Sequential zero/first-order",
+    "BSV: Block omega CL-V1",
+    "Covariate: Weight on CL, V1",
+    "Covariate: + CrCL on CL, Sex on V1"
+  ),
+  Description = c(
+    "First-order absorption, diagonal omega, proportional error",
+    "Added peripheral compartment",
+    "Changed to sequential absorption",
+    "Estimated CL-V1 correlation",
+    "Added allometric scaling",
+    "Added renal function and sex effects"
+  ),
+  OFV = c(1345.2, 1312.5, 1315.7, 1310.8, 1285.3, 1278.9),
+  deltaOFV = c(NA, -32.7, 3.2, -4.9, -25.5, -6.4),
+  nPar = c(6, 8, 9, 9, 11, 13),
+  Decision = c(
+    "",
+    "Accept (p<0.001)",
+    "Reject (OFV increased)",
+    "Reject (p=0.13)",
+    "Accept (p<0.001)",
+    "Accept (final model)"
+  )
+)
+
+kable(model_dev,
+      caption = "Model Development Steps") %>%
+  kable_styling(bootstrap_options = c("striped", "hover")) %>%
+  row_spec(6, bold = TRUE, background = "#90EE90")  # Highlight final
+```
+
+### Model Selection Rationale
+
+```markdown
+## Model Selection Rationale
+
+### Structural Model
+
+The base one-compartment model showed systematic deviation in the VPC at later time
+points, suggesting multi-exponential decline. A two-compartment model significantly
+improved the fit (ΔOFV = -32.7, p < 0.001) and eliminated this bias.
+
+A three-compartment model was tested but did not improve fit (ΔOFV = -1.2, p = 0.55)
+and resulted in poor parameter precision (RSE > 60% for some parameters).
+
+**Selected: Two-compartment model**
+
+### Absorption Model
+
+Sequential zero-order followed by first-order absorption was tested based on
+formulation characteristics, but this increased OFV (+3.2) compared to first-order
+alone. Diagnostic plots for the absorption phase did not indicate misspecification
+of first-order absorption.
+
+**Selected: First-order absorption**
+
+### Random Effects
+
+Block omega structure for CL-V1 correlation was tested. Although the correlation
+estimate was -0.35, the improvement in OFV was not significant (ΔOFV = -4.9,
+p = 0.13). Diagonal omega was retained for simplicity and better convergence
+properties.
+
+**Selected: Diagonal omega**
+
+### Covariate Model
+
+Systematic forward selection followed by backward elimination:
+
+1. Weight on CL: ΔOFV = -18.3 (p < 0.001) — **retained**
+2. Weight on V1: ΔOFV = -7.2 (p = 0.007) — **retained**
+3. CrCL on CL: ΔOFV = -5.1 (p = 0.024) — **retained**
+4. Sex on V1: ΔOFV = -1.3 (p = 0.25) — **not significant**
+5. Age on CL: ΔOFV = -0.8 (p = 0.37) — **not significant**
+
+Backward elimination confirmed all retained covariates were significant (p < 0.01).
+
+**Selected: Weight on CL and V1, CrCL on CL**
+```
+
+## Simulation Results {#sec-simulation-reporting}
+
+### Dose-Exposure Relationships
+
+```r
+library(rxode2)
+
+# Simulate across dose range
+doses <- c(50, 100, 200, 400, 800)
+sim_results <- list()
+
+for (dose in doses) {
+  ev <- et(amt = dose, ii = 24, addl = 6) %>%
+        et(seq(0, 168, by = 0.5))
+
+  sim <- rxSolve(fit, ev, nSub = 100)
+  sim$Dose <- dose
+  sim_results[[as.character(dose)]] <- as.data.frame(sim)
+}
+
+sim_df <- do.call(rbind, sim_results)
+
+# Calculate AUC and Cmax
+exposure_summary <- sim_df %>%
+  group_by(Dose, id) %>%
+  summarize(
+    AUC = sum(Cp) * 0.5,  # Trapezoidal rule
+    Cmax = max(Cp)
+  ) %>%
+  group_by(Dose) %>%
+  summarize(
+    AUC_median = median(AUC),
+    AUC_90CI_lower = quantile(AUC, 0.05),
+    AUC_90CI_upper = quantile(AUC, 0.95),
+    Cmax_median = median(Cmax),
+    Cmax_90CI_lower = quantile(Cmax, 0.05),
+    Cmax_90CI_upper = quantile(Cmax, 0.95)
+  )
+
+# Plot
+ggplot(exposure_summary, aes(x = Dose)) +
+  geom_line(aes(y = AUC_median), color = "blue", size = 1) +
+  geom_ribbon(aes(ymin = AUC_90CI_lower, ymax = AUC_90CI_upper),
+              fill = "blue", alpha = 0.3) +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(title = "Dose-Exposure Relationship",
+       subtitle = "Median and 90% prediction interval",
+       x = "Dose (mg)",
+       y = "AUC0-24 (mg·h/L)") +
+  theme_bw()
+```
+
+### Covariate Effects Visualization
+
+```r
+# Simulate effect of weight
+weights <- seq(40, 120, by = 5)
+sim_wt <- list()
+
+for (wt in weights) {
+  ev <- et(amt = 100, ii = 24, addl = 6)
+
+  sim <- rxSolve(fit, ev, data.frame(WT = wt, CRCL = 100, SEX = 1))
+  sim$Weight <- wt
+  sim_wt[[as.character(wt)]] <- as.data.frame(sim)
+}
+
+wt_df <- do.call(rbind, sim_wt)
+
+# Calculate exposure
+wt_exposure <- wt_df %>%
+  group_by(Weight) %>%
+  summarize(AUC = sum(Cp) * 1)  # Time step = 1h
+
+# Plot
+ggplot(wt_exposure, aes(x = Weight, y = AUC)) +
+  geom_line(size = 1, color = "darkblue") +
+  geom_vline(xintercept = 70, linetype = "dashed", color = "red") +
+  annotate("text", x = 72, y = max(wt_exposure$AUC), label = "Reference (70 kg)",
+           hjust = 0, color = "red") +
+  labs(title = "Effect of Body Weight on Drug Exposure",
+       x = "Body Weight (kg)",
+       y = "AUC0-168 (mg·h/L)") +
+  theme_bw()
+```
+
+## Reproducible Reports {#sec-reproducible-reports}
+
+### R Markdown Template
+
+````markdown
+---
+title: "Population PK Analysis Report"
+subtitle: "Drug XYZ in Population ABC"
+author: "Your Name"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    theme: flatly
+  pdf_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 10,
+  fig.height = 6,
+  dpi = 300
+)
+
+library(nlmixr2)
+library(ggplot2)
+library(dplyr)
+library(knitr)
+library(kableExtra)
+```
+
+# Executive Summary
+
+Key findings from the population PK analysis:
+
+- Two-compartment model best describes drug disposition
+- Significant covariates: body weight on CL and V, renal function on CL
+- Typical clearance: 5.0 L/h (RSE: 2.8%) in 70 kg individual with normal renal function
+- Between-subject variability in CL: 30% CV
+
+# Introduction
+
+## Objective
+
+Develop a population pharmacokinetic model to characterize the disposition of
+Drug XYZ and identify clinically relevant covariates.
+
+## Data
+
+```{r data-summary}
+data <- readRDS("data/analysis_dataset.rds")
+
+summary_table <- data %>%
+  filter(EVID == 0) %>%
+  group_by(ID) %>%
+  summarize(
+    N_obs = n(),
+    Dose = unique(AMT[AMT > 0])[1],
+    Weight = unique(WT),
+    Age = unique(AGE)
+  ) %>%
+  summary()
+
+kable(summary_table, caption = "Data Summary")
+```
+
+# Methods
+
+## Model Structure
+
+[Include mathematical description as shown earlier]
+
+## Estimation
+
+Models were estimated using nlmixr2 version `r packageVersion("nlmixr2")`.
+The estimation algorithm was FOCEI with interaction.
+
+# Results
+
+## Parameter Estimates
+
+```{r parameter-table}
+fit <- readRDS("output/final_fit.rds")
+
+param_tables <- create_param_table(fit)
+
+kable(param_tables$fixed, digits = 3,
+      caption = "Fixed Effects Parameter Estimates")
+```
+
+## Goodness of Fit
+
+```{r gof-plots, fig.cap="Goodness-of-fit diagnostic plots"}
+# Code to generate GOF plots
+```
+
+## Visual Predictive Check
+
+```{r vpc, fig.cap="Visual predictive check stratified by dose"}
+library(vpc)
+
+vpc_result <- vpc(fit, n = 1000, stratify = c("DOSE"))
+plot(vpc_result)
+```
+
+# Discussion
+
+[Interpret results, discuss clinical implications]
+
+# Conclusions
+
+[Summary of key findings]
+
+# Appendix
+
+## Software Versions
+
+```{r session-info}
+sessionInfo()
+```
+
+## Model Code
+
+```{r model-code, eval=FALSE}
+final_model <- function() {
+  # [Full model specification]
+}
+```
+````
+
+### Automated Report Generation
+
+```r
+# Script to generate report
+library(rmarkdown)
+
+# Render HTML
+rmarkdown::render(
+  "analysis_report.Rmd",
+  output_format = "html_document",
+  output_file = "reports/PopPK_Analysis_Report.html"
+)
+
+# Render PDF
+rmarkdown::render(
+  "analysis_report.Rmd",
+  output_format = "pdf_document",
+  output_file = "reports/PopPK_Analysis_Report.pdf"
+)
+```
+
+## Regulatory Documentation {#sec-regulatory-docs}
+
+### Analysis Plan
+
+Document before analyzing:
+
+```markdown
+# Population PK Analysis Plan
+
+## Objectives
+1. Primary: Develop popPK model for Drug XYZ
+2. Secondary: Identify covariates affecting exposure
+
+## Data
+- Study XYZ-001: Phase 2, N=120 patients
+- PK sampling: Pre-dose, 1, 2, 4, 8, 12, 24h post-dose
+- Covariates: Weight, age, sex, renal function, disease severity
+
+## Planned Analyses
+
+### Base Model Development
+1. Test 1-, 2-, and 3-compartment models
+2. Test absorption models: first-order, zero-order, lag time
+3. Test error models: additive, proportional, combined
+4. Selection criteria: OFV decrease >3.84 (p<0.05), diagnostics
+
+### Covariate Analysis
+Candidate covariate-parameter relationships (based on biological plausibility):
+
+- Weight on CL, V (allometric scaling, exponent 0.75 and 1.0 respectively)
+- Renal function (CrCL) on CL (power model)
+- Age on CL (linear or power model)
+- Sex on V (categorical effect)
+- Disease severity on CL (categorical effect)
+
+Forward selection: p < 0.05 (ΔOFV > 3.84)
+Backward elimination: p < 0.01 (ΔOFV > 6.63)
+
+### Model Validation
+- Visual predictive check (1000 simulations)
+- Bootstrap (200 replicates) for parameter uncertainty
+- External validation on Study XYZ-002 if available
+
+## Software
+- R version 4.3.0
+- nlmixr2 version 2.1.0
+- vpc package for VPC
+```
+
+### Analysis Report
+
+Follow regulatory expectations:
+
+```markdown
+# Population PK Analysis Report
+
+## Synopsis
+
+One-page summary of methods, results, conclusions
+
+## Introduction
+
+Background, objectives, data description
+
+## Methods
+
+### Data
+- Source studies
+- Inclusion/exclusion criteria
+- Number of subjects, observations
+- Covariate distributions
+
+### Model Development
+- Base model selection process
+- Covariate selection approach
+- Estimation methods
+- Software and versions
+
+## Results
+
+### Base Model
+- Models tested (table with OFV, AIC)
+- Selected base model with rationale
+- Parameter estimates
+- Diagnostics
+
+### Covariate Model
+- Univariate screening results
+- Stepwise selection results (table)
+- Final model parameter estimates with uncertainty
+- Diagnostics for final model
+
+### Model Validation
+- VPC results and interpretation
+- Bootstrap results (success rate, CIs)
+- External validation if applicable
+- Sensitivity analyses
+
+## Simulations
+
+- Typical profiles for different scenarios
+- Dose-exposure relationships
+- Covariate effects on exposure
+
+## Discussion
+
+- Model performance and limitations
+- Clinical implications of findings
+- Dosing recommendations if applicable
+
+## Conclusions
+
+Summary of key findings
+
+## References
+
+## Appendices
+- Appendix A: Model code
+- Appendix B: Diagnostic plots
+- Appendix C: Individual fits
+- Appendix D: Bootstrap results
+- Appendix E: Simulation code
+```
+
+## Summary
+
+**Key Reporting Elements:**
+
+1. **Parameter tables**: Estimates, SE, RSE%, CIs
+2. **Model description**: Mathematical notation, clear variable definitions
+3. **Diagnostics**: Standard GOF plots, VPC
+4. **Model development**: All models tested, rationale for selection
+5. **Validation**: Bootstrap, VPC, external validation
+6. **Simulations**: Clinical scenarios, dose-exposure relationships
+7. **Reproducibility**: Code, software versions, random seeds
+
+**Best Practices:**
+
+- Report appropriate precision (3-4 significant figures for parameters)
+- Include uncertainty (SE, CI, or bootstrap intervals)
+- Use publication-quality figures (high DPI, clear labels)
+- Document all decisions with rationale
+- Make analysis reproducible (code + data + environment)
+- Follow field standards (e.g., ACoP poster templates, journal requirements)
+
+**Common Mistakes to Avoid:**
+
+- Over-precision (reporting exp(1.609384752) = 5.000234 instead of 5.00)
+- Missing uncertainty estimates
+- Selective reporting (only final model, not development)
+- Poorly labeled plots
+- Insufficient model description
+- No reproducibility information
+
+This concludes Part III of the book on nlmixr2 estimation and model diagnostics. The next parts would cover advanced topics, ecosystem tools, and case studies.
+
+## Exercises
+
+1. **Parameter Table**: Create a comprehensive parameter table from a fitted model including fixed effects, random effects, shrinkage, and residual error.
+
+2. **Model Description**: Write a complete mathematical description of your final model including structural model, covariate effects, and statistical model.
+
+3. **Diagnostic Report**: Generate a 4-panel GOF plot suitable for publication. Ensure proper labeling, sizing, and resolution.
+
+4. **Model Development Table**: Document a complete model development process with OFV, AIC, BIC, and decision rationale for each step.
+
+5. **Reproducible Report**: Create an R Markdown document that reads your fitted model, generates all key tables and figures, and compiles to HTML and PDF.
+
+6. **Simulation Summary**: Simulate dose-exposure relationships across a range of doses and covariates. Present results in a table and figure.
+
+## Further Reading
+
+- PBPK reporting: Zhao et al. (2012) CPT Pharmacometrics & Systems Pharmacology
+- PopPK manuscript checklist: Dykstra et al. (2015) British Journal of Clinical Pharmacology
+- R Markdown: Xie et al. (2020) R Markdown Cookbook
+- ggplot2: Wickham (2016) ggplot2: Elegant Graphics for Data Analysis
+- Regulatory guidance: FDA Population Pharmacokinetics Guidance (2022)

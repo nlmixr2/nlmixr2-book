@@ -1,0 +1,1036 @@
+# Variability in Pharmacometric Models {#sec-variability}
+
+Variability is central to pharmacometrics. Patients differ in their PK/PD, and measurements contain error. This chapter covers implementing between-subject variability (BSV/IIV), between-occasion variability (BOV/IOV), and residual unexplained variability (RUV) in rxode2 models.
+
+## Types of Variability
+
+### The Hierarchy of Variability
+
+In population pharmacometrics, we model three levels:
+
+```{mermaid}
+graph TD
+    A[Population] --> B[Subjects]
+    B --> C[Occasions]
+    C --> D[Observations]
+
+    A -.->|Between-Subject Variability<br/>BSV/IIV| B
+    B -.->|Between-Occasion Variability<br/>BOV/IOV| C
+    C -.->|Residual Variability<br/>RUV/RV| D
+```
+
+1. **Between-Subject Variability (BSV/IIV)**: Why patient A differs from patient B
+2. **Between-Occasion Variability (BOV/IOV)**: Why visit 1 differs from visit 2 in same patient
+3. **Residual Unexplained Variability (RUV)**: Measurement error, model misspecification, within-occasion variability
+
+::: {.callout-note}
+## Terminology
+
+- **BSV** = Between-Subject Variability
+- **IIV** = Inter-Individual Variability (same as BSV)
+- **BOV** = Between-Occasion Variability
+- **IOV** = Inter-Occasion Variability (same as BOV)
+- **RUV** = Residual Unexplained Variability
+- **RV** = Residual Variability (same as RUV)
+
+We'll use BSV, BOV, and RUV in this book.
+:::
+
+## Between-Subject Variability (BSV)
+
+### Exponential (Log-Normal) Parameterization
+
+The most common approach assumes parameters are log-normally distributed:
+
+$$P_i = P_{typ} \cdot e^{\eta_i}$$
+
+Where:
+- $P_i$ = Individual parameter value
+- $P_{typ}$ = Typical population value
+- $\eta_i \sim N(0, \omega^2)$ = Random effect for individual $i$
+
+```{r}
+#| eval: false
+library(rxode2)
+library(lotri)
+
+# Model with BSV
+mod <- rxode2({
+  # Typical values
+  tCL = 10
+  tV = 80
+  tka = 1.0
+
+  # Individual parameters (log-normal)
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+  ka = tka * exp(eta.ka)
+
+  # ODEs
+  ke = CL / V
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+})
+
+# Omega matrix (BSV)
+omega <- lotri({
+  eta.CL ~ 0.04   # Variance on log-scale
+  eta.V ~ 0.0225
+  eta.ka ~ 0.09
+})
+
+# Simulate
+ev <- et(amt = 100, ii = 24, addl = 6) %>%
+      et(seq(0, 168, by = 2))
+
+sim <- rxSolve(mod, ev, omega = omega, nSub = 100)
+```
+
+### Understanding Omega Values
+
+The omega matrix contains **variances** on the log-scale:
+
+| Omega | SD (log) | CV% (original scale) | Interpretation |
+|-------|----------|---------------------|----------------|
+| 0.01 | 0.1 | ~10% | Low variability |
+| 0.04 | 0.2 | ~20% | Typical for well-controlled parameters |
+| 0.09 | 0.3 | ~30% | Moderate variability |
+| 0.25 | 0.5 | ~50% | High variability |
+| 1.0 | 1.0 | ~100% | Very high variability |
+
+**Conversion formula**:
+$$CV\% \approx 100 \times \sqrt{e^{\omega^2} - 1}$$
+
+```{r}
+#| eval: false
+# Calculate CV% from omega
+omega_to_cv <- function(omega) {
+  100 * sqrt(exp(omega) - 1)
+}
+
+omega_to_cv(0.04)  # ~20%
+omega_to_cv(0.09)  # ~30%
+omega_to_cv(0.25)  # ~52%
+
+# Calculate omega from CV%
+cv_to_omega <- function(cv) {
+  log((cv/100)^2 + 1)
+}
+
+cv_to_omega(20)  # ~0.04
+cv_to_omega(30)  # ~0.087
+cv_to_omega(50)  # ~0.223
+```
+
+### Additive (Normal) Parameterization
+
+For parameters that shouldn't be exponentiated:
+
+$$P_i = P_{typ} + \eta_i$$
+
+```{r}
+#| eval: false
+mod_additive <- rxode2({
+  # Additive BSV for slope/intercept
+  slope = typical_slope + eta.slope
+  intercept = typical_intercept + eta.intercept
+
+  # Response
+  response = slope * time + intercept
+})
+
+# Omega for additive effects (variance on original scale)
+omega <- lotri({
+  eta.slope ~ 0.01       # Variance in slope units
+  eta.intercept ~ 0.25   # Variance in intercept units
+})
+```
+
+### Proportional Parameterization
+
+Proportional without log-transform:
+
+$$P_i = P_{typ} \cdot (1 + \eta_i)$$
+
+```{r}
+#| eval: false
+mod_proportional <- rxode2({
+  # Proportional BSV
+  CL = tCL * (1 + eta.CL)
+  V = tV * (1 + eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Omega: variance = (CV)^2
+omega <- lotri({
+  eta.CL ~ 0.04   # 20% CV, so omega = (0.2)^2
+  eta.V ~ 0.0225  # 15% CV, so omega = (0.15)^2
+})
+```
+
+::: {.callout-tip}
+## Exponential vs Proportional
+
+**Exponential (log-normal)**:
+- Ensures positive values
+- More stable numerically
+- Standard in pharmacometrics
+- Use for CL, V, ka, etc.
+
+**Proportional**:
+- Can give negative values
+- Less common
+- Use only when appropriate
+
+**Additive**:
+- Can give any value
+- Use for slopes, intercepts, baseline values
+:::
+
+### Correlated Random Effects
+
+Parameters can be correlated:
+
+```{r}
+#| eval: false
+# Correlated CL and V (typical: bigger people have more CL and V)
+omega_corr <- lotri({
+  eta.CL + eta.V ~ c(0.04,      # Var(eta.CL)
+                     0.02, 0.0225)  # Cov(eta.CL, eta.V), Var(eta.V)
+})
+
+# Correlation coefficient
+cor_cl_v <- 0.02 / sqrt(0.04 * 0.0225)
+print(cor_cl_v)  # ~0.67
+
+# Alternative: specify with correlation
+omega_corr2 <- lotri({
+  eta.CL ~ 0.04
+  eta.V ~ 0.0225
+  cor(eta.CL, eta.V) <- 0.67
+})
+```
+
+**Visualize correlations**:
+
+```{r}
+#| eval: false
+library(ggplot2)
+library(MASS)
+
+# Simulate from omega
+etas <- mvrnorm(1000, mu = c(0, 0), Sigma = omega_corr)
+df <- data.frame(eta.CL = etas[,1], eta.V = etas[,2])
+
+ggplot(df, aes(x = eta.CL, y = eta.V)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm") +
+  labs(title = "Correlated Random Effects",
+       subtitle = paste("Correlation =", round(cor_cl_v, 2))) +
+  theme_minimal()
+```
+
+### Block Omega Structures
+
+Multiple parameters can share a correlation structure:
+
+```{r}
+#| eval: false
+# Full block omega (all correlated)
+omega_block <- lotri({
+  eta.CL + eta.V + eta.ka ~ c(
+    0.04,               # Var(eta.CL)
+    0.02, 0.0225,       # Cov(CL,V), Var(eta.V)
+    0.01, 0.005, 0.09   # Cov(CL,ka), Cov(V,ka), Var(eta.ka)
+  )
+})
+
+# Diagonal (no correlations)
+omega_diag <- lotri({
+  eta.CL ~ 0.04
+  eta.V ~ 0.0225
+  eta.ka ~ 0.09
+})
+
+# Mixed: CL and V correlated, ka independent
+omega_mixed <- lotri({
+  eta.CL + eta.V ~ c(0.04, 0.02, 0.0225)
+  eta.ka ~ 0.09
+})
+```
+
+### Fixed vs Random Parameters
+
+Not all parameters need BSV:
+
+```{r}
+#| eval: false
+mod_mixed <- rxode2({
+  # Parameters with BSV
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  # Fixed parameters (no BSV)
+  ka = tka  # Fixed for all subjects
+  F = 0.7   # Fixed bioavailability
+
+  ke = CL / V
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+})
+
+omega <- lotri({
+  eta.CL ~ 0.04
+  eta.V ~ 0.0225
+  # No eta.ka
+})
+```
+
+## Between-Occasion Variability (BOV)
+
+BOV models variability between visits/occasions in the same subject:
+
+### Implementing BOV
+
+```{r}
+#| eval: false
+# Model with BSV and BOV
+mod_bov <- rxode2({
+  # Typical values
+  tCL = 10
+  tV = 80
+
+  # Individual + occasion-specific parameters
+  CL = tCL * exp(eta.CL + kappa.CL)
+  V = tV * exp(eta.V + kappa.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# BSV (between subjects)
+omega <- lotri({
+  eta.CL ~ 0.04
+  eta.V ~ 0.0225
+})
+
+# BOV (between occasions within subject)
+omega_occasion <- lotri({
+  kappa.CL ~ 0.01    # BOV typically smaller than BSV
+  kappa.V ~ 0.005
+})
+```
+
+### Event Tables with Occasions
+
+```{r}
+#| eval: false
+# Specify occasions in event table
+ev_occ <- et(amt = 100, occ = 1) %>%
+          et(seq(0, 24, by = 2)) %>%
+          et(amt = 100, time = 168, occ = 2) %>%
+          et(seq(168, 192, by = 2)) %>%
+          et(amt = 100, time = 336, occ = 3) %>%
+          et(seq(336, 360, by = 2))
+
+# Simulate with BSV and BOV
+sim <- rxSolve(mod_bov, ev_occ,
+               omega = omega,
+               omegaOcc = omega_occasion,
+               nSub = 50)
+
+# Each subject has:
+# - Same eta.CL and eta.V across all occasions
+# - Different kappa.CL and kappa.V for each occasion
+```
+
+### Visualizing BOV
+
+```{r}
+#| eval: false
+library(dplyr)
+
+# Extract individual parameters by occasion
+params_by_occ <- sim %>%
+  as.data.frame() %>%
+  filter(time %in% c(0, 168, 336)) %>%
+  select(id, time, CL, V) %>%
+  mutate(occasion = case_when(
+    time == 0 ~ 1,
+    time == 168 ~ 2,
+    time == 336 ~ 3
+  ))
+
+# Plot CL by occasion for first 9 subjects
+ggplot(params_by_occ %>% filter(id <= 9),
+       aes(x = factor(occasion), y = CL, group = id)) +
+  geom_line() +
+  geom_point() +
+  facet_wrap(~id, ncol = 3) +
+  labs(x = "Occasion", y = "Clearance (L/h)",
+       title = "Between-Occasion Variability in CL") +
+  theme_minimal()
+```
+
+### When to Use BOV
+
+::: {.callout-note}
+## BOV Applications
+
+Use BOV when:
+- **Multiple study visits** with PK sampling at each
+- **Food effect studies** (fed vs fasted occasions)
+- **Formulation comparisons** (test vs reference)
+- **Long-term studies** (parameters may drift over time)
+
+BOV is less common than BSV but important for:
+- Explaining within-subject variability
+- Understanding study design impact
+- Separating true variability from noise
+:::
+
+## Residual Unexplained Variability (RUV)
+
+RUV represents all unexplained variability: measurement error, model misspecification, and within-occasion variability.
+
+### Additive Error Model
+
+Constant error across all concentration ranges:
+
+$$Y_{ij} = F_{ij} + \epsilon_{ij}$$
+$$\epsilon_{ij} \sim N(0, \sigma^2_{add})$$
+
+```{r}
+#| eval: false
+mod_add_error <- rxode2({
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+
+  cp = central / V
+
+  # Additive error
+  cpobs = cp + add.err
+})
+
+# Sigma matrix
+sigma <- lotri({
+  add.err ~ 0.25   # Additive SD = 0.5 mg/L
+})
+
+sim <- rxSolve(mod_add_error, ev, omega = omega, sigma = sigma, nSub = 100)
+```
+
+**When to use**: Low concentrations, narrow range, assay has constant SD
+
+### Proportional Error Model
+
+Error proportional to concentration:
+
+$$Y_{ij} = F_{ij} \cdot (1 + \epsilon_{ij})$$
+$$\epsilon_{ij} \sim N(0, \sigma^2_{prop})$$
+
+```{r}
+#| eval: false
+mod_prop_error <- rxode2({
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+
+  cp = central / V
+
+  # Proportional error
+  cpobs = cp * (1 + prop.err)
+})
+
+sigma <- lotri({
+  prop.err ~ 0.04   # 20% CV
+})
+```
+
+**When to use**: Wide concentration range, CV approximately constant
+
+### Combined Error Model
+
+Most common in pharmacometrics:
+
+$$Y_{ij} = F_{ij} \cdot (1 + \epsilon_{prop,ij}) + \epsilon_{add,ij}$$
+
+```{r}
+#| eval: false
+mod_combined_error <- rxode2({
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+
+  cp = central / V
+
+  # Combined error
+  cpobs = cp * (1 + prop.err) + add.err
+})
+
+sigma <- lotri({
+  add.err ~ 0.01      # Additive SD = 0.1 mg/L
+  prop.err ~ 0.04     # Proportional CV = 20%
+})
+```
+
+**When to use**: Most real-world data, especially wide concentration ranges
+
+### Power Error Model
+
+Error variance proportional to concentration raised to power:
+
+$$Y_{ij} = F_{ij} + F_{ij}^\lambda \cdot \epsilon_{ij}$$
+
+```{r}
+#| eval: false
+mod_power_error <- rxode2({
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+
+  cp = central / V
+
+  # Power error
+  lambda = 0.5   # Could be estimated
+  cpobs = cp + cp^lambda * power.err
+})
+
+sigma <- lotri({
+  power.err ~ 0.04
+})
+```
+
+**When to use**: Complex error relationships, non-standard assays
+
+### Log-Normal Error Model
+
+For strictly positive data:
+
+$$\ln(Y_{ij}) = \ln(F_{ij}) + \epsilon_{ij}$$
+$$\epsilon_{ij} \sim N(0, \sigma^2)$$
+
+```{r}
+#| eval: false
+mod_lognormal_error <- rxode2({
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+
+  cp = central / V
+
+  # Log-normal error
+  logcp = log(cp)
+  logcpobs = logcp + log.err
+  cpobs = exp(logcpobs)
+})
+
+sigma <- lotri({
+  log.err ~ 0.04
+})
+```
+
+**When to use**: Log-transformed data, multiplicative error structure
+
+## Complete Example: All Variability Types
+
+```{r}
+#| eval: false
+# Comprehensive model with all variability types
+mod_full <- rxode2({
+  # ========================================
+  # 1. TYPICAL VALUES
+  # ========================================
+  tka = 1.0
+  tCL = 10
+  tV = 80
+
+  # ========================================
+  # 2. INDIVIDUAL PARAMETERS (BSV + BOV)
+  # ========================================
+  ka = tka * exp(eta.ka)
+  CL = tCL * exp(eta.CL + kappa.CL)
+  V = tV * exp(eta.V + kappa.V)
+
+  # ========================================
+  # 3. PK MODEL
+  # ========================================
+  ke = CL / V
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+
+  # ========================================
+  # 4. PREDICTIONS
+  # ========================================
+  cp = central / V   # Individual prediction (IPRED)
+
+  # ========================================
+  # 5. OBSERVATIONS (RUV)
+  # ========================================
+  cpobs = cp * (1 + prop.err) + add.err
+})
+
+# Between-subject variability
+omega <- lotri({
+  eta.ka ~ 0.09
+  eta.CL + eta.V ~ c(0.04,      # Var(CL)
+                     0.02, 0.0225)  # Cov, Var(V)
+})
+
+# Between-occasion variability
+omega_occ <- lotri({
+  kappa.CL ~ 0.01
+  kappa.V ~ 0.005
+})
+
+# Residual error
+sigma <- lotri({
+  add.err ~ 0.01
+  prop.err ~ 0.04
+})
+
+# Event table with occasions
+ev <- et(amt = 100, occ = 1) %>%
+      et(c(0, 1, 2, 4, 6, 8, 12, 24)) %>%
+      et(amt = 100, time = 7*24, occ = 2) %>%
+      et(7*24 + c(0, 1, 2, 4, 6, 8, 12, 24))
+
+# Simulate
+set.seed(123)
+sim <- rxSolve(mod_full, ev,
+               params = c(tka = 1, tCL = 10, tV = 80),
+               omega = omega,
+               omegaOcc = omega_occ,
+               sigma = sigma,
+               nSub = 100)
+
+# View results
+head(sim)
+```
+
+## Practical Considerations
+
+### Choosing Omega Values
+
+Typical ranges from literature:
+
+| Parameter | Typical CV% | Typical Omega |
+|-----------|-------------|---------------|
+| Clearance (CL) | 20-40% | 0.04-0.15 |
+| Volume (V) | 15-30% | 0.02-0.09 |
+| Absorption (ka) | 30-60% | 0.09-0.30 |
+| Bioavailability (F) | 20-40% | 0.04-0.15 |
+| EC50, IC50 | 30-100% | 0.09-1.0 |
+| Emax | 20-50% | 0.04-0.22 |
+
+::: {.callout-tip}
+## Rules of Thumb
+
+**Conservative approach**: Start with 30% CV (omega = 0.09) for unknown parameters
+
+**Well-characterized drugs**:
+- CL: 25-30% CV
+- V: 20-25% CV
+- ka: 40-50% CV
+
+**Highly variable drugs**:
+- CL: 40-60% CV
+- Can reach 100% CV for some parameters
+:::
+
+### Choosing Sigma Values
+
+Depends on assay and concentration range:
+
+| Error Type | When to Use | Typical Values |
+|------------|-------------|----------------|
+| **Additive** | Narrow range, low conc | SD = 5-10% of mean |
+| **Proportional** | Wide range | CV = 10-30% |
+| **Combined** | Most real data | Add SD = 0.01-0.1, Prop CV = 15-25% |
+
+```{r}
+#| eval: false
+# Example: Choosing error model
+# Concentration range: 0.1 - 100 mg/L
+# Assay CV: ~20% at medium concentrations
+# LLOQ: 0.1 mg/L with absolute error ~0.02 mg/L
+
+sigma_combined <- lotri({
+  add.err ~ 0.0004    # SD = 0.02 mg/L
+  prop.err ~ 0.04     # CV = 20%
+})
+
+# At low concentrations (0.1 mg/L):
+# Total error = sqrt(0.0004 + 0.04 * 0.1^2) ≈ 0.021 mg/L (21% CV)
+
+# At high concentrations (100 mg/L):
+# Total error = sqrt(0.0004 + 0.04 * 100^2) ≈ 20 mg/L (20% CV)
+```
+
+### Identifiability
+
+Not all variability can be estimated:
+
+::: {.callout-warning}
+## Identifiability Issues
+
+**Cannot estimate**:
+- BSV on both ka and lag time (confounded)
+- BSV on all parameters in a linear model
+- BOV with single occasion
+- Very small BSV (< 1% CV) with sparse data
+
+**Difficult to estimate**:
+- Correlations with sparse data
+- RUV components with few observations per subject
+- BOV with only 2 occasions
+:::
+
+### Shrinkage
+
+Individual parameter estimates "shrink" toward population mean when data are sparse:
+
+$$\text{Shrinkage} = 1 - \frac{\text{SD}(\hat{\eta}_i)}{\omega}$$
+
+```{r}
+#| eval: false
+# Calculate shrinkage
+calculate_shrinkage <- function(sim, omega_value) {
+  etas <- sim$eta.CL  # Extract individual etas
+  empirical_sd <- sd(etas, na.rm = TRUE)
+  omega_sd <- sqrt(omega_value)
+
+  shrinkage <- 1 - empirical_sd / omega_sd
+
+  cat("Omega SD:", round(omega_sd, 3), "\n")
+  cat("Empirical SD:", round(empirical_sd, 3), "\n")
+  cat("Shrinkage:", round(100 * shrinkage, 1), "%\n")
+}
+
+# High shrinkage (>30%) indicates:
+# - Sparse data
+# - Weak information about individual parameters
+# - Individual predictions unreliable
+```
+
+## Simulation Scenarios
+
+### Scenario 1: Rich Sampling Study
+
+```{r}
+#| eval: false
+# Phase 1 study: dense sampling, 12 subjects
+ev_rich <- et(amt = 100) %>%
+           et(c(0, 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 24))
+
+# Moderate BSV
+omega_rich <- lotri({
+  eta.ka ~ 0.09   # 30% CV
+  eta.CL ~ 0.04   # 20% CV
+  eta.V ~ 0.0225  # 15% CV
+})
+
+# Low RUV (well-controlled sampling)
+sigma_rich <- lotri({
+  add.err ~ 0.0001   # 0.01 mg/L
+  prop.err ~ 0.0225  # 15% CV
+})
+
+sim_rich <- rxSolve(mod_full, ev_rich,
+                    omega = omega_rich, sigma = sigma_rich,
+                    nSub = 12)
+```
+
+### Scenario 2: Sparse Sampling Study
+
+```{r}
+#| eval: false
+# Phase 3 study: sparse sampling, 200 subjects
+ev_sparse <- et(amt = 100, ii = 24, addl = 6) %>%
+             et(c(0, 12, 168))  # Baseline, mid-study, end
+
+# Higher BSV (diverse population)
+omega_sparse <- lotri({
+  eta.ka ~ 0.16   # 40% CV
+  eta.CL ~ 0.09   # 30% CV
+  eta.V ~ 0.04    # 20% CV
+})
+
+# Higher RUV (less controlled sampling)
+sigma_sparse <- lotri({
+  add.err ~ 0.01     # 0.1 mg/L
+  prop.err ~ 0.0625  # 25% CV
+})
+
+sim_sparse <- rxSolve(mod_full, ev_sparse,
+                      omega = omega_sparse, sigma = sigma_sparse,
+                      nSub = 200)
+```
+
+### Scenario 3: Bioequivalence Study with BOV
+
+```{r}
+#| eval: false
+# Crossover study: test vs reference formulation
+ev_be <- et(amt = 100, cmt = "depot", occ = 1) %>%
+         et(c(0, 0.5, 1, 2, 4, 6, 8, 12, 24)) %>%
+         et(amt = 100, cmt = "depot", time = 7*24, occ = 2) %>%
+         et(7*24 + c(0, 0.5, 1, 2, 4, 6, 8, 12, 24))
+
+# Low BSV (healthy volunteers)
+omega_be <- lotri({
+  eta.CL ~ 0.0225  # 15% CV
+  eta.V ~ 0.01     # 10% CV
+})
+
+# Moderate BOV (formulation effect)
+omega_occ_be <- lotri({
+  kappa.ka ~ 0.04  # Different absorption between formulations
+  kappa.CL ~ 0.0025  # Minimal occasion effect on CL
+  kappa.V ~ 0.0025
+})
+
+# Low RUV (controlled conditions)
+sigma_be <- lotri({
+  add.err ~ 0.0004
+  prop.err ~ 0.0225
+})
+
+sim_be <- rxSolve(mod_full, ev_be,
+                  omega = omega_be,
+                  omegaOcc = omega_occ_be,
+                  sigma = sigma_be,
+                  nSub = 24)
+```
+
+## Visualizing Variability
+
+### Population Concentration-Time Profiles
+
+```{r}
+#| eval: false
+library(ggplot2)
+library(dplyr)
+
+# Simulate population
+sim_pop <- rxSolve(mod_full, ev, omega = omega, sigma = sigma, nSub = 100)
+
+# Convert to data frame
+df <- as.data.frame(sim_pop)
+
+# Plot with quantiles
+ggplot(df, aes(x = time, y = cpobs)) +
+  stat_summary(geom = "ribbon",
+               fun.min = function(x) quantile(x, 0.05),
+               fun.max = function(x) quantile(x, 0.95),
+               alpha = 0.3, fill = "blue") +
+  stat_summary(geom = "ribbon",
+               fun.min = function(x) quantile(x, 0.25),
+               fun.max = function(x) quantile(x, 0.75),
+               alpha = 0.3, fill = "blue") +
+  stat_summary(geom = "line", fun = median, color = "blue", size = 1) +
+  scale_y_log10() +
+  labs(x = "Time (hours)", y = "Concentration (mg/L)",
+       title = "Population Simulation",
+       subtitle = "Median (line), IQR (dark), 90% PI (light)") +
+  theme_minimal()
+```
+
+### Individual Profiles
+
+```{r}
+#| eval: false
+# Plot individual profiles
+ggplot(df %>% filter(id <= 16), aes(x = time, y = cpobs, group = id)) +
+  geom_line(alpha = 0.6) +
+  facet_wrap(~id, ncol = 4) +
+  scale_y_log10() +
+  labs(x = "Time (hours)", y = "Concentration (mg/L)",
+       title = "Individual Profiles (First 16 Subjects)") +
+  theme_minimal()
+```
+
+### Parameter Distributions
+
+```{r}
+#| eval: false
+# Extract individual parameters
+params <- df %>%
+  filter(time == 0) %>%
+  select(id, CL, V, ka)
+
+# Histograms
+library(tidyr)
+params_long <- params %>%
+  pivot_longer(cols = c(CL, V, ka), names_to = "parameter", values_to = "value")
+
+ggplot(params_long, aes(x = value)) +
+  geom_histogram(bins = 30, fill = "steelblue", alpha = 0.7) +
+  facet_wrap(~parameter, scales = "free") +
+  labs(title = "Distribution of Individual Parameters") +
+  theme_minimal()
+
+# Q-Q plots to check normality of etas
+df %>%
+  filter(time == 0) %>%
+  select(id, eta.CL, eta.V, eta.ka) %>%
+  pivot_longer(cols = c(eta.CL, eta.V, eta.ka)) %>%
+  ggplot(aes(sample = value)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_wrap(~name) +
+  labs(title = "Q-Q Plots for Random Effects") +
+  theme_minimal()
+```
+
+## Testing Variability Assumptions
+
+### Assessing Error Model
+
+```{r}
+#| eval: false
+# Calculate residuals
+df <- df %>%
+  mutate(
+    residual = cpobs - cp,
+    rel_residual = residual / cp
+  )
+
+# Plot residuals vs prediction
+ggplot(df, aes(x = cp, y = residual)) +
+  geom_point(alpha = 0.3) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_smooth(method = "loess", color = "red") +
+  labs(x = "Predicted Concentration", y = "Residual",
+       title = "Residuals vs Prediction") +
+  theme_minimal()
+
+# Check for heteroscedasticity
+ggplot(df, aes(x = cp, y = abs(residual))) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess", color = "red") +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(x = "Predicted Concentration", y = "|Residual|",
+       title = "Absolute Residuals vs Prediction") +
+  theme_minimal()
+```
+
+## Best Practices
+
+### 1. Start with Literature Values
+
+```{r}
+#| eval: false
+# Research typical variability for your drug class
+# Example: Small molecule oral drugs
+omega_typical <- lotri({
+  eta.ka ~ 0.09   # 30% CV (absorption varies)
+  eta.CL ~ 0.04   # 20% CV (moderate metabolism variation)
+  eta.V ~ 0.0225  # 15% CV (correlates with body size)
+})
+```
+
+### 2. Use Realistic Simulation Settings
+
+```{r}
+#| eval: false
+# Match your study design
+# Don't use rich sampling assumptions for sparse data
+```
+
+### 3. Check Simulated Data
+
+```{r}
+#| eval: false
+# Always plot and check ranges
+summary(sim$cpobs)
+quantile(sim$cpobs, c(0.01, 0.05, 0.5, 0.95, 0.99))
+
+# Check for unrealistic values
+any(sim$cpobs < 0)  # Should be FALSE
+any(is.na(sim$cpobs))
+```
+
+### 4. Document Assumptions
+
+```{r}
+#| eval: false
+# Good: Clear documentation
+# Variability based on Smith et al. 2020:
+# - CL: 25% CV (omega = 0.06)
+# - V: 20% CV (omega = 0.04)
+# - Combined error: 0.05 mg/L + 20% CV
+```
+
+### 5. Sensitivity Analysis
+
+```{r}
+#| eval: false
+# Test different variability levels
+omega_low <- lotri({eta.CL ~ 0.02; eta.V ~ 0.01})
+omega_mid <- lotri({eta.CL ~ 0.04; eta.V ~ 0.0225})
+omega_high <- lotri({eta.CL ~ 0.09; eta.V ~ 0.04})
+
+sim_low <- rxSolve(mod, ev, omega = omega_low, nSub = 100)
+sim_mid <- rxSolve(mod, ev, omega = omega_mid, nSub = 100)
+sim_high <- rxSolve(mod, ev, omega = omega_high, nSub = 100)
+
+# Compare predictions intervals
+```
+
+## Summary
+
+Key concepts for variability in rxode2:
+
+✓ **BSV (IIV)**: Between-subject differences, omega matrix, log-normal common
+✓ **BOV (IOV)**: Between-occasion differences, occasion-specific kappas
+✓ **RUV**: Residual error, sigma matrix, multiple error models
+✓ **Omega values**: Variances on log-scale, ~0.04 for 20% CV
+✓ **Error models**: Additive, proportional, combined (most common)
+✓ **Correlations**: Block omega structures, use lotri package
+✓ **Identifiability**: Not all variability can be estimated
+✓ **Visualization**: Essential for understanding population behavior
+
+## Exercises
+
+1. **Basic**: Simulate a population with 30% CV on CL. Calculate the resulting concentration range at 24h after 100 mg dose.
+
+2. **Intermediate**: Implement a two-occasion study with BOV on bioavailability (representing fed/fasted states). Compare AUC between occasions.
+
+3. **Advanced**: Create a model with correlated CL and V (correlation = 0.7). Visualize the correlation in simulated parameters.
+
+4. **Challenge**: Compare additive, proportional, and combined error models. Which best represents data with 10-fold concentration range?
+
+## Next Steps
+
+Chapter 11 covers **complete simulation workflows**: designing studies, power analyses, clinical trial simulation, and using simulations to answer quantitative pharmacology questions.
+
+::: {.callout-tip}
+## Variability Checklist
+
+Before finalizing a simulation:
+- [ ] Omega values realistic for drug class
+- [ ] Correlations justified (or use diagonal)
+- [ ] Error model appropriate for concentration range
+- [ ] BOV included if multiple occasions
+- [ ] Simulated data checked for realistic ranges
+- [ ] Variability documented with references
+:::

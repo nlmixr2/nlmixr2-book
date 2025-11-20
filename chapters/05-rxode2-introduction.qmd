@@ -1,0 +1,110 @@
+# Introduction to `rxode2` {#sec-rxode2-intro}
+
+## What is `rxode2`?
+
+`rxode2` is a high-performance ordinary differential equation (ODE) solver designed specifically for pharmacometric simulations. It's the computational engine powering both standalone simulations and `nlmixr2` parameter estimation.
+
+`rxode2` is optimized for speed, incorporating fast ODE solving using C-compiled code for performance. Model specification is very flexible, using intuitive R-like syntax, and between-subject, between-occasion, and residual variability are supported out of the box. `rxode2` supports running jobs in parallel, allowing thousands of subjects to be simulated simultaneously, and its flexible event handling supports complex dosing regimens and observation timing. 
+
+## Why `rxode2`?
+
+Because it's very capable and it's ours! In theory, one could use other solutions, like `deSolve` and `mrgsolve`, but `rxode2` is the one we used to develop `nlmixr2` with. The beauty of being open-source and liberally licensed means that you could, in theory, fork `nlmixr2` and use whatever ODE solver you like with it, but we're pretty happy with `rxode2` and have no plans to add support for anything else in the short term. 
+
+## Under the Hood
+
+When you define an `rxode2` model, the following things happen:
+
+1.  **Parsing** - the R code defining the model is translated to C.
+2.  **Compilation** - the C code is compiled to machine code. 
+3.  **Loading** - The resulting shared library is loaded into R.
+4.  **Caching** - Although steps 1-3 above take a few seconds, it only happens once, and subsequent use is blazingly fast.
+
+## Basic Workflow (for a single individual)
+
+### 1. Define Model
+
+First, we define a model using our intuitive modeling language.
+
+```{r}
+#| eval: false
+mod <- rxode2({
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+### 2. Create Events
+
+Next, we set up a table of events, defining what will happen when. 
+
+```{r}
+#| eval: false
+ev <- et(id=1:5, amt = 100, ii = 24, addl = 6)  # 100 mg daily for 7 days
+```
+
+### 3. Solve
+
+The next step, now that we have a model and an event table, is to solve the system, thereby generating our results. 
+
+```{r}
+#| eval: false
+sim <- rxSolve(mod, ev, params = c(tCL = 10, tV = 80, eta.CL=0.25, eta.V=0.25))
+```
+
+### 4. Visualize
+
+We can use the built-in plot functionality to visualize the output... 
+
+```{r}
+#| eval: false
+plot(sim)
+```
+
+## When to Use `rxode2`
+
+`rxode2` is well-suited for a range of applications, which include but are not limited to:
+
+-   Clinical trial simulations
+-   Dose optimization
+-   Exposure-response simulations
+-   Bayesian feedback
+-   Scenario analysis
+-   Population PK/PD predictions
+-   Monte Carlo simulations
+-   Optimal design calculations
+
+It is not designed for:
+
+-   Parameter estimation (use `nlmixr2` instead)
+-   Non-ODE models (use other R packages and functionality)
+-   Very simple calculations (overkill)
+-   Painting one's house
+
+## `rxode2` vs Other Tools
+
+| Feature                 | `rxode2`     | `mrgsolve`       | `PKPDsim`     | `deSolve`     |
+|-------------------------|------------|----------------|-------------|-------------|
+| Speed               | Very fast  | Very fast      | Fast        | Moderate    |
+| Syntax              | R-like DSL | C++ blocks     | R functions | R functions |
+| Compilation         | Automatic  | Automatic      | None        | None        |
+| Parallelization   | Built-in   | Built-in       | Manual      | Manual      |
+| `nlmixr2` integration | Native     | Data conversion via `babelmixr2` | None        | None        |
+| Learning curve      | Gentle     | Moderate       | Gentle      | Gentle      |
+
+
+## Next Steps
+
+This chapter introduced `rxode2` at a high level. The following chapters dive into:
+
+-   **Chapter 6**: rxode2 syntax and mathematical operations
+-   **Chapter 7**: Event tables for dosing and observations
+-   **Chapter 8**: Solving ODEs and controlling solvers
+-   **Chapter 9**: Different model types and structures
+-   **Chapter 10**: Implementing variability
+-   **Chapter 11**: Complete simulation workflows
+-   **Chapter 12**: Advanced rxode2 features
+
+By the end of Part II, you'll be an rxode2 expert capable of simulating virtually any pharmacometric model.

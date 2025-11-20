@@ -1,0 +1,673 @@
+# Dataset Formats and Preparation {#sec-datasets}
+
+This appendix describes standard dataset formats for rxode2 and nlmixr2, data preparation best practices, and handling of special data situations.
+
+## Standard Dataset Format {#sec-standard-format}
+
+### Required Columns
+
+nlmixr2 uses a NONMEM-style dataset format with the following required columns:
+
+```r
+# Example dataset structure
+head(pk_data)
+```
+
+```
+  ID TIME  AMT   DV EVID CMT MDV
+1  1  0.0  100   NA    1   1   1
+2  1  0.5   NA 12.3    0   2   0
+3  1  1.0   NA 15.8    0   2   0
+4  1  2.0   NA 14.2    0   2   0
+5  2  0.0  200   NA    1   1   1
+6  2  0.5   NA 25.6    0   2   0
+```
+
+**Column Definitions**:
+
+| Column | Type | Description | Required |
+|--------|------|-------------|----------|
+| ID | Integer/Numeric | Subject identifier | Yes |
+| TIME | Numeric | Time since first dose (any unit) | Yes |
+| AMT | Numeric | Dose amount (0 for observations) | Yes |
+| DV | Numeric | Dependent variable (observation) | Yes* |
+| EVID | Integer | Event ID (0=obs, 1=dose, 2=other) | Yes |
+| CMT | Integer | Compartment number | No** |
+| MDV | Integer | Missing DV (0=present, 1=missing) | No*** |
+
+\* Can be NA for dose records
+\** Defaults to 2 for observations, 1 for doses
+\*** Auto-detected if not provided
+
+### Event ID (EVID) Codes
+
+```r
+# Standard EVID values
+EVID = 0  # Observation record
+EVID = 1  # Dose (bolus or infusion start)
+EVID = 2  # Other event (e.g., reset, turn off)
+EVID = 3  # Reset event and dose
+EVID = 4  # Reset and turn off
+```
+
+### Compartment (CMT) Codes
+
+```r
+# Compartment numbering
+CMT = 1   # First compartment (typically depot)
+CMT = 2   # Second compartment (typically central)
+CMT = 3   # Third compartment (typically peripheral)
+# etc.
+
+# For observations, CMT indicates which compartment is observed
+# For doses, CMT indicates where dose enters
+```
+
+## Complete Example Dataset {#sec-example-dataset}
+
+### Simple PK Dataset
+
+```r
+library(dplyr)
+
+# Create example dataset
+pk_data <- data.frame(
+  # Subject 1: Single 100 mg dose, 6 observations
+  ID = c(1, 1, 1, 1, 1, 1, 1),
+  TIME = c(0, 0.5, 1, 2, 4, 8, 12),
+  AMT = c(100, 0, 0, 0, 0, 0, 0),
+  DV = c(NA, 12.3, 15.8, 14.2, 10.5, 5.8, 2.1),
+  EVID = c(1, 0, 0, 0, 0, 0, 0),
+  CMT = c(1, 2, 2, 2, 2, 2, 2),
+  MDV = c(1, 0, 0, 0, 0, 0, 0)
+)
+
+# Add Subject 2: Same structure, different dose
+pk_data <- rbind(
+  pk_data,
+  data.frame(
+    ID = c(2, 2, 2, 2, 2, 2, 2),
+    TIME = c(0, 0.5, 1, 2, 4, 8, 12),
+    AMT = c(200, 0, 0, 0, 0, 0, 0),
+    DV = c(NA, 25.6, 31.2, 28.5, 20.8, 11.2, 4.5),
+    EVID = c(1, 0, 0, 0, 0, 0, 0),
+    CMT = c(1, 2, 2, 2, 2, 2, 2),
+    MDV = c(1, 0, 0, 0, 0, 0, 0)
+  )
+)
+
+print(pk_data)
+```
+
+### Multiple Dose Dataset
+
+```r
+# Subject with repeated dosing
+# Doses at 0, 24, 48, 72 hours
+# Observations at various times
+
+multiple_dose_data <- data.frame(
+  ID = rep(1, 15),
+  TIME = c(
+    # Dose 1 and observations
+    0, 1, 2, 4, 12,
+    # Dose 2 and observations
+    24, 25, 28,
+    # Dose 3 and observations
+    48, 49, 52,
+    # Dose 4 and observations
+    72, 73, 76, 84
+  ),
+  AMT = c(
+    100, 0, 0, 0, 0,
+    100, 0, 0,
+    100, 0, 0,
+    100, 0, 0, 0
+  ),
+  DV = c(
+    NA, 15.2, 14.1, 11.8, 4.2,
+    NA, 18.5, 13.2,
+    NA, 19.1, 14.5,
+    NA, 19.8, 15.1, 8.9
+  ),
+  EVID = c(
+    1, 0, 0, 0, 0,
+    1, 0, 0,
+    1, 0, 0,
+    1, 0, 0, 0
+  ),
+  CMT = c(
+    1, 2, 2, 2, 2,
+    1, 2, 2,
+    1, 2, 2,
+    1, 2, 2, 2
+  )
+)
+
+# MDV can be auto-detected
+multiple_dose_data$MDV <- ifelse(is.na(multiple_dose_data$DV), 1, 0)
+
+print(multiple_dose_data)
+```
+
+## Advanced Dataset Features {#sec-advanced-features}
+
+### Infusion Dosing
+
+```r
+# METHOD 1: Using RATE column
+infusion_data <- data.frame(
+  ID = 1,
+  TIME = 0,
+  AMT = 1000,    # Total amount
+  RATE = 100,    # Rate (amount/time)
+  DV = NA,
+  EVID = 1,
+  CMT = 1
+)
+# Infusion duration = AMT / RATE = 1000 / 100 = 10 hours
+
+# METHOD 2: Using DUR column
+infusion_data2 <- data.frame(
+  ID = 1,
+  TIME = 0,
+  AMT = 1000,    # Total amount
+  DUR = 10,      # Duration (hours)
+  DV = NA,
+  EVID = 1,
+  CMT = 1
+)
+# Rate = AMT / DUR = 1000 / 10 = 100
+
+# METHOD 3: Using negative RATE
+infusion_data3 <- data.frame(
+  ID = 1,
+  TIME = 0,
+  AMT = 1000,
+  RATE = -2,     # Negative means "rate is AMT/(-RATE)"
+  DV = NA,
+  EVID = 1,
+  CMT = 1
+)
+# Duration = -RATE = 2 hours
+# Actual rate = 1000 / 2 = 500
+```
+
+### Steady-State Dosing
+
+```r
+# SS column: dose at steady state
+ss_data <- data.frame(
+  ID = 1,
+  TIME = 0,
+  AMT = 100,
+  SS = 1,        # Steady-state dose
+  II = 24,       # Dosing interval
+  DV = NA,
+  EVID = 1,
+  CMT = 1
+)
+
+# This automatically calculates steady-state concentrations
+# assuming repeated dosing every 24h
+```
+
+### Additional Doses (ADDL and II)
+
+```r
+# Instead of explicit dose records, use ADDL and II
+addl_data <- data.frame(
+  ID = 1,
+  TIME = 0,
+  AMT = 100,
+  II = 24,       # Dosing interval (24 hours)
+  ADDL = 6,      # Additional doses (7 total doses)
+  DV = NA,
+  EVID = 1,
+  CMT = 1
+)
+
+# Equivalent to doses at: 0, 24, 48, 72, 96, 120, 144 hours
+
+# Can combine with observations
+full_data <- rbind(
+  addl_data,
+  data.frame(
+    ID = 1,
+    TIME = c(1, 2, 4, 12, 25, 49, 73, 145),
+    AMT = 0,
+    II = 0,
+    ADDL = 0,
+    DV = c(15.2, 14.1, 11.8, 4.2, 18.5, 19.1, 19.8, 8.9),
+    EVID = 0,
+    CMT = 2
+  )
+)
+
+print(full_data[order(full_data$TIME), ])
+```
+
+## Covariates {#sec-covariates}
+
+### Time-Invariant Covariates
+
+```r
+# Covariates constant for each subject
+# Include in dataset, one value per subject
+
+pk_data_with_cov <- data.frame(
+  ID = c(1, 1, 1, 1, 2, 2, 2, 2),
+  TIME = c(0, 1, 2, 4, 0, 1, 2, 4),
+  AMT = c(100, 0, 0, 0, 200, 0, 0, 0),
+  DV = c(NA, 15, 12, 8, NA, 30, 25, 18),
+  EVID = c(1, 0, 0, 0, 1, 0, 0, 0),
+
+  # Covariates (same value for all records of each subject)
+  WT = c(70, 70, 70, 70, 85, 85, 85, 85),
+  AGE = c(45, 45, 45, 45, 52, 52, 52, 52),
+  SEX = c(0, 0, 0, 0, 1, 1, 1, 1),
+  CRCL = c(95, 95, 95, 95, 110, 110, 110, 110)
+)
+
+# More efficient: store separately and merge
+demographics <- data.frame(
+  ID = c(1, 2),
+  WT = c(70, 85),
+  AGE = c(45, 52),
+  SEX = c(0, 1),
+  CRCL = c(95, 110)
+)
+
+# Merge with PK data
+pk_data_merged <- merge(pk_data, demographics, by = "ID")
+```
+
+### Time-Varying Covariates
+
+```r
+# Covariates that change over time
+# Each change requires a new record
+
+time_varying_data <- data.frame(
+  ID = c(1, 1, 1, 1, 1, 1, 1, 1, 1),
+  TIME = c(0, 0, 1, 2, 4, 24, 25, 28, 48),
+  AMT = c(100, 0, 0, 0, 0, 100, 0, 0, 100),
+  DV = c(NA, NA, 15, 12, 8, NA, 18, 14, NA),
+  EVID = c(1, 0, 0, 0, 0, 1, 0, 0, 1),
+
+  # Time-varying covariate (e.g., creatinine clearance)
+  CRCL = c(100, 100, 100, 100, 100, 85, 85, 85, 75)
+)
+
+# Note: Separate observation record at TIME=0 for baseline CRCL
+```
+
+## Special Data Situations {#sec-special-situations}
+
+### Below Quantification Limit (BLQ)
+
+```r
+# METHOD 1: M3 method (recommended for nlmixr2)
+# Include BLQ flag, keep DV as measured value or LLOQ/2
+
+blq_data <- data.frame(
+  ID = 1,
+  TIME = c(0, 1, 2, 4, 8, 12, 24),
+  AMT = c(100, 0, 0, 0, 0, 0, 0),
+  DV = c(NA, 15.2, 12.1, 8.5, 2.1, 0.5, 0.25),  # 0.5, 0.25 are BLQ
+  EVID = c(1, 0, 0, 0, 0, 0, 0),
+  BLQ = c(0, 0, 0, 0, 0, 1, 1),  # Flag BLQ observations
+  LLOQ = 1.0  # Lower limit of quantification
+)
+
+# nlmixr2 handles BLQ automatically if BLQ column present
+
+# METHOD 2: Exclude BLQ
+blq_data_excluded <- blq_data %>%
+  filter(BLQ == 0 | EVID == 1)
+
+# METHOD 3: Set BLQ to LLOQ/2
+blq_data_imputed <- blq_data %>%
+  mutate(DV = ifelse(BLQ == 1, LLOQ/2, DV))
+```
+
+### Missing Observations
+
+```r
+# MDV = 1 for missing observations
+missing_data <- data.frame(
+  ID = c(1, 1, 1, 1, 1, 1),
+  TIME = c(0, 1, 2, 4, 8, 12),
+  AMT = c(100, 0, 0, 0, 0, 0),
+  DV = c(NA, 15.2, NA, 8.5, 4.2, 2.1),  # Missing at TIME=2
+  EVID = c(1, 0, 0, 0, 0, 0),
+  MDV = c(1, 0, 1, 0, 0, 0)  # FLAG missing observation
+)
+
+# nlmixr2 will not use MDV=1 records in likelihood
+```
+
+### Multiple DVs (Different Types)
+
+```r
+# Use DVID to distinguish different dependent variables
+
+pk_pd_data <- data.frame(
+  ID = c(1, 1, 1, 1, 1, 1, 1, 1, 1),
+  TIME = c(0, 0, 1, 1, 2, 2, 4, 4, 8),
+  AMT = c(100, 0, 0, 0, 0, 0, 0, 0, 0),
+  DV = c(NA, 145, 15.2, 138, 12.1, 132, 8.5, 125, 4.2),
+  DVID = c(0, 2, 1, 2, 1, 2, 1, 2, 1),  # 1=PK, 2=PD
+  EVID = c(1, 0, 0, 0, 0, 0, 0, 0, 0),
+  CMT = c(1, 2, 2, 3, 2, 3, 2, 3, 2)
+)
+
+# In model:
+# CMT 2: PK concentrations (DVID=1)
+# CMT 3: PD response (DVID=2)
+
+# Model will match DVID to appropriate observation equation
+```
+
+### Reset Events
+
+```r
+# EVID=2: Reset compartment to zero
+reset_data <- data.frame(
+  ID = c(1, 1, 1, 1, 1),
+  TIME = c(0, 4, 12, 12, 16),
+  AMT = c(100, 0, 0, 0, 0),
+  DV = c(NA, 8.5, 2.1, NA, 5.2),
+  EVID = c(1, 0, 0, 2, 0),  # EVID=2 resets at TIME=12
+  CMT = c(1, 2, 2, 1, 2)    # Reset depot compartment
+)
+
+# After TIME=12, depot compartment returns to 0
+```
+
+## Data Validation {#sec-data-validation}
+
+### Validation Checks
+
+```r
+# Function to validate nlmixr2 dataset
+validate_nlmixr_data <- function(data) {
+
+  errors <- character()
+  warnings <- character()
+
+  # Required columns
+  required <- c("ID", "TIME", "EVID")
+  missing <- setdiff(required, names(data))
+  if (length(missing) > 0) {
+    errors <- c(errors, paste("Missing required columns:", paste(missing, collapse = ", ")))
+  }
+
+  # Data types
+  if ("ID" %in% names(data) && !is.numeric(data$ID)) {
+    warnings <- c(warnings, "ID should be numeric")
+  }
+
+  if ("TIME" %in% names(data) && !is.numeric(data$TIME)) {
+    errors <- c(errors, "TIME must be numeric")
+  }
+
+  # Check for negative times
+  if ("TIME" %in% names(data) && any(data$TIME < 0, na.rm = TRUE)) {
+    errors <- c(errors, "Negative TIME values found")
+  }
+
+  # Check EVID values
+  if ("EVID" %in% names(data)) {
+    valid_evid <- data$EVID %in% c(0, 1, 2, 3, 4)
+    if (!all(valid_evid, na.rm = TRUE)) {
+      errors <- c(errors, "Invalid EVID values (must be 0-4)")
+    }
+  }
+
+  # Check AMT for dose records
+  if (all(c("AMT", "EVID") %in% names(data))) {
+    dose_records <- data$EVID %in% c(1, 4)
+    if (any(is.na(data$AMT[dose_records]))) {
+      errors <- c(errors, "Missing AMT for dose records")
+    }
+  }
+
+  # Check for subjects with no observations
+  if (all(c("ID", "EVID") %in% names(data))) {
+    obs_by_id <- tapply(data$EVID == 0, data$ID, sum)
+    no_obs <- names(obs_by_id)[obs_by_id == 0]
+    if (length(no_obs) > 0) {
+      warnings <- c(warnings, paste("Subjects with no observations:", paste(no_obs, collapse = ", ")))
+    }
+  }
+
+  # Check for subjects with no doses
+  if (all(c("ID", "EVID") %in% names(data))) {
+    dose_by_id <- tapply(data$EVID %in% c(1, 4), data$ID, sum)
+    no_dose <- names(dose_by_id)[dose_by_id == 0]
+    if (length(no_dose) > 0) {
+      warnings <- c(warnings, paste("Subjects with no doses:", paste(no_dose, collapse = ", ")))
+    }
+  }
+
+  # Check sorting
+  if (all(c("ID", "TIME") %in% names(data))) {
+    expected_order <- order(data$ID, data$TIME)
+    if (!identical(seq_len(nrow(data)), expected_order)) {
+      warnings <- c(warnings, "Data not sorted by ID and TIME")
+    }
+  }
+
+  # Return results
+  list(
+    valid = length(errors) == 0,
+    errors = errors,
+    warnings = warnings
+  )
+}
+
+# Use validation
+validation <- validate_nlmixr_data(pk_data)
+
+if (!validation$valid) {
+  cat("ERRORS:\n")
+  cat(paste("-", validation$errors, collapse = "\n"))
+}
+
+if (length(validation$warnings) > 0) {
+  cat("\nWARNINGS:\n")
+  cat(paste("-", validation$warnings, collapse = "\n"))
+}
+```
+
+## Data Preparation Workflow {#sec-data-prep-workflow}
+
+### Complete Example
+
+```r
+library(dplyr)
+library(tidyr)
+
+# 1. Read raw data
+raw_data <- read.csv("raw_pk_data.csv")
+
+# 2. Create dosing records
+dosing <- raw_data %>%
+  filter(!is.na(DOSE)) %>%
+  transmute(
+    ID = SUBJECT_ID,
+    TIME = DOSETIME,
+    AMT = DOSE,
+    DV = NA,
+    EVID = 1,
+    CMT = 1,
+    MDV = 1
+  )
+
+# 3. Create observation records
+observations <- raw_data %>%
+  filter(!is.na(CONC)) %>%
+  transmute(
+    ID = SUBJECT_ID,
+    TIME = SAMPTIME,
+    AMT = 0,
+    DV = CONC,
+    EVID = 0,
+    CMT = 2,
+    MDV = ifelse(is.na(CONC), 1, 0)
+  )
+
+# 4. Combine
+pk_data <- rbind(dosing, observations)
+
+# 5. Add covariates
+demographics <- raw_data %>%
+  select(SUBJECT_ID, AGE, WT, SEX, CRCL) %>%
+  distinct() %>%
+  rename(ID = SUBJECT_ID)
+
+pk_data <- pk_data %>%
+  left_join(demographics, by = "ID")
+
+# 6. Sort
+pk_data <- pk_data %>%
+  arrange(ID, TIME, EVID)
+
+# 7. Add additional columns
+pk_data <- pk_data %>%
+  mutate(
+    BLQ = ifelse(DV < 1.0 & EVID == 0, 1, 0),
+    LLOQ = 1.0
+  )
+
+# 8. Validate
+validation <- validate_nlmixr_data(pk_data)
+
+# 9. Save
+if (validation$valid) {
+  write.csv(pk_data, "analysis_dataset.csv", row.names = FALSE, na = ".")
+  cat("Dataset prepared successfully\n")
+} else {
+  cat("Dataset has errors - fix before proceeding\n")
+}
+```
+
+## CDISC/SDTM Compatibility {#sec-cdisc}
+
+### Converting from SDTM PC domain
+
+```r
+# SDTM PC (Pharmacokinetic Concentrations) to nlmixr2 format
+
+sdtm_to_nlmixr <- function(pc_data, ex_data) {
+
+  # Process concentrations (PC domain)
+  observations <- pc_data %>%
+    transmute(
+      ID = as.numeric(USUBJID),
+      TIME = PCTPTNUM,  # Nominal time
+      DV = as.numeric(PCSTRESN),
+      EVID = 0,
+      CMT = 2,
+      MDV = ifelse(is.na(PCSTRESN), 1, 0),
+      BLQ = ifelse(PCSTRESC == "BLQ", 1, 0)
+    )
+
+  # Process dosing (EX domain)
+  dosing <- ex_data %>%
+    transmute(
+      ID = as.numeric(USUBJID),
+      TIME = EXSTDY * 24,  # Convert days to hours
+      AMT = as.numeric(EXDOSE),
+      DV = NA,
+      EVID = 1,
+      CMT = 1,
+      MDV = 1,
+      BLQ = 0
+    )
+
+  # Combine and sort
+  nlmixr_data <- rbind(dosing, observations) %>%
+    arrange(ID, TIME, desc(EVID))
+
+  return(nlmixr_data)
+}
+```
+
+## Common Dataset Issues {#sec-common-issues}
+
+### Issue 1: Observations at Dose Time
+
+```r
+# Problem: Observation and dose at same time
+problematic <- data.frame(
+  ID = c(1, 1, 1),
+  TIME = c(0, 0, 1),  # Two records at TIME=0
+  AMT = c(100, 0, 0),
+  DV = c(NA, 0.5, 15.2),  # Pre-dose observation
+  EVID = c(1, 0, 0)
+)
+
+# Solution: Offset observation slightly
+fixed <- data.frame(
+  ID = c(1, 1, 1),
+  TIME = c(-0.001, 0, 1),  # Pre-dose just before
+  AMT = c(0, 100, 0),
+  DV = c(0.5, NA, 15.2),
+  EVID = c(0, 1, 0)
+)
+```
+
+### Issue 2: Time Units
+
+```r
+# Ensure consistent time units throughout
+
+# Convert days to hours if needed
+data <- data %>%
+  mutate(TIME = TIME_DAYS * 24)
+
+# Document units in metadata
+attr(data, "time_unit") <- "hours"
+attr(data, "dv_unit") <- "ng/mL"
+```
+
+### Issue 3: ID Gaps
+
+```r
+# Non-consecutive IDs are fine
+data <- data.frame(
+  ID = c(1, 1, 5, 5, 10, 10),  # Gaps OK
+  TIME = c(0, 1, 0, 1, 0, 1),
+  # ... other columns
+)
+
+# nlmixr2 handles this correctly
+```
+
+## Summary {#sec-datasets-summary}
+
+**Key Points**:
+
+1. **Required columns**: ID, TIME, AMT, DV, EVID
+2. **Data must be sorted** by ID and TIME
+3. **EVID codes**: 0=observation, 1=dose
+4. **Handle BLQ** with BLQ flag for M3 method
+5. **Multiple DVs**: Use DVID to distinguish
+6. **Validate data** before model fitting
+7. **Document** units and data transformations
+
+**Best Practices**:
+
+- Keep raw and analysis datasets separate
+- Document all data manipulations
+- Use validation functions
+- Test with simple models first
+- Check for missing covariates
+- Verify time units consistency
+
+For additional examples, see the built-in datasets:
+- `theo_sd`: Single dose theophylline
+- `warfarin`: Warfarin PK/PD
+- `pheno_sd`: Phenobarbital

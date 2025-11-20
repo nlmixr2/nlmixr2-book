@@ -1,0 +1,842 @@
+# Complete Simulation Workflows {#sec-simulation-workflow}
+
+Simulation is the heart of model-informed drug development. This chapter brings together everything you've learned to design, execute, and analyze complete simulation studies for real-world pharmacometric questions.
+
+## The Simulation Workflow
+
+A complete simulation workflow typically follows these steps:
+
+```{mermaid}
+graph TD
+    A[Define Question] --> B[Design Study]
+    B --> C[Build/Select Model]
+    C --> D[Define Scenarios]
+    D --> E[Set Variability]
+    E --> F[Create Event Tables]
+    F --> G[Run Simulations]
+    G --> H[Analyze Results]
+    H --> I{Adequate?}
+    I -->|No| D
+    I -->|Yes| J[Report/Decide]
+
+    style A fill:#e1f5ff
+    style J fill:#e1ffe1
+```
+
+## Defining Simulation Questions
+
+### Types of Questions
+
+Simulations can answer diverse questions:
+
+| Question Type | Example | Key Output |
+|--------------|---------|------------|
+| **Dose selection** | What dose achieves target exposure? | Dose-exposure curve |
+| **Dosing frequency** | QD vs BID vs TID? | Cmin, Cmax, fluctuation |
+| **Special populations** | Dose adjustment in renal impairment? | Exposure ratio |
+| **Formulation** | Modified vs immediate release? | PK profiles |
+| **Drug interactions** | Impact of CYP3A4 inhibitor? | AUC/Cmax ratios |
+| **Clinical trial design** | Power for bioequivalence? | Sample size |
+| **Therapeutic window** | % patients in target range? | Probability distributions |
+
+### PICO Framework
+
+Structure your question using PICO:
+
+- **P**opulation: Who are we studying? (healthy, patients, special populations)
+- **I**ntervention: What treatment? (dose, regimen, formulation)
+- **C**omparator: Compared to what? (placebo, standard dose, competitor)
+- **O**utcome: What do we measure? (AUC, Cmax, time above threshold)
+
+**Example**:
+- **P**: Patients with moderate renal impairment (CrCL 30-60 mL/min)
+- **I**: 50 mg once daily
+- **C**: Standard 100 mg once daily in normal renal function
+- **O**: AUC ratio (should be < 2-fold difference)
+
+## Example 1: Dose Selection for Target Exposure
+
+### Question
+
+What dose achieves target steady-state trough concentration of 5-15 mg/L in ≥80% of patients?
+
+### Step 1: Define Model
+
+```{r}
+#| eval: false
+library(rxode2)
+library(ggplot2)
+library(dplyr)
+
+# One-compartment model with BSV
+mod <- rxode2({
+  # Typical values
+  tCL = 10  # L/h
+  tV = 80   # L
+
+  # Individual parameters
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  # PK
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+### Step 2: Define Population Variability
+
+```{r}
+#| eval: false
+# Based on Phase 2 data (example values)
+omega <- lotri({
+  eta.CL ~ 0.09    # 30% CV
+  eta.V ~ 0.04     # 20% CV
+})
+
+# Target population: 1000 virtual patients
+n_patients <- 1000
+```
+
+### Step 3: Define Scenarios
+
+```{r}
+#| eval: false
+# Test multiple doses
+doses <- c(25, 50, 75, 100, 150, 200)
+
+# Dosing regimen: QD for 10 days (reach steady state)
+create_regimen <- function(dose) {
+  et(amt = dose, ii = 24, addl = 9, cmt = "central") %>%
+    et(seq(0, 240, by = 6))  # Sample every 6h
+}
+```
+
+### Step 4: Run Simulations
+
+```{r}
+#| eval: false
+# Simulate all dose levels
+set.seed(123)
+
+results <- lapply(doses, function(dose) {
+  ev <- create_regimen(dose)
+  sim <- rxSolve(mod, ev, omega = omega, nSub = n_patients)
+
+  # Extract steady-state trough (last dose, time = 24h after)
+  ss_trough <- sim %>%
+    as.data.frame() %>%
+    filter(time == 240) %>%  # 24h after 10th dose
+    select(id, cp) %>%
+    mutate(dose = dose)
+
+  return(ss_trough)
+})
+
+# Combine results
+all_results <- bind_rows(results)
+```
+
+### Step 5: Analyze Results
+
+```{r}
+#| eval: false
+# Calculate metrics for each dose
+summary_stats <- all_results %>%
+  group_by(dose) %>%
+  summarise(
+    median_trough = median(cp),
+    q5 = quantile(cp, 0.05),
+    q95 = quantile(cp, 0.95),
+    pct_in_target = 100 * mean(cp >= 5 & cp <= 15),
+    pct_below = 100 * mean(cp < 5),
+    pct_above = 100 * mean(cp > 15),
+    .groups = "drop"
+  )
+
+print(summary_stats)
+
+# Visualization: Box plots by dose
+ggplot(all_results, aes(x = factor(dose), y = cp)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.6) +
+  geom_hline(yintercept = c(5, 15), linetype = "dashed", color = "red") +
+  geom_hline(yintercept = 10, linetype = "solid", color = "darkgreen") +
+  annotate("rect", xmin = 0, xmax = Inf, ymin = 5, ymax = 15,
+           alpha = 0.1, fill = "green") +
+  labs(x = "Dose (mg)", y = "Steady-State Trough (mg/L)",
+       title = "Dose Selection for Target Trough Range",
+       subtitle = "Green band = target range (5-15 mg/L)") +
+  theme_minimal()
+
+# Percent in target range
+ggplot(summary_stats, aes(x = dose, y = pct_in_target)) +
+  geom_line(size = 1.2, color = "steelblue") +
+  geom_point(size = 3, color = "steelblue") +
+  geom_hline(yintercept = 80, linetype = "dashed", color = "red") +
+  labs(x = "Dose (mg)", y = "% Patients in Target Range",
+       title = "Probability of Target Attainment by Dose") +
+  scale_y_continuous(limits = c(0, 100)) +
+  theme_minimal()
+```
+
+### Step 6: Decision
+
+```{r}
+#| eval: false
+# Recommended dose
+recommended <- summary_stats %>%
+  filter(pct_in_target >= 80) %>%
+  arrange(abs(median_trough - 10)) %>%  # Closest to middle of range
+  slice(1)
+
+cat("\nRecommended dose:", recommended$dose, "mg\n")
+cat("Expected trough (median):", round(recommended$median_trough, 1), "mg/L\n")
+cat("% in target range:", round(recommended$pct_in_target, 1), "%\n")
+```
+
+## Example 2: Dosing Frequency Comparison
+
+### Question
+
+Compare QD, BID, and TID dosing for same total daily dose. Which minimizes peak-trough fluctuation while maintaining trough > 5 mg/L?
+
+```{r}
+#| eval: false
+# Define regimens with same total daily dose (150 mg/day)
+regimens <- list(
+  QD = et(amt = 150, ii = 24, addl = 9, cmt = "central") %>%
+       et(seq(0, 240, by = 1)),
+
+  BID = et(amt = 75, ii = 12, addl = 19, cmt = "central") %>%
+        et(seq(0, 240, by = 1)),
+
+  TID = et(amt = 50, ii = 8, addl = 29, cmt = "central") %>%
+        et(seq(0, 240, by = 1))
+)
+
+# Simulate each regimen
+set.seed(123)
+results_freq <- lapply(names(regimens), function(freq_name) {
+  sim <- rxSolve(mod, regimens[[freq_name]], omega = omega, nSub = 500)
+
+  # Extract steady-state day (last 24h)
+  df <- sim %>%
+    as.data.frame() %>%
+    filter(time >= 216 & time <= 240) %>%
+    group_by(id) %>%
+    summarise(
+      cmax = max(cp),
+      cmin = min(cp),
+      cavg = mean(cp),
+      fluctuation = 100 * (cmax - cmin) / cavg,
+      below_target = cmin < 5,
+      .groups = "drop"
+    ) %>%
+    mutate(regimen = freq_name)
+
+  return(df)
+})
+
+results_freq_combined <- bind_rows(results_freq)
+
+# Summary by regimen
+freq_summary <- results_freq_combined %>%
+  group_by(regimen) %>%
+  summarise(
+    median_cmax = median(cmax),
+    median_cmin = median(cmin),
+    median_fluctuation = median(fluctuation),
+    pct_below_target = 100 * mean(below_target),
+    .groups = "drop"
+  )
+
+print(freq_summary)
+
+# Visualization
+ggplot(results_freq_combined, aes(x = regimen, y = fluctuation, fill = regimen)) +
+  geom_boxplot(alpha = 0.6) +
+  labs(x = "Dosing Regimen", y = "Peak-Trough Fluctuation (%)",
+       title = "Fluctuation by Dosing Frequency",
+       subtitle = "150 mg total daily dose") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+# Time course comparison
+sims_for_plot <- lapply(names(regimens), function(freq_name) {
+  sim <- rxSolve(mod, regimens[[freq_name]], omega = omega, nSub = 100)
+  df <- as.data.frame(sim) %>%
+    filter(time >= 216) %>%
+    mutate(regimen = freq_name)
+  return(df)
+})
+
+plot_data <- bind_rows(sims_for_plot)
+
+ggplot(plot_data, aes(x = time - 216, y = cp, group = interaction(id, regimen))) +
+  geom_line(alpha = 0.1) +
+  stat_summary(aes(group = regimen), fun = median, geom = "line",
+               color = "red", size = 1.5) +
+  geom_hline(yintercept = 5, linetype = "dashed") +
+  facet_wrap(~regimen, ncol = 3) +
+  scale_y_log10() +
+  labs(x = "Time at Steady State (hours)", y = "Concentration (mg/L)",
+       title = "Steady-State PK Profiles by Dosing Frequency") +
+  theme_minimal()
+```
+
+## Example 3: Special Population Dose Adjustment
+
+### Question
+
+What dose adjustment is needed for patients with moderate renal impairment (50% reduction in clearance)?
+
+```{r}
+#| eval: false
+# Model with renal function covariate
+mod_renal <- rxode2({
+  # Typical values
+  tCL = 10
+  tV = 80
+
+  # Renal function effect on clearance
+  CL_effect = (crcl / 100)^0.7  # Power model
+  CL = tCL * CL_effect * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Define populations
+pop_normal <- data.frame(
+  id = 1:500,
+  crcl = rnorm(500, mean = 100, sd = 20),  # Normal renal function
+  eta.CL = rnorm(500, 0, sqrt(0.09)),
+  eta.V = rnorm(500, 0, sqrt(0.04))
+)
+
+pop_impaired <- data.frame(
+  id = 1:500,
+  crcl = rnorm(500, mean = 50, sd = 10),   # Moderate impairment
+  eta.CL = rnorm(500, 0, sqrt(0.09)),
+  eta.V = rnorm(500, 0, sqrt(0.04))
+)
+
+# Simulate standard dose (100 mg QD) in both populations
+ev_standard <- et(amt = 100, ii = 24, addl = 9, cmt = "central") %>%
+               et(240)  # Steady-state trough
+
+set.seed(123)
+sim_normal <- rxSolve(mod_renal, ev_standard, params = pop_normal)
+sim_impaired <- rxSolve(mod_renal, ev_standard, params = pop_impaired)
+
+# Compare exposures
+auc_normal <- mean(sim_normal$cp * 24)  # Approximate AUC
+auc_impaired <- mean(sim_impaired$cp * 24)
+
+cat("AUC ratio (impaired/normal):", round(auc_impaired / auc_normal, 2), "\n")
+
+# Test adjusted dose
+adjusted_dose <- 100 * (auc_normal / auc_impaired)
+cat("Suggested adjusted dose:", round(adjusted_dose, 0), "mg\n")
+
+# Verify adjusted dose
+ev_adjusted <- et(amt = adjusted_dose, ii = 24, addl = 9, cmt = "central") %>%
+               et(240)
+
+sim_adjusted <- rxSolve(mod_renal, ev_adjusted, params = pop_impaired)
+
+# Compare distributions
+comparison <- data.frame(
+  population = rep(c("Normal (100 mg)", "Impaired (100 mg)",
+                     "Impaired (adjusted)"), each = 500),
+  auc = c(sim_normal$cp * 24,
+          sim_impaired$cp * 24,
+          sim_adjusted$cp * 24)
+)
+
+ggplot(comparison, aes(x = population, y = auc, fill = population)) +
+  geom_boxplot(alpha = 0.6) +
+  labs(x = "Population", y = "AUC (mg*h/L)",
+       title = "Exposure Comparison: Normal vs Renal Impairment") +
+  theme_minimal() +
+  theme(legend.position = "none",
+        axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+## Example 4: Pediatric Dose Scaling
+
+### Question
+
+Scale adult dose to pediatric patients using allometric scaling.
+
+```{r}
+#| eval: false
+# Model with allometric scaling
+mod_pediatric <- rxode2({
+  # Reference values (70 kg adult)
+  tCL_70kg = 10   # L/h
+  tV_70kg = 80    # L
+
+  # Allometric scaling
+  CL = tCL_70kg * (wt / 70)^0.75 * exp(eta.CL)
+  V = tV_70kg * (wt / 70) * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Define age/weight groups
+age_groups <- list(
+  adult = list(ages = 18:65, wts = rnorm(500, 70, 15)),
+  adolescent = list(ages = 12:17, wts = rnorm(500, 55, 10)),
+  child = list(ages = 6:11, wts = rnorm(500, 30, 8)),
+  toddler = list(ages = 2:5, wts = rnorm(500, 15, 3))
+)
+
+# Simulate fixed dose (100 mg) across age groups
+results_age <- lapply(names(age_groups), function(group_name) {
+  params <- data.frame(
+    id = 1:500,
+    wt = pmax(age_groups[[group_name]]$wts, 5),  # Min 5 kg
+    eta.CL = rnorm(500, 0, sqrt(0.09)),
+    eta.V = rnorm(500, 0, sqrt(0.04))
+  )
+
+  ev <- et(amt = 100, ii = 24, addl = 9, cmt = "central") %>%
+        et(240)
+
+  sim <- rxSolve(mod_pediatric, ev, params = params)
+
+  data.frame(
+    group = group_name,
+    wt = params$wt,
+    auc = sim$cp * 24,
+    cmax = sim$cp
+  )
+})
+
+comparison_age <- bind_rows(results_age)
+
+# Plot exposure by weight
+ggplot(comparison_age, aes(x = wt, y = auc, color = group)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess") +
+  labs(x = "Body Weight (kg)", y = "AUC (mg*h/L)",
+       title = "Exposure vs Weight: Fixed 100 mg Dose",
+       color = "Age Group") +
+  theme_minimal()
+
+# Weight-adjusted dosing
+results_adjusted <- lapply(names(age_groups), function(group_name) {
+  params <- data.frame(
+    id = 1:500,
+    wt = pmax(age_groups[[group_name]]$wts, 5),
+    eta.CL = rnorm(500, 0, sqrt(0.09)),
+    eta.V = rnorm(500, 0, sqrt(0.04))
+  )
+
+  # Allometric dose adjustment
+  dose_adj <- 100 * (params$wt / 70)^0.75
+
+  results_id <- lapply(1:nrow(params), function(i) {
+    ev <- et(amt = dose_adj[i], ii = 24, addl = 9, cmt = "central") %>%
+          et(240)
+    sim <- rxSolve(mod_pediatric, ev, params = params[i, ])
+    data.frame(
+      group = group_name,
+      wt = params$wt[i],
+      dose = dose_adj[i],
+      auc = sim$cp * 24
+    )
+  })
+
+  bind_rows(results_id)
+})
+
+comparison_adjusted <- bind_rows(results_adjusted)
+
+# Compare fixed vs adjusted
+ggplot() +
+  geom_point(data = comparison_age, aes(x = wt, y = auc, color = "Fixed 100 mg"),
+             alpha = 0.3) +
+  geom_point(data = comparison_adjusted, aes(x = wt, y = auc, color = "Weight-adjusted"),
+             alpha = 0.3) +
+  labs(x = "Body Weight (kg)", y = "AUC (mg*h/L)",
+       title = "Fixed vs Allometric Dose Adjustment",
+       color = "Dosing Strategy") +
+  theme_minimal()
+```
+
+## Example 5: Drug-Drug Interaction
+
+### Question
+
+What is the magnitude of drug interaction when a CYP3A4 inhibitor reduces clearance by 70%?
+
+```{r}
+#| eval: false
+# Model with DDI effect
+mod_ddi <- rxode2({
+  tCL = 10
+  tV = 80
+
+  # Inhibitor effect on clearance
+  inhibition_factor = ifelse(inhibitor == 1, 0.3, 1.0)  # 70% reduction
+  CL = tCL * inhibition_factor * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Scenarios
+params_control <- data.frame(
+  id = 1:500,
+  inhibitor = 0,
+  eta.CL = rnorm(500, 0, sqrt(0.09)),
+  eta.V = rnorm(500, 0, sqrt(0.04))
+)
+
+params_ddi <- data.frame(
+  id = 1:500,
+  inhibitor = 1,
+  eta.CL = rnorm(500, 0, sqrt(0.09)),
+  eta.V = rnorm(500, 0, sqrt(0.04))
+)
+
+# Simulate
+ev <- et(amt = 100, ii = 24, addl = 9, cmt = "central") %>%
+      et(seq(216, 240, by = 1))  # Steady state
+
+set.seed(123)
+sim_control <- rxSolve(mod_ddi, ev, params = params_control)
+sim_ddi <- rxSolve(mod_ddi, ev, params = params_ddi)
+
+# Calculate AUC and Cmax at steady state
+calc_metrics <- function(sim) {
+  df <- as.data.frame(sim) %>%
+    filter(time >= 216) %>%
+    group_by(id) %>%
+    summarise(
+      auc_ss = sum(cp * 1) / 24,  # Average concentration
+      cmax_ss = max(cp),
+      cmin_ss = min(cp),
+      .groups = "drop"
+    )
+  return(df)
+}
+
+metrics_control <- calc_metrics(sim_control)
+metrics_ddi <- calc_metrics(sim_ddi)
+
+# Geometric mean ratios
+gmr_auc <- exp(mean(log(metrics_ddi$auc_ss)) - mean(log(metrics_control$auc_ss)))
+gmr_cmax <- exp(mean(log(metrics_ddi$cmax_ss)) - mean(log(metrics_control$cmax_ss)))
+
+cat("Geometric Mean Ratio (DDI/Control):\n")
+cat("AUC:", round(gmr_auc, 2), "\n")
+cat("Cmax:", round(gmr_cmax, 2), "\n")
+
+# Distribution comparison
+comparison_ddi <- bind_rows(
+  metrics_control %>% mutate(scenario = "Control"),
+  metrics_ddi %>% mutate(scenario = "With Inhibitor")
+)
+
+ggplot(comparison_ddi, aes(x = scenario, y = auc_ss, fill = scenario)) +
+  geom_boxplot(alpha = 0.6) +
+  labs(x = "Scenario", y = "AUC at Steady State (mg*h/L)",
+       title = "Drug-Drug Interaction Impact",
+       subtitle = paste0("GMR = ", round(gmr_auc, 2))) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+## Example 6: Clinical Trial Simulation
+
+### Question
+
+What sample size is needed for 90% power to detect 25% increase in AUC due to new formulation?
+
+```{r}
+#| eval: false
+# Function to simulate one trial
+simulate_trial <- function(n_per_group, auc_ratio, bsv_omega) {
+  # Reference formulation
+  params_ref <- data.frame(
+    id = 1:n_per_group,
+    rel_bioavail = 1.0,
+    eta.CL = rnorm(n_per_group, 0, sqrt(bsv_omega)),
+    eta.V = rnorm(n_per_group, 0, sqrt(bsv_omega))
+  )
+
+  # Test formulation (25% higher bioavailability)
+  params_test <- data.frame(
+    id = (n_per_group + 1):(2 * n_per_group),
+    rel_bioavail = auc_ratio,
+    eta.CL = rnorm(n_per_group, 0, sqrt(bsv_omega)),
+    eta.V = rnorm(n_per_group, 0, sqrt(bsv_omega))
+  )
+
+  # Combine
+  params_all <- rbind(params_ref, params_test)
+
+  # Model
+  mod_trial <- rxode2({
+    tCL = 10
+    tV = 80
+
+    CL = tCL * exp(eta.CL)
+    V = tV * exp(eta.V)
+
+    ke = CL / V
+    d/dt(central) = -rel_bioavail * ke * central
+    cp = central / V
+  })
+
+  # Event
+  ev <- et(amt = 100, cmt = "central") %>%
+        et(seq(0, 48, by = 2))
+
+  # Simulate
+  sim <- rxSolve(mod_trial, ev, params = params_all)
+
+  # Calculate AUC
+  auc_data <- sim %>%
+    as.data.frame() %>%
+    group_by(id) %>%
+    summarise(auc = sum(cp * 2), .groups = "drop") %>%  # Trapezoidal
+    mutate(group = ifelse(id <= n_per_group, "Reference", "Test"))
+
+  # Statistical test
+  t_test <- t.test(auc ~ group, data = auc_data)
+
+  return(list(
+    p_value = t_test$p.value,
+    significant = t_test$p.value < 0.05
+  ))
+}
+
+# Power analysis
+sample_sizes <- c(12, 18, 24, 30, 36, 48)
+n_simulations <- 1000
+
+power_results <- lapply(sample_sizes, function(n) {
+  cat("Testing n =", n, "...\n")
+
+  results <- replicate(n_simulations, {
+    simulate_trial(n_per_group = n, auc_ratio = 1.25, bsv_omega = 0.04)$significant
+  })
+
+  data.frame(
+    n_per_group = n,
+    power = 100 * mean(results)
+  )
+})
+
+power_df <- bind_rows(power_results)
+print(power_df)
+
+# Plot power curve
+ggplot(power_df, aes(x = n_per_group, y = power)) +
+  geom_line(size = 1.2, color = "steelblue") +
+  geom_point(size = 3, color = "steelblue") +
+  geom_hline(yintercept = 90, linetype = "dashed", color = "red") +
+  scale_y_continuous(limits = c(0, 100)) +
+  labs(x = "Sample Size (per group)", y = "Power (%)",
+       title = "Power Analysis for Formulation Comparison",
+       subtitle = "Target: 90% power to detect 25% AUC increase") +
+  theme_minimal()
+
+# Recommended sample size
+recommended_n <- power_df %>%
+  filter(power >= 90) %>%
+  slice(1) %>%
+  pull(n_per_group)
+
+cat("\nRecommended sample size:", recommended_n, "per group\n")
+```
+
+## Best Practices for Simulation Studies
+
+### 1. Document Everything
+
+```{r}
+#| eval: false
+# Create comprehensive simulation report
+simulation_info <- list(
+  date = Sys.Date(),
+  analyst = "Your Name",
+
+  question = "Dose selection for target trough 5-15 mg/L",
+
+  model = list(
+    structure = "One-compartment, IV",
+    parameters = c(tCL = 10, tV = 80),
+    bsv = list(CL = "30% CV", V = "20% CV"),
+    source = "Phase 2 study, n=50 patients"
+  ),
+
+  population = list(
+    n = 1000,
+    description = "Target population for Phase 3"
+  ),
+
+  scenarios = list(
+    doses = c(25, 50, 75, 100, 150, 200),
+    regimen = "Once daily"
+  ),
+
+  results = list(
+    recommended_dose = 100,
+    rationale = "Achieves target in 85% of patients"
+  )
+)
+
+saveRDS(simulation_info, "simulation_dose_selection.rds")
+```
+
+### 2. Sensitivity Analysis
+
+Test key assumptions:
+
+```{r}
+#| eval: false
+# Test different BSV levels
+bsv_scenarios <- list(
+  low = lotri({eta.CL ~ 0.04; eta.V ~ 0.0225}),
+  medium = lotri({eta.CL ~ 0.09; eta.V ~ 0.04}),
+  high = lotri({eta.CL ~ 0.16; eta.V ~ 0.09})
+)
+
+sensitivity_results <- lapply(names(bsv_scenarios), function(scenario) {
+  sim <- rxSolve(mod, ev, omega = bsv_scenarios[[scenario]], nSub = 1000)
+
+  df <- sim %>%
+    as.data.frame() %>%
+    filter(time == 240) %>%
+    summarise(
+      scenario = scenario,
+      median_cp = median(cp),
+      q5 = quantile(cp, 0.05),
+      q95 = quantile(cp, 0.95),
+      .groups = "drop"
+    )
+
+  return(df)
+})
+
+sensitivity_df <- bind_rows(sensitivity_results)
+print(sensitivity_df)
+```
+
+### 3. Validate Simulation Code
+
+```{r}
+#| eval: false
+# Test with known analytical solutions
+# One-compartment IV bolus
+test_params <- c(CL = 10, V = 80)
+test_dose <- 1000
+test_time <- 24
+
+# Analytical solution
+expected_cp <- (test_dose / test_params["V"]) *
+               exp(-(test_params["CL"] / test_params["V"]) * test_time)
+
+# Simulated
+test_ev <- et(amt = test_dose, cmt = "central") %>% et(test_time)
+test_sim <- rxSolve(mod, test_ev, params = test_params, nSub = 1)
+
+# Compare
+cat("Expected:", round(expected_cp, 3), "\n")
+cat("Simulated:", round(test_sim$cp[test_sim$time == test_time], 3), "\n")
+cat("Match:", abs(expected_cp - test_sim$cp[test_sim$time == test_time]) < 0.01, "\n")
+```
+
+### 4. Reproducibility
+
+```{r}
+#| eval: false
+# Always set seed
+set.seed(123)
+
+# Save session info
+writeLines(capture.output(sessionInfo()), "session_info.txt")
+
+# Save all simulation objects
+save(mod, ev, omega, sigma, sim, results,
+     file = "simulation_workspace.RData")
+```
+
+### 5. Clear Visualization
+
+```{r}
+#| eval: false
+# Create publication-ready figures
+library(patchwork)
+
+p1 <- ggplot(data1, aes(...)) + ... + theme_minimal()
+p2 <- ggplot(data2, aes(...)) + ... + theme_minimal()
+
+combined <- (p1 | p2) +
+  plot_annotation(
+    title = "Dose Selection Analysis",
+    subtitle = "1000 simulated patients",
+    caption = "Based on Phase 2 PK model"
+  )
+
+ggsave("figure_dose_selection.png", combined,
+       width = 12, height = 6, dpi = 300)
+```
+
+## Summary
+
+Complete simulation workflows require:
+
+✓ **Clear question** - PICO framework
+✓ **Appropriate model** - Validated, fits for purpose
+✓ **Realistic variability** - Based on data or literature
+✓ **Multiple scenarios** - Dose, frequency, populations
+✓ **Adequate sample size** - Representative of target population
+✓ **Comprehensive analysis** - Summaries, visualizations, comparisons
+✓ **Sensitivity analysis** - Test key assumptions
+✓ **Documentation** - Reproducible, traceable decisions
+
+## Exercises
+
+1. **Basic**: Simulate a dose-finding study with 3 dose levels. Which dose achieves target AUC of 100 mg*h/L?
+
+2. **Intermediate**: Compare QD vs BID dosing for a drug with half-life of 8 hours. Evaluate Cmin, Cmax, and time above threshold.
+
+3. **Advanced**: Design a pediatric dose-finding study with weight-based dosing. Test doses from 2-6 mg/kg.
+
+4. **Challenge**: Conduct a complete clinical trial simulation including:
+   - Power analysis for sample size
+   - Interim analysis at 50% enrollment
+   - Final analysis with multiple endpoints
+
+## Next Steps
+
+Chapter 12 covers **advanced rxode2 features**: custom functions, special compartments, parallel processing optimization, and integration with other R packages for complex workflows.
+
+::: {.callout-tip}
+## Simulation Workflow Checklist
+
+Before running a simulation study:
+- [ ] Question clearly defined
+- [ ] Model appropriate and validated
+- [ ] Variability values justified
+- [ ] Scenarios cover decision space
+- [ ] Sample size adequate
+- [ ] Analysis plan pre-specified
+- [ ] Code tested with simple examples
+- [ ] Seed set for reproducibility
+- [ ] Sensitivity analysis planned
+- [ ] Documentation prepared
+:::

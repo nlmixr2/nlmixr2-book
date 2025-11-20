@@ -1,0 +1,1116 @@
+# Model Types and Structures {#sec-model-types}
+
+rxode2 can simulate virtually any pharmacometric model. This chapter covers the major model types used in drug development: compartmental PK models, TMDD, indirect response models, transit compartments, and complex PK/PD systems.
+
+## Compartmental PK Models
+
+### One-Compartment Models
+
+The simplest PK model assumes the body is a single, homogeneous compartment.
+
+#### IV Bolus
+
+```{r}
+#| eval: false
+# One-compartment IV bolus
+mod_1cmt_iv <- rxode2({
+  # Parameters
+  CL = 10  # L/h
+  V = 80   # L
+
+  # Derived
+  ke = CL / V
+
+  # ODE
+  d/dt(central) = -ke * central
+
+  # Output
+  cp = central / V
+
+  # Half-life
+  thalf = log(2) / ke
+})
+
+# Dose to central compartment
+ev <- et(amt = 1000, cmt = "central") %>%
+      et(seq(0, 24, by = 0.5))
+
+sim <- rxSolve(mod_1cmt_iv, ev)
+plot(sim, cp ~ time)
+```
+
+**Key equations**:
+
+$$C_p(t) = \frac{Dose}{V} \cdot e^{-k_e \cdot t}$$
+
+$$k_e = \frac{CL}{V}$$
+
+$$t_{1/2} = \frac{\ln(2)}{k_e} = \frac{0.693 \cdot V}{CL}$$
+
+#### Oral (First-Order Absorption)
+
+```{r}
+#| eval: false
+# One-compartment oral
+mod_1cmt_oral <- rxode2({
+  # Parameters
+  ka = 1.0   # 1/h
+  CL = 10    # L/h
+  V = 80     # L
+  F = 0.8    # Bioavailability
+
+  # Derived
+  ke = CL / V
+
+  # ODEs
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+
+  # Output
+  cp = central / V
+})
+
+# Dose to depot
+ev <- et(amt = 1000, cmt = "depot") %>%
+      et(seq(0, 24, by = 0.5))
+
+# Apply bioavailability
+sim <- rxSolve(mod_1cmt_oral, ev, params = c(ka = 1, CL = 10, V = 80, F = 0.8))
+```
+
+**Analytical solution**:
+
+$$C_p(t) = \frac{F \cdot Dose \cdot k_a}{V(k_a - k_e)} \left(e^{-k_e \cdot t} - e^{-k_a \cdot t}\right)$$
+
+#### With Lag Time
+
+```{r}
+#| eval: false
+# One-compartment with absorption lag
+mod_1cmt_lag <- rxode2({
+  ka = 1.0
+  CL = 10
+  V = 80
+  tlag = 0.5  # 0.5 hour lag
+
+  # Lag time implementation
+  ka_eff = ifelse(time >= tlag, ka, 0)
+
+  ke = CL / V
+
+  d/dt(depot) = -ka_eff * depot
+  d/dt(central) = ka_eff * depot - ke * central
+
+  cp = central / V
+})
+```
+
+### Two-Compartment Models
+
+Two-compartment models account for tissue distribution.
+
+#### IV Bolus
+
+```{r}
+#| eval: false
+# Two-compartment IV model
+mod_2cmt_iv <- rxode2({
+  # Parameters
+  CL = 10    # Central clearance (L/h)
+  V1 = 80    # Central volume (L)
+  Q = 5      # Intercompartmental clearance (L/h)
+  V2 = 50    # Peripheral volume (L)
+
+  # Micro-constants
+  k10 = CL / V1
+  k12 = Q / V1
+  k21 = Q / V2
+
+  # ODEs
+  d/dt(central) = -k10 * central - k12 * central + k21 * peripheral
+  d/dt(peripheral) = k12 * central - k21 * peripheral
+
+  # Outputs
+  cp = central / V1           # Plasma concentration
+  ct = peripheral / V2        # Tissue concentration
+
+  # Derived PK parameters
+  Vss = V1 + V2              # Volume at steady state
+  thalf_alpha = log(2) / alpha
+  thalf_beta = log(2) / beta
+})
+```
+
+**Alternative parameterization (macro-constants)**:
+
+```{r}
+#| eval: false
+# Two-compartment with macro-constants (alpha, beta, A, B)
+mod_2cmt_macro <- rxode2({
+  # Macro-constants
+  A = 15     # Intercept fast phase
+  B = 5      # Intercept slow phase
+  alpha = 2  # Fast phase rate
+  beta = 0.1 # Slow phase rate
+
+  # Calculate micro-constants
+  V1 = Dose / (A + B)
+  k10 = (alpha * beta) / (A * beta + B * alpha) * (A + B)
+  k12 = (A * beta + B * alpha) / (A + B) - k10
+  k21 = alpha * beta / k10
+
+  # ODEs
+  d/dt(central) = -k10 * central - k12 * central + k21 * peripheral
+  d/dt(peripheral) = k12 * central - k21 * peripheral
+
+  cp = central / V1
+})
+```
+
+#### Oral with Distribution
+
+```{r}
+#| eval: false
+# Two-compartment oral
+mod_2cmt_oral <- rxode2({
+  # Absorption
+  ka = 1.5
+
+  # Disposition
+  CL = 10
+  V1 = 80
+  Q = 5
+  V2 = 50
+
+  # Micro-constants
+  k10 = CL / V1
+  k12 = Q / V1
+  k21 = Q / V2
+
+  # ODEs
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - k10 * central - k12 * central + k21 * peripheral
+  d/dt(peripheral) = k12 * central - k21 * peripheral
+
+  cp = central / V1
+})
+```
+
+### Three-Compartment Models
+
+For drugs with extensive tissue distribution:
+
+```{r}
+#| eval: false
+# Three-compartment model
+mod_3cmt <- rxode2({
+  # Parameters
+  CL = 10      # Central clearance
+  V1 = 80      # Central volume
+  Q2 = 5       # Intercompartmental clearance (fast)
+  V2 = 50      # Fast peripheral volume
+  Q3 = 2       # Intercompartmental clearance (slow)
+  V3 = 100     # Slow peripheral volume
+
+  # Micro-constants
+  k10 = CL / V1
+  k12 = Q2 / V1
+  k21 = Q2 / V2
+  k13 = Q3 / V1
+  k31 = Q3 / V3
+
+  # ODEs
+  d/dt(central) = -k10 * central - k12 * central + k21 * periph_fast -
+                  k13 * central + k31 * periph_slow
+  d/dt(periph_fast) = k12 * central - k21 * periph_fast
+  d/dt(periph_slow) = k13 * central - k31 * periph_slow
+
+  # Outputs
+  cp = central / V1
+  Vss = V1 + V2 + V3
+})
+```
+
+## Absorption Models
+
+### Zero-Order Absorption
+
+Constant rate absorption (e.g., sustained release, transdermal):
+
+```{r}
+#| eval: false
+# Zero-order absorption
+mod_zero_order <- rxode2({
+  dur = 4    # Duration of absorption (hours)
+  CL = 10
+  V = 80
+
+  # Zero-order rate
+  k0 = amt / dur
+
+  # Switch off after duration
+  input = ifelse(time <= dur, k0, 0)
+
+  ke = CL / V
+
+  # ODE
+  d/dt(central) = input - ke * central
+
+  cp = central / V
+})
+
+# Dose with duration
+ev <- et(amt = 1000, rate = 1000/4) %>%  # 4 hour infusion
+      et(seq(0, 24, by = 0.5))
+```
+
+### Mixed Zero and First-Order
+
+```{r}
+#| eval: false
+# Mixed absorption (flip-flop kinetics)
+mod_mixed_abs <- rxode2({
+  dur = 2     # Zero-order duration
+  ka = 0.5    # First-order rate after zero-order
+  CL = 10
+  V = 80
+
+  # Zero-order input
+  k0 = ifelse(time <= dur, amt / dur, 0)
+
+  ke = CL / V
+
+  d/dt(depot) = k0 - ka * depot
+  d/dt(central) = ka * depot - ke * central
+
+  cp = central / V
+})
+```
+
+### Transit Compartment Model
+
+Models delayed and/or prolonged absorption:
+
+```{r}
+#| eval: false
+# Transit compartment absorption
+mod_transit <- rxode2({
+  # Transit parameters
+  mtt = 2     # Mean transit time (hours)
+  n = 3       # Number of transit compartments
+  ktr = (n + 1) / mtt  # Transit rate constant
+
+  # Disposition
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  # Transit compartments
+  d/dt(transit1) = -ktr * transit1
+  d/dt(transit2) = ktr * transit1 - ktr * transit2
+  d/dt(transit3) = ktr * transit2 - ktr * transit3
+  d/dt(depot) = ktr * transit3 - ka * depot
+  d/dt(central) = ka * depot - ke * central
+
+  cp = central / V
+})
+
+# Dose to first transit compartment
+ev <- et(amt = 1000, cmt = "transit1")
+```
+
+**Alternative: Erlang distribution**:
+
+```{r}
+#| eval: false
+# Erlang absorption (mathematically equivalent)
+mod_erlang <- rxode2({
+  mtt = 2
+  n = 3
+  ktr = (n + 1) / mtt
+
+  # Use built-in transit functionality
+  bioav(depot) = 1
+  alag(depot) = 0
+
+  CL = 10
+  V = 80
+  ka = ktr
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+
+  cp = central / V
+})
+```
+
+### Saturable Absorption
+
+Michaelis-Menten absorption:
+
+```{r}
+#| eval: false
+# Saturable absorption
+mod_sat_abs <- rxode2({
+  Vmax = 500  # Maximum absorption rate (mg/h)
+  Km = 100    # Michaelis constant (mg)
+  CL = 10
+  V = 80
+
+  # Saturable absorption rate
+  absorption_rate = Vmax * depot / (Km + depot)
+
+  ke = CL / V
+
+  d/dt(depot) = -absorption_rate
+  d/dt(central) = absorption_rate - ke * central
+
+  cp = central / V
+})
+```
+
+## Elimination Models
+
+### Linear Elimination
+
+Standard first-order:
+
+```{r}
+#| eval: false
+# Linear elimination (already shown above)
+d/dt(central) = -ke * central
+```
+
+### Michaelis-Menten (Nonlinear) Elimination
+
+```{r}
+#| eval: false
+# Michaelis-Menten elimination
+mod_mm <- rxode2({
+  Vmax = 50   # Maximum elimination rate (mg/h)
+  Km = 10     # Michaelis constant (mg/L)
+  V = 80      # Volume (L)
+
+  # Concentration
+  cp = central / V
+
+  # Nonlinear elimination
+  d/dt(central) = -Vmax * cp / (Km + cp)
+})
+
+# Example: High dose shows nonlinearity
+ev <- et(amt = c(100, 500, 2000), cmt = "central") %>%
+      et(seq(0, 48, by = 1))
+```
+
+### Parallel Linear and Nonlinear Elimination
+
+```{r}
+#| eval: false
+# Combined linear + nonlinear
+mod_mixed_elim <- rxode2({
+  # Linear pathway
+  CL_linear = 5
+
+  # Nonlinear pathway
+  Vmax = 30
+  Km = 10
+
+  V = 80
+  cp = central / V
+
+  # Combined elimination
+  elim_linear = CL_linear * cp
+  elim_nonlinear = Vmax * cp / (Km + cp)
+
+  d/dt(central) = -(elim_linear + elim_nonlinear) * V
+
+  # Track pathways
+  fraction_linear = elim_linear / (elim_linear + elim_nonlinear)
+})
+```
+
+## Target-Mediated Drug Disposition (TMDD)
+
+### Full TMDD Model
+
+```{r}
+#| eval: false
+# Full TMDD model
+mod_tmdd_full <- rxode2({
+  # PK parameters
+  CL = 0.5     # Linear clearance (L/h)
+  V = 5        # Volume (L)
+
+  # Target parameters
+  kon = 100    # Association rate (1/[nM·h])
+  koff = 10    # Dissociation rate (1/h)
+  kdeg = 0.1   # Target degradation (1/h)
+  ksyn = kdeg * R0  # Target synthesis (nM/h)
+  kint = 0.05  # Complex internalization (1/h)
+
+  # ODEs
+  d/dt(drug) = -CL/V * drug - kon * drug * target + koff * complex
+  d/dt(target) = ksyn - kdeg * target - kon * drug * target + koff * complex
+  d/dt(complex) = kon * drug * target - koff * complex - kint * complex
+
+  # Outputs
+  drug_free = drug
+  drug_total = drug + complex
+  target_free = target
+  target_total = target + complex
+  occupancy = 100 * complex / (target + complex)
+})
+
+# Initial conditions
+inits <- c(drug = 0, target = 100, complex = 0)
+params <- c(CL = 0.5, V = 5, kon = 100, koff = 10, kdeg = 0.1,
+            R0 = 100, kint = 0.05)
+
+ev <- et(amt = 500, cmt = "drug") %>%
+      et(seq(0, 168, by = 1))
+
+sim <- rxSolve(mod_tmdd_full, ev, params = params, inits = inits,
+               atol = 1e-10, rtol = 1e-8)
+```
+
+### Quasi-Equilibrium (QE) TMDD
+
+Assumes fast binding (kon and koff large):
+
+```{r}
+#| eval: false
+# QE-TMDD (simplified)
+mod_tmdd_qe <- rxode2({
+  CL = 0.5
+  V = 5
+  KD = 10      # Equilibrium dissociation constant (koff/kon)
+  kdeg = 0.1
+  ksyn = kdeg * R0
+  kint = 0.05
+
+  # Algebraic equations for quasi-equilibrium
+  drug_total = central / V
+  target_total = target + complex
+
+  # Solve quadratic for free drug
+  a = 1
+  b = KD + target_total - drug_total
+  c = -drug_total * KD
+  drug_free = (-b + sqrt(b^2 - 4*a*c)) / (2*a)
+
+  complex = drug_total - drug_free
+  target = target_total - complex
+
+  # ODEs
+  d/dt(central) = -CL * drug_free - kint * complex * V
+  d/dt(target_total) = ksyn - kdeg * target - kint * complex
+
+  cp = drug_free
+})
+```
+
+### Quasi-Steady-State (QSS) TMDD
+
+Assumes target production/degradation slow:
+
+```{r}
+#| eval: false
+# QSS-TMDD
+mod_tmdd_qss <- rxode2({
+  CL = 0.5
+  V = 5
+  KSS = 10     # Steady-state constant
+  kint = 0.05
+  Rtot = 100   # Total target (constant)
+
+  # QSS approximation
+  drug_total = central / V
+  complex = (Rtot * drug_total) / (KSS + drug_total)
+  drug_free = drug_total - complex
+
+  # ODE
+  d/dt(central) = -CL * drug_free - kint * complex * V
+
+  cp = drug_free
+  occupancy = 100 * complex / Rtot
+})
+```
+
+## Indirect Response Models
+
+Four types based on where drug affects response:
+
+### Type I: Inhibition of Production
+
+```{r}
+#| eval: false
+# IDR Type I: Inhibition of kin
+mod_idr1 <- rxode2({
+  # PK
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+
+  # PD
+  kin = 10      # Production rate (units/h)
+  kout = 0.1    # Loss rate (1/h)
+  IC50 = 5      # Concentration for 50% inhibition (mg/L)
+  Imax = 1      # Maximum inhibition (0-1)
+
+  # Inhibition function
+  inhibition = 1 - Imax * cp / (IC50 + cp)
+
+  # IDR equation
+  d/dt(response) = kin * inhibition - kout * response
+
+  # Baseline
+  R0 = kin / kout
+})
+
+# Start at baseline
+inits <- c(depot = 0, central = 0, response = 100)
+```
+
+### Type II: Inhibition of Loss
+
+```{r}
+#| eval: false
+# IDR Type II: Inhibition of kout
+mod_idr2 <- rxode2({
+  # PK (same as above)
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+
+  # PD
+  kin = 10
+  kout = 0.1
+  IC50 = 5
+  Imax = 1
+
+  # Inhibition of loss
+  inhibition = 1 - Imax * cp / (IC50 + cp)
+
+  # IDR equation
+  d/dt(response) = kin - kout * inhibition * response
+
+  R0 = kin / kout
+})
+```
+
+### Type III: Stimulation of Production
+
+```{r}
+#| eval: false
+# IDR Type III: Stimulation of kin
+mod_idr3 <- rxode2({
+  # PK
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+
+  # PD
+  kin = 10
+  kout = 0.1
+  EC50 = 5      # Concentration for 50% stimulation
+  Emax = 2      # Maximum stimulation (fold increase)
+
+  # Stimulation function
+  stimulation = 1 + Emax * cp / (EC50 + cp)
+
+  # IDR equation
+  d/dt(response) = kin * stimulation - kout * response
+
+  R0 = kin / kout
+})
+```
+
+### Type IV: Stimulation of Loss
+
+```{r}
+#| eval: false
+# IDR Type IV: Stimulation of kout
+mod_idr4 <- rxode2({
+  # PK
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+
+  # PD
+  kin = 10
+  kout = 0.1
+  EC50 = 5
+  Emax = 2
+
+  # Stimulation of loss
+  stimulation = 1 + Emax * cp / (EC50 + cp)
+
+  # IDR equation
+  d/dt(response) = kin - kout * stimulation * response
+
+  R0 = kin / kout
+})
+
+# All IDR models start at baseline
+inits <- c(depot = 0, central = 0, response = 100)
+```
+
+## Effect Compartment Models
+
+Link PK to delayed PD:
+
+```{r}
+#| eval: false
+# Effect compartment (PD delay)
+mod_effect_cmt <- rxode2({
+  # PK
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  # Effect compartment (no mass transfer)
+  keo = 0.2    # Effect compartment equilibration rate
+  d/dt(effect) = keo * (cp - effect)
+
+  # PD response based on effect site concentration
+  Emax = 100
+  EC50 = 10
+  E = Emax * effect / (EC50 + effect)
+})
+
+# Initial conditions
+inits <- c(central = 0, effect = 0)
+```
+
+## Turnover Models with Precursor Pool
+
+```{r}
+#| eval: false
+# Precursor-dependent indirect response
+mod_precursor <- rxode2({
+  # PK
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+
+  # PD with precursor pool
+  kin = 10         # Precursor production
+  kout_precursor = 0.5  # Precursor loss
+  kout_response = 0.1   # Response loss
+
+  IC50 = 5
+  Imax = 1
+
+  # Drug inhibits precursor production
+  inhibition = 1 - Imax * cp / (IC50 + cp)
+
+  # Precursor pool
+  d/dt(precursor) = kin * inhibition - kout_precursor * precursor
+
+  # Response dependent on precursor
+  d/dt(response) = kout_precursor * precursor - kout_response * response
+})
+
+# Baselines
+R_precursor = 10 / 0.5
+R_response = (0.5 * R_precursor) / 0.1
+inits <- c(depot = 0, central = 0, precursor = R_precursor, response = R_response)
+```
+
+## Tolerance and Sensitization
+
+### Tolerance (Tachyphylaxis)
+
+```{r}
+#| eval: false
+# Tolerance model
+mod_tolerance <- rxode2({
+  # PK
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  # PD with tolerance
+  Emax = 100
+  EC50 = 10
+  ktol = 0.05   # Tolerance development rate
+  kdis = 0.01   # Tolerance dissipation rate
+
+  # Tolerance factor
+  d/dt(tolerance) = ktol * effect - kdis * tolerance
+
+  # Effect reduced by tolerance
+  effect_potential = Emax * cp / (EC50 + cp)
+  effect = effect_potential * exp(-tolerance)
+})
+```
+
+### Sensitization
+
+```{r}
+#| eval: false
+# Sensitization model
+mod_sensitization <- rxode2({
+  # PK
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  # PD with sensitization
+  Emax = 100
+  EC50 = 10
+  ksen = 0.1    # Sensitization development
+  kdis = 0.05   # Sensitization dissipation
+
+  # Sensitization factor
+  d/dt(sensitization) = ksen * cp - kdis * sensitization
+
+  # Effect potentiated by sensitization
+  EC50_adj = EC50 / (1 + sensitization)
+  effect = Emax * cp / (EC50_adj + cp)
+})
+```
+
+## Disease Progression Models
+
+```{r}
+#| eval: false
+# Disease progression with drug effect
+mod_disease <- rxode2({
+  # PK
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+
+  # Disease progression
+  kprog = 0.01      # Disease progression rate
+  kdeath = 0.005    # Disease-related death
+
+  # Drug effect
+  Emax = 0.9        # Maximum disease reduction
+  EC50 = 10
+  drug_effect = Emax * cp / (EC50 + cp)
+
+  # Tumor/disease burden
+  d/dt(disease) = kprog * disease * (1 - disease / 100) * (1 - drug_effect) -
+                  kdeath * disease
+
+  # Patient survival
+  hazard = 0.001 + 0.01 * disease / 100
+  d/dt(survival) = -hazard
+})
+
+# Initial disease burden
+inits <- c(depot = 0, central = 0, disease = 10, survival = 0)
+```
+
+## Multiple Routes of Administration
+
+```{r}
+#| eval: false
+# Multiple routes model
+mod_multi_route <- rxode2({
+  # Oral absorption
+  ka_oral = 1.0
+  F_oral = 0.7
+
+  # SC absorption
+  ka_sc = 0.2
+  F_sc = 0.9
+
+  # Disposition
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  # ODEs
+  d/dt(depot_oral) = -ka_oral * depot_oral
+  d/dt(depot_sc) = -ka_sc * depot_sc
+  d/dt(central) = ka_oral * depot_oral * F_oral +
+                  ka_sc * depot_sc * F_sc -
+                  ke * central
+
+  cp = central / V
+})
+
+# Dosing example: oral + SC
+ev <- et(amt = 100, cmt = "depot_oral") %>%
+      et(amt = 50, cmt = "depot_sc", time = 12) %>%
+      et(seq(0, 48, by = 0.5))
+```
+
+## Parent-Metabolite Models
+
+```{r}
+#| eval: false
+# Parent drug with active metabolite
+mod_metabolite <- rxode2({
+  # Parent PK
+  ka = 1.0
+  CL_parent = 10
+  V_parent = 80
+  fm = 0.6           # Fraction metabolized (vs. eliminated)
+
+  # Metabolite PK
+  CL_met = 5
+  V_met = 60
+
+  # Parent
+  ke_parent = CL_parent / V_parent
+  d/dt(depot_parent) = -ka * depot_parent
+  d/dt(central_parent) = ka * depot_parent - ke_parent * central_parent
+  cp_parent = central_parent / V_parent
+
+  # Metabolite formation and elimination
+  formation_rate = fm * ke_parent * central_parent
+  ke_met = CL_met / V_met
+
+  d/dt(central_met) = formation_rate - ke_met * central_met
+  cp_met = central_met / V_met
+
+  # Combined activity (if both active)
+  potency_ratio = 0.5  # Metabolite 50% as potent
+  cp_equivalent = cp_parent + potency_ratio * cp_met
+})
+```
+
+## Drug-Drug Interaction Models
+
+### Competitive Inhibition
+
+```{r}
+#| eval: false
+# DDI: Drug A inhibits Drug B clearance
+mod_ddi_inhibition <- rxode2({
+  # Drug A (inhibitor) PK
+  ka_A = 1.0
+  CL_A = 15
+  V_A = 100
+  ke_A = CL_A / V_A
+
+  d/dt(depot_A) = -ka_A * depot_A
+  d/dt(central_A) = ka_A * depot_A - ke_A * central_A
+  cp_A = central_A / V_A
+
+  # Drug B (victim) PK
+  ka_B = 1.2
+  CL_B_baseline = 10
+  V_B = 80
+
+  # Inhibition of Drug B clearance
+  Ki = 5           # Inhibition constant
+  inhibition = 1 / (1 + cp_A / Ki)
+  CL_B = CL_B_baseline * inhibition
+  ke_B = CL_B / V_B
+
+  d/dt(depot_B) = -ka_B * depot_B
+  d/dt(central_B) = ka_B * depot_B - ke_B * central_B
+  cp_B = central_B / V_B
+})
+
+# Dosing: Drug A then Drug B
+ev <- et(amt = 200, cmt = "depot_A") %>%
+      et(amt = 100, cmt = "depot_B", time = 2) %>%
+      et(seq(0, 48, by = 0.5))
+```
+
+### Enzyme Induction
+
+```{r}
+#| eval: false
+# DDI: Drug A induces Drug B metabolism
+mod_ddi_induction <- rxode2({
+  # Drug A PK (inducer)
+  CL_A = 10
+  V_A = 80
+  ke_A = CL_A / V_A
+
+  d/dt(central_A) = -ke_A * central_A
+  cp_A = central_A / V_A
+
+  # Enzyme induction turnover
+  Emax_ind = 3     # Maximum fold-induction
+  EC50_ind = 10    # Concentration for 50% max induction
+  kin_enz = 1      # Enzyme production
+  kout_enz = 0.1   # Enzyme degradation
+
+  # Induction effect
+  induction = 1 + Emax_ind * cp_A / (EC50_ind + cp_A)
+  d/dt(enzyme) = kin_enz * induction - kout_enz * enzyme
+
+  # Drug B PK (victim)
+  CL_B_baseline = 10
+  V_B = 80
+
+  # Clearance proportional to enzyme level
+  enzyme_baseline = kin_enz / kout_enz
+  CL_B = CL_B_baseline * (enzyme / enzyme_baseline)
+  ke_B = CL_B / V_B
+
+  d/dt(central_B) = -ke_B * central_B
+  cp_B = central_B / V_B
+})
+
+# Start at enzyme baseline
+inits <- c(central_A = 0, enzyme = 10, central_B = 0)
+```
+
+## Model Selection Guide
+
+::: {.callout-tip}
+## Choosing the Right Model
+
+**Start Simple**:
+1. One-compartment for most oral drugs with simple PK
+2. Two-compartment for IV drugs with distribution phase
+3. Three-compartment only if clear need (biphasic terminal phase)
+
+**Add Complexity Only If Needed**:
+- Transit compartments → delayed/prolonged absorption
+- TMDD → nonlinear clearance at low doses, target engagement
+- Indirect response → delayed PD, tolerance/sensitization
+- Multiple compartments → clear distribution phases in data
+
+**Test Systematically**:
+1. Fit simplest model
+2. Check diagnostics
+3. Add complexity if misspecification evident
+4. Compare with AIC/BIC
+5. Stop when diagnostics adequate
+:::
+
+## Common Model Extensions
+
+### Adding Between-Subject Variability
+
+```{r}
+#| eval: false
+# Any model can have BSV
+mod_with_bsv <- rxode2({
+  # Typical values
+  tka = 1.0
+  tCL = 10
+  tV = 80
+
+  # Individual parameters
+  ka = tka * exp(eta.ka)
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  # ODEs (same as before)
+  ke = CL / V
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+})
+
+# Omega matrix
+omega <- lotri({
+  eta.ka ~ 0.09
+  eta.CL ~ 0.04
+  eta.V ~ 0.0225
+})
+```
+
+### Adding Covariates
+
+```{r}
+#| eval: false
+# Model with covariate effects
+mod_with_cov <- rxode2({
+  # Covariate effects on typical values
+  tCL = 10 * (wt / 70)^0.75 * (crcl / 100)^0.6 * ifelse(sex == 1, 1, 0.8)
+  tV = 80 * (wt / 70)
+
+  # Individual parameters
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  # ODEs
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+## Summary
+
+This chapter covered major pharmacometric model types:
+
+✓ **Compartmental models**: 1-, 2-, 3-compartment
+✓ **Absorption**: Zero-order, first-order, transit, saturable
+✓ **Elimination**: Linear, Michaelis-Menten, mixed
+✓ **TMDD**: Full, QE, QSS models
+✓ **Indirect response**: All four types
+✓ **Effect compartment**: PD delay models
+✓ **Special models**: Tolerance, disease progression, DDI
+✓ **Extensions**: BSV, covariates, multiple routes
+
+## Exercises
+
+1. **Basic**: Implement a two-compartment oral model and compare with one-compartment for the same data.
+
+2. **Intermediate**: Create an indirect response Type II model and explore how IC50 affects the time course.
+
+3. **Advanced**: Build a parent-metabolite model where the metabolite shows nonlinear elimination.
+
+4. **Challenge**: Implement a full TMDD model with time-varying target expression.
+
+## Next Steps
+
+Chapter 10 covers **variability** in detail: implementing between-subject, between-occasion, and residual variability, understanding correlation structures, and simulating realistic population data.
+
+::: {.callout-note}
+## Model Library
+
+The `nlmixr2lib` package provides pre-built implementations of many models covered here. Use them as templates or starting points:
+
+```r
+library(nlmixr2lib)
+addIdr1()    # IDR Type I model
+addTmdd()    # TMDD model
+# And many more!
+```
+:::

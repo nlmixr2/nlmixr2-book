@@ -1,0 +1,712 @@
+# The nlmixr2 Ecosystem Overview {#sec-nlmixr2-packages}
+
+nlmixr2 is the core of a rich ecosystem of packages that extend its functionality for visualization, reporting, workflow management, and integration with other software. This chapter provides an overview of the ecosystem and guides you through the key packages.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Understand the structure of the nlmixr2 ecosystem
+- Identify which package to use for specific tasks
+- Install and configure ecosystem packages
+- Integrate multiple ecosystem tools in workflows
+- Navigate package documentation and resources
+
+## The nlmixr2 Ecosystem {#sec-ecosystem-structure}
+
+### Core Packages
+
+**Foundation:**
+- **rxode2**: ODE solver and simulation engine
+- **nlmixr2**: Parameter estimation and mixed-effects modeling
+- **lotri**: Variance-covariance matrix specification
+
+**Dependencies:**
+- **RxODE**: Legacy package (being phased out, use rxode2)
+- **nlme**: Built-in R package for mixed-effects models
+- **n1qn1**: Optimization algorithm
+
+### Extended Functionality
+
+| Package | Purpose | Chapter |
+|---------|---------|---------|
+| **babelmixr2** | Translate models to/from NONMEM, Monolix | @sec-babelmixr2 |
+| **xpose.nlmixr2** | Diagnostic plots and exploration | @sec-xpose-diagnostics |
+| **ggPMX** | Publication-quality diagnostics | @sec-ggpmx-diagnostics |
+| **shinyMixR** | Interactive model building GUI | @sec-shinymixr |
+| **nlmixr2rpt** | Automated report generation | @sec-nlmixr2rpt |
+| **nlmixr2targets** | Workflow management with targets | @sec-nlmixr2targets |
+| **nlmixr2lib** | Model library and templates | N/A |
+| **nonmem2rx** | Import NONMEM models | @sec-babelmixr2 |
+| **monolix2rx** | Import Monolix models | @sec-babelmixr2 |
+| **vpc** | Visual predictive checks | @sec-vpc-detailed |
+
+### Auxiliary Tools
+
+**Data handling:**
+- **PKPDdatasets**: Example datasets
+- **xgxr**: Exploratory graphics for PK/PD
+
+**Additional functionality:**
+- **PopED**: Optimal experimental design
+- **mrgsolve**: Alternative simulation engine
+- **PKNCA**: Non-compartmental analysis
+
+## Installation {#sec-ecosystem-installation}
+
+### Basic Installation
+
+```r
+# Core packages (usually installed together)
+install.packages("nlmixr2")
+
+# This installs:
+# - rxode2
+# - nlmixr2est (estimation methods)
+# - nlmixr2extra (additional utilities)
+# - lotri
+```
+
+### Extended Ecosystem
+
+```r
+# Visualization
+install.packages("xpose.nlmixr2")
+install.packages("ggPMX")
+install.packages("vpc")
+
+# Translation
+install.packages("babelmixr2")
+install.packages("nonmem2rx")
+
+# Interactive tools
+install.packages("shinyMixR")
+
+# Reporting
+install.packages("nlmixr2rpt")
+
+# Workflow
+install.packages("nlmixr2targets")
+install.packages("targets")
+
+# Model library
+install.packages("nlmixr2lib")
+
+# Optimal design
+install.packages("PopED")
+
+# Data
+install.packages("PKPDdatasets")
+```
+
+### Development Versions
+
+```r
+# For latest features (use with caution)
+# Install remotes if needed
+install.packages("remotes")
+
+# Development version from GitHub
+remotes::install_github("nlmixr2/rxode2")
+remotes::install_github("nlmixr2/nlmixr2")
+remotes::install_github("nlmixr2/babelmixr2")
+```
+
+### Verifying Installation
+
+```r
+# Check installed versions
+library(nlmixr2)
+library(rxode2)
+
+cat("nlmixr2 version:", as.character(packageVersion("nlmixr2")), "\n")
+cat("rxode2 version:", as.character(packageVersion("rxode2")), "\n")
+
+# Test basic functionality
+model_test <- function() {
+  ini({
+    tcl <- log(1)
+    tv <- log(20)
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+    prop.sd <- 0.2
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+    d/dt(central) = -CL/V * central
+    Cp = central / V
+    Cp ~ prop(prop.sd)
+  })
+}
+
+# Quick test
+library(rxode2)
+ev <- et(amt = 100) %>% et(c(1, 2, 4, 8))
+sim <- rxSolve(model_test, ev)
+
+if (nrow(sim) > 0) {
+  cat("Installation successful!\n")
+} else {
+  cat("Installation may have issues\n")
+}
+```
+
+## Package Overview and Use Cases {#sec-package-use-cases}
+
+### babelmixr2: Cross-Platform Translation
+
+**What it does:**
+- Translates nlmixr2 models to NONMEM, Monolix, PKNCA
+- Runs nlmixr2 models in other software
+- Imports external models to nlmixr2
+
+**When to use:**
+- Comparing nlmixr2 to NONMEM/Monolix
+- Regulatory submissions requiring specific software
+- Validating models across platforms
+- Collaborating with NONMEM users
+
+**Quick example:**
+
+```r
+library(babelmixr2)
+
+# Fit in nlmixr2
+fit_nlmixr2 <- nlmixr(my_model, data, est = "focei")
+
+# Run same model in NONMEM
+fit_nonmem <- nlmixr(my_model, data, est = "nonmem")
+
+# Compare results
+compare_results(fit_nlmixr2, fit_nonmem)
+```
+
+See @sec-babelmixr2 for comprehensive coverage.
+
+### xpose.nlmixr2: Exploratory Diagnostics
+
+**What it does:**
+- Creates comprehensive diagnostic plots
+- Interactive exploration of fit results
+- Comparison across models
+- Export to various formats
+
+**When to use:**
+- Model diagnostics and exploration
+- Generating standard GOF plots quickly
+- Interactive analysis sessions
+- Model comparison visualizations
+
+**Quick example:**
+
+```r
+library(xpose.nlmixr2)
+
+# Convert fit to xpose database
+xpdb <- xpose_data_nlmixr(fit)
+
+# Standard plots
+dv_vs_ipred(xpdb)
+dv_vs_pred(xpdb)
+res_vs_idv(xpdb, res = "CWRES")
+
+# Individual plots
+ind_plots(xpdb, nrow = 3, ncol = 3)
+```
+
+### ggPMX: Publication-Quality Diagnostics
+
+**What it does:**
+- Creates publication-ready diagnostic plots
+- Standardized plot templates
+- Automated report generation
+- Customizable themes
+
+**When to use:**
+- Publication or regulatory submission
+- Standardized reporting across projects
+- High-quality figures needed
+- Automated diagnostic reports
+
+**Quick example:**
+
+```r
+library(ggPMX)
+
+# Create controller
+ctr <- pmx_nlmixr(fit, vpc = TRUE)
+
+# Individual plots
+pmx_plot_dv_ipred(ctr)
+pmx_plot_cwres_time(ctr)
+
+# Comprehensive report
+pmx_report(ctr, output = "diagnostics_report",
+           format = "html")
+```
+
+See @sec-ggpmx-diagnostics for details.
+
+### shinyMixR: Interactive GUI
+
+**What it does:**
+- GUI for model building and fitting
+- Interactive parameter adjustment
+- Real-time visualization
+- Model comparison interface
+- Code export for reproducibility
+
+**When to use:**
+- Learning nlmixr2 interactively
+- Rapid prototyping of models
+- Teaching and training
+- Collaborating with non-programmers
+
+**Quick example:**
+
+```r
+library(shinyMixR)
+
+# Launch GUI
+shinyMixR()
+
+# Or with existing fit
+shinyMixR(fit)
+```
+
+See @sec-shinymixr for comprehensive tutorial.
+
+### nlmixr2rpt: Automated Reporting
+
+**What it does:**
+- Generates standardized analysis reports
+- Creates parameter tables
+- Includes diagnostic plots
+- Exports to Word, PDF, HTML
+
+**When to use:**
+- Regulatory submissions
+- Internal project reports
+- Standardized documentation
+- Automated report generation in workflows
+
+**Quick example:**
+
+```r
+library(nlmixr2rpt)
+
+# Generate comprehensive report
+nlmixr2_report(
+  fit,
+  output_file = "analysis_report.docx",
+  include_vpc = TRUE,
+  include_bootstrap = TRUE
+)
+```
+
+See @sec-nlmixr2rpt for details.
+
+### nlmixr2targets: Workflow Management
+
+**What it does:**
+- Integrates nlmixr2 with targets workflow system
+- Manages dependencies between analysis steps
+- Caches results for efficiency
+- Parallelizes independent tasks
+- Ensures reproducibility
+
+**When to use:**
+- Large projects with many models
+- Iterative model development
+- Collaborative projects
+- Complex analysis pipelines
+- Ensuring reproducibility
+
+**Quick example:**
+
+```r
+library(nlmixr2targets)
+library(targets)
+
+# Define workflow
+tar_plan(
+  tar_target(data_clean, prepare_data("data.csv")),
+  tar_nlmixr(fit_base, model_base, data_clean, est = "focei"),
+  tar_nlmixr(fit_cov, model_cov, data_clean, est = "focei"),
+  tar_target(comparison, compare_models(fit_base, fit_cov))
+)
+
+# Run workflow
+tar_make()
+```
+
+See @sec-nlmixr2targets for comprehensive coverage.
+
+### nlmixr2lib: Model Library
+
+**What it does:**
+- Provides pre-built model templates
+- Common PK/PD model structures
+- Literature models
+- Starting points for custom models
+
+**When to use:**
+- Starting new modeling project
+- Learning model structures
+- Standardizing models across projects
+- Quick prototyping
+
+**Quick example:**
+
+```r
+library(nlmixr2lib)
+
+# Browse available models
+available_models()
+
+# Load standard 2-compartment model
+model_2cpt <- get_model("2cpt_oral")
+
+# Customize and use
+fit <- nlmixr(model_2cpt, data, est = "focei")
+```
+
+### VPC Package
+
+**What it does:**
+- Visual predictive checks
+- Prediction-corrected VPC
+- Stratified VPC
+- Customizable binning
+- Export plots
+
+**When to use:**
+- Model validation
+- Assessing predictive performance
+- Comparing models
+- Publication figures
+
+**Quick example:**
+
+```r
+library(vpc)
+
+# Standard VPC
+vpc_result <- vpc(fit, n = 1000, bins = "jenks")
+plot(vpc_result)
+
+# Prediction-corrected VPC
+vpc_pc <- vpc(fit, n = 1000, pred_corr = TRUE)
+plot(vpc_pc)
+
+# Stratified by dose
+vpc_strat <- vpc(fit, n = 1000, stratify = c("DOSE"))
+plot(vpc_strat)
+```
+
+## Typical Workflows Using Ecosystem {#sec-typical-workflows}
+
+### Workflow 1: Standard PopPK Analysis
+
+```r
+library(nlmixr2)
+library(xpose.nlmixr2)
+library(vpc)
+library(nlmixr2rpt)
+
+# 1. Fit model
+fit <- nlmixr(my_model, data, est = "focei")
+
+# 2. Diagnostics with xpose
+xpdb <- xpose_data_nlmixr(fit)
+dv_vs_ipred(xpdb)
+res_vs_idv(xpdb, res = "CWRES")
+
+# 3. VPC
+vpc_result <- vpc(fit, n = 1000)
+plot(vpc_result)
+
+# 4. Generate report
+nlmixr2_report(fit, "analysis_report.docx")
+```
+
+### Workflow 2: Regulatory Submission
+
+```r
+library(nlmixr2)
+library(babelmixr2)
+library(ggPMX)
+library(nlmixr2rpt)
+
+# 1. Fit in nlmixr2
+fit_nlmixr2 <- nlmixr(model, data, est = "focei")
+
+# 2. Validate with NONMEM
+fit_nonmem <- nlmixr(model, data, est = "nonmem")
+
+# 3. Publication-quality diagnostics
+ctr <- pmx_nlmixr(fit_nlmixr2)
+pmx_report(ctr, output = "diagnostics_submission",
+           format = "pdf")
+
+# 4. Comprehensive report
+nlmixr2_report(fit_nlmixr2, "submission_report.docx",
+               include_validation = TRUE)
+```
+
+### Workflow 3: Large-Scale Model Development
+
+```r
+library(nlmixr2targets)
+library(targets)
+library(future)
+
+# 1. Define workflow
+tar_plan(
+  # Data preparation
+  tar_target(data_raw, read.csv("data.csv")),
+  tar_target(data_clean, clean_data(data_raw)),
+
+  # Model fitting
+  tar_nlmixr(fit_1cpt, model_1cpt, data_clean, est = "saem"),
+  tar_nlmixr(fit_2cpt, model_2cpt, data_clean, est = "saem"),
+  tar_nlmixr(fit_3cpt, model_3cpt, data_clean, est = "saem"),
+
+  # Refinement
+  tar_nlmixr(fit_1cpt_focei, model_1cpt, data_clean,
+             est = "focei", inits = fit_1cpt),
+  tar_nlmixr(fit_2cpt_focei, model_2cpt, data_clean,
+             est = "focei", inits = fit_2cpt),
+
+  # Comparison
+  tar_target(model_comparison,
+             compare_models(fit_1cpt_focei, fit_2cpt_focei)),
+
+  # Diagnostics
+  tar_target(vpc_final, vpc(fit_2cpt_focei, n = 1000)),
+
+  # Report
+  tar_target(report, generate_report(fit_2cpt_focei, vpc_final))
+)
+
+# 2. Run in parallel
+plan(multisession, workers = 8)
+tar_make()
+
+# 3. Visualize workflow
+tar_visnetwork()
+```
+
+### Workflow 4: Cross-Platform Validation
+
+```r
+library(babelmixr2)
+library(nonmem2rx)
+
+# 1. Import NONMEM model
+nonmem_model <- nonmem2rx("run001.mod")
+
+# 2. Fit in nlmixr2
+fit_nlmixr2 <- nlmixr(nonmem_model, data, est = "focei")
+
+# 3. Fit in NONMEM (via babelmixr2)
+fit_nonmem <- nlmixr(nonmem_model, data, est = "nonmem")
+
+# 4. Compare
+comparison <- data.frame(
+  Parameter = names(fit_nlmixr2$parFixed),
+  nlmixr2 = fit_nlmixr2$parFixed,
+  NONMEM = fit_nonmem$parFixed,
+  Difference = abs(fit_nlmixr2$parFixed - fit_nonmem$parFixed)
+)
+
+print(comparison)
+```
+
+## Choosing the Right Tools {#sec-choosing-tools}
+
+### Decision Matrix
+
+| Task | Primary Tool | Alternative | Notes |
+|------|-------------|-------------|-------|
+| **Quick diagnostics** | xpose.nlmixr2 | ggPMX | xpose faster for exploration |
+| **Publication plots** | ggPMX | xpose | ggPMX for standardized output |
+| **VPC** | vpc | built-in | vpc more flexible |
+| **Reporting** | nlmixr2rpt | R Markdown | nlmixr2rpt for standardization |
+| **Workflow** | nlmixr2targets | scripts | targets for large projects |
+| **NONMEM comparison** | babelmixr2 | manual | babelmixr2 for automation |
+| **Interactive** | shinyMixR | console | shinyMixR for learning/demos |
+
+### Minimal Setup
+
+For basic analyses:
+
+```r
+# Minimal ecosystem
+install.packages(c("nlmixr2", "vpc", "ggplot2"))
+
+# You can do complete analysis with just these
+```
+
+### Recommended Setup
+
+For professional work:
+
+```r
+# Recommended ecosystem
+install.packages(c(
+  "nlmixr2",        # Core
+  "vpc",            # VPC
+  "xpose.nlmixr2",  # Diagnostics
+  "ggPMX",          # Publication plots
+  "babelmixr2",     # Cross-platform
+  "nlmixr2rpt",     # Reporting
+  "targets"         # Workflow
+))
+```
+
+### Full Setup
+
+For comprehensive platform:
+
+```r
+# Complete ecosystem
+install.packages(c(
+  # Core
+  "nlmixr2", "rxode2", "lotri",
+
+  # Visualization
+  "vpc", "xpose.nlmixr2", "ggPMX",
+
+  # Translation
+  "babelmixr2", "nonmem2rx",
+
+  # Interactive
+  "shinyMixR",
+
+  # Reporting
+  "nlmixr2rpt", "rmarkdown", "knitr",
+
+  # Workflow
+  "nlmixr2targets", "targets",
+
+  # Utilities
+  "nlmixr2lib", "PKPDdatasets",
+
+  # Design
+  "PopED",
+
+  # Data manipulation
+  "dplyr", "data.table", "tidyr"
+))
+```
+
+## Getting Help {#sec-getting-help}
+
+### Documentation
+
+```r
+# Package documentation
+?nlmixr2
+?rxode2
+
+# Vignettes
+vignette(package = "nlmixr2")
+vignette("running_nlmixr", package = "nlmixr2")
+
+# Function help
+?nlmixr
+?rxSolve
+?vpc
+```
+
+### Online Resources
+
+**Official websites:**
+- nlmixr2: https://nlmixr2.org
+- GitHub: https://github.com/nlmixr2
+
+**Community:**
+- nlmixr2 Google Group
+- GitHub Discussions
+- Stack Overflow (tag: nlmixr2)
+
+**Tutorials:**
+- nlmixr2 blog: https://blog.nlmixr2.org
+- YouTube channel
+- Conference workshops
+
+### Reporting Issues
+
+```r
+# Check for known issues
+# Visit: https://github.com/nlmixr2/nlmixr2/issues
+
+# Report new issue with reproducible example
+library(reprex)
+
+reprex({
+  library(nlmixr2)
+
+  # Minimal reproducible example
+  # that demonstrates the issue
+})
+```
+
+## Summary
+
+**Key Ecosystem Packages:**
+
+1. **babelmixr2**: Cross-platform translation and validation
+2. **xpose.nlmixr2**: Interactive diagnostic exploration
+3. **ggPMX**: Publication-quality diagnostics
+4. **shinyMixR**: GUI for interactive modeling
+5. **nlmixr2rpt**: Automated report generation
+6. **nlmixr2targets**: Workflow management
+7. **vpc**: Visual predictive checks
+
+**Typical Workflow Integration:**
+
+```
+Data → nlmixr2 (fit) → xpose (explore) → vpc (validate) →
+ggPMX (publish) → nlmixr2rpt (report)
+```
+
+**Best Practices:**
+
+- Start with minimal setup, add tools as needed
+- Use xpose for exploration, ggPMX for final plots
+- Implement targets for projects with >5 models
+- Use babelmixr2 for regulatory validation
+- Keep packages updated
+- Read vignettes for each package
+
+**Next Chapters:**
+
+- @sec-babelmixr2: Cross-platform translation
+- @sec-visualization-tools: Detailed ggPMX and xpose
+- @sec-shinymixr: Interactive modeling
+- @sec-nlmixr2rpt: Report generation
+- @sec-nlmixr2targets: Workflow management
+
+## Exercises
+
+1. **Installation**: Install the recommended ecosystem packages. Verify each loads without errors.
+
+2. **Basic Workflow**: Fit a model, create diagnostics with xpose, generate VPC, create report with nlmixr2rpt.
+
+3. **Tool Comparison**: Create the same diagnostic plot using xpose and ggPMX. Compare syntax and output.
+
+4. **Package Exploration**: Browse nlmixr2lib models. Load one and fit to appropriate data.
+
+5. **Help Navigation**: Find and read vignettes for nlmixr2, xpose, and ggPMX. List 3 features from each.
+
+6. **Workflow Setup**: Create a simple targets workflow that fits two models and compares them.
+
+## Further Reading
+
+- nlmixr2 ecosystem paper: Fidler et al. (2019) CPT Pharmacometrics & Systems Pharmacology
+- Individual package vignettes (see each package documentation)
+- nlmixr2 blog: https://blog.nlmixr2.org
+- Community forum: https://github.com/nlmixr2/nlmixr2/discussions

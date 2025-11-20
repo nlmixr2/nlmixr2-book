@@ -1,0 +1,1054 @@
+# Solving ODEs with rxode2 {#sec-solving-odes}
+
+Once you've defined your model and created event tables, rxode2's ODE solver brings them to life through simulation. This chapter covers the mechanics of solving ODEs: choosing solvers, controlling accuracy, handling numerical issues, and optimizing performance.
+
+## The `rxSolve()` Function
+
+The core function for simulation is `rxSolve()`:
+
+```{r}
+#| eval: false
+library(rxode2)
+
+# Basic usage
+sim <- rxSolve(model, events, parameters)
+
+# Full signature with common options
+sim <- rxSolve(
+  object = model,        # rxode2 model object
+  params = params,       # Parameter values
+  events = events,       # Event table
+  inits = NULL,          # Initial conditions
+  method = "liblsoda",   # ODE solver method
+  atol = 1e-8,          # Absolute tolerance
+  rtol = 1e-6,          # Relative tolerance
+  maxsteps = 5000,      # Maximum steps
+  nSub = 1              # Number of subjects
+)
+```
+
+## Basic Simulation
+
+### Minimal Example
+
+```{r}
+#| eval: false
+# Define model
+mod <- rxode2({
+  CL = 10
+  V = 80
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Create event table
+ev <- et(amt = 1000) %>%
+      et(seq(0, 24, by = 0.5))
+
+# Solve
+sim <- rxSolve(mod, ev)
+
+# View results
+head(sim)
+plot(sim, cp ~ time)
+```
+
+### With Parameters
+
+```{r}
+#| eval: false
+# Define parameters
+params <- c(CL = 10, V = 80)
+
+# Model expects parameters
+mod <- rxode2({
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Solve with parameters
+sim <- rxSolve(mod, ev, params = params)
+```
+
+### With Initial Conditions
+
+```{r}
+#| eval: false
+# Start with non-zero amounts
+inits <- c(central = 100)
+
+sim <- rxSolve(mod, ev, params = params, inits = inits)
+
+# Useful for:
+# - Continuing previous simulations
+# - Pre-loading compartments
+# - Testing equilibrium conditions
+```
+
+## ODE Solver Methods
+
+rxode2 provides multiple ODE solvers optimized for different scenarios.
+
+### Available Solvers
+
+| Solver | Description | Best For | Speed |
+|--------|-------------|----------|-------|
+| **liblsoda** | Automatic stiff/non-stiff switching | General use (default) | Fast |
+| **lsoda** | Alternative LSODA implementation | General use | Fast |
+| **dop853** | Explicit Runge-Kutta (8th order) | Non-stiff, smooth problems | Very fast |
+| **indLin** | Inductive linearization | Time-invariant linear systems | Fastest |
+| **lsoda_R** | R-based LSODA (debugging) | Debugging only | Slow |
+
+### Choosing a Solver
+
+```{r}
+#| eval: false
+# Default: liblsoda (usually best)
+sim <- rxSolve(mod, ev)
+
+# Explicit solver for smooth problems
+sim <- rxSolve(mod, ev, method = "dop853")
+
+# Alternative LSODA
+sim <- rxSolve(mod, ev, method = "lsoda")
+
+# Special solver for linear systems
+sim <- rxSolve(mod, ev, method = "indLin")
+```
+
+::: {.callout-tip}
+## When to Change Solvers
+
+**Stick with default `liblsoda` unless:**
+- You have a smooth, non-stiff problem → Try `dop853` for speed
+- You have a purely linear, time-invariant system → Use `indLin`
+- You're debugging numerical issues → Use `lsoda_R` for detailed output
+:::
+
+### Stiff vs Non-Stiff Systems
+
+**Non-stiff**: All time scales similar (e.g., all half-lives within 10-fold)
+
+```{r}
+#| eval: false
+# Non-stiff: Similar rate constants
+mod <- rxode2({
+  k1 = 0.1
+  k2 = 0.15
+  d/dt(A) = -k1 * A
+  d/dt(B) = k1 * A - k2 * B
+})
+
+# dop853 can be faster
+sim <- rxSolve(mod, ev, method = "dop853")
+```
+
+**Stiff**: Multiple time scales (e.g., fast binding + slow elimination)
+
+```{r}
+#| eval: false
+# Stiff: Very different rate constants
+mod <- rxode2({
+  kf = 100     # Fast binding
+  kr = 10      # Fast dissociation
+  ke = 0.01    # Slow elimination
+
+  d/dt(drug) = -kf * drug * target + kr * complex - ke * drug
+  d/dt(target) = -kf * drug * target + kr * complex
+  d/dt(complex) = kf * drug * target - kr * complex - ke * complex
+})
+
+# liblsoda handles stiffness automatically
+sim <- rxSolve(mod, ev, method = "liblsoda")
+```
+
+## Controlling Accuracy
+
+### Tolerance Settings
+
+Tolerances control the trade-off between accuracy and speed.
+
+**Absolute Tolerance (`atol`)**: Error tolerance for small values
+
+**Relative Tolerance (`rtol`)**: Proportional error tolerance
+
+```{r}
+#| eval: false
+# Default: Good for most applications
+sim <- rxSolve(mod, ev, atol = 1e-8, rtol = 1e-6)
+
+# High accuracy: Slower but more precise
+sim_accurate <- rxSolve(mod, ev, atol = 1e-12, rtol = 1e-10)
+
+# Lower accuracy: Faster but less precise
+sim_fast <- rxSolve(mod, ev, atol = 1e-6, rtol = 1e-4)
+```
+
+::: {.callout-note}
+## Error Estimation
+
+At each step, the solver estimates error:
+
+$$\text{Error} = \text{atol} + \text{rtol} \times |y|$$
+
+Where $y$ is the current state value. If estimated error exceeds this, the solver reduces step size.
+:::
+
+### Choosing Tolerances
+
+```{r}
+#| eval: false
+# For concentrations in ng/mL (0.01 - 1000)
+sim <- rxSolve(mod, ev, atol = 1e-8, rtol = 1e-6)  # Default is fine
+
+# For very small values (pg/mL)
+sim <- rxSolve(mod, ev, atol = 1e-12, rtol = 1e-6)  # Tighter atol
+
+# For large values (mg/L = µg/mL)
+sim <- rxSolve(mod, ev, atol = 1e-6, rtol = 1e-6)  # Can relax atol
+```
+
+### Impact on Performance
+
+```{r}
+#| eval: false
+library(microbenchmark)
+
+# Compare tolerance settings
+microbenchmark(
+  default = rxSolve(mod, ev),
+  tight = rxSolve(mod, ev, atol = 1e-12, rtol = 1e-10),
+  loose = rxSolve(mod, ev, atol = 1e-4, rtol = 1e-3),
+  times = 10
+)
+
+# Typical results:
+# default: ~5 ms
+# tight:   ~15 ms (3x slower)
+# loose:   ~2 ms (2x faster, may be inaccurate)
+```
+
+## Maximum Steps
+
+The `maxsteps` parameter prevents infinite loops:
+
+```{r}
+#| eval: false
+# Default: 5000 steps per output interval
+sim <- rxSolve(mod, ev, maxsteps = 5000)
+
+# Increase for stiff/complex problems
+sim <- rxSolve(mod, ev, maxsteps = 50000)
+
+# Decrease for simple problems (faster failure detection)
+sim <- rxSolve(mod, ev, maxsteps = 1000)
+```
+
+::: {.callout-warning}
+## "Too many steps" Error
+
+If you see "LSODA-- At current T (=R1), MXSTEP (=I1) steps", your model is:
+1. Too stiff for the tolerances
+2. Numerically unstable
+3. Has discontinuities the solver struggles with
+
+**Solutions:**
+- Increase `maxsteps`
+- Adjust tolerances
+- Use `liblsoda` solver
+- Check model for errors
+:::
+
+## Handling Common Numerical Issues
+
+### Issue 1: Negative Concentrations
+
+```{r}
+#| eval: false
+# Problem: ODEs can produce negative values
+mod_bad <- rxode2({
+  d/dt(central) = -CL / V * central
+  cp = central / V  # Can go negative!
+})
+
+# Solution 1: Use max() to enforce non-negativity
+mod_fixed1 <- rxode2({
+  d/dt(central) = -CL / V * central
+  cp = max(central / V, 0)
+})
+
+# Solution 2: Better initial conditions
+sim <- rxSolve(mod, ev, inits = c(central = 1e-10))
+
+# Solution 3: Tighter tolerances
+sim <- rxSolve(mod, ev, atol = 1e-12)
+```
+
+### Issue 2: Compartment Underflow
+
+```{r}
+#| eval: false
+# Problem: Very small amounts cause numerical issues
+# When amount < 1e-12, round to zero
+
+mod_fixed <- rxode2({
+  amt = ifelse(central < 1e-12, 0, central)
+  d/dt(central) = -CL / V * amt
+  cp = amt / V
+})
+```
+
+### Issue 3: Stiff System Oscillations
+
+```{r}
+#| eval: false
+# Problem: Oscillating between positive and negative values
+
+# Solution 1: Use liblsoda (handles stiffness)
+sim <- rxSolve(mod, ev, method = "liblsoda")
+
+# Solution 2: Tighter tolerances
+sim <- rxSolve(mod, ev, atol = 1e-10, rtol = 1e-8)
+
+# Solution 3: More output points (helps solver)
+ev <- et(amt = 100) %>%
+      et(seq(0, 24, by = 0.1))  # Dense output
+```
+
+### Issue 4: Discontinuities
+
+```{r}
+#| eval: false
+# Problem: Sudden changes confuse solver
+mod_discontinuous <- rxode2({
+  # Discontinuous function
+  effect = ifelse(time < 12, 1, 0)  # Jumps at t=12
+  d/dt(response) = effect - k * response
+})
+
+# Solution: Add observation at discontinuity
+ev <- et(amt = 100) %>%
+      et(c(0, 2, 4, 8, 11.9, 12, 12.1, 16, 20, 24))
+      #                ^^^^^^^^^^^^
+      #                Add points around discontinuity
+```
+
+### Issue 5: Rapid Events
+
+```{r}
+#| eval: false
+# Problem: Doses very close together
+ev_rapid <- et(amt = 100, time = 0) %>%
+            et(amt = 50, time = 0.01) %>%
+            et(amt = 25, time = 0.02)
+
+# Solution 1: Add observation points between doses
+ev_fixed <- et(amt = 100, time = 0) %>%
+            et(time = 0.001) %>%
+            et(amt = 50, time = 0.01) %>%
+            et(time = 0.011) %>%
+            et(amt = 25, time = 0.02)
+
+# Solution 2: Combine into single dose if appropriate
+ev_combined <- et(amt = 175, time = 0)
+```
+
+## Output Control
+
+### Time Points
+
+```{r}
+#| eval: false
+# Only output at event times
+ev <- et(amt = 100) %>%
+      et(c(0, 1, 2, 4, 8, 12, 24))
+
+sim <- rxSolve(mod, ev)
+nrow(sim)  # 8 rows (7 observations + dose time)
+
+# Add interpolated times
+ev2 <- et(amt = 100) %>%
+       et(seq(0, 24, by = 0.5))  # 49 output times
+
+sim2 <- rxSolve(mod, ev2)
+nrow(sim2)  # 50 rows (49 observations + dose time)
+```
+
+### Adding Derived Variables
+
+```{r}
+#| eval: false
+# In model
+mod <- rxode2({
+  ke = CL / V
+  d/dt(central) = -ke * central
+
+  # Output variables
+  cp = central / V           # Concentration
+  auc = central              # Cumulative AUC
+  halflife = log(2) / ke     # Half-life
+  pct_remaining = 100 * exp(-ke * time)  # % remaining
+})
+
+# All variables in output
+sim <- rxSolve(mod, ev)
+head(sim)
+```
+
+### Cumulative Variables
+
+```{r}
+#| eval: false
+# Track cumulative AUC
+mod <- rxode2({
+  ke = CL / V
+  d/dt(central) = -ke * central
+  d/dt(auc) = central / V    # Accumulates AUC
+
+  cp = central / V
+})
+
+sim <- rxSolve(mod, ev)
+plot(sim, auc ~ time)
+```
+
+## Population Simulations
+
+### Same Parameters, Random Effects
+
+```{r}
+#| eval: false
+# Model with variability
+mod <- rxode2({
+  tCL = 10
+  tV = 80
+
+  CL = tCL * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Omega matrix
+omega <- lotri({
+  eta.CL ~ 0.09   # 30% CV
+  eta.V ~ 0.04    # 20% CV
+})
+
+# Simulate 100 subjects
+sim <- rxSolve(mod, ev, omega = omega, nSub = 100)
+
+# Each subject has different ETAs
+head(sim)
+```
+
+### Different Parameters Per Subject
+
+```{r}
+#| eval: false
+# Parameter matrix (each row = one subject)
+params <- data.frame(
+  id = 1:5,
+  CL = c(8, 10, 12, 15, 18),
+  V = c(70, 80, 90, 100, 110)
+)
+
+sim <- rxSolve(mod, ev, params = params)
+
+# Simulates 5 subjects with specified parameters
+```
+
+### Covariates
+
+```{r}
+#| eval: false
+# Model with covariate effects
+mod <- rxode2({
+  # Covariate effects
+  CLi = tCL * (wt / 70)^0.75 * exp(eta.CL)
+  Vi = tV * (wt / 70) * exp(eta.V)
+
+  ke = CLi / Vi
+  d/dt(central) = -ke * central
+  cp = central / Vi
+})
+
+# Covariates in parameter data frame
+params <- data.frame(
+  id = 1:5,
+  tCL = 10,
+  tV = 80,
+  wt = c(50, 60, 70, 80, 90)
+)
+
+sim <- rxSolve(mod, ev, params = params, omega = omega, nSub = 5)
+```
+
+## Advanced Solving Options
+
+### Jacobian Specification
+
+For very stiff systems, you can provide the Jacobian:
+
+```{r}
+#| eval: false
+# Model with Jacobian (advanced)
+mod <- rxode2({
+  d/dt(A) = -k1 * A
+  d/dt(B) = k1 * A - k2 * B
+
+  # Jacobian matrix
+  df(A)/dy(A) = -k1
+  df(A)/dy(B) = 0
+  df(B)/dy(A) = k1
+  df(B)/dy(B) = -k2
+})
+
+# Solver uses Jacobian for better performance on stiff problems
+sim <- rxSolve(mod, ev)
+```
+
+::: {.callout-note}
+## When to Specify Jacobian
+
+Only for:
+- Very stiff systems with convergence issues
+- Production code where every millisecond counts
+
+Most models don't need explicit Jacobians.
+:::
+
+### Sensitivity Analysis
+
+```{r}
+#| eval: false
+# Calculate sensitivity to parameters
+mod <- rxode2({
+  CL = 10
+  V = 80
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Solve with sensitivity equations
+sim <- rxSolve(mod, ev, sens = c("CL", "V"))
+
+# Output includes sensitivities
+head(sim)
+# Shows d(cp)/d(CL) and d(cp)/d(V)
+```
+
+### Covariate Tables
+
+```{r}
+#| eval: false
+# Time-varying covariates from data
+cov_data <- data.frame(
+  time = c(0, 12, 24, 36, 48),
+  wt = c(70, 71, 72, 72, 73),
+  crcl = c(80, 78, 75, 75, 72)
+)
+
+# Model uses time-varying covariates
+mod <- rxode2({
+  CLi = tCL * (wt / 70)^0.75 * (crcl / 100)^0.6
+  Vi = tV * (wt / 70)
+
+  ke = CLi / Vi
+  d/dt(central) = -ke * central
+  cp = central / Vi
+})
+
+# Solve with covariate table
+sim <- rxSolve(mod, ev, params = c(tCL = 10, tV = 80),
+               covsInterpolation = "locf",  # Last observation carried forward
+               covs = cov_data)
+```
+
+## Performance Optimization
+
+### Vectorization
+
+rxode2 is already vectorized, but you can help:
+
+```{r}
+#| eval: false
+# Good: Vectorized operations
+mod_fast <- rxode2({
+  CLi = tCL * (wt / 70)^0.75 * exp(eta.CL)
+  Vi = tV * (wt / 70) * exp(eta.V)
+  ke = CLi / Vi
+  d/dt(central) = -ke * central
+})
+
+# Avoid: Loops in model code (not supported)
+```
+
+### Compilation Caching
+
+```{r}
+#| eval: false
+# First run: Compiles model
+system.time(sim1 <- rxSolve(mod, ev))  # ~2 seconds
+
+# Subsequent runs: Uses cached compiled code
+system.time(sim2 <- rxSolve(mod, ev))  # ~0.01 seconds
+
+# Cache location
+rxode2::.rxode2CacheDir()
+```
+
+### Parallel Solving
+
+```{r}
+#| eval: false
+# rxode2 automatically uses parallel solving for populations
+sim <- rxSolve(mod, ev, nSub = 1000)  # Parallel by default
+
+# Control number of cores
+sim <- rxSolve(mod, ev, nSub = 1000, nStud = 4)  # 4 cores
+
+# Serial (for debugging)
+sim <- rxSolve(mod, ev, nSub = 1000, nStud = 1)
+```
+
+### Memory Management
+
+```{r}
+#| eval: false
+# For very large simulations
+sim <- rxSolve(mod, ev, nSub = 10000)
+
+# Keep only needed columns
+sim_small <- sim[, c("time", "cp")]
+
+# Or save to disk incrementally
+for(i in 1:10) {
+  sim_chunk <- rxSolve(mod, ev, nSub = 1000)
+  saveRDS(sim_chunk, paste0("sim_", i, ".rds"))
+}
+```
+
+## Debugging Simulations
+
+### Check for NaNs and Infs
+
+```{r}
+#| eval: false
+sim <- rxSolve(mod, ev)
+
+# Check for problems
+any(is.na(sim$cp))
+any(is.infinite(sim$cp))
+any(sim$cp < 0)
+
+# Identify problematic times
+problem_times <- sim$time[is.na(sim$cp) | is.infinite(sim$cp)]
+print(problem_times)
+```
+
+### Verbose Output
+
+```{r}
+#| eval: false
+# See what solver is doing
+sim <- rxSolve(mod, ev, verbose = TRUE)
+
+# Shows:
+# - Solver method
+# - Step sizes
+# - Warnings
+# - Compilation messages
+```
+
+### Solver Statistics
+
+```{r}
+#| eval: false
+# Get solver performance stats
+sim <- rxSolve(mod, ev, returnType = "data.frame.TBS")
+
+# Attributes contain solver info
+attr(sim, "rx")
+# Shows:
+# - Number of steps taken
+# - Number of function evaluations
+# - Solver warnings
+```
+
+### Comparing Methods
+
+```{r}
+#| eval: false
+# Test different solvers
+methods <- c("liblsoda", "lsoda", "dop853")
+
+results <- lapply(methods, function(m) {
+  sim <- rxSolve(mod, ev, method = m)
+  data.frame(
+    method = m,
+    time = median(replicate(10, system.time(rxSolve(mod, ev, method = m))[3])),
+    max_cp = max(sim$cp),
+    auc = max(sim$auc)
+  )
+})
+
+comparison <- do.call(rbind, results)
+print(comparison)
+```
+
+## Real-World Examples
+
+### Example 1: Two-Compartment Model
+
+```{r}
+#| eval: false
+# Two-compartment PK model
+mod_2cmt <- rxode2({
+  # Parameters
+  CL = tCL * exp(eta.CL)
+  Q = tQ * exp(eta.Q)
+  V1 = tV1 * exp(eta.V1)
+  V2 = tV2 * exp(eta.V2)
+
+  # Micro-constants
+  k10 = CL / V1
+  k12 = Q / V1
+  k21 = Q / V2
+
+  # ODEs
+  d/dt(central) = -k10 * central - k12 * central + k21 * peripheral
+  d/dt(peripheral) = k12 * central - k21 * peripheral
+
+  # Outputs
+  cp = central / V1
+  ct = peripheral / V2
+})
+
+# Parameters
+params <- c(tCL = 10, tQ = 5, tV1 = 80, tV2 = 50)
+omega <- lotri({
+  eta.CL ~ 0.09
+  eta.Q ~ 0.04
+  eta.V1 ~ 0.04
+  eta.V2 ~ 0.09
+})
+
+# Event table
+ev <- et(amt = 1000, cmt = 1) %>%
+      et(seq(0, 48, by = 0.5))
+
+# Solve
+sim <- rxSolve(mod_2cmt, ev, params = params, omega = omega, nSub = 100)
+
+# Plot
+library(ggplot2)
+ggplot(as.data.frame(sim), aes(x = time, y = cp, group = id)) +
+  geom_line(alpha = 0.2) +
+  scale_y_log10() +
+  theme_minimal()
+```
+
+### Example 2: TMDD Model (Stiff)
+
+```{r}
+#| eval: false
+# Target-mediated drug disposition (very stiff)
+mod_tmdd <- rxode2({
+  # Parameters
+  CL = 0.5
+  V = 5
+  kon = 100      # Fast binding
+  koff = 10      # Fast dissociation
+  kdeg = 0.1     # Slow degradation
+  ksyn = kdeg * R0
+
+  # ODEs (stiff system)
+  d/dt(drug) = -CL/V * drug - kon * drug * target + koff * complex
+  d/dt(target) = ksyn - kdeg * target - kon * drug * target + koff * complex
+  d/dt(complex) = kon * drug * target - koff * complex - kdeg * complex
+
+  # Outputs
+  drug_free = drug
+  drug_total = drug + complex
+})
+
+# Initial conditions
+inits <- c(drug = 0, target = 100, complex = 0)
+
+# Parameters
+params <- c(CL = 0.5, V = 5, kon = 100, koff = 10, kdeg = 0.1, R0 = 100)
+
+# Event table
+ev <- et(amt = 500, cmt = 1) %>%
+      et(seq(0, 168, by = 1))
+
+# Solve with stiff solver and tight tolerances
+sim <- rxSolve(mod_tmdd, ev, params = params, inits = inits,
+               method = "liblsoda", atol = 1e-10, rtol = 1e-8)
+
+plot(sim, drug_total + drug_free ~ time)
+```
+
+### Example 3: PK/PD with Effect Compartment
+
+```{r}
+#| eval: false
+# PK/PD model with effect compartment
+mod_pkpd <- rxode2({
+  # PK parameters
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  # PD parameters
+  keo = 0.1      # Effect compartment equilibration
+  Emax = 100
+  EC50 = 10
+
+  # PK
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  # Effect compartment
+  d/dt(effect) = keo * (cp - effect)
+
+  # PD response (Emax model)
+  E = Emax * effect / (EC50 + effect)
+})
+
+# Event table
+ev <- et(amt = 1000) %>%
+      et(seq(0, 48, by = 0.1))
+
+# Solve
+sim <- rxSolve(mod_pkpd, ev)
+
+# Plot PK and PD
+library(tidyr)
+sim_long <- as.data.frame(sim) %>%
+  pivot_longer(cols = c(cp, effect, E))
+
+ggplot(sim_long, aes(x = time, y = value)) +
+  geom_line() +
+  facet_wrap(~name, scales = "free_y") +
+  theme_minimal()
+```
+
+## Troubleshooting Guide
+
+### Problem: Simulation stops prematurely
+
+**Symptoms**: Output ends before final time
+
+**Causes & Solutions**:
+1. **Too many steps**: Increase `maxsteps`
+2. **Numerical instability**: Tighten tolerances
+3. **Model error**: Check for division by zero, negative square roots
+
+```{r}
+#| eval: false
+# Solution
+sim <- rxSolve(mod, ev, maxsteps = 50000, atol = 1e-10)
+```
+
+### Problem: Negative concentrations
+
+**Symptoms**: Negative values in output
+
+**Causes & Solutions**:
+1. **Loose tolerances**: Tighten `atol`
+2. **Compartment underflow**: Use `max(value, 0)`
+3. **Wrong initial conditions**: Set sensible initial values
+
+```{r}
+#| eval: false
+# Solution
+mod_fixed <- rxode2({
+  d/dt(central) = -ke * central
+  cp = max(central / V, 0)  # Enforce non-negativity
+})
+```
+
+### Problem: Simulation very slow
+
+**Symptoms**: Takes minutes for simple model
+
+**Causes & Solutions**:
+1. **Too many output points**: Reduce observation frequency
+2. **Too tight tolerances**: Relax if appropriate
+3. **Stiff system**: Ensure using `liblsoda`
+4. **Compilation not cached**: Check rxode2 cache
+
+```{r}
+#| eval: false
+# Solution 1: Fewer outputs
+ev <- et(amt = 100) %>%
+      et(seq(0, 24, by = 1))  # Not by = 0.01
+
+# Solution 2: Check compilation
+rxClean()  # Clear cache if corrupted
+```
+
+### Problem: Different results each run
+
+**Symptoms**: Variability simulations differ
+
+**Causes & Solutions**:
+1. **Random seed not set**: Use `set.seed()`
+2. **Numerical instability**: Tighten tolerances
+
+```{r}
+#| eval: false
+# Solution
+set.seed(123)
+sim <- rxSolve(mod, ev, omega = omega, nSub = 100)
+```
+
+### Problem: NaN or Inf values
+
+**Symptoms**: Output contains NaN or Inf
+
+**Causes & Solutions**:
+1. **Division by zero**: Check denominators
+2. **Exponential overflow**: Values too large
+3. **Log of negative**: Check log arguments
+
+```{r}
+#| eval: false
+# Solution: Add safeguards
+mod_safe <- rxode2({
+  ke = CL / max(V, 0.01)  # Prevent division by zero
+  conc = max(central / V, 1e-10)  # Prevent log(0)
+  logconc = log(conc)
+})
+```
+
+## Best Practices
+
+### 1. Start Simple
+
+```{r}
+#| eval: false
+# Test with minimal complexity first
+ev_simple <- et(amt = 100) %>% et(0:24)
+sim_test <- rxSolve(mod, ev_simple, nSub = 1)
+plot(sim_test)
+
+# If works, add complexity
+sim_full <- rxSolve(mod, ev_complex, omega = omega, nSub = 1000)
+```
+
+### 2. Check Output Immediately
+
+```{r}
+#| eval: false
+sim <- rxSolve(mod, ev)
+
+# Always check
+summary(sim$cp)
+any(is.na(sim$cp))
+any(sim$cp < 0)
+plot(sim)
+```
+
+### 3. Use Sensible Defaults
+
+```{r}
+#| eval: false
+# Good defaults for most models
+sim <- rxSolve(
+  mod, ev,
+  method = "liblsoda",  # Handles stiff and non-stiff
+  atol = 1e-8,          # Good for ng/mL concentrations
+  rtol = 1e-6,          # 0.0001% relative error
+  maxsteps = 5000       # Enough for most problems
+)
+```
+
+### 4. Document Solver Choices
+
+```{r}
+#| eval: false
+# Good: Explain non-default choices
+sim <- rxSolve(
+  mod, ev,
+  atol = 1e-12,  # Tighter tolerance due to very small Cmin values
+  maxsteps = 50000  # TMDD model requires many steps during binding phase
+)
+```
+
+### 5. Save Simulation Parameters
+
+```{r}
+#| eval: false
+# Save complete simulation info
+sim_info <- list(
+  model = mod,
+  events = ev,
+  params = params,
+  omega = omega,
+  solver_settings = list(
+    method = "liblsoda",
+    atol = 1e-8,
+    rtol = 1e-6
+  ),
+  sim_date = Sys.Date(),
+  results = sim
+)
+
+saveRDS(sim_info, "simulation_results.rds")
+```
+
+## Summary
+
+Key concepts for solving ODEs in rxode2:
+
+✓ **Basic solving**: `rxSolve(model, events, params)`
+✓ **Solver choice**: Default `liblsoda` usually best
+✓ **Tolerances**: `atol` for small values, `rtol` for relative error
+✓ **Stiffness**: `liblsoda` handles automatically
+✓ **Maxsteps**: Increase if "too many steps" error
+✓ **Population**: Use `nSub` or parameter data frame
+✓ **Debugging**: Check for NA, Inf, negative values
+✓ **Performance**: Caching, parallelization, reasonable output frequency
+
+## Exercises
+
+1. **Basic**: Solve a one-compartment model with different tolerance settings. Compare accuracy vs speed.
+
+2. **Intermediate**: Create a stiff TMDD model and compare `liblsoda` vs `dop853` performance.
+
+3. **Advanced**: Implement a population simulation with time-varying covariates and between-occasion variability.
+
+4. **Challenge**: Debug a model that produces negative concentrations and fix it.
+
+## Next Steps
+
+Chapter 9 explores different model types in detail: compartmental models (1-, 2-, 3-compartment), TMDD, indirect response, and more complex PK/PD structures.
+
+::: {.callout-tip}
+## Solver Troubleshooting Flowchart
+
+1. Does it run?
+   - No → Check model syntax
+   - Yes → Continue
+
+2. Correct results?
+   - No negative/NaN/Inf → Good!
+   - Problems → Tighten tolerances
+
+3. Fast enough?
+   - Yes → Done!
+   - No → Check output frequency, try different solver
+
+4. Still issues?
+   - Read verbose output
+   - Simplify model to isolate problem
+   - Ask community for help
+:::

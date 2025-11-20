@@ -1,0 +1,479 @@
+# Performance Optimization Strategies {#sec-performance-optimization}
+
+This chapter consolidates performance optimization techniques beyond parallel computing, focusing on algorithmic improvements, memory efficiency, and workflow optimization for nlmixr2 analyses.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Choose optimal estimation algorithms for different scenarios
+- Implement efficient initial estimate strategies
+- Optimize model complexity for speed
+- Use caching and memoization effectively
+- Profile and debug slow models
+- Implement incremental model building workflows
+- Optimize large-scale analyses
+
+## Estimation Algorithm Selection {#sec-algorithm-selection}
+
+### Speed vs Accuracy Trade-offs
+
+| Method | Speed | Accuracy | Best For |
+|--------|-------|----------|----------|
+| **nlme** | Fastest | Lower | Simple models, screening |
+| **SAEM** | Fast | Good | Initial estimates, complex BSV |
+| **FOCEi** | Moderate | High | Sparse data |
+| **FOCEI** | Slow | High | Final estimates |
+
+```r
+# Quick screening with nlme
+fit_nlme <- nlmixr(model, data, est = "nlme")
+
+# Robust estimates with SAEM
+fit_saem <- nlmixr(model, data, est = "saem",
+                    control = saemControl(nBurn = 300, nEm = 500))
+
+# Final precise estimates with FOCEI using SAEM as starting point
+fit_focei <- nlmixr(model, data, est = "focei",
+                     control = foceiControl(inits = fit_saem))
+```
+
+## Initial Estimate Strategies {#sec-initial-estimates}
+
+### Sequential Fitting
+
+```r
+# 1. Fit simple model first
+model_simple <- function() {
+  ini({
+    tcl <- log(5)
+    tv <- log(20)
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+    prop.sd <- 0.2
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+    Cp = DOSE/V * exp(-CL/V * TIME)
+    Cp ~ prop(prop.sd)
+  })
+}
+
+fit1 <- nlmixr(model_simple, data, est = "saem")
+
+# 2. Use estimates for complex model
+model_complex <- function() {
+  ini({
+    # Use fit1 estimates as starting values
+    tcl <- fit1$parFixed["tcl"]
+    tv <- fit1$parFixed["tv"]
+    tq <- log(2)    # New parameter
+    tv2 <- log(30)  # New parameter
+
+    eta.cl ~ fit1$omega["eta.cl", "eta.cl"]
+    eta.v ~ fit1$omega["eta.v", "eta.v"]
+    eta.q ~ 0.1
+    eta.v2 <- 0.1
+
+    prop.sd <- sqrt(fit1$sigma[1,1])
+  })
+  model({
+    # 2-compartment model
+    # ...
+  })
+}
+
+fit2 <- nlmixr(model_complex, data, est = "saem")
+```
+
+### Grid Search for Initial Values
+
+```r
+# For problematic models, test multiple starting values
+
+initial_grid <- expand.grid(
+  tcl = log(c(3, 5, 7)),
+  tv = log(c(15, 20, 25)),
+  tka = log(c(0.5, 1, 2))
+)
+
+results <- list()
+
+for (i in 1:nrow(initial_grid)) {
+  inits <- as.numeric(initial_grid[i, ])
+
+  fit_temp <- try(
+    nlmixr(model, data, est = "saem",
+           control = saemControl(
+             inits = list(tcl = inits[1], tv = inits[2], tka = inits[3])
+           )),
+    silent = TRUE
+  )
+
+  if (!inherits(fit_temp, "try-error")) {
+    results[[i]] <- list(
+      inits = inits,
+      objf = fit_temp$objf,
+      converged = !is.null(fit_temp$message)
+    )
+  }
+}
+
+# Choose best
+best_idx <- which.min(sapply(results, function(x) x$objf))
+best_fit <- results[[best_idx]]
+```
+
+## Model Complexity Optimization {#sec-model-complexity}
+
+### Simplify When Possible
+
+```r
+# Original: Full covariance
+eta.cl + eta.v + eta.ka ~ c(0.09, 0.01, 0.04, 0.005, 0.01, 0.16)
+
+# Simplified: Diagonal (if correlations small)
+eta.cl ~ 0.09
+eta.v ~ 0.04
+eta.ka ~ 0.16
+
+# Speedup: ~30% faster estimation
+```
+
+### Fix Poorly Identified Parameters
+
+```r
+# If parameter has RSE > 50%, consider fixing
+
+fit_full <- nlmixr(model, data, est = "focei")
+
+# Check RSE
+rse <- fit_full$parFixedDf$SE / abs(fit_full$parFixed) * 100
+
+# Fix problematic parameters
+model_fixed <- function() {
+  ini({
+    tcl <- fit_full$parFixed["tcl"]
+    tv <- fit_full$parFixed["tv"]
+    tka <- fix(fit_full$parFixed["tka"])  # Fix if RSE > 50%
+
+    # ...
+  })
+  # ...
+}
+
+fit_fixed <- nlmixr(model_fixed, data, est = "focei")
+# Faster and often more stable
+```
+
+## Caching and Memoization {#sec-caching}
+
+### Cache Expensive Computations
+
+```r
+library(memoise)
+
+# Expensive function: fit model
+fit_model_expensive <- function(model, data, method) {
+  nlmixr(model, data, est = method)
+}
+
+# Memoized version (caches results)
+fit_model_cached <- memoise(fit_model_expensive)
+
+# First call: slow
+system.time(fit1 <- fit_model_cached(my_model, data, "focei"))
+
+# Second call with same inputs: instant
+system.time(fit2 <- fit_model_cached(my_model, data, "focei"))
+# Returns cached result
+
+# Clear cache when needed
+forget(fit_model_cached)
+```
+
+### Save Intermediate Results
+
+```r
+# For long workflows, save intermediate steps
+
+# Check if fit exists
+if (file.exists("fits/fit_base.rds")) {
+  fit_base <- readRDS("fits/fit_base.rds")
+} else {
+  fit_base <- nlmixr(model_base, data, est = "focei")
+  saveRDS(fit_base, "fits/fit_base.rds")
+}
+
+# Same for subsequent steps
+if (file.exists("fits/fit_cov.rds")) {
+  fit_cov <- readRDS("fits/fit_cov.rds")
+} else {
+  fit_cov <- nlmixr(model_cov, data, est = "focei",
+                     control = foceiControl(inits = fit_base))
+  saveRDS(fit_cov, "fits/fit_cov.rds")
+}
+```
+
+## Incremental Model Building {#sec-incremental-building}
+
+### Modular Workflow
+
+```r
+library(targets)  # For workflow management
+
+# Define workflow steps
+tar_plan(
+  # Step 1: Load data
+  tar_target(data_raw, read_data("data/study.csv")),
+
+  # Step 2: Clean data
+  tar_target(data_clean, clean_data(data_raw)),
+
+  # Step 3: Fit base model
+  tar_target(fit_base, nlmixr(model_base, data_clean, est = "saem")),
+
+  # Step 4: Refine with FOCEI
+  tar_target(fit_base_focei,
+             nlmixr(model_base, data_clean, est = "focei",
+                    control = foceiControl(inits = fit_base))),
+
+  # Step 5: Add covariates
+  tar_target(fit_cov,
+             nlmixr(model_cov, data_clean, est = "focei",
+                    control = foceiControl(inits = fit_base_focei))),
+
+  # Step 6: Diagnostics
+  tar_target(vpc_result, vpc(fit_cov, n = 1000)),
+
+  # Step 7: Report
+  tar_target(report, render_report(fit_cov, vpc_result))
+)
+
+# Run workflow (only re-runs changed steps)
+tar_make()
+
+# Visualize workflow
+tar_visnetwork()
+```
+
+## Profiling Slow Models {#sec-profiling}
+
+### Identify Bottlenecks
+
+```r
+library(profvis)
+
+profvis({
+  fit <- nlmixr(my_model, data, est = "focei")
+})
+
+# Interactive flame graph shows:
+# - Time in ODE solving
+# - Time in likelihood calculation
+# - Time in gradient calculation
+```
+
+### Optimize ODE Solving
+
+```r
+# Test different solvers for your model
+library(microbenchmark)
+
+ev_test <- et(amt = 1000, ii = 24, addl = 6) %>%
+           et(seq(0, 168, by = 1))
+
+mb <- microbenchmark(
+  liblsoda = rxSolve(my_model, ev_test, method = "liblsoda"),
+  lsoda = rxSolve(my_model, ev_test, method = "lsoda"),
+  dop853 = rxSolve(my_model, ev_test, method = "dop853"),
+  times = 20
+)
+
+# Use fastest method
+fastest_method <- names(which.min(summary(mb)$median))
+
+fit <- nlmixr(my_model, data, est = "focei",
+               control = foceiControl(
+                 rxControl = rxControl(method = fastest_method)
+               ))
+```
+
+## Memory Optimization {#sec-memory-optimization}
+
+### Reduce Memory Footprint
+
+```r
+# 1. Don't keep unnecessary large objects
+fit <- nlmixr(model, data, est = "focei")
+
+# Extract what you need
+params <- fit$parFixed
+omega <- fit$omega
+sigma <- fit$sigma
+
+# Remove large fit object
+rm(fit)
+gc()
+
+# 2. Process data in chunks (for very large datasets)
+process_in_chunks <- function(data, chunk_size = 10000) {
+  n_chunks <- ceiling(nrow(data) / chunk_size)
+
+  results <- list()
+
+  for (i in 1:n_chunks) {
+    start_row <- (i-1) * chunk_size + 1
+    end_row <- min(i * chunk_size, nrow(data))
+
+    chunk <- data[start_row:end_row, ]
+
+    # Process chunk
+    result_chunk <- process_chunk(chunk)
+
+    results[[i]] <- result_chunk
+
+    # Clear chunk
+    rm(chunk)
+    gc()
+  }
+
+  do.call(rbind, results)
+}
+```
+
+## Large-Scale Analysis Optimization {#sec-large-scale}
+
+### Efficient Model Comparison
+
+```r
+# Instead of fitting all models sequentially
+# Use parallel processing with efficient caching
+
+library(future.apply)
+plan(multisession, workers = 8)
+
+models <- list(
+  base = model_base,
+  wt_cl = model_wt_cl,
+  wt_cl_v = model_wt_cl_v,
+  wt_cl_v_age = model_wt_cl_v_age
+)
+
+# Fit in parallel
+fits <- future_lapply(models, function(mod) {
+  nlmixr(mod, data, est = "focei")
+}, future.seed = TRUE)
+
+# Compare
+comparison <- data.frame(
+  Model = names(fits),
+  OFV = sapply(fits, function(f) f$objf),
+  AIC = sapply(fits, AIC),
+  BIC = sapply(fits, BIC)
+)
+```
+
+### Adaptive Tolerance
+
+```r
+# Start with loose tolerances, tighten for final fit
+
+# Quick fit (loose tolerances)
+fit_quick <- nlmixr(model, data, est = "focei",
+                     control = foceiControl(
+                       rxControl = rxControl(
+                         atol = 1e-6,
+                         rtol = 1e-4
+                       ),
+                       maxOuterIterations = 100
+                     ))
+
+# Final fit (tight tolerances)
+fit_final <- nlmixr(model, data, est = "focei",
+                     control = foceiControl(
+                       inits = fit_quick,
+                       rxControl = rxControl(
+                         atol = 1e-8,
+                         rtol = 1e-6
+                       ),
+                       maxOuterIterations = 500
+                     ))
+```
+
+## Diagnostic Shortcuts {#sec-diagnostic-shortcuts}
+
+### Quick Checks
+
+```r
+# For iterative model development, use quick diagnostics
+
+# Quick VPC (fewer simulations)
+vpc_quick <- vpc(fit, n = 100)  # Instead of 1000
+
+# Subset VPC (representative subjects)
+ids_subset <- sample(unique(data$ID), 50)
+data_subset <- data[data$ID %in% ids_subset, ]
+
+vpc_subset <- vpc(fit, data = data_subset, n = 500)
+
+# Quick bootstrap (parallel, fewer runs)
+boot_quick <- run_bootstrap(fit, data, n_boot = 50, n_cores = 8)
+# Use for screening; full bootstrap (n=200) for final model only
+```
+
+## Summary
+
+**Key Optimization Strategies:**
+
+| Strategy | Speedup | Effort | When to Use |
+|----------|---------|--------|-------------|
+| **Better initial estimates** | 2-5x | Low | Always |
+| **Fix poor parameters** | 1.5-2x | Low | Identifiability issues |
+| **Simplify BSV structure** | 1.3-2x | Low | Correlations small |
+| **Optimal solver** | 1.5-3x | Low | Complex ODEs |
+| **Parallel processing** | 4-8x | Low | Always |
+| **Caching** | ∞ (reuse) | Medium | Iterative workflows |
+| **targets workflow** | Variable | High | Large projects |
+
+**Optimization Checklist:**
+
+- [ ] Use SAEM → FOCEI workflow
+- [ ] Start with simple model, build complexity
+- [ ] Fix poorly identified parameters
+- [ ] Use diagonal omega when justified
+- [ ] Test different ODE solvers
+- [ ] Enable parallel processing
+- [ ] Cache intermediate results
+- [ ] Profile slow sections
+- [ ] Use appropriate tolerances
+
+**Common Mistakes:**
+
+- Over-tight ODE tolerances (unnecessary precision)
+- Not using SAEM estimates as FOCEI starting point
+- Full diagnostics for every iteration (use quick checks)
+- Not parallelizing embarrassingly parallel tasks
+- Fitting all models from scratch (reuse when possible)
+
+## Exercises
+
+1. **Initial Estimates**: Fit model with poor vs good initial estimates. Compare time and final parameters.
+
+2. **Simplification**: Test diagonal vs block omega for your model. Compare speed and parameter estimates.
+
+3. **Workflow**: Implement targets workflow for model comparison. Verify that changing one model doesn't re-run others.
+
+4. **Profiling**: Profile a slow model. Identify bottleneck and optimize.
+
+5. **Tolerance Testing**: Test atol/rtol from 1e-6 to 1e-10. Plot runtime vs prediction accuracy.
+
+6. **Comprehensive**: Take a slow analysis and apply all optimization strategies. Document speedup achieved.
+
+## Further Reading
+
+- nlmixr2 performance: `vignette("performance", package = "nlmixr2")`
+- targets workflow: https://books.ropensci.org/targets/
+- Profiling R code: Advanced R (Wickham, 2019)
+- Memoization: memoise package documentation

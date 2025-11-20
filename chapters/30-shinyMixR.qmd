@@ -1,0 +1,611 @@
+# shinyMixR: Interactive Model Building {#sec-shinymixr}
+
+**shinyMixR** brings the power of nlmixr2 to a graphical user interface, making pharmacometric modeling accessible through point-and-click interactions while maintaining the reproducibility of code-based workflows.
+
+## What is shinyMixR?
+
+shinyMixR is a Shiny-based graphical interface that allows you to:
+
+- **Build models visually** - Define compartments, parameters, and covariates through forms
+- **Run estimations interactively** - Execute fits and monitor progress in real-time
+- **Explore results dynamically** - Generate diagnostic plots on-the-fly
+- **Export code** - Generate reproducible R scripts from GUI actions
+- **Collaborate** - Share projects with team members
+- **Learn nlmixr2** - Understand nlmixr2 syntax through interactive examples
+
+::: {.callout-tip}
+## Best of Both Worlds
+
+shinyMixR bridges the gap between GUI and code:
+- Start in the GUI for rapid prototyping
+- Export to code for production workflows
+- Use both interchangeably
+:::
+
+## Installation
+
+```{r}
+#| eval: false
+# Install from CRAN
+install.packages("shinyMixR")
+
+# Or development version
+remotes::install_github("RichardHooijmaijers/shinyMixR")
+```
+
+### System Requirements
+
+- R 4.0.0 or later
+- nlmixr2 and dependencies installed
+- Modern web browser (Chrome, Firefox, Edge)
+- Sufficient RAM for modeling (8GB minimum, 16GB recommended)
+
+## Launching shinyMixR
+
+### Basic Launch
+
+```{r}
+#| eval: false
+library(shinyMixR)
+
+# Launch with default settings
+run_shinymixr()
+```
+
+This opens shinyMixR in your default web browser.
+
+### Project-Based Launch
+
+```{r}
+#| eval: false
+# Create and launch a new project
+run_shinymixr(project = "my_pk_analysis")
+
+# Launch existing project
+run_shinymixr(project = "path/to/existing/project")
+```
+
+### Advanced Options
+
+```{r}
+#| eval: false
+# Specify port and host
+run_shinymixr(
+  port = 3838,
+  host = "0.0.0.0",  # Allow remote access
+  launch.browser = TRUE
+)
+```
+
+## User Interface Overview
+
+The shinyMixR interface has several main sections:
+
+### 1. Navigation Panel (Left Sidebar)
+
+- **Home**: Project overview and quick actions
+- **Data**: Import and explore datasets
+- **Model**: Define and edit models
+- **Estimate**: Run fits and control settings
+- **Diagnose**: View diagnostic plots
+- **Simulate**: Run simulations
+- **Report**: Generate reports
+- **Settings**: Configure preferences
+
+### 2. Main Workspace (Center)
+
+Dynamic content area that changes based on selected tab.
+
+### 3. Status Panel (Right Sidebar)
+
+- Current model status
+- Estimation progress
+- Recent actions log
+- Quick links
+
+## Workflow: Building Your First Model
+
+### Step 1: Create a Project
+
+1. Launch shinyMixR
+2. Click **New Project**
+3. Enter project name: "Theophylline_1cmt"
+4. Click **Create**
+
+### Step 2: Import Data
+
+Navigate to **Data** tab:
+
+1. Click **Load Example Data** → Select "Theophylline"
+2. Or upload your own CSV/RDS file
+3. Preview data table
+4. Map columns:
+   - ID column → `id`
+   - Time column → `time`
+   - DV column → `dv`
+   - EVID column → `evid`
+   - AMT column → `amt`
+
+### Step 3: Build Model Structure
+
+Navigate to **Model** tab:
+
+#### Compartments
+
+1. Click **Add Compartment**
+2. Name: "depot"
+3. Click **Add Compartment** again
+4. Name: "central"
+
+#### Parameters
+
+Define initial estimates:
+
+| Parameter | Type | Initial Value | Lower | Upper |
+|-----------|------|---------------|-------|-------|
+| tka | THETA | 0.45 | 0 | 5 |
+| tcl | THETA | 1 | 0 | 10 |
+| tv | THETA | 3.45 | 0 | 100 |
+
+#### Between-Subject Variability
+
+Add omega terms:
+
+| Parameter | Initial Value | Type |
+|-----------|---------------|------|
+| eta.ka | 0.6 | Diagonal |
+| eta.cl | 0.3 | Diagonal |
+| eta.v | 0.1 | Diagonal |
+
+#### Residual Error
+
+| Parameter | Initial Value | Type |
+|-----------|---------------|------|
+| add.sd | 0.7 | Additive |
+
+#### Model Code
+
+Switch to **Code View** to see/edit generated model:
+
+```{r}
+#| eval: false
+function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv <- 3.45
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    d/dt(depot) = -ka * depot
+    d/dt(center) = ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
+  })
+}
+```
+
+### Step 4: Configure Estimation
+
+Navigate to **Estimate** tab:
+
+1. **Method**: Select "SAEM" (quick) or "FOCEi" (precise)
+2. **Control Settings**:
+   - SAEM: nBurn = 300, nEm = 300
+   - FOCEi: outerOpt = "bobyqa"
+3. **Convergence**: Keep defaults
+4. Click **Run Estimation**
+
+### Step 5: Monitor Progress
+
+Watch real-time updates:
+
+- Parameter trace plots
+- Objective function value
+- Iteration counter
+- Estimated time remaining
+
+### Step 6: View Results
+
+Once complete, view:
+
+- **Parameter Estimates**: Table with SEs and CVs
+- **Convergence Diagnostics**: Trace plots
+- **Model Summary**: OFV, AIC, BIC
+
+### Step 7: Generate Diagnostics
+
+Navigate to **Diagnose** tab:
+
+Select plots to generate:
+
+- ☑ DV vs PRED
+- ☑ DV vs IPRED
+- ☑ CWRES vs TIME
+- ☑ CWRES vs PRED
+- ☑ ETA distributions
+- ☑ Individual fits
+- ☑ VPC
+
+Click **Generate Plots**
+
+### Step 8: Export Results
+
+Navigate to **Report** tab:
+
+1. Select report template
+2. Choose format (Word/HTML/PDF)
+3. Include:
+   - ☑ Model code
+   - ☑ Parameter estimates
+   - ☑ Diagnostic plots
+   - ☑ Individual predictions
+4. Click **Generate Report**
+
+### Step 9: Export Code
+
+Download reproducible R script:
+
+1. Click **Export** → **R Script**
+2. Save as `theophylline_analysis.R`
+3. Script contains all steps performed in GUI
+
+## Advanced Features
+
+### Covariate Model Building
+
+#### Automatic Covariate Selection
+
+1. Navigate to **Model** → **Covariates**
+2. Select available covariates:
+   - ☑ Weight
+   - ☑ Age
+   - ☑ Sex
+3. Select parameters to test:
+   - ☑ CL
+   - ☑ V
+4. Choose method:
+   - Forward selection
+   - Backward elimination
+   - Stepwise
+5. Set criteria (e.g., ΔOFV > 3.84 for p < 0.05)
+6. Click **Run Covariate Search**
+
+#### Manual Covariate Addition
+
+In model editor:
+
+```{r}
+#| eval: false
+model({
+  # Add weight effect on CL
+  cl <- exp(tcl + beta_wt_cl * (wt - 70) + eta.cl)
+})
+```
+
+Add `beta_wt_cl` to theta parameters.
+
+### Model Comparison
+
+1. Fit multiple models
+2. Navigate to **Compare** tab
+3. Select models to compare
+4. View comparison table:
+   - OFV
+   - ΔOFV
+   - AIC
+   - BIC
+   - Parameters
+   - Convergence status
+
+### Simulation from Fitted Model
+
+Navigate to **Simulate** tab:
+
+1. Select fitted model
+2. Define scenario:
+   - Dosing: 300 mg Q12h
+   - Duration: 7 days
+   - Subjects: 1000
+3. Click **Simulate**
+4. View predictions:
+   - Median and percentiles
+   - Individual profiles (sample)
+   - Summary statistics
+
+### Bootstrap Analysis
+
+1. Navigate to **Estimate** → **Bootstrap**
+2. Settings:
+   - Number of bootstraps: 200
+   - Stratify by: ID
+   - Parallel cores: 4
+3. Click **Run Bootstrap**
+4. Monitor progress (can take time)
+5. View results:
+   - Parameter distributions
+   - 95% confidence intervals
+   - Comparison with SEs from estimation
+
+## Customization
+
+### Model Templates
+
+Create reusable templates:
+
+1. Define model structure
+2. Save as template
+3. Apply to new projects
+
+Example templates included:
+- 1-compartment oral
+- 2-compartment IV
+- 3-compartment oral + IV
+- Indirect response models
+- TMDD models
+
+### Plot Themes
+
+Customize diagnostic plots:
+
+1. Navigate to **Settings** → **Plots**
+2. Choose theme:
+   - Minimal
+   - Classic
+   - Dark mode
+   - Custom
+3. Adjust:
+   - Font size
+   - Point size
+   - Line width
+   - Color schemes
+
+### Project Settings
+
+Configure project-wide options:
+
+- Default estimation method
+- Number of significant figures
+- Parallel processing cores
+- Auto-save frequency
+
+## Collaboration Features
+
+### Sharing Projects
+
+```{r}
+#| eval: false
+# Export project bundle
+export_project("theophylline_1cmt", output = "project.zip")
+
+# Import project
+import_project("project.zip")
+```
+
+Project bundles contain:
+- Data files
+- Model definitions
+- Fit results
+- Diagnostic plots
+- Settings
+
+### Version Control Integration
+
+shinyMixR projects work with git:
+
+```bash
+cd my_pk_analysis
+git init
+git add .
+git commit -m "Initial model"
+```
+
+Changes tracked:
+- Model code modifications
+- Estimation results
+- Configuration changes
+
+## Teaching and Learning
+
+### Interactive Tutorials
+
+shinyMixR includes built-in tutorials:
+
+1. Navigate to **Help** → **Tutorials**
+2. Select tutorial:
+   - Getting Started
+   - Building Your First Model
+   - Covariate Modeling
+   - Advanced Features
+
+### Example Datasets
+
+Included datasets with solutions:
+- Theophylline (1-cmt oral)
+- Warfarin (2-cmt PK/PD)
+- Phenobarbital (1-cmt with covariates)
+
+### Code Learning Mode
+
+Enable to see generated code in real-time:
+
+1. **Settings** → **Code Display** → "Always show"
+2. As you click GUI elements, see corresponding R code
+3. Learn nlmixr2 syntax by example
+
+## Limitations and Considerations
+
+::: {.callout-warning}
+## When GUI Might Not Be Ideal
+
+- **Very complex models**: Extensive custom code easier in script
+- **Batch processing**: Multiple models better with scripting
+- **Version control**: Code-based workflows more git-friendly
+- **Reproducibility**: Scripts are the gold standard
+- **Large datasets**: Performance may be slower in GUI
+
+**Recommendation**: Use shinyMixR for exploration, export to scripts for production.
+:::
+
+## Best Practices
+
+### 1. Regular Exports
+
+Export code frequently:
+```{r}
+#| eval: false
+# Export after major changes
+export_code("model_v1.R")
+export_code("model_v2.R")
+```
+
+### 2. Document Changes
+
+Use the built-in notes feature:
+- Click **Notes** button
+- Document model changes
+- Record rationale for decisions
+
+### 3. Incremental Model Building
+
+- Start simple (base model)
+- Save each iteration
+- Build complexity gradually
+- Compare models at each step
+
+### 4. Validate Results
+
+After GUI fitting:
+- Export code
+- Run in R directly
+- Confirm results match
+
+## Integration with nlmixr2 Ecosystem
+
+### Export to ggPMX
+
+```{r}
+#| eval: false
+# From shinyMixR fit
+library(ggPMX)
+pmx <- pmx_nlmixr(shinymixr_fit)
+pmx_plot_dv_pred(pmx)
+```
+
+### Export to xpose
+
+```{r}
+#| eval: false
+library(xpose.nlmixr2)
+xpdb <- xpose_data_nlmixr(shinymixr_fit)
+dv_vs_pred(xpdb)
+```
+
+### Export to nlmixr2rpt
+
+```{r}
+#| eval: false
+library(nlmixr2rpt)
+nlmixr2Report(shinymixr_fit, output = "report.docx")
+```
+
+## Troubleshooting
+
+### Common Issues
+
+**1. App won't launch**
+```{r}
+#| eval: false
+# Check dependencies
+library(shinyMixR)
+run_shinymixr()
+
+# If error, reinstall
+remove.packages("shinyMixR")
+install.packages("shinyMixR")
+```
+
+**2. Estimation fails**
+- Check data format (NONMEM style)
+- Verify initial estimates reasonable
+- Try different estimation method
+- Check model syntax in Code View
+
+**3. Slow performance**
+- Reduce dataset size for testing
+- Use SAEM instead of FOCEi initially
+- Close unnecessary browser tabs
+- Increase R memory limit
+
+**4. Plots not generating**
+- Ensure fit completed successfully
+- Check diagnostic package installed (ggPMX)
+- Try different plot type
+
+## Example: Complete Workflow
+
+Here's a complete workflow video transcript:
+
+```
+1. Launch shinyMixR
+2. New Project: "Warfarin_Analysis"
+3. Data tab → Upload warfarin.csv
+4. Model tab → Select template "2-cmt PK/PD"
+5. Modify initial estimates based on literature
+6. Estimate tab → SAEM (quick fit)
+7. Review convergence diagnostics
+8. Estimate tab → FOCEi (final fit)
+9. Diagnose tab → Generate all plots
+10. Review GOF plots → Fit looks good
+11. Model tab → Covariates → Add weight on CL
+12. Re-estimate with FOCEi
+13. Compare tab → Compare base vs covariate model
+14. ΔOFV = 45 → Weight significant
+15. Simulate tab → Multiple dosing scenarios
+16. Report tab → Generate Word report
+17. Export → Download R script for reproducibility
+```
+
+Total time: ~30 minutes (including estimation)
+
+## Summary
+
+shinyMixR provides:
+
+✓ **Accessible interface** for non-programmers
+✓ **Rapid prototyping** for experienced users
+✓ **Code generation** for reproducibility
+✓ **Interactive diagnostics** for model evaluation
+✓ **Teaching tool** for learning nlmixr2
+✓ **Collaboration** through project sharing
+
+It's an excellent addition to the nlmixr2 ecosystem, particularly for:
+- Learning pharmacometric modeling
+- Quick exploratory analyses
+- Teaching and training
+- Stakeholder demonstrations
+- Teams with mixed programming skills
+
+## Next Steps
+
+Chapter 31 explores **nlmixr2rpt** and other reporting tools for creating publication-ready documents and presentations from your nlmixr2 analyses.
+
+::: {.callout-tip}
+## Try It Yourself
+
+The best way to learn shinyMixR is to use it. Start with the included theophylline example and work through building a model from scratch. Then export the code and examine how your GUI actions translate to nlmixr2 syntax.
+:::
+
+::: {.callout-note}
+## Resources
+
+- shinyMixR GitHub: [github.com/RichardHooijmaijers/shinyMixR](https://github.com/RichardHooijmaijers/shinyMixR)
+- Video tutorials: Check the GitHub repository for demos
+- User guide: Included in package vignettes
+:::

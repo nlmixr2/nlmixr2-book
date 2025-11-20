@@ -1,0 +1,794 @@
+# Optimal Design for Population Studies {#sec-optimal-design}
+
+Designing efficient studies is critical in pharmacometrics. Optimal design uses mathematical criteria to determine the best sampling times, dose levels, and sample sizes to maximize information while minimizing cost and burden. This chapter covers optimal design theory and implementation using nlmixr2 and related tools.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Understand Fisher Information Matrix (FIM) and design criteria
+- Perform D-optimal design calculations
+- Optimize sampling schedules for population PK studies
+- Design dose-ranging studies
+- Evaluate design efficiency and robustness
+- Use PopED for comprehensive optimal design
+- Adapt designs for special populations
+- Balance statistical and practical considerations
+
+## Why Optimal Design? {#sec-why-optimal-design}
+
+**Traditional approach:** Sample at "standard" times (pre-dose, 1h, 2h, 4h, 8h, 24h)
+
+**Problems:**
+- May miss critical information (e.g., peak concentration)
+- Inefficient (many samples provide redundant information)
+- One-size-fits-all (doesn't account for drug properties)
+
+**Optimal design approach:** Choose sampling strategy to maximize information about parameters of interest.
+
+**Benefits:**
+- Fewer samples for same precision
+- Lower cost and burden
+- Better parameter estimates
+- Ethical (minimizes unnecessary sampling)
+
+## Fisher Information Matrix (FIM) {#sec-fisher-information}
+
+### Theory
+
+The FIM quantifies information about parameters from a study design:
+
+$$M(\xi, \theta) = \sum_{i=1}^{N} \frac{\partial f_i}{\partial \theta} V_i^{-1} \frac{\partial f_i}{\partial \theta}^T$$
+
+where:
+- $f_i$: Model predictions for individual $i$
+- $\theta$: Parameter vector
+- $V_i$: Variance-covariance of observations
+- $\xi$: Design (sampling times, doses)
+
+**Key insight:** Inverse FIM $\approx$ parameter variance-covariance matrix.
+
+$$\text{Var}(\hat{\theta}) \approx M^{-1}(\xi, \theta)$$
+
+Better design → larger FIM → smaller $M^{-1}$ → lower parameter uncertainty.
+
+### Design Criteria
+
+**D-optimal:** Maximize determinant of FIM
+
+$$\xi_D = \arg\max_\xi \det(M(\xi, \theta))$$
+
+Minimizes volume of confidence ellipsoid (balanced precision across all parameters).
+
+**A-optimal:** Minimize trace of $M^{-1}$
+
+$$\xi_A = \arg\min_\xi \text{tr}(M^{-1}(\xi, \theta))$$
+
+Minimizes average parameter variance.
+
+**E-optimal:** Maximize minimum eigenvalue of FIM
+
+$$\xi_E = \arg\max_\xi \lambda_{\min}(M(\xi, \theta))$$
+
+Maximizes precision of worst-estimated parameter.
+
+**c-optimal:** Maximize information about specific parameter combination
+
+$$\xi_c = \arg\max_\xi c^T M^{-1}(\xi, \theta) c$$
+
+Useful for dose selection (focus on clearance, not all parameters).
+
+::: {.callout-note}
+## Which Criterion to Use?
+
+- **D-optimal**: Most common, balances all parameters
+- **A-optimal**: Similar to D-optimal, sometimes more stable
+- **E-optimal**: When one parameter is poorly identified
+- **c-optimal**: When specific parameter(s) critical (e.g., clearance for dosing)
+
+Usually D-optimal is the default choice.
+:::
+
+## Optimal Design with PopED {#sec-poped}
+
+PopED (Population Experimental Design) is the gold standard tool.
+
+### Installation
+
+```r
+# Install PopED
+install.packages("PopED")
+
+library(PopED)
+```
+
+### Basic Workflow
+
+**1. Define model**
+
+```r
+library(PopED)
+
+# PK model function
+ff_1cpt <- function(model_switch, xt, parameters, poped.db) {
+  with(as.list(parameters), {
+    # One-compartment first-order absorption
+    ka <- KA
+    ke <- CL / V
+
+    # Predictions at each sampling time
+    y <- numeric(length(xt))
+
+    for (i in 1:length(xt)) {
+      t <- xt[i]
+
+      if (t == 0) {
+        y[i] <- 0
+      } else {
+        y[i] <- (DOSE * ka / V / (ka - ke)) *
+                (exp(-ke * t) - exp(-ka * t))
+      }
+    }
+
+    return(list(y = y, poped.db = poped.db))
+  })
+}
+
+# Parameter variance model (BSV and residual error)
+feps <- function(model_switch, xt, parameters, epsi, poped.db) {
+  return(list(y = epsi[, 1], poped.db = poped.db))
+}
+
+fg <- function(x, a, bpop, b, bocc) {
+  # Parameter model (covariate effects could go here)
+  parameters <- c(
+    CL = bpop[1] * exp(b[1]),
+    V = bpop[2] * exp(b[2]),
+    KA = bpop[3] * exp(b[3]),
+    DOSE = a[1]
+  )
+  return(parameters)
+}
+```
+
+**2. Define design space**
+
+```r
+# Initial design: sample at 1, 2, 4, 8, 12, 24h
+xt_init <- c(1, 2, 4, 8, 12, 24)
+
+# Design space: can sample anywhere from 0 to 24h
+minxt <- c(0, 0, 0, 0, 0, 0)
+maxxt <- c(24, 24, 24, 24, 24, 24)
+
+# Population parameters (typical values)
+bpop <- c(
+  CL = 5,     # L/h
+  V = 20,     # L
+  KA = 1      # 1/h
+)
+
+# BSV (variance)
+d <- c(
+  CL = 0.09,   # 30% CV
+  V = 0.04,    # 20% CV
+  KA = 0.25    # 50% CV
+)
+
+# Residual error (proportional)
+sigma <- c(0.15^2)
+
+# Dose (fixed design variable)
+a <- c(DOSE = 1000)
+
+# Number of subjects
+groupsize <- 32
+```
+
+**3. Create PopED database**
+
+```r
+poped_db <- create.poped.database(
+  ff_fun = ff_1cpt,
+  fg_fun = fg,
+  fError_fun = feps,
+  bpop = bpop,
+  d = d,
+  sigma = sigma,
+  groupsize = groupsize,
+  xt = xt_init,
+  minxt = minxt,
+  maxxt = maxxt,
+  a = a
+)
+```
+
+**4. Evaluate initial design**
+
+```r
+# Calculate FIM and parameter precision
+eval_init <- evaluate.design(poped_db)
+
+# View RSE (relative standard error) for each parameter
+print(eval_init$rse)
+
+# Example output:
+#    CL     V    KA  d_CL  d_V d_KA sigma
+#   4.2   3.8  12.5   18   22   35    8.2
+```
+
+**5. Optimize design**
+
+```r
+# D-optimal design
+output <- poped_optim(
+  poped_db,
+  opt_xt = TRUE,        # Optimize sampling times
+  parallel = TRUE,
+  parallel_type = "multicore",
+  num_cores = 4
+)
+
+# Optimal sampling times
+print(output$xt)
+
+# RSE with optimal design
+print(output$rse)
+
+# Plot improvement
+plot_model_prediction(
+  poped_db = output$poped.db,
+  model_num_points = 300
+)
+```
+
+### Optimal Design Results Interpretation
+
+```r
+# Compare initial vs optimal
+comparison <- data.frame(
+  Parameter = names(eval_init$rse),
+  RSE_initial = eval_init$rse,
+  RSE_optimal = output$rse,
+  Improvement = (eval_init$rse - output$rse) / eval_init$rse * 100
+)
+
+print(comparison)
+
+# Example:
+#  Parameter  RSE_initial  RSE_optimal  Improvement
+#  CL              4.2         3.1          26%
+#  V               3.8         2.9          24%
+#  KA             12.5         8.2          34%
+#  ...
+```
+
+## Dose-Ranging Studies {#sec-dose-ranging}
+
+Optimize dose levels to characterize dose-response.
+
+### Multiple Dose Levels
+
+```r
+# Design with 3 dose levels
+poped_db_doses <- create.poped.database(
+  ff_fun = ff_1cpt,
+  fg_fun = fg,
+  fError_fun = feps,
+  bpop = bpop,
+  d = d,
+  sigma = sigma,
+  groupsize = c(20, 20, 20),  # 20 subjects per dose
+  xt = list(                   # Different sampling per dose
+    c(1, 2, 4, 8, 24),        # Dose 1
+    c(1, 2, 4, 8, 24),        # Dose 2
+    c(1, 2, 4, 8, 24)         # Dose 3
+  ),
+  minxt = list(
+    c(0, 0, 0, 0, 0),
+    c(0, 0, 0, 0, 0),
+    c(0, 0, 0, 0, 0)
+  ),
+  maxxt = list(
+    c(24, 24, 24, 24, 24),
+    c(24, 24, 24, 24, 24),
+    c(24, 24, 24, 24, 24)
+  ),
+  a = list(                    # Different doses
+    c(DOSE = 100),
+    c(DOSE = 300),
+    c(DOSE = 1000)
+  )
+)
+
+# Optimize
+output_doses <- poped_optim(poped_db_doses, opt_xt = TRUE, opt_a = TRUE)
+
+# Optimal doses
+print(output_doses$a)
+```
+
+### c-Optimal for Clearance
+
+Focus on estimating CL precisely (for dose selection):
+
+```r
+# c-vector: weights for parameters
+# [CL, V, KA, d_CL, d_V, d_KA, sigma]
+c_vector <- c(1, 0, 0, 0, 0, 0, 0)  # Focus on CL only
+
+poped_db_copt <- create.poped.database(
+  ff_fun = ff_1cpt,
+  # ... same as before ...
+  ds_index = c(1, 0, 0, 0, 0, 0, 0)  # c-optimal weights
+)
+
+output_copt <- poped_optim(poped_db_copt, opt_xt = TRUE)
+
+# Compare D-optimal vs c-optimal for CL
+cat("D-optimal CL RSE:", output$rse["CL"], "\n")
+cat("c-optimal CL RSE:", output_copt$rse["CL"], "\n")
+```
+
+## Sparse Sampling Designs {#sec-sparse-sampling}
+
+Not all subjects need all samples.
+
+### Windows-Based Design
+
+```r
+# Define sampling windows
+# Window 1: 0-2h (peak)
+# Window 2: 4-8h (distribution)
+# Window 3: 12-24h (elimination)
+
+# Each subject gets 1 sample per window
+sparse_design <- create.poped.database(
+  ff_fun = ff_1cpt,
+  # ...
+  xt = c(1, 6, 18),           # Representative times
+  minxt = c(0, 4, 12),        # Window starts
+  maxxt = c(2, 8, 24),        # Window ends
+  groupsize = 60,
+  discrete_xt = list(         # Allowed times within windows
+    c(0, 0.5, 1, 1.5, 2),
+    c(4, 5, 6, 7, 8),
+    c(12, 16, 18, 20, 24)
+  )
+)
+
+# Optimize within windows
+output_sparse <- poped_optim(sparse_design, opt_xt = TRUE)
+
+# Optimal times within each window
+print(output_sparse$xt)
+```
+
+### Staggered Sampling
+
+Different subjects sampled at different times:
+
+```r
+# 3 groups with different sampling schemes
+poped_db_stagger <- create.poped.database(
+  ff_fun = ff_1cpt,
+  # ...
+  groupsize = c(20, 20, 20),
+  xt = list(
+    c(0.5, 4, 24),    # Group 1: early + late
+    c(1, 8, 24),      # Group 2: peak + late
+    c(2, 12, 24)      # Group 3: post-peak + late
+  ),
+  # Optimize which times for which groups
+  bUseGrouped_xt = TRUE
+)
+
+output_stagger <- poped_optim(poped_db_stagger, opt_xt = TRUE)
+```
+
+## Sample Size Determination {#sec-sample-size}
+
+### Power Calculations
+
+Determine N needed to detect covariate effect:
+
+```r
+# Model with weight covariate on CL
+fg_cov <- function(x, a, bpop, b, bocc) {
+  # CL = CL_typ * (WT/70)^0.75
+  WT <- a[2]  # Weight as design variable
+  parameters <- c(
+    CL = bpop[1] * (WT / 70)^0.75 * exp(b[1]),
+    V = bpop[2] * exp(b[2]),
+    KA = bpop[3] * exp(b[3]),
+    DOSE = a[1]
+  )
+  return(parameters)
+}
+
+# Test different sample sizes
+sample_sizes <- c(20, 40, 60, 80, 100)
+rse_results <- data.frame()
+
+for (N in sample_sizes) {
+  poped_db_temp <- create.poped.database(
+    ff_fun = ff_1cpt,
+    fg_fun = fg_cov,
+    # ...
+    groupsize = N,
+    a = list(c(DOSE = 1000, WT = 70))
+  )
+
+  eval_temp <- evaluate.design(poped_db_temp)
+
+  rse_results <- rbind(rse_results, data.frame(
+    N = N,
+    RSE_CL = eval_temp$rse["CL"]
+  ))
+}
+
+# Plot
+library(ggplot2)
+
+ggplot(rse_results, aes(x = N, y = RSE_CL)) +
+  geom_line(size = 1) +
+  geom_hline(yintercept = 20, linetype = "dashed", color = "red") +
+  labs(title = "Sample Size vs CL Precision",
+       subtitle = "Red line: 20% RSE target",
+       x = "Number of Subjects",
+       y = "RSE for CL (%)") +
+  theme_bw()
+
+# Find N for RSE < 20%
+N_needed <- min(rse_results$N[rse_results$RSE_CL < 20])
+cat(sprintf("Need N = %d for CL RSE < 20%%\n", N_needed))
+```
+
+## Optimal Design for Special Populations {#sec-special-populations}
+
+### Pediatric Studies
+
+Account for limited sampling burden:
+
+```r
+# Pediatric design: maximum 3 samples per child
+poped_db_ped <- create.poped.database(
+  ff_fun = ff_1cpt,
+  # ...
+  groupsize = 40,
+  xt = c(1, 4, 12),         # Only 3 samples
+  minxt = c(0, 2, 8),
+  maxxt = c(2, 8, 24),
+  # Use scavenged opportunistic samples
+  bUseRandomSearch = TRUE   # Allow discrete times
+)
+
+# Optimize with constraint
+output_ped <- poped_optim(poped_db_ped, opt_xt = TRUE)
+```
+
+### Adaptive Designs
+
+Update design based on interim data:
+
+```r
+# Stage 1: Initial design with prior information
+stage1_db <- create.poped.database(
+  # ... with prior parameter estimates
+  bpop = bpop_prior,
+  d = d_prior
+)
+
+# Collect data from Stage 1
+# ... perform interim analysis ...
+# Get updated parameter estimates: bpop_interim, d_interim
+
+# Stage 2: Re-optimize with updated knowledge
+stage2_db <- create.poped.database(
+  # ... with interim estimates
+  bpop = bpop_interim,
+  d = d_interim
+)
+
+output_stage2 <- poped_optim(stage2_db, opt_xt = TRUE)
+
+# Use optimized design for Stage 2 enrollment
+```
+
+## Design Evaluation and Comparison {#sec-design-evaluation}
+
+### Efficiency
+
+Compare designs:
+
+```r
+# Calculate relative efficiency
+eval_design1 <- evaluate.design(poped_db_design1)
+eval_design2 <- evaluate.design(poped_db_design2)
+
+# D-efficiency
+det_FIM1 <- det(eval_design1$FIM)
+det_FIM2 <- det(eval_design2$FIM)
+
+efficiency <- (det_FIM2 / det_FIM1)^(1 / length(bpop))
+
+cat(sprintf("Design 2 is %.1f%% as efficient as Design 1\n",
+            efficiency * 100))
+
+# If efficiency = 0.8: Design 2 requires 25% more subjects
+# to achieve same precision
+```
+
+### Robustness to Misspecification
+
+Test sensitivity to parameter values:
+
+```r
+library(dplyr)
+
+# Define grid of parameter values
+CL_values <- seq(3, 7, by = 0.5)
+V_values <- seq(15, 25, by = 2)
+
+robustness <- expand.grid(CL = CL_values, V = V_values)
+robustness$RSE_CL <- NA
+
+for (i in 1:nrow(robustness)) {
+  # Update parameters
+  bpop_temp <- bpop
+  bpop_temp["CL"] <- robustness$CL[i]
+  bpop_temp["V"] <- robustness$V[i]
+
+  poped_db_temp <- create.poped.database(
+    ff_fun = ff_1cpt,
+    # ...
+    bpop = bpop_temp,
+    xt = output$xt  # Use optimal design
+  )
+
+  eval_temp <- evaluate.design(poped_db_temp)
+  robustness$RSE_CL[i] <- eval_temp$rse["CL"]
+}
+
+# Visualize robustness
+library(ggplot2)
+
+ggplot(robustness, aes(x = CL, y = V, fill = RSE_CL)) +
+  geom_tile() +
+  scale_fill_gradient2(low = "green", mid = "yellow", high = "red",
+                       midpoint = 10) +
+  labs(title = "Design Robustness to Parameter Uncertainty",
+       fill = "CL RSE (%)") +
+  theme_bw()
+```
+
+## Practical Considerations {#sec-practical-considerations}
+
+### Balancing Statistical and Operational
+
+Optimal design might suggest:
+- Sampling at 1.37h, 3.82h, 9.14h (impractical!)
+- All subjects at same time (clinic burden)
+
+**Solutions:**
+
+```r
+# 1. Round to practical times
+round_times <- function(times, interval = 0.5) {
+  round(times / interval) * interval
+}
+
+xt_practical <- round_times(output$xt, interval = 0.5)
+
+# 2. Constrain to discrete allowed times
+discrete_times <- c(0, 0.5, 1, 2, 3, 4, 6, 8, 12, 24)
+
+poped_db_discrete <- create.poped.database(
+  # ...
+  discrete_xt = list(discrete_times)
+)
+
+# 3. Group-based sampling
+# Stagger groups to spread clinic visits
+```
+
+### Cost Constraints
+
+Minimize samples subject to precision requirement:
+
+```r
+# Objective: minimize cost while RSE(CL) < 10%
+
+# Cost per sample
+cost_per_sample <- 50  # dollars
+cost_per_subject <- 200
+
+optimize_cost <- function(n_samples, n_subjects) {
+  # Create design with n_samples
+  xt_init <- seq(1, 24, length.out = n_samples)
+
+  poped_db <- create.poped.database(
+    ff_fun = ff_1cpt,
+    # ...
+    xt = xt_init,
+    groupsize = n_subjects
+  )
+
+  # Optimize
+  output <- poped_optim(poped_db, opt_xt = TRUE)
+
+  # Check if meets precision requirement
+  if (output$rse["CL"] < 10) {
+    total_cost <- n_subjects * (cost_per_subject + n_samples * cost_per_sample)
+    return(list(
+      cost = total_cost,
+      rse = output$rse["CL"],
+      feasible = TRUE
+    ))
+  } else {
+    return(list(feasible = FALSE))
+  }
+}
+
+# Test combinations
+results <- expand.grid(
+  n_samples = 3:8,
+  n_subjects = seq(20, 100, by = 10)
+)
+
+for (i in 1:nrow(results)) {
+  opt_result <- optimize_cost(results$n_samples[i], results$n_subjects[i])
+
+  if (opt_result$feasible) {
+    results$cost[i] <- opt_result$cost
+    results$rse[i] <- opt_result$rse
+  } else {
+    results$cost[i] <- NA
+  }
+}
+
+# Find minimum cost design
+best_idx <- which.min(results$cost)
+cat(sprintf("Optimal: %d subjects, %d samples, cost = $%.0f\n",
+            results$n_subjects[best_idx],
+            results$n_samples[best_idx],
+            results$cost[best_idx]))
+```
+
+## Integration with nlmixr2 {#sec-nlmixr2-integration}
+
+### Using nlmixr2 Model in PopED
+
+```r
+# Convert nlmixr2 model to PopED
+nlmixr2_to_poped <- function(fit) {
+  # Extract parameters
+  bpop <- fit$parFixed
+  d <- diag(fit$omega)
+
+  # Extract model structure
+  # ... (requires custom function)
+
+  return(list(bpop = bpop, d = d))
+}
+
+# Use fitted model for design optimization
+fit_nlmixr2 <- nlmixr(my_model, data, est = "focei")
+
+params_poped <- nlmixr2_to_poped(fit_nlmixr2)
+
+# Create PopED database with updated parameters
+poped_db_updated <- create.poped.database(
+  ff_fun = ff_1cpt,
+  # ...
+  bpop = params_poped$bpop,
+  d = params_poped$d
+)
+
+# Optimize for next study
+output_next <- poped_optim(poped_db_updated, opt_xt = TRUE)
+```
+
+### Simulation-Based Design
+
+When analytical FIM is difficult:
+
+```r
+library(rxode2)
+
+# Simulation-based evaluation
+eval_design_sim <- function(design, n_sim = 100) {
+  # Simulate datasets
+  results <- replicate(n_sim, {
+    # Simulate data with design
+    sim_data <- simulate_with_design(design)
+
+    # Fit model
+    fit <- nlmixr(my_model, sim_data, est = "focei")
+
+    # Extract parameter estimates
+    fit$parFixed
+  }, simplify = FALSE)
+
+  # Calculate standard errors
+  params_matrix <- do.call(rbind, results)
+  param_se <- apply(params_matrix, 2, sd)
+
+  # RSE
+  param_mean <- colMeans(params_matrix)
+  rse <- param_se / abs(param_mean) * 100
+
+  return(list(rse = rse, se = param_se))
+}
+
+# Compare designs
+design_A <- list(times = c(1, 4, 12, 24), N = 40)
+design_B <- list(times = c(2, 8, 24), N = 60)
+
+eval_A <- eval_design_sim(design_A, n_sim = 100)
+eval_B <- eval_design_sim(design_B, n_sim = 100)
+
+print(eval_A$rse)
+print(eval_B$rse)
+```
+
+## Summary
+
+**Key Concepts:**
+
+1. **Fisher Information**: Quantifies information from design
+2. **D-optimal**: Balances precision across all parameters
+3. **Sample size**: Determine N for desired precision
+4. **Sparse sampling**: Reduce burden while maintaining information
+5. **Robustness**: Check sensitivity to parameter uncertainty
+
+**PopED Workflow:**
+
+```
+1. Define model (ff, fg, feps functions)
+2. Specify design space (sampling windows, doses)
+3. Set initial design
+4. Evaluate initial design
+5. Optimize design
+6. Check robustness
+7. Apply practical constraints
+8. Implement in study
+```
+
+**Practical Recommendations:**
+
+- Start with D-optimal (most versatile)
+- Round optimal times to practical values
+- Check robustness to ±50% parameter uncertainty
+- Consider operational constraints early
+- Use adaptive designs when feasible
+- Document assumptions and sensitivity analyses
+
+**Next Steps:**
+
+- Chapter 25: Model-based simulations for dose selection
+- Chapter 26: Performance optimization for large studies
+- Case studies: See real optimal design applications
+
+## Exercises
+
+1. **Basic Optimization**: Use PopED to optimize sampling for 1-compartment oral model. Compare 4, 5, and 6 samples.
+
+2. **Dose Selection**: Design a 3-dose study to estimate dose-response. Optimize both doses and sampling times.
+
+3. **Sample Size**: Determine N needed to estimate clearance with RSE < 15% for a 2-compartment model.
+
+4. **Sparse Sampling**: Design a 3-sample-per-subject study. Compare D-optimal sparse design vs traditional sampling.
+
+5. **Robustness**: For an optimal design, test robustness to ±30% variation in each parameter. Identify most sensitive parameter.
+
+6. **Cost Optimization**: Given cost constraints ($200 per subject, $50 per sample, total budget $20,000), find optimal N and sampling strategy.
+
+## Further Reading
+
+- PopED theory: Nyberg et al. (2012) Computer Methods and Programs in Biomedicine
+- D-optimal design: Atkinson et al. (2007) Optimum Experimental Designs
+- PopED tutorial: `vignette("intro-poped", package = "PopED")`
+- Pediatric design: Ogungbenro & Aarons (2010) British Journal of Clinical Pharmacology
+- FDA guidance: Population Pharmacokinetics Guidance (2022)
+- Adaptive design: Bazzoli et al. (2009) Statistics in Medicine

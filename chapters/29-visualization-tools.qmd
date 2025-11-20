@@ -1,0 +1,603 @@
+# Visualization Tools: ggPMX and xpose {#sec-visualization}
+
+High-quality diagnostic plots are essential for pharmacometric modeling. This chapter covers the two main visualization packages for nlmixr2: **ggPMX** and **xpose.nlmixr2**.
+
+## Introduction to Diagnostic Plots
+
+### Why Diagnostics Matter
+
+Diagnostic plots help you:
+
+- **Assess model fit quality** - Are predictions close to observations?
+- **Identify model misspecification** - Are there systematic patterns in residuals?
+- **Detect outliers** - Which observations don't fit well?
+- **Evaluate random effects** - Is the variability structure appropriate?
+- **Check assumptions** - Are residuals normally distributed?
+
+### Standard Diagnostic Plots
+
+| Plot Type | Purpose | What to Look For |
+|-----------|---------|------------------|
+| **DV vs PRED** | Population predictions | Points around identity line |
+| **DV vs IPRED** | Individual predictions | Better fit than PRED |
+| **CWRES vs TIME** | Residuals over time | Random scatter around zero |
+| **CWRES vs PRED** | Residuals vs predictions | No trends or patterns |
+| **ETA distributions** | Random effects | Approximately normal |
+| **ETA correlations** | Parameter relationships | Expected patterns |
+| **VPC** | Visual predictive check | Observations within prediction intervals |
+
+## ggPMX: PMX Guidance-Based Diagnostics
+
+**ggPMX** is specifically designed for pharmacometrics, following best practices from regulatory guidance documents.
+
+### Installation and Setup
+
+```{r}
+#| eval: false
+# Install ggPMX
+install.packages("ggPMX")
+
+library(nlmixr2)
+library(ggPMX)
+```
+
+### Creating a ggPMX Object
+
+```{r}
+#| eval: false
+# Fit a model first
+fit <- nlmixr(model, data, est = "focei")
+
+# Create ggPMX controller
+pmx <- pmx_nlmixr(fit)
+
+# Alternative: specify more options
+pmx <- pmx_nlmixr(
+  fit,
+  dvid = "dv",           # Dependent variable column
+  cats = c("sex", "race"), # Categorical covariates
+  conts = c("wt", "age")   # Continuous covariates
+)
+```
+
+### Goodness-of-Fit Plots
+
+#### DV vs PRED (Population Predictions)
+
+```{r}
+#| eval: false
+# Basic plot
+pmx_plot_dv_pred(pmx)
+
+# Customize
+pmx_plot_dv_pred(pmx) +
+  ggtitle("Observed vs Population Predicted") +
+  theme_bw()
+```
+
+#### DV vs IPRED (Individual Predictions)
+
+```{r}
+#| eval: false
+pmx_plot_dv_ipred(pmx)
+
+# With custom aesthetics
+pmx_plot_dv_ipred(pmx,
+                   point = list(color = "blue", alpha = 0.5),
+                   smooth = list(color = "red"))
+```
+
+#### Combine Multiple GOF Plots
+
+```{r}
+#| eval: false
+library(patchwork)
+
+p1 <- pmx_plot_dv_pred(pmx)
+p2 <- pmx_plot_dv_ipred(pmx)
+p3 <- pmx_plot_iwres_ipred(pmx)
+p4 <- pmx_plot_iwres_time(pmx)
+
+# 2x2 grid
+(p1 | p2) / (p3 | p4)
+```
+
+### Residual Plots
+
+#### IWRES (Individual Weighted Residuals)
+
+```{r}
+#| eval: false
+# IWRES vs TIME
+pmx_plot_iwres_time(pmx)
+
+# IWRES vs PRED
+pmx_plot_iwres_pred(pmx)
+
+# IWRES vs IPRED
+pmx_plot_iwres_ipred(pmx)
+
+# IWRES distribution (QQ plot)
+pmx_plot_iwres_qq(pmx)
+```
+
+#### CWRES (Conditional Weighted Residuals)
+
+```{r}
+#| eval: false
+# CWRES vs TIME
+pmx_plot_cwres_time(pmx)
+
+# CWRES vs PRED
+pmx_plot_cwres_pred(pmx)
+
+# CWRES histogram
+pmx_plot_cwres_hist(pmx)
+```
+
+#### NPDE (Normalized Prediction Distribution Errors)
+
+```{r}
+#| eval: false
+# NPDE vs TIME
+pmx_plot_npde_time(pmx)
+
+# NPDE vs PRED
+pmx_plot_npde_pred(pmx)
+
+# NPDE QQ plot
+pmx_plot_npde_qq(pmx)
+```
+
+### ETA (Random Effects) Diagnostics
+
+#### ETA Distributions
+
+```{r}
+#| eval: false
+# Box plots for all ETAs
+pmx_plot_eta_box(pmx)
+
+# Histograms with normal overlay
+pmx_plot_eta_hist(pmx)
+
+# QQ plots
+pmx_plot_eta_qq(pmx)
+```
+
+#### ETA vs Covariates
+
+```{r}
+#| eval: false
+# ETA vs continuous covariates
+pmx_plot_eta_conts(pmx)
+
+# ETA vs categorical covariates
+pmx_plot_eta_cats(pmx)
+
+# Specific ETA vs specific covariate
+pmx_plot_eta_conts(pmx,
+                    eta_name = "eta.CL",
+                    cont_name = "wt")
+```
+
+#### ETA Correlations
+
+```{r}
+#| eval: false
+# Correlation matrix
+pmx_plot_eta_matrix(pmx)
+
+# Individual correlation plots
+pmx_plot_eta_pairs(pmx)
+```
+
+### Individual Fits
+
+```{r}
+#| eval: false
+# First 9 subjects
+pmx_plot_individual(pmx, npage = 1)
+
+# Specific subjects
+pmx_plot_individual(pmx, which_pages = 1:3)
+
+# Customize
+pmx_plot_individual(pmx,
+                     facets = list(nrow = 3, ncol = 3),
+                     point = list(color = "blue", size = 2),
+                     line = list(color = "red", linewidth = 1))
+```
+
+### Visual Predictive Check (VPC)
+
+```{r}
+#| eval: false
+# Standard VPC
+pmx_plot_vpc(pmx)
+
+# Stratified by categorical covariate
+pmx_plot_vpc(pmx, strat.facet = "sex")
+
+# Customize binning
+pmx_plot_vpc(pmx,
+             bin = list(n = 8),  # Number of bins
+             pi = c(0.05, 0.95)) # Prediction intervals
+```
+
+### Complete Diagnostic Report
+
+Generate all standard plots:
+
+```{r}
+#| eval: false
+# Generate comprehensive diagnostics
+pmx_plot_all(pmx)
+
+# Save to PDF
+pmx_report(pmx, output = "diagnostics.pdf")
+
+# Save individual plots
+pmx_plot_dv_pred(pmx)
+ggsave("dv_pred.png", width = 8, height = 6, dpi = 300)
+```
+
+## xpose.nlmixr2: xpose Integration
+
+**xpose** is a powerful diagnostic package with extensive features. **xpose.nlmixr2** provides the bridge to nlmixr2.
+
+### Installation and Setup
+
+```{r}
+#| eval: false
+install.packages("xpose.nlmixr2")
+
+library(xpose.nlmixr2)
+library(xpose)
+```
+
+### Creating an xpose Database
+
+```{r}
+#| eval: false
+# Convert nlmixr2 fit to xpose database
+xpdb <- xpose_data_nlmixr(fit)
+
+# Print summary
+print(xpdb)
+
+# List available variables
+list_vars(xpdb)
+```
+
+### Goodness-of-Fit Plots
+
+```{r}
+#| eval: false
+# DV vs PRED
+dv_vs_pred(xpdb)
+
+# DV vs IPRED
+dv_vs_ipred(xpdb)
+
+# All standard GOF plots
+dv_vs_pred(xpdb) + dv_vs_ipred(xpdb) +
+  res_vs_pred(xpdb) + res_vs_idv(xpdb)
+```
+
+### Residual Plots
+
+```{r}
+#| eval: false
+# CWRES vs TIME (IDV)
+res_vs_idv(xpdb, res = "CWRES")
+
+# CWRES vs PRED
+res_vs_pred(xpdb, res = "CWRES")
+
+# Residual distribution
+res_distrib(xpdb, res = "CWRES")
+
+# CWRES QQ plot
+res_qq(xpdb, res = "CWRES")
+```
+
+### Individual Plots
+
+```{r}
+#| eval: false
+# Individual concentration-time profiles
+ind_plots(xpdb, page = 1)
+
+# Customize
+ind_plots(xpdb,
+          page = 1,
+          ncol = 3,
+          nrow = 3) +
+  scale_y_log10()
+```
+
+### ETA Diagnostics
+
+```{r}
+#| eval: false
+# ETA distributions
+eta_distrib(xpdb)
+
+# ETA QQ plots
+eta_qq(xpdb)
+
+# ETA vs covariates
+eta_vs_cov(xpdb)
+```
+
+### Custom Plots
+
+xpose provides flexible plotting functions:
+
+```{r}
+#| eval: false
+# Generic plotting function
+xplot_scatter(
+  xpdb,
+  aes(x = PRED, y = DV),
+  subtitle = "Custom scatter plot"
+) +
+  geom_abline(slope = 1, intercept = 0) +
+  theme_bw()
+
+# Distribution plots
+xplot_distrib(
+  xpdb,
+  aes(x = CWRES),
+  type = "hr"  # Histogram with rug
+)
+```
+
+### Interactive Exploration
+
+```{r}
+#| eval: false
+# Launch interactive app (requires shiny)
+xpose_app(xpdb)
+```
+
+## ggPMX vs xpose: Which to Choose?
+
+### ggPMX Advantages
+
+- **PMX-specific**: Follows regulatory guidance
+- **nlmixr2 integration**: Designed specifically for nlmixr2
+- **Simpler API**: Fewer options, easier to get started
+- **Standardized output**: Consistent with PMX expectations
+
+### xpose Advantages
+
+- **More flexible**: Highly customizable
+- **Broader support**: Works with NONMEM, nlmixr2, others
+- **Advanced features**: More plot types and options
+- **Interactive app**: Built-in Shiny interface
+- **Established**: Longer history, extensive documentation
+
+### Recommendation
+
+::: {.callout-tip}
+## Use Both!
+
+Many practitioners use:
+- **ggPMX** for standard model development and reports
+- **xpose** for exploratory analysis and custom diagnostics
+
+There's no need to choose - they complement each other.
+:::
+
+## Advanced Visualization Techniques
+
+### Stratified Analyses
+
+```{r}
+#| eval: false
+# ggPMX: Stratify by covariate
+pmx_plot_dv_pred(pmx, strat.facet = "sex")
+pmx_plot_iwres_time(pmx, strat.facet = c("sex", "race"))
+
+# xpose: Use faceting
+dv_vs_ipred(xpdb) +
+  facet_wrap(~SEX)
+```
+
+### Custom Themes
+
+```{r}
+#| eval: false
+# Define custom ggplot2 theme
+my_theme <- theme_bw() +
+  theme(
+    text = element_text(size = 14),
+    plot.title = element_text(face = "bold"),
+    legend.position = "bottom"
+  )
+
+# Apply to ggPMX
+pmx_plot_dv_pred(pmx) + my_theme
+
+# Apply to xpose
+dv_vs_pred(xpdb) + my_theme
+```
+
+### Publication-Quality Figures
+
+```{r}
+#| eval: false
+# High-resolution GOF plot grid
+library(patchwork)
+
+p1 <- pmx_plot_dv_pred(pmx) +
+  labs(title = "(A) DV vs PRED") +
+  my_theme
+
+p2 <- pmx_plot_dv_ipred(pmx) +
+  labs(title = "(B) DV vs IPRED") +
+  my_theme
+
+p3 <- pmx_plot_cwres_time(pmx) +
+  labs(title = "(C) CWRES vs TIME") +
+  my_theme
+
+p4 <- pmx_plot_cwres_pred(pmx) +
+  labs(title = "(D) CWRES vs PRED") +
+  my_theme
+
+# Combine
+gof_figure <- (p1 | p2) / (p3 | p4)
+
+# Save for publication
+ggsave("figure_gof.tiff",
+       plot = gof_figure,
+       width = 12, height = 10,
+       dpi = 600, compression = "lzw")
+```
+
+### Animated Plots
+
+```{r}
+#| eval: false
+library(gganimate)
+
+# Create animation showing fit evolution
+# (Requires fitting models with different iterations saved)
+
+ggplot(sim_data, aes(x = time, y = dv, group = id)) +
+  geom_line(alpha = 0.3) +
+  geom_line(aes(y = pred), color = "red", linewidth = 1) +
+  transition_time(iteration) +
+  labs(title = "Model Fit: Iteration {frame_time}")
+```
+
+## Integration with Reports
+
+### Rmarkdown/Quarto
+
+```{r}
+#| eval: false
+#| echo: fenced
+# In your .qmd or .Rmd file:
+
+## Model Diagnostics
+
+### Goodness of Fit
+
+``{r}
+#| fig-width: 10
+#| fig-height: 8
+#| fig-cap: "Standard goodness-of-fit plots"
+
+library(patchwork)
+(pmx_plot_dv_pred(pmx) | pmx_plot_dv_ipred(pmx)) /
+(pmx_plot_cwres_time(pmx) | pmx_plot_cwres_pred(pmx))
+``
+
+### ETA Distributions
+
+``{r}
+#| fig-width: 8
+#| fig-height: 6
+pmx_plot_eta_box(pmx)
+``
+```
+
+### Officer (Word/PowerPoint)
+
+```{r}
+#| eval: false
+library(officer)
+library(rvg)
+
+# Create PowerPoint
+ppt <- read_pptx()
+
+# Add diagnostic plot
+ppt <- add_slide(ppt, layout = "Title and Content", master = "Office Theme")
+ppt <- ph_with(ppt, value = "Model Diagnostics", location = ph_location_type(type = "title"))
+
+# Add ggplot
+plot_obj <- pmx_plot_dv_pred(pmx)
+ppt <- ph_with(ppt,
+               value = dml(ggobj = plot_obj),
+               location = ph_location_fullsize())
+
+# Save
+print(ppt, target = "diagnostics.pptx")
+```
+
+## Diagnostic Interpretation Guide
+
+### What Good Diagnostics Look Like
+
+::: {.callout-tip}
+## Signs of Good Model Fit
+
+1. **DV vs PRED/IPRED**: Points scattered randomly around identity line
+2. **CWRES plots**: Random scatter around zero, no trends
+3. **CWRES distribution**: Approximately normal, centered at zero
+4. **ETA distributions**: Approximately normal (for log-normal parameterization)
+5. **VPC**: Most observations within prediction intervals
+:::
+
+### Warning Signs
+
+::: {.callout-warning}
+## Red Flags
+
+1. **Systematic bias**: Curved pattern in DV vs PRED
+2. **Heteroscedasticity**: Funnel shape in residual plots
+3. **Time trends**: CWRES consistently positive or negative over time
+4. **Outliers**: Individual profiles completely missed by model
+5. **Non-normality**: Severely skewed ETA distributions
+:::
+
+### Example Interpretations
+
+```{r}
+#| eval: false
+# Good fit
+pmx_plot_dv_pred(pmx)  # Points around line, no pattern
+
+# Underprediction at high concentrations
+pmx_plot_dv_pred(pmx)  # Points curve below line at high DV
+
+# Missing absorption lag
+pmx_plot_iwres_time(pmx)  # Negative residuals early, positive later
+
+# Need covariate on CL
+pmx_plot_eta_conts(pmx, eta_name = "eta.CL", cont_name = "wt")
+# Clear trend suggests weight effect missing
+```
+
+## Summary
+
+This chapter covered:
+
+✓ **ggPMX** for PMX-standard diagnostics
+✓ **xpose.nlmixr2** for flexible exploration
+✓ Standard diagnostic plots and interpretation
+✓ Publication-quality figure creation
+✓ Integration with reporting tools
+
+Both packages are essential tools in the nlmixr2 ecosystem. Use them to:
+- Evaluate model adequacy
+- Identify areas for improvement
+- Communicate results effectively
+- Create publication-ready figures
+
+## Next Steps
+
+Chapter 30 explores **shinyMixR**, an interactive graphical interface for model building and exploration that brings point-and-click simplicity to pharmacometric modeling.
+
+::: {.callout-note}
+## Further Reading
+
+- ggPMX documentation: [ggpmx.github.io](https://ggpmx.github.io/)
+- xpose documentation: [uupharmacometrics.github.io/xpose](https://uupharmacometrics.github.io/xpose/)
+- Pharmacometric diagnostic guidance: FDA population PK guidance documents
+:::

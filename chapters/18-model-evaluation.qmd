@@ -1,0 +1,813 @@
+# Model Evaluation and Validation {#sec-model-evaluation}
+
+Diagnostic plots (@sec-model-diagnostics) show if a model fits observed data well. But can the model **predict new data**? This chapter covers comprehensive model evaluation techniques that assess predictive performance, parameter uncertainty, and model robustness.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Perform and interpret visual predictive checks (VPC)
+- Conduct bootstrap analysis for parameter uncertainty
+- Implement posterior predictive checks
+- Validate models externally with independent datasets
+- Use simulation-based diagnostics effectively
+- Assess model qualification for different purposes
+- Document model validation comprehensively
+
+## Types of Model Validation {#sec-validation-types}
+
+**Internal Validation**
+- Uses the same data that built the model
+- Checks: Diagnostics, VPC, bootstrap
+- Answers: "Does the model fit these data?"
+
+**External Validation**
+- Uses independent data not used in model building
+- Checks: Predictions on new data
+- Answers: "Does the model generalize?"
+
+**Cross-Validation**
+- Systematically splits data into training/testing sets
+- Checks: Predictive performance across splits
+- Answers: "Is the model overfit?"
+
+## Visual Predictive Checks (VPC) {#sec-vpc-detailed}
+
+VPC is the **gold standard** for assessing predictive performance.
+
+### VPC Concept
+
+1. Simulate many datasets (e.g., 1000) using fitted model
+2. Calculate prediction intervals from simulated data
+3. Compare observed data to prediction intervals
+4. Good model: Observations fall within intervals appropriately
+
+### Basic VPC with vpc Package
+
+```r
+library(vpc)
+library(nlmixr2)
+
+# Fit model
+fit <- nlmixr(my_model, data, est = "focei")
+
+# Perform VPC
+vpc_result <- vpc(
+  fit,
+  n = 1000,              # Number of simulations
+  bins = "jenks",        # Binning method
+  pred_corr = FALSE      # Prediction correction
+)
+
+# Plot
+plot(vpc_result)
+```
+
+**Plot elements:**
+
+- **Observed data**: Points or lines
+- **Observed percentiles**: 5th, 50th, 95th (solid lines)
+- **Simulated percentiles**: Median and 95% CI (shaded areas)
+- **Good fit**: Observed lines within shaded areas
+
+### Prediction-Corrected VPC (pcVPC)
+
+Handles between-subject variability better:
+
+```r
+# pcVPC corrects for individual differences
+vpc_pc <- vpc(
+  fit,
+  n = 1000,
+  pred_corr = TRUE,      # Enable prediction correction
+  bins = "jenks"
+)
+
+plot(vpc_pc)
+```
+
+**When to use:**
+- Large between-subject variability
+- Makes it easier to see structural model fit
+- Standard for complex models
+
+### Stratified VPC
+
+Evaluate fit in subgroups:
+
+```r
+# VPC stratified by dose
+vpc_strat <- vpc(
+  fit,
+  n = 1000,
+  stratify = c("DOSE"),
+  bins = "jenks"
+)
+
+plot(vpc_strat)
+```
+
+**Stratification variables:**
+- Dose levels
+- Study arms
+- Demographic groups (weight categories, sex)
+- Time periods (early vs. late)
+
+### Customizing VPC
+
+```r
+library(ggplot2)
+
+vpc_custom <- vpc(
+  fit,
+  n = 1000,
+  bins = 8,                      # Manual number of bins
+  pi = c(0.05, 0.5, 0.95),      # Percentiles to plot
+  ci = c(0.05, 0.95),           # Confidence intervals
+  lloq = 0.1,                    # Lower limit of quantification
+  stratify = c("DOSE")
+)
+
+# Customize plot
+plot(vpc_custom) +
+  labs(title = "Visual Predictive Check - Final Model",
+       x = "Time (hours)",
+       y = "Concentration (mg/L)") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+### Interpreting VPC Results
+
+**Good VPC:**
+```
+- 50% of observations near median prediction
+- 5% of observations below 5th percentile prediction
+- 95% observations within 90% prediction interval
+- No systematic deviations
+```
+
+**Poor VPC:**
+```
+- Observed median outside predicted interval
+- Too many/few observations in tails
+- Systematic trends (early vs. late time)
+- Stratified plots show different patterns
+```
+
+::: {.callout-tip}
+## VPC Troubleshooting
+
+**Problem**: Too much scatter, can't see patterns
+**Solution**: Use prediction correction or stratification
+
+**Problem**: Observed percentiles always at edge of CI
+**Solution**: Model may be barely adequate; check diagnostics
+
+**Problem**: Good fit in some bins, poor in others
+**Solution**: May need time-varying parameter or different error model
+:::
+
+### VPC for Multiple Endpoints
+
+PKPD models with multiple DVs:
+
+```r
+# VPC for PK endpoint (DVID = 1)
+vpc_pk <- vpc(
+  fit,
+  n = 1000,
+  vpcdb = TRUE  # Return database
+) %>%
+  filter(DVID == 1)
+
+plot(vpc_pk)
+
+# VPC for PD endpoint (DVID = 2)
+vpc_pd <- vpc(
+  fit,
+  n = 1000,
+  vpcdb = TRUE
+) %>%
+  filter(DVID == 2)
+
+plot(vpc_pd)
+```
+
+## Bootstrap Analysis {#sec-bootstrap}
+
+Bootstrap quantifies parameter uncertainty and validates estimation.
+
+### Bootstrap Concept
+
+1. Resample individuals with replacement
+2. Fit model to bootstrap sample
+3. Repeat many times (e.g., 200-1000)
+4. Distribution of estimates = parameter uncertainty
+
+### Performing Bootstrap
+
+```r
+library(nlmixr2)
+
+# Function to fit one bootstrap sample
+fit_bootstrap <- function(data, fit_original, i) {
+  # Sample IDs with replacement
+  ids <- unique(data$ID)
+  boot_ids <- sample(ids, replace = TRUE)
+
+  # Create bootstrap dataset
+  boot_data <- do.call(rbind, lapply(seq_along(boot_ids), function(j) {
+    subset_data <- data[data$ID == boot_ids[j], ]
+    subset_data$ID <- j  # Renumber IDs
+    subset_data
+  }))
+
+  # Fit model
+  fit_boot <- try(
+    nlmixr(my_model, boot_data, est = "focei",
+           control = foceiControl(inits = fit_original)),
+    silent = TRUE
+  )
+
+  # Extract parameters
+  if (!inherits(fit_boot, "try-error")) {
+    return(c(fit_boot$parFixed, omega = diag(fit_boot$omega)))
+  } else {
+    return(NULL)
+  }
+}
+
+# Run bootstrap (200 samples)
+library(parallel)
+set.seed(123)
+
+fit_original <- nlmixr(my_model, data, est = "focei")
+
+boot_results <- mclapply(1:200, function(i) {
+  fit_bootstrap(data, fit_original, i)
+}, mc.cores = 4)
+
+# Remove failed fits
+boot_results <- boot_results[!sapply(boot_results, is.null)]
+
+# Convert to data frame
+boot_df <- do.call(rbind, boot_results) %>% as.data.frame()
+```
+
+### Analyzing Bootstrap Results
+
+**Success Rate**
+
+```r
+success_rate <- length(boot_results) / 200 * 100
+cat(sprintf("Bootstrap success rate: %.1f%%\n", success_rate))
+
+# > 80% is acceptable
+# < 50% indicates model problems
+```
+
+**Parameter Distributions**
+
+```r
+library(ggplot2)
+library(tidyr)
+
+boot_long <- boot_df %>%
+  pivot_longer(everything(), names_to = "Parameter", values_to = "Estimate")
+
+ggplot(boot_long, aes(x = Estimate)) +
+  geom_histogram(bins = 30, fill = "skyblue") +
+  geom_vline(data = data.frame(Parameter = names(fit_original$parFixed),
+                                Original = fit_original$parFixed),
+             aes(xintercept = Original), color = "red", size = 1) +
+  facet_wrap(~Parameter, scales = "free") +
+  labs(title = "Bootstrap Parameter Distributions",
+       subtitle = "Red line = original estimate") +
+  theme_bw()
+```
+
+**Confidence Intervals**
+
+```r
+# 95% CI from bootstrap percentiles
+boot_ci <- apply(boot_df, 2, function(x) {
+  c(
+    Lower = quantile(x, 0.025, na.rm = TRUE),
+    Median = median(x, na.rm = TRUE),
+    Upper = quantile(x, 0.975, na.rm = TRUE)
+  )
+})
+
+print(t(boot_ci))
+
+# Compare to standard errors from fit
+comparison <- data.frame(
+  Parameter = names(fit_original$parFixed),
+  Original = fit_original$parFixed,
+  Boot_Median = boot_ci["Median", ],
+  SE_Original = fit_original$parFixedDf$SE,
+  Boot_SE = apply(boot_df, 2, sd, na.rm = TRUE)
+)
+
+print(comparison)
+```
+
+**Bias Assessment**
+
+```r
+# Bias = Bootstrap median - Original estimate
+bias <- boot_ci["Median", ] - fit_original$parFixed
+
+bias_percent <- bias / fit_original$parFixed * 100
+
+data.frame(
+  Parameter = names(bias),
+  Bias = bias,
+  Bias_Percent = bias_percent
+)
+
+# Acceptable bias: < 10%
+```
+
+### Bootstrap Diagnostics
+
+**Parameter Correlation**
+
+```r
+library(corrplot)
+
+cor_matrix <- cor(boot_df, use = "complete.obs")
+
+corrplot(cor_matrix, method = "color", type = "upper",
+         tl.col = "black", tl.srt = 45,
+         addCoef.col = "black", number.cex = 0.7,
+         title = "Bootstrap Parameter Correlations")
+```
+
+**Failed Fits Analysis**
+
+```r
+# If success rate is low, diagnose why
+failed_count <- 200 - length(boot_results)
+
+cat(sprintf("%d bootstrap runs failed (%.1f%%)\n",
+            failed_count, failed_count / 200 * 100))
+
+# Common causes:
+# - Model barely identifiable with original data
+# - Some bootstrap samples have insufficient information
+# - Initial estimates poor for some samples
+
+# Solution: Simplify model or fix problematic parameters
+```
+
+## Posterior Predictive Checks {#sec-ppc}
+
+Simulate from parameter uncertainty (not just point estimates).
+
+### Concept
+
+1. Sample parameter values from bootstrap distribution
+2. Simulate data using sampled parameters
+3. Compare simulated to observed data
+4. Accounts for both structural and parameter uncertainty
+
+### Implementation
+
+```r
+# Sample parameters from bootstrap
+n_sim <- 100
+param_samples <- boot_df[sample(nrow(boot_df), n_sim), ]
+
+# Simulate using each parameter set
+library(rxode2)
+
+ev <- et(amt = 100, ii = 24, addl = 6) %>%
+      et(seq(0, 168, by = 1))
+
+all_sims <- list()
+
+for (i in 1:n_sim) {
+  # Update model with bootstrap parameters
+  # (This requires creating model with specific parameter values)
+
+  # Simulate
+  sim <- rxSolve(my_model, ev, params = param_samples[i, ])
+  sim$sim_id <- i
+  all_sims[[i]] <- as.data.frame(sim)
+}
+
+sim_df <- do.call(rbind, all_sims)
+
+# Calculate percentiles
+sim_summary <- sim_df %>%
+  group_by(time) %>%
+  summarize(
+    lower = quantile(Cp, 0.05),
+    median = quantile(Cp, 0.5),
+    upper = quantile(Cp, 0.95)
+  )
+
+# Plot
+ggplot() +
+  geom_ribbon(data = sim_summary, aes(x = time, ymin = lower, ymax = upper),
+              fill = "lightblue", alpha = 0.5) +
+  geom_line(data = sim_summary, aes(x = time, y = median),
+            color = "blue", size = 1) +
+  geom_point(data = obs_data, aes(x = TIME, y = DV),
+             alpha = 0.3) +
+  labs(title = "Posterior Predictive Check",
+       x = "Time (h)", y = "Concentration") +
+  theme_bw()
+```
+
+## Cross-Validation {#sec-cross-validation}
+
+Assess overfitting by predicting held-out data.
+
+### K-Fold Cross-Validation
+
+```r
+# Split data into K folds
+K <- 5
+set.seed(123)
+
+ids <- unique(data$ID)
+folds <- cut(seq_along(ids), breaks = K, labels = FALSE)
+fold_assignment <- data.frame(ID = ids, Fold = sample(folds))
+
+# Join to data
+data_cv <- merge(data, fold_assignment, by = "ID")
+
+# Perform CV
+cv_results <- list()
+
+for (k in 1:K) {
+  cat(sprintf("Fold %d/%d\n", k, K))
+
+  # Training data (exclude fold k)
+  train_data <- data_cv[data_cv$Fold != k, ]
+
+  # Testing data (fold k only)
+  test_data <- data_cv[data_cv$Fold == k, ]
+
+  # Fit on training data
+  fit_train <- nlmixr(my_model, train_data, est = "focei")
+
+  # Predict on test data using population parameters
+  # (Individual predictions require fitting to test data)
+
+  # Calculate prediction error
+  # (Implementation depends on specific prediction approach)
+
+  cv_results[[k]] <- list(
+    train_ofv = fit_train$objf,
+    test_predictions = pred_test
+  )
+}
+
+# Summarize CV performance
+# (Calculate mean squared prediction error, etc.)
+```
+
+### Leave-One-Out Cross-Validation (LOOCV)
+
+For small datasets:
+
+```r
+# Leave out one individual at a time
+ids <- unique(data$ID)
+loocv_results <- list()
+
+for (id in ids) {
+  # Training data (all except id)
+  train_data <- data[data$ID != id, ]
+
+  # Test data (only id)
+  test_data <- data[data$ID == id, ]
+
+  # Fit and predict
+  fit_train <- nlmixr(my_model, train_data, est = "focei")
+
+  # Store results
+  loocv_results[[as.character(id)]] <- fit_train
+}
+```
+
+::: {.callout-warning}
+## Computational Cost
+
+Cross-validation requires fitting the model K times. This can be very expensive for complex models. Consider:
+
+- Using faster estimation methods (SAEM)
+- Parallelizing across folds
+- Using fewer folds (K=3-5 instead of 10)
+:::
+
+## External Validation {#sec-external-validation}
+
+The ultimate test: predict independent data.
+
+### External Dataset Requirements
+
+**Ideal external dataset:**
+- Different study or population
+- Same endpoints and units
+- Overlapping covariate ranges
+- Not used in model development
+
+### External Validation Steps
+
+```r
+# 1. Fit model to original data
+fit_original <- nlmixr(my_model, original_data, est = "focei")
+
+# 2. Fix parameters to original estimates
+my_model_fixed <- function() {
+  ini({
+    # Fix all parameters
+    tcl <- fix(fit_original$parFixed["tcl"])
+    tv <- fix(fit_original$parFixed["tv"])
+    # ... etc for all parameters
+
+    # Keep omega/sigma
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+    prop.sd <- 0.15
+  })
+  model({
+    # Same model structure
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+    # ...
+  })
+}
+
+# 3. Estimate only ETAs on external data
+fit_external <- nlmixr(my_model_fixed, external_data,
+                        est = "posthoc")  # Only estimate ETAs
+
+# 4. Evaluate predictions
+external_df <- as.data.frame(fit_external)
+
+# Calculate prediction errors
+external_df$PE <- (external_df$IPRED - external_df$DV) / external_df$DV * 100
+external_df$APE <- abs(external_df$PE)
+
+# Summary statistics
+cat(sprintf("Mean PE: %.1f%%\n", mean(external_df$PE, na.rm = TRUE)))
+cat(sprintf("Mean APE: %.1f%%\n", mean(external_df$APE, na.rm = TRUE)))
+cat(sprintf("Median APE: %.1f%%\n", median(external_df$APE, na.rm = TRUE)))
+
+# Acceptable if median APE < 30%
+
+# 5. VPC on external data
+vpc_external <- vpc(fit_external, n = 1000)
+plot(vpc_external) +
+  labs(title = "VPC on External Validation Data")
+```
+
+### Quantifying External Predictive Performance
+
+```r
+# Root mean squared error
+rmse <- sqrt(mean((external_df$IPRED - external_df$DV)^2, na.rm = TRUE))
+
+# Mean absolute error
+mae <- mean(abs(external_df$IPRED - external_df$DV), na.rm = TRUE)
+
+# Pearson correlation
+cor_obs_pred <- cor(external_df$DV, external_df$IPRED, use = "complete.obs")
+
+# Plot observed vs predicted
+ggplot(external_df, aes(x = IPRED, y = DV)) +
+  geom_point(alpha = 0.5) +
+  geom_abline(slope = 1, intercept = 0, color = "red") +
+  geom_smooth(method = "lm", se = TRUE, color = "blue") +
+  labs(title = "External Validation: Observed vs Predicted",
+       subtitle = sprintf("RMSE=%.2f, MAE=%.2f, R²=%.3f", rmse, mae, cor_obs_pred^2)) +
+  theme_bw()
+```
+
+## Simulation-Based Diagnostics {#sec-simulation-diagnostics}
+
+### Normalized Prediction Distribution Errors (NPDE)
+
+More powerful than CWRES for complex models:
+
+```r
+library(npde)
+
+# Calculate NPDEs
+npde_result <- autonpde(
+  namobs = data,
+  nampar = my_model,
+  namsim = "simulated_data.csv",  # Needs simulation results
+  nsim = 1000
+)
+
+# Plot diagnostics
+plot(npde_result, plot.type = "all")
+
+# Tests
+# - Distribution should be N(0,1)
+# - No trends with time or predictions
+# - Variance should be 1
+```
+
+### Simulation-Based Posterior Predictive Checks
+
+```r
+# Simulate from fitted model
+n_sim <- 1000
+
+sim_data <- simulate(fit, nsim = n_sim)
+
+# Calculate summary statistics on observed data
+obs_median <- median(data$DV, na.rm = TRUE)
+obs_mean <- mean(data$DV, na.rm = TRUE)
+obs_max <- max(data$DV, na.rm = TRUE)
+
+# Calculate same statistics on simulated data
+sim_stats <- sapply(1:n_sim, function(i) {
+  c(
+    median = median(sim_data[[i]]$DV, na.rm = TRUE),
+    mean = mean(sim_data[[i]]$DV, na.rm = TRUE),
+    max = max(sim_data[[i]]$DV, na.rm = TRUE)
+  )
+})
+
+# Check if observed statistics are within simulated distribution
+p_median <- mean(sim_stats["median", ] > obs_median)
+p_mean <- mean(sim_stats["mean", ] > obs_mean)
+p_max <- mean(sim_stats["max", ] > obs_max)
+
+cat(sprintf("Observed median: p = %.3f\n", p_median))
+cat(sprintf("Observed mean: p = %.3f\n", p_mean))
+cat(sprintf("Observed max: p = %.3f\n", p_max))
+
+# Should be approximately 0.5 (middle of distribution)
+# Values near 0 or 1 indicate model misspecification
+```
+
+## Model Qualification {#sec-model-qualification}
+
+Different uses require different validation levels.
+
+### Exploratory Analysis
+
+**Requirements:**
+- Basic diagnostics acceptable
+- VPC shows reasonable fit
+- Parameters make biological sense
+
+**Validation:**
+- Standard GOF plots
+- Basic VPC
+- Parameter estimates reviewed
+
+### Regulatory Submission
+
+**Requirements:**
+- Comprehensive diagnostics
+- Multiple validation approaches
+- Sensitivity analyses
+- External validation (if possible)
+
+**Validation:**
+- Full diagnostic suite
+- VPC (regular and prediction-corrected)
+- Bootstrap (parameter uncertainty)
+- Sensitivity to data subsets
+- External validation or cross-validation
+- Comprehensive documentation
+
+### Clinical Decision Support
+
+**Requirements:**
+- Proven predictive performance
+- Robust to uncertainty
+- Validated in target population
+
+**Validation:**
+- External validation mandatory
+- Prospective validation ideal
+- Performance monitoring in practice
+
+## Comprehensive Validation Example {#sec-validation-example}
+
+Complete validation workflow:
+
+```r
+# ========== 1. FIT MODEL ==========
+fit <- nlmixr(final_model, data, est = "focei")
+
+# ========== 2. BASIC DIAGNOSTICS ==========
+# GOF plots
+library(ggplot2)
+fit_df <- as.data.frame(fit)
+
+p1 <- ggplot(fit_df, aes(x = IPRED, y = DV)) +
+  geom_point(alpha = 0.5) +
+  geom_abline(slope = 1, intercept = 0, color = "red")
+
+p2 <- ggplot(fit_df, aes(x = PRED, y = CWRES)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = c(-2, 0, 2), linetype = c(2, 1, 2))
+
+# ========== 3. VPC ==========
+library(vpc)
+
+vpc_reg <- vpc(fit, n = 1000)
+vpc_pc <- vpc(fit, n = 1000, pred_corr = TRUE)
+vpc_strat <- vpc(fit, n = 1000, stratify = c("DOSE"))
+
+# ========== 4. BOOTSTRAP ==========
+# (Run bootstrap as shown earlier)
+boot_results <- run_bootstrap(fit, data, n_boot = 200, n_cores = 4)
+
+# Parameter uncertainty
+boot_ci <- get_bootstrap_ci(boot_results)
+
+# ========== 5. CROSS-VALIDATION ==========
+cv_results <- cross_validate(fit, data, K = 5)
+
+# ========== 6. EXTERNAL VALIDATION ==========
+if (exists("external_data")) {
+  external_fit <- validate_external(fit, external_data)
+  vpc_external <- vpc(external_fit, n = 1000)
+}
+
+# ========== 7. SIMULATION CHECKS ==========
+ppc_results <- posterior_predictive_check(fit, boot_results)
+
+# ========== 8. REPORT RESULTS ==========
+validation_report <- list(
+  fit = fit,
+  diagnostics = list(gof_plots = list(p1, p2)),
+  vpc = list(regular = vpc_reg, pc = vpc_pc, stratified = vpc_strat),
+  bootstrap = boot_results,
+  cross_validation = cv_results,
+  external = external_fit,
+  ppc = ppc_results
+)
+
+# Generate comprehensive report
+generate_validation_report(validation_report, output = "validation_report.html")
+```
+
+## Summary
+
+**Key Validation Tools:**
+
+| Tool | Purpose | When to Use | Effort |
+|------|---------|-------------|--------|
+| **GOF plots** | Basic fit | Always | Low |
+| **VPC** | Predictive performance | Always | Medium |
+| **Bootstrap** | Parameter uncertainty | Important models | High |
+| **Cross-validation** | Overfitting check | Moderate-size datasets | High |
+| **External validation** | Generalizability | Regulatory, clinical | Medium |
+
+**Validation Checklist:**
+
+- [ ] Basic GOF plots acceptable
+- [ ] VPC shows good prediction
+- [ ] Bootstrap success rate >80%
+- [ ] Bootstrap CIs reasonable
+- [ ] Parameters stable across bootstrap
+- [ ] Cross-validation performance acceptable
+- [ ] External validation successful (if applicable)
+- [ ] Simulation checks consistent with data
+
+**Red Flags:**
+
+- VPC shows systematic bias
+- Bootstrap success rate <50%
+- Wide bootstrap CIs (high uncertainty)
+- Poor external validation
+- Simulation statistics outside expected range
+
+In the next chapter (@sec-model-comparison), we'll learn how to compare competing models and select the best one for your purpose.
+
+## Exercises
+
+1. **VPC Practice**: Generate regular, prediction-corrected, and stratified VPCs for the same model. Compare their interpretations.
+
+2. **Bootstrap Analysis**: Perform a bootstrap with 100 samples. Calculate CIs and compare to standard errors from the original fit.
+
+3. **Cross-Validation**: Implement 3-fold cross-validation and calculate prediction errors on held-out data.
+
+4. **Posterior Predictive Check**: Sample parameters from a bootstrap distribution and create prediction intervals. Compare to simple VPC.
+
+5. **External Validation Simulation**: Split your dataset in half. Fit on one half, validate on the other. Calculate prediction metrics.
+
+6. **Comprehensive Validation**: For a complete model, implement all validation steps and compile results into a summary table.
+
+## Further Reading
+
+- VPC methodology: Bergstrand et al. (2011) AAPS J
+- Bootstrap in PopPK: Ette (1997) European Journal of Drug Metabolism and Pharmacokinetics
+- NPDE: Comets et al. (2008) Computer Methods and Programs in Biomedicine
+- Model qualification: Marshall et al. (2016) CPT Pharmacometrics & Systems Pharmacology
+- External validation: Sheiner & Beal (1981) Journal of Pharmacokinetics and Biopharmaceutics

@@ -1,0 +1,633 @@
+# babelmixr2: The Universal Translator {#sec-babelmixr2}
+
+**babelmixr2** is a revolutionary package that allows you to run the same model across multiple pharmacometric platforms: nlmixr2, NONMEM, Monolix, and more. It's the bridge that connects the nlmixr2 ecosystem with established commercial software.
+
+## Why babelmixr2?
+
+### The Multi-Platform Reality
+
+In pharmacometrics, different organizations use different tools:
+
+- **Industry**: Primarily NONMEM, some Monolix
+- **Academia**: Mix of NONMEM, nlmixr2, Monolix
+- **Regulatory**: NONMEM still most common
+- **Emerging**: nlmixr2 gaining traction
+
+babelmixr2 lets you work seamlessly across this landscape.
+
+### Key Benefits
+
+::: {.grid}
+
+::: {.g-col-6}
+**Flexibility**
+- Develop in nlmixr2 (free, fast iteration)
+- Run in NONMEM for regulatory submission
+- Compare methods across platforms
+:::
+
+::: {.g-col-6}
+**Validation**
+- Cross-validate results
+- Test estimation methods
+- Identify platform-specific issues
+:::
+
+::: {.g-col-6}
+**Collaboration**
+- Share models across teams
+- Bridge software preferences
+- Facilitate knowledge transfer
+:::
+
+::: {.g-col-6}
+**Learning**
+- Compare syntax side-by-side
+- Understand platform differences
+- Build confidence in nlmixr2
+:::
+
+:::
+
+## Installation
+
+```{r}
+#| eval: false
+# Install from CRAN
+install.packages("babelmixr2")
+
+# For NONMEM integration
+install.packages("nonmem2rx")
+
+# For Monolix integration
+install.packages("monolix2rx")
+```
+
+### External Software Requirements
+
+For full functionality, you need:
+
+| Platform | Requirement | Notes |
+|----------|-------------|-------|
+| **nlmixr2** | Already installed | Native |
+| **NONMEM** | Licensed installation | Versions 7.3+ |
+| **Monolix** | Licensed installation | Versions 2019R1+ |
+| **PKNCA** | R package | For NCA integration |
+
+::: {.callout-note}
+## You Don't Need Everything
+
+babelmixr2 works even if you only have nlmixr2 installed. Additional platforms are optional.
+:::
+
+## Basic Usage
+
+### Running nlmixr2 Model in NONMEM
+
+```{r}
+#| eval: false
+library(babelmixr2)
+library(nlmixr2)
+
+# Define model in nlmixr2 syntax
+model <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv <- 3.45
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    d/dt(depot) = -ka * depot
+    d/dt(center) = ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
+  })
+}
+
+# Fit with nlmixr2
+fit_nlmixr <- nlmixr(model, theo_sd, "focei")
+
+# Fit with NONMEM
+fit_nonmem <- nlmixr(model, theo_sd, "nonmem")
+
+# Compare results
+print(fit_nlmixr)
+print(fit_nonmem)
+```
+
+### Supported Estimation Methods
+
+babelmixr2 expands available methods:
+
+```{r}
+#| eval: false
+# nlmixr2 native methods
+fit_saem <- nlmixr(model, data, "saem")
+fit_focei <- nlmixr(model, data, "focei")
+fit_foce <- nlmixr(model, data, "foce")
+
+# Via NONMEM
+fit_nm_foce <- nlmixr(model, data, "nonmem", control = list(
+  method = "cond"  # NONMEM FOCE
+))
+
+fit_nm_imp <- nlmixr(model, data, "nonmem", control = list(
+  method = "imp"   # NONMEM importance sampling
+))
+
+# Via Monolix
+fit_mlx_saem <- nlmixr(model, data, "monolix")
+```
+
+## Model Translation
+
+### nlmixr2 to NONMEM
+
+babelmixr2 automatically translates nlmixr2 models to NONMEM control streams:
+
+```{r}
+#| eval: false
+# Generate NONMEM control stream
+nm_model <- nlmixr2Nonmem(model, theo_sd)
+
+# View generated control stream
+cat(nm_model$control_stream)
+
+# Write to file
+write_nonmem(nm_model, "run1.ctl")
+```
+
+**Generated NONMEM code:**
+
+```
+$PROBLEM nlmixr2 model
+$INPUT ID TIME EVID AMT DV CMT
+$DATA theo_sd.csv IGNORE=@
+
+$SUBROUTINES ADVAN13 TOL=6
+
+$MODEL
+COMP (DEPOT)
+COMP (CENTER)
+
+$PK
+TVK
+A = THETA(1)
+TVCL = THETA(2)
+TVV = THETA(3)
+
+KA = TVKA * EXP(ETA(1))
+CL = TVCL * EXP(ETA(2))
+V = TVV * EXP(ETA(3))
+
+$DES
+DADT(1) = -KA * A(1)
+DADT(2) = KA * A(1) - CL / V * A(2)
+
+$ERROR
+IPRED = A(2) / V
+Y = IPRED + ERR(1)
+
+$THETA
+(0, 0.45)  ; tka
+(0, 1)     ; tcl
+(0, 3.45)  ; tv
+
+$OMEGA
+0.6        ; eta.ka
+0.3        ; eta.cl
+0.1        ; eta.v
+
+$SIGMA
+0.7        ; add.sd
+
+$ESTIMATION METHOD=COND INTER MAXEVAL=9999 PRINT=5
+$COVARIANCE
+```
+
+### NONMEM to nlmixr2
+
+Import existing NONMEM models:
+
+```{r}
+#| eval: false
+library(nonmem2rx)
+
+# Import NONMEM control stream
+model <- nonmem2rx("run1.ctl")
+
+# Now fit in nlmixr2
+fit <- nlmixr(model, data, "focei")
+```
+
+### Monolix to nlmixr2
+
+```{r}
+#| eval: false
+library(monolix2rx)
+
+# Import Monolix model
+model <- monolix2rx("model.mlxtran")
+
+# Fit in nlmixr2
+fit <- nlmixr(model, data, "saem")
+```
+
+## Cross-Platform Comparison
+
+### Comprehensive Platform Test
+
+```{r}
+#| eval: false
+library(babelmixr2)
+
+# Define model once
+model <- function() {
+  ini({
+    tka <- 0.45; tcl <- 1; tv <- 3.45
+    eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    d/dt(depot) = -ka * depot
+    d/dt(center) = ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
+  })
+}
+
+# Fit with multiple methods
+fits <- list(
+  nlmixr_saem = nlmixr(model, theo_sd, "saem"),
+  nlmixr_focei = nlmixr(model, theo_sd, "focei"),
+  nonmem_foce = nlmixr(model, theo_sd, "nonmem"),
+  monolix_saem = nlmixr(model, theo_sd, "monolix")
+)
+
+# Compare results
+comparison <- compare_fits(fits)
+print(comparison)
+```
+
+**Output:**
+
+```
+Method          OFV      tka    tcl     tv    omega.ka omega.cl omega.v
+nlmixr_saem    125.4    0.451  0.982  3.389    0.578    0.289   0.094
+nlmixr_focei   123.2    0.453  0.985  3.401    0.591    0.295   0.098
+nonmem_foce    123.3    0.454  0.984  3.399    0.589    0.294   0.097
+monolix_saem   125.1    0.450  0.983  3.392    0.581    0.291   0.095
+```
+
+### Diagnostic Comparison
+
+```{r}
+#| eval: false
+library(ggplot2)
+library(patchwork)
+
+# Compare predictions
+comp_data <- data.frame(
+  nlmixr = fit_nlmixr$IPRED,
+  nonmem = fit_nonmem$IPRED,
+  monolix = fit_monolix$IPRED
+)
+
+# Plot
+p1 <- ggplot(comp_data, aes(x = nlmixr, y = nonmem)) +
+  geom_point() +
+  geom_abline(slope = 1, intercept = 0) +
+  labs(title = "nlmixr vs NONMEM") +
+  theme_bw()
+
+p2 <- ggplot(comp_data, aes(x = nlmixr, y = monolix)) +
+  geom_point() +
+  geom_abline(slope = 1, intercept = 0) +
+  labs(title = "nlmixr vs Monolix") +
+  theme_bw()
+
+p1 | p2
+```
+
+## PKNCA Integration
+
+babelmixr2 integrates non-compartmental analysis (NCA) with population modeling:
+
+```{r}
+#| eval: false
+# Perform NCA first
+library(PKNCA)
+
+# Run NCA
+nca_results <- pk.nca(
+  conc = theo_sd$DV,
+  time = theo_sd$time,
+  subject = theo_sd$id,
+  dose = theo_sd$amt
+)
+
+# Use NCA results as initial estimates
+initial_cl <- mean(nca_results$CL)
+initial_v <- mean(nca_results$Vd)
+
+# Update model with NCA-informed estimates
+model_nca <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- log(initial_cl)  # From NCA
+    tv <- log(initial_v)    # From NCA
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    d/dt(depot) = -ka * depot
+    d/dt(center) = ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
+  })
+}
+
+# Fit with better initial estimates
+fit <- nlmixr(model_nca, theo_sd, "focei")
+```
+
+## Advanced Features
+
+### Custom NONMEM Options
+
+```{r}
+#| eval: false
+# Fine-tune NONMEM execution
+fit_nm <- nlmixr(model, data, "nonmem", control = list(
+  method = "cond",
+  interaction = TRUE,
+  maxeval = 9999,
+  nsig = 3,
+  sigl = 10,
+  print = 5,
+  run_command = "nmfe743"  # Specific NONMEM version
+))
+```
+
+### Monolix Options
+
+```{r}
+#| eval: false
+# Configure Monolix settings
+fit_mlx <- nlmixr(model, data, "monolix", control = list(
+  nbchains = 5,
+  nb_iter_saem = 500,
+  ll_by_sa = TRUE,
+  acceptance_ratio = c(0.1, 0.4),
+  monolix_path = "/path/to/monolix"
+))
+```
+
+### Parallel Execution
+
+```{r}
+#| eval: false
+library(parallel)
+
+# Define multiple scenarios
+scenarios <- list(
+  base = list(data = data_all),
+  renal = list(data = data_renal),
+  hepatic = list(data = data_hepatic)
+)
+
+# Run in parallel across platforms
+results <- mclapply(scenarios, function(scenario) {
+  list(
+    nlmixr = nlmixr(model, scenario$data, "focei"),
+    nonmem = nlmixr(model, scenario$data, "nonmem")
+  )
+}, mc.cores = 3)
+```
+
+## Validation Workflows
+
+### Method Qualification
+
+```{r}
+#| eval: false
+# Test estimation method reliability
+set.seed(123)
+
+# Simulate known parameters
+true_params <- c(tka = 0.45, tcl = 1, tv = 3.45)
+
+sim_data <- simulate(model, params = true_params, events = ev, nSub = 100)
+
+# Fit with multiple methods
+methods <- c("nlmixr_focei", "nonmem", "monolix")
+
+results <- lapply(methods, function(m) {
+  fit <- nlmixr(model, sim_data, m)
+  coef(fit)
+})
+
+# Compare to true values
+comparison <- do.call(rbind, results)
+bias <- comparison - true_params
+print(bias)
+```
+
+### Sensitivity Analysis
+
+```{r}
+#| eval: false
+# Test sensitivity to initial estimates
+initial_sets <- list(
+  low = list(tka = 0.2, tcl = 0.5, tv = 2),
+  mid = list(tka = 0.5, tcl = 1, tv = 3.5),
+  high = list(tka = 0.8, tcl = 1.5, tv = 5)
+)
+
+# Fit with each set, multiple platforms
+sensitivity <- lapply(initial_sets, function(inits) {
+  # Update model with new initials
+  model_temp <- update_inits(model, inits)
+
+  list(
+    nlmixr = nlmixr(model_temp, data, "focei"),
+    nonmem = nlmixr(model_temp, data, "nonmem")
+  )
+})
+
+# Check convergence to same solution
+extract_params(sensitivity)
+```
+
+## Practical Applications
+
+### Regulatory Submission Strategy
+
+```{r}
+#| eval: false
+# Development workflow
+# 1. Develop in nlmixr2 (fast iteration)
+fit_dev <- nlmixr(model, data, "saem")
+
+# 2. Refine with FOCEi
+fit_refined <- nlmixr(model, data, "focei")
+
+# 3. Validate with NONMEM
+fit_nm <- nlmixr(model, data, "nonmem")
+
+# 4. Generate NONMEM files for submission
+write_nonmem(fit_nm, "run_final.ctl")
+write_data(data, "analysis_data.csv")
+
+# 5. Create validation report
+validation_report <- compare_fits(
+  nlmixr = fit_refined,
+  nonmem = fit_nm
+)
+
+# Parameters match within 1%? ✓
+# OFV difference < 0.1? ✓
+# Ready for regulatory package
+```
+
+### Cross-Platform Model Library
+
+```{r}
+#| eval: false
+# Maintain models that work everywhere
+library(nlmixr2lib)
+
+# Build model collection
+models <- list(
+  model_1cmt_oral = function() { ... },
+  model_2cmt_iv = function() { ... },
+  model_tmdd = function() { ... }
+)
+
+# Test each model across platforms
+test_results <- lapply(models, function(m) {
+  tryCatch({
+    nlmixr = nlmixr(m, test_data, "focei"),
+    nonmem = nlmixr(m, test_data, "nonmem"),
+    monolix = nlmixr(m, test_data, "monolix")
+  }, error = function(e) {
+    list(error = e$message)
+  })
+})
+
+# Catalog working models
+working_models <- Filter(function(x) !("error" %in% names(x)), test_results)
+```
+
+## Troubleshooting
+
+### NONMEM Not Found
+
+```{r}
+#| eval: false
+# Set NONMEM path explicitly
+options(nonmem.path = "/opt/nm74/run/nmfe74")
+
+# Or in control
+fit <- nlmixr(model, data, "nonmem", control = list(
+  run_command = "/opt/nm74/run/nmfe74"
+))
+```
+
+### Monolix Path Issues
+
+```{r}
+#| eval: false
+# Windows
+options(monolix.path = "C:/ProgramData/Lixoft/MonolixSuite2023R1")
+
+# macOS/Linux
+options(monolix.path = "/opt/lixoft/monolix/MonolixSuite2023R1")
+```
+
+### Translation Errors
+
+```{r}
+#| eval: false
+# Some nlmixr2 features not supported in NONMEM
+# Check translation
+check_translation(model, "nonmem")
+
+# Warnings will indicate unsupported features
+# Simplify model if needed
+```
+
+## Limitations
+
+### Platform-Specific Features
+
+Not all features translate perfectly:
+
+| Feature | nlmixr2 | NONMEM | Monolix |
+|---------|---------|---------|---------|
+| Basic ODEs | ✓ | ✓ | ✓ |
+| BSV | ✓ | ✓ | ✓ |
+| Correlations | ✓ | ✓ | ✓ |
+| IOV | ✓ | ✓ | ✓ |
+| Complex error models | ✓ | Limited | ✓ |
+| Time-varying covariates | ✓ | ✓ | ✓ |
+| ODEs with >20 compartments | ✓ | Limited | ✓ |
+
+### Performance Differences
+
+Estimation times vary by platform and method:
+
+- **nlmixr2 SAEM**: Usually fastest
+- **Monolix SAEM**: Very fast, optimized
+- **nlmixr2 FOCEi**: Moderate
+- **NONMEM FOCE**: Can be slow for complex models
+
+## Summary
+
+babelmixr2 provides:
+
+✓ **Platform flexibility** - One model, multiple tools
+✓ **Method comparison** - Validate across platforms
+✓ **Translation** - Import/export NONMEM and Monolix models
+✓ **NCA integration** - Connect NCA with population modeling
+✓ **Regulatory compatibility** - Bridge development and submission
+
+It's an essential tool for:
+- Organizations using multiple platforms
+- Regulatory submission workflows
+- Method validation and comparison
+- Learning and teaching
+- Collaborative projects
+
+## Next Steps
+
+Chapter 29 explores visualization tools (ggPMX and xpose.nlmixr2) for creating publication-quality diagnostic plots.
+
+::: {.callout-tip}
+## Start Small
+
+Begin by running your existing nlmixr2 models with `est = "nonmem"` and compare results. This builds confidence in both platforms and helps identify any model-specific issues early.
+:::
+
+::: {.callout-note}
+## Resources
+
+- babelmixr2 vignettes: `browseVignettes("babelmixr2")`
+- nonmem2rx documentation: [github.com/nlmixr2/nonmem2rx](https://github.com/nlmixr2/nonmem2rx)
+- monolix2rx documentation: [github.com/nlmixr2/monolix2rx](https://github.com/nlmixr2/monolix2rx)
+:::

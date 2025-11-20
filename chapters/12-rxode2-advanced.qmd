@@ -1,0 +1,1017 @@
+# Advanced rxode2 Features {#sec-rxode2-advanced}
+
+This chapter explores advanced rxode2 capabilities that enable complex modeling scenarios, optimization of computational performance, and integration with the broader R ecosystem.
+
+## Custom Functions in Models
+
+### User-Defined Functions
+
+You can define custom functions within rxode2 models:
+
+```{r}
+#| eval: false
+library(rxode2)
+
+# Model with custom function
+mod <- rxode2({
+  # Define custom function for sigmoid Emax
+  sigmoid <- function(conc, ec50, hill) {
+    conc^hill / (ec50^hill + conc^hill)
+  }
+
+  # PK
+  CL = 10
+  V = 80
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  # PD using custom function
+  Emax = 100
+  EC50 = 10
+  hill = 2
+  effect = Emax * sigmoid(cp, EC50, hill)
+})
+
+ev <- et(amt = 1000) %>% et(seq(0, 24, by = 0.5))
+sim <- rxSolve(mod, ev)
+plot(sim, effect ~ time)
+```
+
+### Piecewise Functions
+
+Define complex conditional logic:
+
+```{r}
+#| eval: false
+# Age-dependent clearance
+mod_age <- rxode2({
+  # Custom function for age effect
+  age_factor <- function(age) {
+    if (age < 2) {
+      return(0.3)
+    } else if (age < 6) {
+      return(0.5)
+    } else if (age < 12) {
+      return(0.7)
+    } else if (age < 18) {
+      return(0.9)
+    } else if (age > 65) {
+      return(0.85)
+    } else {
+      return(1.0)
+    }
+  }
+
+  CL = tCL * age_factor(age) * exp(eta.CL)
+  V = tV * (wt / 70) * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+### Reusable Function Libraries
+
+Create function libraries for common operations:
+
+```{r}
+#| eval: false
+# Define reusable PD functions
+pd_functions <- "
+  emax_model <- function(conc, emax, ec50) {
+    emax * conc / (ec50 + conc)
+  }
+
+  sigmoid_emax <- function(conc, emax, ec50, hill) {
+    emax * conc^hill / (ec50^hill + conc^hill)
+  }
+
+  idr_type1 <- function(kin, kout, conc, ic50, imax) {
+    inhibition = 1 - imax * conc / (ic50 + conc)
+    return(list(kin = kin * inhibition, kout = kout))
+  }
+"
+
+# Use in model
+mod <- rxode2({
+  # Include function library
+  eval(parse(text = pd_functions))
+
+  # PK
+  cp = central / V
+
+  # PD using library functions
+  E1 = emax_model(cp, 100, 10)
+  E2 = sigmoid_emax(cp, 100, 10, 2)
+})
+```
+
+## Special Compartments
+
+### Depot Compartments with Properties
+
+```{r}
+#| eval: false
+# Model with depot properties
+mod_depot <- rxode2({
+  # Depot with lag time and bioavailability
+  alag(depot) = tlag
+  f(depot) = F
+
+  ka = 1.0
+  CL = 10
+  V = 80
+
+  ke = CL / V
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+})
+
+# Parameters
+params <- c(tlag = 0.5, F = 0.7, ka = 1.0, CL = 10, V = 80)
+
+ev <- et(amt = 100, cmt = "depot") %>%
+      et(seq(0, 24, by = 0.5))
+
+sim <- rxSolve(mod_depot, ev, params = params)
+```
+
+### Compartment-Specific Bioavailability
+
+```{r}
+#| eval: false
+# Different bioavailability by compartment/occasion
+mod_bioavail <- rxode2({
+  # Time-varying bioavailability
+  f(depot) = F_base * food_effect
+
+  # Food effect (higher F when fed)
+  food_effect = ifelse(fed == 1, 1.3, 1.0)
+
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+})
+
+# Event table with fed/fasted occasions
+ev <- et(amt = 100, cmt = "depot", fed = 0) %>%  # Fasted
+      et(seq(0, 24, by = 1)) %>%
+      et(amt = 100, cmt = "depot", time = 168, fed = 1) %>%  # Fed
+      et(seq(168, 192, by = 1))
+
+params <- c(F_base = 0.7, ka = 1.0, CL = 10, V = 80)
+sim <- rxSolve(mod_bioavail, ev, params = params)
+```
+
+### Duration and Rate Modulation
+
+```{r}
+#| eval: false
+# Model with absorption duration
+mod_duration <- rxode2({
+  # Modeled absorption duration
+  dur(depot) = absorption_time
+
+  ka = 1.0
+  CL = 10
+  V = 80
+  ke = CL / V
+
+  d/dt(depot) = -ka * depot
+  d/dt(central) = ka * depot - ke * central
+  cp = central / V
+})
+
+# Slow absorption (modified release)
+params <- c(absorption_time = 4, ka = 1.0, CL = 10, V = 80)
+```
+
+## Matrix Operations
+
+### Working with Matrices
+
+```{r}
+#| eval: false
+# Model using matrix operations
+mod_matrix <- rxode2({
+  # Define transition matrix for multi-state model
+  # State 1: Healthy
+  # State 2: Mild disease
+  # State 3: Severe disease
+
+  # Transition rates (can depend on drug concentration)
+  rate_12 = 0.1 * (1 - drug_effect)
+  rate_23 = 0.05 * (1 - drug_effect)
+  rate_21 = 0.2
+  rate_32 = 0.1
+
+  # ODEs for state probabilities
+  d/dt(state1) = -rate_12 * state1 + rate_21 * state2
+  d/dt(state2) = rate_12 * state1 - rate_21 * state2 -
+                 rate_23 * state2 + rate_32 * state3
+  d/dt(state3) = rate_23 * state2 - rate_32 * state3
+
+  # Drug effect
+  CL = 10
+  V = 80
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  Emax = 0.8
+  EC50 = 10
+  drug_effect = Emax * cp / (EC50 + cp)
+})
+
+# Start in healthy state
+inits <- c(state1 = 1, state2 = 0, state3 = 0, central = 0)
+```
+
+## Parallel Processing Optimization
+
+### Controlling Parallelization
+
+```{r}
+#| eval: false
+# Default: automatic parallelization
+sim <- rxSolve(mod, ev, nSub = 1000)
+
+# Specify number of cores
+sim <- rxSolve(mod, ev, nSub = 1000, nCores = 4)
+
+# Serial execution (for debugging)
+sim <- rxSolve(mod, ev, nSub = 1000, nCores = 1)
+
+# Check available cores
+parallel::detectCores()
+```
+
+### Optimizing for Large Populations
+
+```{r}
+#| eval: false
+library(microbenchmark)
+
+# Compare strategies for large populations
+n_subjects <- 10000
+
+# Strategy 1: All at once
+time_parallel <- system.time({
+  sim1 <- rxSolve(mod, ev, nSub = n_subjects, nCores = 4)
+})
+
+# Strategy 2: Chunked
+chunk_size <- 1000
+time_chunked <- system.time({
+  chunks <- split(1:n_subjects, ceiling(seq_along(1:n_subjects) / chunk_size))
+
+  results <- lapply(chunks, function(ids) {
+    rxSolve(mod, ev, nSub = length(ids), nCores = 1)
+  })
+
+  sim2 <- do.call(rbind, results)
+})
+
+cat("Parallel:", time_parallel[3], "seconds\n")
+cat("Chunked:", time_chunked[3], "seconds\n")
+```
+
+### Memory-Efficient Simulations
+
+```{r}
+#| eval: false
+# For very large simulations, save incrementally
+simulate_and_save <- function(mod, ev, n_total, chunk_size, output_dir) {
+  n_chunks <- ceiling(n_total / chunk_size)
+
+  for (i in 1:n_chunks) {
+    cat("Processing chunk", i, "of", n_chunks, "\n")
+
+    # Simulate chunk
+    sim_chunk <- rxSolve(mod, ev, nSub = chunk_size)
+
+    # Save to disk
+    saveRDS(sim_chunk, file.path(output_dir, paste0("chunk_", i, ".rds")))
+
+    # Clean up
+    rm(sim_chunk)
+    gc()
+  }
+}
+
+# Usage
+simulate_and_save(mod, ev, n_total = 100000, chunk_size = 10000,
+                  output_dir = "sim_results")
+
+# Later: load and combine as needed
+load_simulation <- function(output_dir, chunks_to_load = NULL) {
+  files <- list.files(output_dir, pattern = "chunk_.*\\.rds", full.names = TRUE)
+
+  if (!is.null(chunks_to_load)) {
+    files <- files[chunks_to_load]
+  }
+
+  results <- lapply(files, readRDS)
+  combined <- do.call(rbind, results)
+  return(combined)
+}
+```
+
+## Integration with Other Packages
+
+### dplyr and tidyverse
+
+```{r}
+#| eval: false
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Simulate
+sim <- rxSolve(mod, ev, omega = omega, nSub = 100)
+
+# Convert to tibble and analyze
+library(tibble)
+
+results <- sim %>%
+  as_tibble() %>%
+  filter(time > 0) %>%
+  group_by(id) %>%
+  summarise(
+    auc = sum(cp * diff(c(0, time))),
+    cmax = max(cp),
+    tmax = time[which.max(cp)],
+    .groups = "drop"
+  ) %>%
+  mutate(
+    auc_category = cut(auc, breaks = c(0, 100, 200, 300, Inf),
+                       labels = c("Low", "Medium", "High", "Very High"))
+  )
+
+# Visualize
+ggplot(results, aes(x = auc_category, y = cmax)) +
+  geom_boxplot() +
+  theme_minimal()
+```
+
+### data.table for Performance
+
+```{r}
+#| eval: false
+library(data.table)
+
+# Convert to data.table for fast operations
+dt <- as.data.table(sim)
+
+# Fast aggregation
+summary_dt <- dt[time > 0,
+                 .(auc = sum(cp * c(0, diff(time))),
+                   cmax = max(cp),
+                   cmin = min(cp)),
+                 by = id]
+
+# Fast filtering and joins
+dt_filtered <- dt[cp > 5 & time < 100]
+```
+
+### targets for Workflow Management
+
+```{r}
+#| eval: false
+library(targets)
+
+# Define pipeline in _targets.R
+tar_plan(
+  # Data
+  tar_target(ev, create_event_table()),
+
+  # Model
+  tar_target(mod, build_pk_model()),
+
+  # Variability
+  tar_target(omega, define_bsv()),
+
+  # Simulations
+  tar_target(sim_low_dose, rxSolve(mod, ev$low, omega = omega, nSub = 1000)),
+  tar_target(sim_mid_dose, rxSolve(mod, ev$mid, omega = omega, nSub = 1000)),
+  tar_target(sim_high_dose, rxSolve(mod, ev$high, omega = omega, nSub = 1000)),
+
+  # Analysis
+  tar_target(analysis, analyze_simulations(
+    list(sim_low_dose, sim_mid_dose, sim_high_dose)
+  )),
+
+  # Report
+  tar_target(report, create_report(analysis), format = "file")
+)
+
+# Run pipeline
+tar_make()
+```
+
+### future for Parallel Execution
+
+```{r}
+#| eval: false
+library(future)
+library(future.apply)
+
+# Set up parallel backend
+plan(multisession, workers = 4)
+
+# Run simulations in parallel
+doses <- c(25, 50, 75, 100, 150, 200)
+
+results <- future_lapply(doses, function(dose) {
+  ev <- et(amt = dose, ii = 24, addl = 6) %>%
+        et(seq(0, 168, by = 2))
+
+  sim <- rxSolve(mod, ev, omega = omega, nSub = 1000)
+
+  data.frame(
+    dose = dose,
+    median_cmax = median(sim$cp),
+    q95_cmax = quantile(sim$cp, 0.95)
+  )
+}, future.seed = TRUE)
+
+results_df <- do.call(rbind, results)
+```
+
+## Advanced Event Table Techniques
+
+### Dynamic Event Generation
+
+```{r}
+#| eval: false
+# Generate events based on PK feedback
+generate_adaptive_dosing <- function(target_trough, max_doses) {
+  # Start with standard dose
+  current_dose <- 100
+  events <- et(amt = current_dose, cmt = "central")
+
+  for (dose_num in 2:max_doses) {
+    # Simulate to next dose time
+    time_next <- (dose_num - 1) * 24
+
+    sim <- rxSolve(mod, events %>% et(seq(0, time_next, by = 1)),
+                   params = c(CL = 10, V = 80))
+
+    # Check trough
+    trough <- sim$cp[sim$time == time_next]
+
+    # Adjust dose
+    if (trough < target_trough * 0.8) {
+      current_dose <- current_dose * 1.2
+    } else if (trough > target_trough * 1.2) {
+      current_dose <- current_dose * 0.8
+    }
+
+    # Add next dose
+    events <- events %>%
+      et(amt = current_dose, time = time_next, cmt = "central")
+  }
+
+  return(events)
+}
+
+# Use adaptive dosing
+adaptive_ev <- generate_adaptive_dosing(target_trough = 10, max_doses = 7)
+```
+
+### Sampling Based on Model State
+
+```{r}
+#| eval: false
+# Add observation times when concentration crosses threshold
+add_threshold_sampling <- function(base_events, model, threshold, params) {
+  # Initial simulation
+  sim <- rxSolve(model, base_events, params = params)
+
+  # Find threshold crossings
+  df <- as.data.frame(sim)
+  crosses_up <- which(diff(df$cp > threshold) == 1)
+  crosses_down <- which(diff(df$cp > threshold) == -1)
+
+  cross_times <- df$time[c(crosses_up, crosses_down)]
+
+  # Add samples near crossings
+  sample_times <- sort(unique(c(
+    cross_times,
+    cross_times + 0.5,
+    cross_times + 1
+  )))
+
+  # Add to event table
+  enhanced_events <- base_events
+  for (t in sample_times) {
+    enhanced_events <- enhanced_events %>% et(t)
+  }
+
+  return(enhanced_events)
+}
+```
+
+## Model Diagnostics and Validation
+
+### Built-in Model Checking
+
+```{r}
+#| eval: false
+# Check model syntax
+mod <- rxode2({
+  CL = 10
+  V = 80
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# View model details
+print(mod)
+
+# View generated C code
+rxCat(mod)
+
+# Check state variables
+rxState(mod)
+
+# Check parameters
+rxParams(mod)
+
+# Check if model compiles
+rxIsLoaded(mod)
+```
+
+### Numerical Stability Testing
+
+```{r}
+#| eval: false
+# Test model over wide parameter ranges
+test_stability <- function(mod, ev) {
+  # Define parameter ranges to test
+  cl_values <- c(0.1, 1, 10, 100, 1000)
+  v_values <- c(1, 10, 80, 500, 2000)
+
+  test_results <- expand.grid(CL = cl_values, V = v_values)
+
+  test_results$stable <- sapply(1:nrow(test_results), function(i) {
+    params <- c(CL = test_results$CL[i], V = test_results$V[i])
+
+    result <- tryCatch({
+      sim <- rxSolve(mod, ev, params = params)
+      all(is.finite(sim$cp)) && all(sim$cp >= 0)
+    }, error = function(e) {
+      FALSE
+    })
+
+    return(result)
+  })
+
+  return(test_results)
+}
+
+# Test
+ev_test <- et(amt = 100) %>% et(seq(0, 24, by = 1))
+stability <- test_stability(mod, ev_test)
+
+# Show problematic parameter combinations
+stability[!stability$stable, ]
+```
+
+### Comparing with Analytical Solutions
+
+```{r}
+#| eval: false
+# Validate one-compartment model
+validate_1cmt <- function() {
+  # Analytical solution
+  analytical <- function(dose, V, CL, time) {
+    ke <- CL / V
+    (dose / V) * exp(-ke * time)
+  }
+
+  # rxode2 model
+  mod <- rxode2({
+    ke = CL / V
+    d/dt(central) = -ke * central
+    cp = central / V
+  })
+
+  # Test parameters
+  dose <- 1000
+  params <- c(CL = 10, V = 80)
+  times <- seq(0, 48, by = 0.1)
+
+  # Simulate
+  ev <- et(amt = dose) %>% et(times)
+  sim <- rxSolve(mod, ev, params = params)
+
+  # Compare
+  analytical_cp <- analytical(dose, params["V"], params["CL"], times)
+  simulated_cp <- sim$cp[sim$time %in% times]
+
+  # Calculate error
+  max_error <- max(abs(analytical_cp - simulated_cp))
+  rel_error <- max(abs((analytical_cp - simulated_cp) / analytical_cp))
+
+  cat("Maximum absolute error:", max_error, "\n")
+  cat("Maximum relative error:", rel_error, "\n")
+
+  # Plot comparison
+  comparison <- data.frame(
+    time = times,
+    analytical = analytical_cp,
+    simulated = simulated_cp
+  )
+
+  library(ggplot2)
+  ggplot(comparison, aes(x = time)) +
+    geom_line(aes(y = analytical, color = "Analytical"), size = 1) +
+    geom_point(aes(y = simulated, color = "Simulated"), size = 0.5) +
+    labs(title = "Model Validation",
+         y = "Concentration (mg/L)",
+         color = "Method") +
+    theme_minimal()
+}
+
+validate_1cmt()
+```
+
+## Advanced Output Control
+
+### Custom Output Variables
+
+```{r}
+#| eval: false
+# Model with extensive output
+mod_output <- rxode2({
+  # PK
+  CL = 10
+  V = 80
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  # Derived PK metrics
+  thalf = log(2) / ke
+  auc_inf = central / CL
+  vss = V
+
+  # Time-based metrics
+  time_above_mic = ifelse(cp > mic, 1, 0)  # Binary indicator
+  d/dt(cumulative_time_above_mic) = time_above_mic
+
+  # Cumulative exposure
+  d/dt(auc) = cp
+
+  # Peak tracking
+  is_new_peak = ifelse(cp > max_cp_so_far, 1, 0)
+  max_cp_so_far = ifelse(is_new_peak, cp, max_cp_so_far)
+})
+
+# Simulation includes all outputs
+ev <- et(amt = 1000) %>% et(seq(0, 48, by = 0.1))
+params <- c(mic = 2)
+inits <- c(central = 0, cumulative_time_above_mic = 0, auc = 0, max_cp_so_far = 0)
+
+sim <- rxSolve(mod_output, ev, params = params, inits = inits)
+
+# Access derived metrics
+final_auc <- tail(sim$auc, 1)
+time_above_mic <- tail(sim$cumulative_time_above_mic, 1)
+max_conc <- tail(sim$max_cp_so_far, 1)
+```
+
+### Saving Specific Time Points
+
+```{r}
+#| eval: false
+# Only save output at specific times (memory efficient)
+keep_times <- c(0, 1, 2, 4, 6, 8, 12, 24, 48)
+
+ev <- et(amt = 1000) %>% et(keep_times)
+
+sim <- rxSolve(mod, ev)  # Only these times in output
+
+# For dense internal solving but sparse output
+ev_dense_solve <- et(amt = 1000) %>%
+                  et(seq(0, 48, by = 0.01))  # Solve every 0.01h
+
+ev_sparse_output <- et(amt = 1000) %>%
+                    et(keep_times)  # Output only specific times
+```
+
+## Error Handling and Debugging
+
+### Catching Simulation Errors
+
+```{r}
+#| eval: false
+# Robust simulation with error handling
+safe_simulate <- function(mod, ev, params, omega, n_sub) {
+  result <- tryCatch({
+    sim <- rxSolve(mod, ev, params = params, omega = omega, nSub = n_sub)
+
+    list(
+      success = TRUE,
+      data = sim,
+      error = NULL
+    )
+  }, error = function(e) {
+    list(
+      success = FALSE,
+      data = NULL,
+      error = e$message
+    )
+  }, warning = function(w) {
+    sim <- rxSolve(mod, ev, params = params, omega = omega, nSub = n_sub)
+    list(
+      success = TRUE,
+      data = sim,
+      warning = w$message
+    )
+  })
+
+  return(result)
+}
+
+# Use
+result <- safe_simulate(mod, ev, params, omega, 1000)
+
+if (result$success) {
+  cat("Simulation successful\n")
+  sim <- result$data
+} else {
+  cat("Simulation failed:", result$error, "\n")
+}
+```
+
+### Debugging Models
+
+```{r}
+#| eval: false
+# Enable verbose output
+sim <- rxSolve(mod, ev, verbose = TRUE)
+
+# Check for NaN or Inf in specific columns
+check_output <- function(sim, cols) {
+  df <- as.data.frame(sim)
+
+  issues <- sapply(cols, function(col) {
+    list(
+      has_na = any(is.na(df[[col]])),
+      has_inf = any(is.infinite(df[[col]])),
+      has_negative = any(df[[col]] < 0, na.rm = TRUE),
+      range = range(df[[col]], na.rm = TRUE)
+    )
+  })
+
+  return(issues)
+}
+
+# Check
+issues <- check_output(sim, c("cp", "central"))
+print(issues)
+
+# Step-by-step debugging
+debug_model <- function(mod, ev, params) {
+  # Simulate in stages
+  stages <- list(
+    stage1 = et(seq(0, 1, by = 0.1)),
+    stage2 = et(seq(0, 10, by = 1)),
+    stage3 = et(seq(0, 100, by = 10))
+  )
+
+  for (stage_name in names(stages)) {
+    cat("Testing", stage_name, "...\n")
+
+    result <- tryCatch({
+      sim <- rxSolve(mod, stages[[stage_name]], params = params)
+      cat("  Success! Range:", range(sim$cp), "\n")
+    }, error = function(e) {
+      cat("  Failed:", e$message, "\n")
+    })
+  }
+}
+```
+
+## Performance Profiling
+
+### Timing Different Components
+
+```{r}
+#| eval: false
+library(microbenchmark)
+
+# Compare model variations
+mod_simple <- rxode2({
+  d/dt(central) = -0.1 * central
+  cp = central / 80
+})
+
+mod_complex <- rxode2({
+  CL = tCL * (wt/70)^0.75 * exp(eta.CL)
+  V = tV * (wt/70) * exp(eta.V)
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+  auc = central / CL
+})
+
+ev <- et(amt = 1000) %>% et(seq(0, 48, by = 1))
+omega <- lotri({eta.CL ~ 0.04; eta.V ~ 0.0225})
+
+# Benchmark
+benchmark_results <- microbenchmark(
+  simple = rxSolve(mod_simple, ev, nSub = 100),
+  complex = rxSolve(mod_complex, ev, omega = omega, nSub = 100,
+                    params = c(tCL = 10, tV = 80)),
+  times = 20
+)
+
+print(benchmark_results)
+```
+
+### Memory Profiling
+
+```{r}
+#| eval: false
+library(profmem)
+
+# Profile memory usage
+mem_profile <- profmem({
+  sim <- rxSolve(mod, ev, omega = omega, nSub = 1000)
+})
+
+# Analyze
+total_mem <- sum(mem_profile$bytes, na.rm = TRUE) / 1024^2  # Convert to MB
+cat("Total memory allocated:", round(total_mem, 2), "MB\n")
+
+# Detailed breakdown
+print(mem_profile)
+```
+
+## Best Practices for Advanced Features
+
+### 1. Code Organization
+
+```{r}
+#| eval: false
+# Good: Modular design
+create_pk_model <- function() {
+  rxode2({
+    CL = tCL * exp(eta.CL)
+    V = tV * exp(eta.V)
+    ke = CL / V
+    d/dt(central) = -ke * central
+    cp = central / V
+  })
+}
+
+create_pkpd_model <- function(pk_model) {
+  # Build on PK model
+  rxode2({
+    # PK (from base model)
+    CL = tCL * exp(eta.CL)
+    V = tV * exp(eta.V)
+    ke = CL / V
+    d/dt(central) = -ke * central
+    cp = central / V
+
+    # Add PD
+    Emax = 100
+    EC50 = 10
+    effect = Emax * cp / (EC50 + cp)
+  })
+}
+```
+
+### 2. Testing
+
+```{r}
+#| eval: false
+# Create test suite
+test_model <- function(mod) {
+  tests <- list(
+    # Test 1: Basic functionality
+    test_basic = function() {
+      ev <- et(amt = 100) %>% et(0:24)
+      sim <- rxSolve(mod, ev)
+      stopifnot(all(is.finite(sim$cp)))
+    },
+
+    # Test 2: Parameter sensitivity
+    test_params = function() {
+      ev <- et(amt = 100) %>% et(0:24)
+      params_list <- list(
+        c(CL = 5, V = 40),
+        c(CL = 10, V = 80),
+        c(CL = 20, V = 160)
+      )
+
+      results <- lapply(params_list, function(p) {
+        rxSolve(mod, ev, params = p)
+      })
+
+      stopifnot(all(sapply(results, function(r) all(is.finite(r$cp)))))
+    }
+  )
+
+  # Run tests
+  for (test_name in names(tests)) {
+    cat("Running", test_name, "...\n")
+    tryCatch({
+      tests[[test_name]]()
+      cat("  PASSED\n")
+    }, error = function(e) {
+      cat("  FAILED:", e$message, "\n")
+    })
+  }
+}
+```
+
+### 3. Documentation
+
+```{r}
+#| eval: false
+# Document models with roxygen-style comments
+#' Two-Compartment PK Model
+#'
+#' @description
+#' Two-compartment model with first-order elimination
+#'
+#' @param CL Clearance (L/h)
+#' @param V1 Central volume (L)
+#' @param Q Intercompartmental clearance (L/h)
+#' @param V2 Peripheral volume (L)
+#'
+#' @return rxode2 model object
+#'
+#' @examples
+#' mod <- create_2cmt_model()
+#' ev <- et(amt = 1000) %>% et(0:48)
+#' sim <- rxSolve(mod, ev)
+create_2cmt_model <- function() {
+  rxode2({
+    k10 = CL / V1
+    k12 = Q / V1
+    k21 = Q / V2
+
+    d/dt(central) = -k10 * central - k12 * central + k21 * peripheral
+    d/dt(peripheral) = k12 * central - k21 * peripheral
+
+    cp = central / V1
+  })
+}
+```
+
+## Summary
+
+Advanced rxode2 features enable:
+
+✓ **Custom functions** - Reusable, complex logic
+✓ **Special compartments** - Lag, bioavailability, duration
+✓ **Parallel processing** - Optimize large simulations
+✓ **Integration** - tidyverse, data.table, targets, future
+✓ **Advanced events** - Dynamic, adaptive, state-based
+✓ **Model validation** - Testing, diagnostics, comparisons
+✓ **Error handling** - Robust, production-ready code
+✓ **Performance profiling** - Timing, memory optimization
+✓ **Best practices** - Modular, tested, documented
+
+## Exercises
+
+1. **Basic**: Create a custom function for time-dependent clearance (circadian rhythm). Test with 48-hour simulation.
+
+2. **Intermediate**: Implement a model with adaptive dosing that adjusts based on simulated concentrations.
+
+3. **Advanced**: Build a model validation framework that tests stability across parameter ranges and compares with analytical solutions.
+
+4. **Challenge**: Create a complete workflow using targets that simulates multiple scenarios in parallel, validates results, and generates a report.
+
+## Next Steps
+
+Part III of this book focuses on **nlmixr2** for parameter estimation. Chapter 13 introduces nlmixr2 concepts and how the skills you've learned with rxode2 transfer to population modeling.
+
+::: {.callout-tip}
+## Advanced Feature Checklist
+
+When using advanced features:
+- [ ] Custom functions tested independently
+- [ ] Parallel settings appropriate for hardware
+- [ ] Error handling implemented for production
+- [ ] Models validated against known solutions
+- [ ] Performance profiled and optimized
+- [ ] Code modular and documented
+- [ ] Integration with workflow tools considered
+- [ ] Memory usage monitored for large simulations
+:::

@@ -1,0 +1,831 @@
+# Estimation Methods {#sec-estimation-methods}
+
+In @sec-nlmixr2-introduction, you learned that nlmixr2 estimates model parameters from data. Now we'll explore **how** it does this—the algorithms that power parameter estimation and when to use each one.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Understand the different estimation algorithms available in nlmixr2
+- Choose the appropriate estimation method for your data and model
+- Configure estimation settings for optimal performance
+- Diagnose and troubleshoot convergence issues
+- Interpret estimation output and warnings
+- Compare methods for speed, accuracy, and robustness
+
+## Overview of Estimation Methods {#sec-methods-overview}
+
+nlmixr2 supports multiple estimation algorithms, each with distinct characteristics:
+
+| Method | Type | Speed | Robustness | When to Use |
+|--------|------|-------|------------|-------------|
+| **SAEM** | Stochastic | Fast | High | Initial estimates, complex models |
+| **FOCEI** | Gradient-based | Moderate | Moderate | Final estimates, standard errors |
+| **FOCEi** | Gradient-based | Moderate | Moderate | Interactive variance |
+| **FOi** | Gradient-based | Fast | Low | Simple models, initial exploration |
+| **FO** | Gradient-based | Fast | Low | Very simple models |
+| **nlme** | Adaptive | Fast | High | Simple models, quick estimates |
+| **nlminb** | Optimization | Fast | Moderate | Alternative optimizer |
+| **nls** | Least squares | Very fast | Low | Single subject, no random effects |
+
+::: {.callout-note}
+## NONMEM Users
+
+If you're familiar with NONMEM:
+- **SAEM** is similar to IMP or BAYES (but faster)
+- **FOCEI** is equivalent to NONMEM's FOCE INTERACTION
+- **FOCEi** allows interactive variance (not available in NONMEM)
+- **nlme** is similar to NONMEM's SAEM with fast settings
+:::
+
+## SAEM: Stochastic Approximation EM {#sec-saem}
+
+**SAEM** (Stochastic Approximation Expectation-Maximization) is often the **best starting point** for nlmixr2 estimation.
+
+### How SAEM Works
+
+SAEM is a stochastic algorithm that:
+
+1. **Simulates** individual parameters (η) from current estimates
+2. **Updates** parameter estimates using simulated values
+3. **Averages** updates over burn-in and accumulation phases
+4. **Converges** to maximum likelihood estimates
+
+The algorithm has three phases:
+
+- **Burn-in**: Initial exploration (default: 200 iterations)
+- **Accumulation**: Averaging updates (default: 300 iterations)
+- **Final calculations**: Standard errors and diagnostics
+
+### Basic SAEM Usage
+
+```r
+library(nlmixr2)
+
+# Fit model with SAEM
+fit_saem <- nlmixr(my_model, data, est = "saem")
+
+# View results
+print(fit_saem)
+summary(fit_saem)
+```
+
+### SAEM Control Settings
+
+Customize SAEM behavior with `saemControl()`:
+
+```r
+fit_saem <- nlmixr(my_model, data, est = "saem",
+                    control = saemControl(
+                      nBurn = 200,        # Burn-in iterations
+                      nEm = 300,          # Accumulation iterations
+                      nmc = 3,            # MCMC chains per iteration
+                      nu = c(2, 2, 2),    # Step size parameters
+                      print = 50          # Print every N iterations
+                    ))
+```
+
+**Key parameters:**
+
+| Parameter | Default | Description | When to Adjust |
+|-----------|---------|-------------|----------------|
+| `nBurn` | 200 | Burn-in iterations | Increase if not converging |
+| `nEm` | 300 | Accumulation iterations | Increase for precision |
+| `nmc` | 3 | MCMC chains | Increase for complex models |
+| `nu` | `c(2,2,2)` | Step size decay | Adjust if unstable |
+| `logLik` | TRUE | Calculate log-likelihood | Set FALSE for speed |
+
+### When to Use SAEM
+
+**Use SAEM when:**
+
+- Starting a new model (robust to poor initial estimates)
+- Model has complex random effects structure
+- FOCEI fails to converge
+- You need fast, reliable estimates
+- Exploring model structure
+
+**Advantages:**
+
+- Robust to poor initial estimates
+- Handles complex variance structures well
+- Fast for large datasets
+- Stochastic nature avoids local minima
+
+**Disadvantages:**
+
+- Random component means results vary slightly between runs
+- Standard errors less precise than FOCEI
+- May need many iterations for complex models
+
+### SAEM Example
+
+```r
+# One-compartment model
+onecpt_model <- function() {
+  ini({
+    tcl <- log(0.5)
+    tv <- log(20)
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+    prop.sd <- 0.2
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+    d/dt(central) = -(CL / V) * central
+    Cp = central / V
+    Cp ~ prop(prop.sd)
+  })
+}
+
+# Fit with SAEM
+fit_saem <- nlmixr(onecpt_model, theo_sd, est = "saem",
+                    control = saemControl(
+                      nBurn = 300,
+                      nEm = 500,
+                      print = 100
+                    ))
+
+# Check convergence
+plot(fit_saem)  # Trace plots
+```
+
+## FOCEI: First-Order Conditional Estimation {#sec-focei}
+
+**FOCEI** (First-Order Conditional Estimation with Interaction) is the **gold standard** for final parameter estimates and inference.
+
+### How FOCEI Works
+
+FOCEI is a gradient-based algorithm that:
+
+1. Approximates the likelihood using first-order Taylor expansion
+2. Estimates individual parameters (η) conditional on data
+3. Allows interaction between random effects and residual error
+4. Iterates until convergence
+
+The "interaction" means residual error can depend on individual parameters, which is more realistic than assuming constant error variance.
+
+### Basic FOCEI Usage
+
+```r
+# Fit model with FOCEI
+fit_focei <- nlmixr(my_model, data, est = "focei")
+
+# Or use SAEM estimates as initial values
+fit_focei <- nlmixr(my_model, data, est = "focei",
+                     control = foceiControl(
+                       inits = fit_saem
+                     ))
+```
+
+### FOCEI Control Settings
+
+Customize FOCEI with `foceiControl()`:
+
+```r
+fit_focei <- nlmixr(my_model, data, est = "focei",
+                     control = foceiControl(
+                       maxOuterIterations = 1000,  # Max outer iterations
+                       maxInnerIterations = 1000,  # Max inner iterations
+                       covMethod = "r,s",          # Covariance method
+                       interaction = TRUE,         # Interaction (default)
+                       absOuterTol = 1e-5,        # Outer convergence
+                       absInnerTol = 1e-5,        # Inner convergence
+                       print = 1                   # Print level
+                     ))
+```
+
+**Key parameters:**
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `maxOuterIterations` | 1000 | Maximum outer loop iterations |
+| `maxInnerIterations` | 1000 | Maximum inner loop iterations |
+| `covMethod` | `"r,s"` | Covariance calculation method |
+| `interaction` | TRUE | Allow interaction |
+| `absOuterTol` | 1e-5 | Outer convergence tolerance |
+| `absInnerTol` | 1e-5 | Inner convergence tolerance |
+
+**Covariance methods:**
+
+- `"r"`: R-matrix (fast, less accurate)
+- `"s"`: S-matrix (slower, more accurate)
+- `"r,s"`: Both (recommended)
+- `""`: Skip covariance calculation
+
+### When to Use FOCEI
+
+**Use FOCEI when:**
+
+- You need final parameter estimates for reporting
+- You want precise standard errors
+- You're comparing nested models (likelihood ratio tests)
+- You have good initial estimates (e.g., from SAEM)
+
+**Advantages:**
+
+- Gold standard in pharmacometrics
+- Precise standard errors
+- Compatible with model comparison tests
+- Deterministic (reproducible results)
+
+**Disadvantages:**
+
+- Sensitive to initial estimates
+- Can fail to converge on complex models
+- Slower than SAEM for large datasets
+- May find local minima
+
+### FOCEI Example
+
+```r
+# Two-step approach: SAEM then FOCEI
+fit_saem <- nlmixr(onecpt_model, theo_sd, est = "saem")
+
+fit_focei <- nlmixr(onecpt_model, theo_sd, est = "focei",
+                     control = foceiControl(
+                       inits = fit_saem,
+                       maxOuterIterations = 500,
+                       print = 10
+                     ))
+
+# Compare objective functions
+fit_saem$objf
+fit_focei$objf  # Should be similar or lower
+
+# Check convergence
+fit_focei$message  # Should indicate successful convergence
+```
+
+## FOCEi: Interactive Variance {#sec-focei-interactive}
+
+**FOCEi** extends FOCEI by allowing residual variance to depend on individual parameters—useful when error varies across individuals.
+
+### When Residual Variance Varies
+
+Standard FOCEI assumes:
+$$\text{Var}(Y_{ij}) = \sigma^2 \cdot f(\theta, \eta_i)^2$$
+
+FOCEi allows:
+$$\text{Var}(Y_{ij}) = \sigma^2 \cdot f(\theta, \eta_i)^2 \cdot g(\eta_i)$$
+
+This is important when:
+- Error variance differs by subpopulation
+- Individuals with higher exposure have higher variability
+- BSV affects measurement precision
+
+### FOCEi Usage
+
+```r
+# Use FOCEi instead of FOCEI
+fit_focei_i <- nlmixr(my_model, data, est = "focei",
+                       control = foceiControl(
+                         interaction = TRUE  # This is default
+                       ))
+```
+
+::: {.callout-note}
+In nlmixr2, `est = "focei"` uses interaction by default. To turn it OFF:
+
+```r
+fit_foce <- nlmixr(my_model, data, est = "focei",
+                    control = foceiControl(interaction = FALSE))
+```
+:::
+
+## FOi and FO: Simplified Methods {#sec-fo-methods}
+
+**FOi** (First-Order with interaction) and **FO** (First-Order) are faster but less accurate alternatives.
+
+### First-Order Approximation
+
+FO methods use a simpler approximation:
+- Approximate likelihood around **population parameters** (not individual)
+- Faster but less accurate
+- Suitable for initial exploration only
+
+### When to Use
+
+**Use FO/FOi for:**
+- Very quick initial checks
+- Simple models with low variability
+- Exploring model structure before serious estimation
+
+**Don't use for:**
+- Final estimates
+- Models with substantial BSV
+- Publication-quality results
+
+```r
+# Quick check with FOi
+fit_foi <- nlmixr(my_model, data, est = "foi")
+
+# Even faster with FO
+fit_fo <- nlmixr(my_model, data, est = "fo")
+```
+
+## nlme: Adaptive Gaussian Quadrature {#sec-nlme}
+
+**nlme** uses the nlme package's estimation algorithm—fast and robust for simple models.
+
+### How nlme Works
+
+nlme uses:
+- Adaptive Gaussian quadrature for likelihood approximation
+- Penalized nonlinear least squares
+- Fast convergence for simple random effects
+
+### nlme Usage
+
+```r
+# Fit with nlme
+fit_nlme <- nlmixr(my_model, data, est = "nlme")
+```
+
+### When to Use nlme
+
+**Use nlme when:**
+- Model has simple random effects structure (diagonal omega)
+- You need very fast estimates
+- You're fitting many similar models
+- SAEM/FOCEI are too slow
+
+**Limitations:**
+- Cannot handle complex variance structures (block omega)
+- Limited to certain model types
+- Fewer diagnostic options
+
+## Choosing the Right Method {#sec-choosing-method}
+
+### Decision Tree
+
+```
+Start
+  ├─ First time fitting this model?
+  │   └─ YES → Use SAEM
+  │       ├─ Converged?
+  │       │   └─ YES → Use FOCEI with SAEM initial estimates
+  │       │   └─ NO → Increase nBurn/nEm, check model specification
+  │
+  └─ Have good initial estimates?
+      ├─ YES → Use FOCEI
+      └─ NO → Use SAEM first
+```
+
+### Typical Workflow
+
+**1. Initial Estimation (SAEM)**
+
+```r
+# Step 1: Fit with SAEM
+fit1 <- nlmixr(my_model, data, est = "saem",
+                control = saemControl(nBurn = 300, nEm = 500))
+```
+
+**2. Refine with FOCEI**
+
+```r
+# Step 2: Refine with FOCEI
+fit2 <- nlmixr(my_model, data, est = "focei",
+                control = foceiControl(inits = fit1))
+```
+
+**3. Check Consistency**
+
+```r
+# Compare objective functions
+fit1$objf
+fit2$objf
+
+# Should be similar (within 1-2%)
+abs(fit2$objf - fit1$objf) / fit1$objf < 0.02
+```
+
+## Convergence Diagnostics {#sec-convergence}
+
+### How to Know if Estimation Succeeded
+
+Check these indicators:
+
+**1. Convergence Message**
+
+```r
+fit$message
+# Look for: "Successful convergence" or similar
+```
+
+**2. Objective Function**
+
+```r
+fit$objf  # Should be finite, not NA or Inf
+```
+
+**3. Parameter Estimates**
+
+```r
+# Should be reasonable, not at bounds
+fit$parFixed
+fit$omega
+fit$sigma
+```
+
+**4. Standard Errors**
+
+```r
+# Should exist and be finite
+fit$parFixedDf
+```
+
+**5. Gradient**
+
+```r
+# Should be small (near zero)
+fit$gradNorm  # < 0.01 is good
+```
+
+### SAEM Trace Plots
+
+Visualize SAEM convergence:
+
+```r
+# Plot SAEM traces
+plot(fit_saem)
+```
+
+Look for:
+- **Burn-in phase**: Should explore parameter space
+- **Accumulation phase**: Should stabilize around final values
+- **No trends**: Parameters shouldn't drift up/down consistently
+
+### Common Convergence Issues
+
+**Issue 1: SAEM Not Converging**
+
+```r
+# Solution: Increase iterations
+fit <- nlmixr(model, data, est = "saem",
+               control = saemControl(
+                 nBurn = 500,    # Was 200
+                 nEm = 800       # Was 300
+               ))
+```
+
+**Issue 2: FOCEI Hits Max Iterations**
+
+```r
+# Solution: Better initial estimates or more iterations
+fit <- nlmixr(model, data, est = "focei",
+               control = foceiControl(
+                 inits = fit_saem,  # Use SAEM estimates
+                 maxOuterIterations = 2000
+               ))
+```
+
+**Issue 3: Parameters at Bounds**
+
+```r
+# Problem: Initial estimates too constrained
+ini({
+  tcl <- c(0, 1, 5)  # Very tight bounds!
+})
+
+# Solution: Relax bounds
+ini({
+  tcl <- c(0, 1, Inf)  # Allow CL to be estimated freely
+})
+```
+
+**Issue 4: Gradient Not Small**
+
+```r
+# Check gradient
+fit$gradNorm
+
+# If large (>0.1), try:
+# 1. Tighter tolerances
+fit <- nlmixr(model, data, est = "focei",
+               control = foceiControl(
+                 absOuterTol = 1e-6,  # Stricter
+                 absInnerTol = 1e-6
+               ))
+
+# 2. Or use different initial estimates
+```
+
+## Advanced Control Settings {#sec-advanced-control}
+
+### Parallelization
+
+Speed up estimation with parallel processing:
+
+```r
+library(parallel)
+
+# Set number of cores
+fit <- nlmixr(my_model, data, est = "saem",
+               control = saemControl(
+                 nCores = 4  # Use 4 cores
+               ))
+```
+
+### ODE Solving Options
+
+Control ODE solver within estimation:
+
+```r
+fit <- nlmixr(my_model, data, est = "focei",
+               control = foceiControl(
+                 rxControl = rxControl(
+                   method = "liblsoda",
+                   atol = 1e-8,
+                   rtol = 1e-6
+                 )
+               ))
+```
+
+### Boundary Constraints
+
+Handle parameters near boundaries:
+
+```r
+fit <- nlmixr(my_model, data, est = "focei",
+               control = foceiControl(
+                 boundTol = 1e-6  # Tolerance for boundary
+               ))
+```
+
+## Comparing Estimation Methods {#sec-comparing-methods}
+
+### Speed Comparison
+
+Typical relative speeds (1-compartment model, 100 subjects):
+
+```r
+# Benchmark different methods
+library(bench)
+
+times <- bench::mark(
+  SAEM = nlmixr(model, data, est = "saem"),
+  FOCEI = nlmixr(model, data, est = "focei"),
+  nlme = nlmixr(model, data, est = "nlme"),
+  check = FALSE,
+  iterations = 3
+)
+
+print(times)
+```
+
+Typical results:
+- **nlme**: 1x (fastest)
+- **SAEM**: 2-5x
+- **FOCEI**: 5-20x (slowest)
+
+### Accuracy Comparison
+
+Compare parameter estimates:
+
+```r
+# Fit with multiple methods
+fit_saem <- nlmixr(model, data, est = "saem")
+fit_focei <- nlmixr(model, data, est = "focei",
+                     control = foceiControl(inits = fit_saem))
+fit_nlme <- nlmixr(model, data, est = "nlme")
+
+# Compare fixed effects
+compare_params <- data.frame(
+  Parameter = names(fit_saem$parFixed),
+  SAEM = fit_saem$parFixed,
+  FOCEI = fit_focei$parFixed,
+  nlme = fit_nlme$parFixed
+)
+
+print(compare_params)
+
+# Compare objective functions
+data.frame(
+  Method = c("SAEM", "FOCEI", "nlme"),
+  OFV = c(fit_saem$objf, fit_focei$objf, fit_nlme$objf)
+)
+```
+
+### Standard Error Comparison
+
+```r
+# Extract standard errors
+se_compare <- data.frame(
+  Parameter = names(fit_focei$parFixed),
+  FOCEI_SE = fit_focei$parFixedDf$`SE`,
+  SAEM_SE = fit_saem$parFixedDf$`SE`
+)
+
+# FOCEI typically has more precise SEs
+print(se_compare)
+```
+
+## Practical Examples {#sec-estimation-examples}
+
+### Example 1: Simple Model
+
+One-compartment, diagonal omega—use fast method:
+
+```r
+simple_model <- function() {
+  ini({
+    tcl <- log(1)
+    tv <- log(20)
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+    prop.sd <- 0.2
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+    Cp = DOSE / V * exp(-CL / V * TIME)
+    Cp ~ prop(prop.sd)
+  })
+}
+
+# nlme is sufficient
+fit <- nlmixr(simple_model, data, est = "nlme")
+```
+
+### Example 2: Complex Model
+
+Multi-compartment with block omega—use robust method:
+
+```r
+complex_model <- function() {
+  ini({
+    tcl <- log(5)
+    tv1 <- log(20)
+    tq <- log(2)
+    tv2 <- log(30)
+
+    # Block omega
+    eta.cl + eta.v1 + eta.q ~ c(0.09, 0.01, 0.04, 0.005, 0.01, 0.04)
+
+    prop.sd <- 0.15
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V1 <- exp(tv1 + eta.v1)
+    Q <- exp(tq + eta.q)
+    V2 <- exp(tv2)
+
+    d/dt(central) = -(CL/V1 + Q/V1)*central + Q/V2*periph
+    d/dt(periph) = Q/V1*central - Q/V2*periph
+
+    Cp = central / V1
+    Cp ~ prop(prop.sd)
+  })
+}
+
+# SAEM → FOCEI workflow
+fit_saem <- nlmixr(complex_model, data, est = "saem",
+                    control = saemControl(nBurn = 400, nEm = 600))
+
+fit_focei <- nlmixr(complex_model, data, est = "focei",
+                     control = foceiControl(inits = fit_saem))
+```
+
+### Example 3: Difficult Convergence
+
+When standard methods fail:
+
+```r
+# Try longer SAEM
+fit <- nlmixr(difficult_model, data, est = "saem",
+               control = saemControl(
+                 nBurn = 1000,
+                 nEm = 1500,
+                 nmc = 5,      # More MCMC chains
+                 print = 100
+               ))
+
+# Check traces
+plot(fit)
+
+# If still not converged, consider:
+# 1. Simplify model (remove parameters)
+# 2. Fix some parameters to literature values
+# 3. Check data quality
+# 4. Try different initial estimates
+```
+
+## Troubleshooting Guide {#sec-troubleshooting}
+
+### Error: "Minimization not successful"
+
+**Cause**: Optimizer couldn't find minimum
+
+**Solutions**:
+1. Check initial estimates (too far from truth?)
+2. Relax parameter bounds
+3. Use SAEM for initial estimates
+4. Simplify model
+
+### Error: "Covariance step failed"
+
+**Cause**: Cannot compute standard errors
+
+**Solutions**:
+```r
+# 1. Use different covariance method
+fit <- nlmixr(model, data, est = "focei",
+               control = foceiControl(covMethod = "r"))
+
+# 2. Or skip covariance calculation
+fit <- nlmixr(model, data, est = "focei",
+               control = foceiControl(covMethod = ""))
+```
+
+### Warning: "Gradient not small"
+
+**Cause**: Not at true minimum
+
+**Solutions**:
+```r
+# 1. Increase iterations
+fit <- nlmixr(model, data, est = "focei",
+               control = foceiControl(maxOuterIterations = 2000))
+
+# 2. Tighten tolerance
+fit <- nlmixr(model, data, est = "focei",
+               control = foceiControl(absOuterTol = 1e-6))
+```
+
+### Issue: Very Different SAEM vs. FOCEI
+
+**Cause**: Local minimum or poor SAEM convergence
+
+**Solutions**:
+```r
+# 1. Run SAEM longer
+fit_saem <- nlmixr(model, data, est = "saem",
+                    control = saemControl(nBurn = 800, nEm = 1200))
+
+# 2. Run SAEM multiple times with different seeds
+set.seed(123)
+fit1 <- nlmixr(model, data, est = "saem")
+
+set.seed(456)
+fit2 <- nlmixr(model, data, est = "saem")
+
+# Compare
+fit1$objf
+fit2$objf
+```
+
+## Summary
+
+**Key Takeaways:**
+
+1. **SAEM** is robust and great for initial estimates
+2. **FOCEI** provides gold-standard final estimates with precise SEs
+3. **Two-step approach** (SAEM → FOCEI) combines robustness and precision
+4. **Always check convergence** before trusting results
+5. **Method choice matters** based on model complexity and goals
+
+**Recommended Workflow:**
+
+```r
+# Step 1: SAEM for robust initial estimates
+fit1 <- nlmixr(model, data, est = "saem",
+                control = saemControl(nBurn = 300, nEm = 500))
+
+# Step 2: Check convergence
+plot(fit1)
+
+# Step 3: FOCEI for final estimates
+fit2 <- nlmixr(model, data, est = "focei",
+                control = foceiControl(inits = fit1))
+
+# Step 4: Verify convergence
+fit2$message
+fit2$gradNorm < 0.01
+
+# Step 5: Use fit2 for inference
+summary(fit2)
+```
+
+In the next chapter (@sec-model-diagnostics), we'll explore how to evaluate model fit and identify potential issues through diagnostic plots and tests.
+
+## Exercises
+
+1. **Method Comparison**: Fit the theophylline model using SAEM, FOCEI, and nlme. Compare parameter estimates, standard errors, and run times.
+
+2. **Convergence Practice**: Intentionally provide poor initial estimates and practice recovering convergence using different strategies.
+
+3. **Control Settings**: Experiment with different `nBurn` and `nEm` values in SAEM. Plot traces to see the effect on convergence.
+
+4. **Two-Step Workflow**: Implement the SAEM → FOCEI workflow on a complex model with block omega.
+
+5. **Troubleshooting**: Take a model that fails to converge and systematically apply troubleshooting steps until it succeeds.
+
+## Further Reading
+
+- SAEM algorithm: Kuhn & Lavielle (2005) Computational Statistics & Data Analysis
+- FOCEI theory: Beal & Sheiner (1982) Journal of Pharmacokinetics and Biopharmaceutics
+- nlme package: Pinheiro & Bates (2000) Mixed-Effects Models in S and S-PLUS
+- nlmixr2 estimation: `vignette("running_nlmixr", package = "nlmixr2")`

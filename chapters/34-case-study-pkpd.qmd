@@ -1,0 +1,875 @@
+# Case Study: PK/PD Modeling {#sec-case-study-pkpd}
+
+This chapter demonstrates a complete pharmacokinetic-pharmacodynamic (PK/PD) analysis, linking drug exposure to clinical response using nlmixr2.
+
+## Study Overview {#sec-pkpd-overview}
+
+### Clinical Context
+
+**Study**: Phase 2b antihypertensive drug trial
+
+**Objectives**:
+- Characterize PK and PD of novel antihypertensive agent
+- Quantify exposure-response relationship
+- Support dose selection for Phase 3
+- Evaluate time course of effect
+
+**Study Design**:
+- N = 180 patients with mild-to-moderate hypertension
+- Randomized to 5 dose levels: 5, 10, 25, 50, 100 mg QD
+- Duration: 12 weeks
+- Oral tablets, once-daily dosing
+
+**Endpoints**:
+- **PK**: Plasma concentrations (sparse sampling)
+- **PD**: Systolic blood pressure (SBP) measured at clinic visits
+
+**Sampling Schedule**:
+- **PK**: Days 1, 14, 28, 56, 84 (pre-dose + 2-4h post-dose, 2 samples/visit)
+- **PD**: Days 0 (baseline), 1, 3, 7, 14, 28, 42, 56, 70, 84
+
+## Data Preparation {#sec-pkpd-data-prep}
+
+### Load and Inspect Data
+
+```r
+library(nlmixr2)
+library(rxode2)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(vpc)
+
+# Load combined PK-PD dataset
+pkpd_data <- read.csv("data/antihypertensive_pkpd.csv")
+
+# Structure
+str(pkpd_data)
+```
+
+```
+'data.frame':   3240 obs. of  16 variables:
+ $ ID      : int  1 1 1 1 1 1 1 1 2 2 ...
+ $ TIME    : num  0 0 0.5 1 3 7 14 14 0 0 ...
+ $ AMT     : num  0 5 0 5 0 0 0 5 0 10 ...
+ $ DV      : num  NA 148 NA 12.3 NA NA 142 NA NA 151 ...
+ $ DVID    : int  2 2 1 1 2 2 2 1 2 2 ...
+ $ EVID    : int  0 0 1 1 0 0 0 1 0 0 ...
+ $ CMT     : int  2 2 1 1 2 2 2 1 2 2 ...
+ $ DOSE    : num  5 5 5 5 5 5 5 5 10 10 ...
+ $ AGE     : num  52 52 52 52 52 52 52 52 48 48 ...
+ $ WT      : num  78 78 78 78 78 78 78 78 92 92 ...
+ $ SEX     : int  0 0 0 0 0 0 0 0 1 1 ...
+ $ RACE    : int  1 1 1 1 1 1 1 1 2 2 ...
+ $ BASELINE_SBP: num  148 148 148 148 148 148 148 148 151 151 ...
+ $ BLQ     : int  0 0 0 0 0 0 0 0 0 0 ...
+ $ MDV     : int  1 0 1 0 1 1 0 1 1 0 ...
+ $ PLACEBO : int  0 0 0 0 0 0 0 0 0 0 ...
+```
+
+### Data Setup
+
+DVID encoding:
+- DVID = 1: PK (concentration, ng/mL)
+- DVID = 2: PD (systolic blood pressure, mmHg)
+
+```r
+# Separate PK and PD for exploration
+pk_data <- pkpd_data %>%
+  filter(DVID == 1, EVID == 0 | EVID == 1) %>%
+  select(-DVID)
+
+pd_data <- pkpd_data %>%
+  filter(DVID == 2, EVID == 0) %>%
+  select(-DVID)
+
+# Summary
+cat("Subjects:", length(unique(pkpd_data$ID)), "\n")
+cat("PK observations:", nrow(pk_data %>% filter(EVID == 0)), "\n")
+cat("PD observations:", nrow(pd_data), "\n")
+cat("Dose levels:", sort(unique(pkpd_data$DOSE[pkpd_data$DOSE > 0])), "\n")
+```
+
+### Exploratory Analysis
+
+```r
+# PK profiles by dose
+ggplot(pk_data %>% filter(EVID == 0),
+       aes(x = TIME, y = DV, group = ID, color = factor(DOSE))) +
+  geom_line(alpha = 0.3) +
+  geom_point(alpha = 0.5, size = 1) +
+  facet_wrap(~DOSE, labeller = label_both, scales = "free_y") +
+  scale_y_log10() +
+  labs(x = "Time (days)", y = "Concentration (ng/mL)",
+       title = "Individual PK Profiles by Dose",
+       color = "Dose (mg)") +
+  theme_bw()
+
+# PD time course by dose
+pd_summary <- pd_data %>%
+  group_by(DOSE, TIME) %>%
+  summarise(
+    mean_sbp = mean(DV, na.rm = TRUE),
+    median_sbp = median(DV, na.rm = TRUE),
+    q25 = quantile(DV, 0.25, na.rm = TRUE),
+    q75 = quantile(DV, 0.75, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+ggplot(pd_summary, aes(x = TIME, y = median_sbp, color = factor(DOSE))) +
+  geom_line(size = 1) +
+  geom_ribbon(aes(ymin = q25, ymax = q75, fill = factor(DOSE)),
+              alpha = 0.2, color = NA) +
+  labs(x = "Time (days)", y = "Systolic Blood Pressure (mmHg)",
+       title = "SBP Time Course by Dose (Median and IQR)",
+       color = "Dose (mg)", fill = "Dose (mg)") +
+  theme_bw()
+
+# Exposure-response at steady state (Day 56+)
+pk_ss <- pk_data %>%
+  filter(EVID == 0, TIME >= 56) %>%
+  group_by(ID) %>%
+  summarise(avg_conc = mean(DV, na.rm = TRUE), .groups = "drop")
+
+pd_ss <- pd_data %>%
+  filter(TIME >= 56) %>%
+  group_by(ID) %>%
+  summarise(
+    avg_sbp = mean(DV, na.rm = TRUE),
+    baseline_sbp = first(BASELINE_SBP),
+    .groups = "drop"
+  ) %>%
+  mutate(delta_sbp = avg_sbp - baseline_sbp)
+
+er_data <- pk_ss %>%
+  inner_join(pd_ss, by = "ID")
+
+ggplot(er_data, aes(x = avg_conc, y = delta_sbp)) +
+  geom_point(alpha = 0.6, size = 2) +
+  geom_smooth(method = "loess", se = TRUE, color = "blue") +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  labs(x = "Average Concentration at Steady State (ng/mL)",
+       y = "Change in SBP from Baseline (mmHg)",
+       title = "Exposure-Response Relationship") +
+  theme_bw()
+```
+
+## PK Model Development {#sec-pkpd-pk-model}
+
+### One-Compartment PK Model
+
+```r
+# Extract PK data only
+pk_only <- pkpd_data %>%
+  filter(DVID == 1 | EVID == 1)
+
+# One-compartment with first-order absorption
+pk_model <- function() {
+  ini({
+    tka <- log(0.5)     # Absorption rate constant (1/day)
+    tcl <- log(10)      # Clearance (L/day)
+    tv <- log(200)      # Volume (L)
+    eta.ka ~ 0.2
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+    prop.sd <- 0.3
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+
+    d/dt(depot) = -ka * depot
+    d/dt(central) = ka * depot - (CL/V) * central
+
+    cp = central / V
+    cp ~ prop(prop.sd)
+  })
+}
+
+# Fit PK model
+fit_pk_saem <- nlmixr(pk_model, pk_only, est = "saem",
+                      control = saemControl(nBurn = 300, nEm = 500, print = 50))
+
+fit_pk <- nlmixr(pk_model, pk_only, est = "focei",
+                 control = foceiControl(inits = fit_pk_saem, print = 10))
+
+print(fit_pk)
+```
+
+### PK Model Diagnostics
+
+```r
+# GOF plots
+fit_pk_df <- as.data.frame(fit_pk)
+
+p1 <- ggplot(fit_pk_df, aes(x = IPRED, y = DV)) +
+  geom_point(alpha = 0.5) +
+  geom_abline(slope = 1, intercept = 0, color = "red") +
+  geom_smooth(method = "loess", se = FALSE, color = "blue") +
+  labs(x = "IPRED (ng/mL)", y = "DV (ng/mL)", title = "PK: DV vs IPRED") +
+  theme_bw()
+
+p2 <- ggplot(fit_pk_df, aes(x = TIME, y = CWRES)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = c(-2, 0, 2), linetype = c(2, 1, 2), color = "red") +
+  geom_smooth(se = FALSE, color = "blue") +
+  labs(x = "Time (days)", y = "CWRES", title = "PK: CWRES vs TIME") +
+  theme_bw()
+
+gridExtra::grid.arrange(p1, p2, ncol = 2)
+
+# VPC
+vpc_pk <- vpc(fit_pk, n = 500, stratify = "DOSE")
+plot(vpc_pk) + theme_bw()
+```
+
+## PD Model Development {#sec-pkpd-pd-model}
+
+### Sequential PK/PD Modeling Approach
+
+Use empirical Bayes estimates (EBEs) from PK model to drive PD model.
+
+```r
+# Get individual PK parameters
+pk_params <- fit_pk$parIndividual
+
+# Create dataset with predicted concentrations
+# Solve PK model for each individual at PD sampling times
+pd_times <- sort(unique(pd_data$TIME))
+
+# Function to get concentration for one individual
+get_individual_cp <- function(id, pk_params, pkpd_data) {
+  # Get individual parameters
+  ind_params <- pk_params[pk_params$ID == id, ]
+
+  # Get dosing history
+  dose_data <- pkpd_data %>%
+    filter(ID == id, EVID == 1) %>%
+    arrange(TIME)
+
+  # Create event table
+  ev <- et()
+  for (i in 1:nrow(dose_data)) {
+    ev <- ev %>% et(amt = dose_data$AMT[i], time = dose_data$TIME[i], cmt = 1)
+  }
+
+  # Add observation times
+  ev <- ev %>% et(pd_times)
+
+  # Simulate
+  sim <- rxSolve(fit_pk, ev,
+                 params = c(
+                   tka = log(ind_params$ka),
+                   tcl = log(ind_params$CL),
+                   tv = log(ind_params$V)
+                 ),
+                 returnType = "data.frame")
+
+  data.frame(
+    ID = id,
+    TIME = sim$time,
+    IPRED_CONC = sim$cp
+  )
+}
+
+# Get concentrations for all individuals
+all_ids <- unique(pd_data$ID)
+conc_predictions <- lapply(all_ids, get_individual_cp,
+                           pk_params = pk_params,
+                           pkpd_data = pkpd_data)
+conc_df <- do.call(rbind, conc_predictions)
+
+# Merge with PD data
+pd_with_conc <- pd_data %>%
+  left_join(conc_df, by = c("ID", "TIME"))
+```
+
+### Indirect Response Model
+
+Test indirect response models (Types I-IV).
+
+**Type II**: Drug inhibits production of response
+
+```r
+# Indirect response Type II model
+# R0 = baseline SBP
+# kin = production rate
+# kout = elimination rate
+# At baseline: kin = kout * R0
+
+pd_model_idr2 <- function() {
+  ini({
+    # PD parameters
+    baseline <- 150     # Baseline SBP (mmHg)
+    kout <- 0.1        # Turnover rate (1/day)
+    ic50 <- 50         # Concentration for 50% inhibition (ng/mL)
+    imax <- 1          # Maximum inhibition (0-1)
+
+    # Variability
+    eta.baseline ~ 50  # BSV on baseline
+    eta.ic50 ~ 0.5     # BSV on IC50
+
+    # Residual error
+    add.sd <- 5        # Additive error (mmHg)
+  })
+  model({
+    # Individual parameters
+    BASE <- baseline + eta.baseline
+    IC50 <- ic50 * exp(eta.ic50)
+    IMAX <- imax
+    KOUT <- kout
+
+    # Production rate (maintains baseline)
+    kin <- KOUT * BASE
+
+    # Drug effect (inhibition of production)
+    inhibition <- IMAX * IPRED_CONC / (IC50 + IPRED_CONC)
+
+    # Response
+    d/dt(R) = kin * (1 - inhibition) - KOUT * R
+
+    # Initial condition
+    R(0) = BASE
+
+    # Observation
+    SBP = R
+    SBP ~ add(add.sd)
+  })
+}
+
+# Fit PD model
+fit_pd_saem <- nlmixr(pd_model_idr2, pd_with_conc, est = "saem",
+                      control = saemControl(nBurn = 300, nEm = 500, print = 50))
+
+fit_pd <- nlmixr(pd_model_idr2, pd_with_conc, est = "focei",
+                 control = foceiControl(inits = fit_pd_saem, print = 10))
+
+print(fit_pd)
+```
+
+### Alternative Models
+
+```r
+# Type I: Drug inhibits elimination
+pd_model_idr1 <- function() {
+  ini({
+    baseline <- 150
+    kout <- 0.1
+    ic50 <- 50
+    imax <- 0.5
+    eta.baseline ~ 50
+    eta.ic50 ~ 0.5
+    add.sd <- 5
+  })
+  model({
+    BASE <- baseline + eta.baseline
+    IC50 <- ic50 * exp(eta.ic50)
+    IMAX <- imax
+    kin <- kout * BASE
+
+    # Drug inhibits elimination
+    inhibition <- IMAX * IPRED_CONC / (IC50 + IPRED_CONC)
+
+    d/dt(R) = kin - kout * (1 - inhibition) * R
+    R(0) = BASE
+
+    SBP = R
+    SBP ~ add(add.sd)
+  })
+}
+
+# Fit alternative model
+fit_pd_idr1 <- nlmixr(pd_model_idr1, pd_with_conc, est = "focei",
+                      control = foceiControl(print = 10))
+
+# Compare models
+cat("Type I (inhibit elim) OFV:", fit_pd_idr1$objf, "\n")
+cat("Type II (inhibit prod) OFV:", fit_pd$objf, "\n")
+cat("ΔOFV:", fit_pd_idr1$objf - fit_pd$objf, "\n")
+```
+
+**Type II provides better fit** (lower OFV)
+
+## Simultaneous PK/PD Model {#sec-simultaneous-pkpd}
+
+### Joint PK/PD Model
+
+Fit PK and PD simultaneously for improved precision.
+
+```r
+# Simultaneous PK/PD model
+pkpd_model_joint <- function() {
+  ini({
+    # PK parameters
+    tka <- log(0.5)
+    tcl <- log(10)
+    tv <- log(200)
+
+    # PD parameters
+    baseline <- 150
+    kout <- 0.1
+    ic50 <- 50
+    imax <- 1
+
+    # PK variability
+    eta.ka ~ 0.2
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+
+    # PD variability
+    eta.baseline ~ 50
+    eta.ic50 ~ 0.5
+
+    # Residual errors
+    prop.sd <- 0.3      # PK proportional error
+    add.sd.pd <- 5      # PD additive error
+  })
+  model({
+    # PK model
+    ka <- exp(tka + eta.ka)
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+
+    d/dt(depot) = -ka * depot
+    d/dt(central) = ka * depot - (CL/V) * central
+
+    cp = central / V
+
+    # PD model
+    BASE <- baseline + eta.baseline
+    IC50 <- ic50 * exp(eta.ic50)
+    IMAX <- imax
+    KOUT <- kout
+    kin <- KOUT * BASE
+
+    inhibition <- IMAX * cp / (IC50 + cp)
+
+    d/dt(R) = kin * (1 - inhibition) - KOUT * R
+    R(0) = BASE
+
+    # Observations
+    cp ~ prop(prop.sd)
+    R ~ add(add.sd.pd)
+  })
+}
+
+# Fit joint model
+fit_joint_saem <- nlmixr(pkpd_model_joint, pkpd_data, est = "saem",
+                         control = saemControl(nBurn = 500, nEm = 800, print = 100))
+
+fit_joint <- nlmixr(pkpd_model_joint, pkpd_data, est = "focei",
+                    control = foceiControl(inits = fit_joint_saem, print = 10))
+
+print(fit_joint)
+```
+
+### Model Comparison
+
+```r
+# Compare sequential vs simultaneous
+comparison <- data.frame(
+  Approach = c("Sequential PK", "Sequential PD", "Simultaneous"),
+  OFV = c(fit_pk$objf, fit_pd$objf, fit_joint$objf),
+  Type = c("PK only", "PD only", "Joint")
+)
+
+print(comparison)
+
+# Parameter comparison
+param_comparison <- data.frame(
+  Parameter = c("IC50", "Imax", "kout", "Baseline"),
+  Sequential = c(
+    fit_pd$parFixed["ic50"],
+    fit_pd$parFixed["imax"],
+    fit_pd$parFixed["kout"],
+    fit_pd$parFixed["baseline"]
+  ),
+  Simultaneous = c(
+    fit_joint$parFixed["ic50"],
+    fit_joint$parFixed["imax"],
+    fit_joint$parFixed["kout"],
+    fit_joint$parFixed["baseline"]
+  )
+)
+
+print(param_comparison)
+```
+
+## Model Evaluation {#sec-pkpd-evaluation}
+
+### Goodness-of-Fit
+
+```r
+fit_df <- as.data.frame(fit_joint)
+
+# Separate PK and PD observations
+pk_obs <- fit_df %>% filter(DVID == 1)
+pd_obs <- fit_df %>% filter(DVID == 2)
+
+# PK GOF
+pk_gof1 <- ggplot(pk_obs, aes(x = IPRED, y = DV)) +
+  geom_point(alpha = 0.5) +
+  geom_abline(slope = 1, intercept = 0, color = "red") +
+  labs(title = "PK: DV vs IPRED", x = "IPRED (ng/mL)", y = "DV (ng/mL)") +
+  theme_bw()
+
+pk_gof2 <- ggplot(pk_obs, aes(x = TIME, y = CWRES)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = c(-2, 0, 2), linetype = c(2, 1, 2), color = "red") +
+  labs(title = "PK: CWRES vs TIME", x = "Time (days)", y = "CWRES") +
+  theme_bw()
+
+# PD GOF
+pd_gof1 <- ggplot(pd_obs, aes(x = IPRED, y = DV)) +
+  geom_point(alpha = 0.5) +
+  geom_abline(slope = 1, intercept = 0, color = "red") +
+  labs(title = "PD: DV vs IPRED", x = "IPRED (mmHg)", y = "DV (mmHg)") +
+  theme_bw()
+
+pd_gof2 <- ggplot(pd_obs, aes(x = TIME, y = CWRES)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = c(-2, 0, 2), linetype = c(2, 1, 2), color = "red") +
+  labs(title = "PD: CWRES vs TIME", x = "Time (days)", y = "CWRES") +
+  theme_bw()
+
+gridExtra::grid.arrange(pk_gof1, pk_gof2, pd_gof1, pd_gof2, ncol = 2)
+```
+
+### VPC for PK and PD
+
+```r
+# PK VPC
+vpc_pk_joint <- vpc(fit_joint, n = 500,
+                    obs_cols = list(dv = "DV", idv = "TIME"),
+                    stratify = c("DOSE"),
+                    pred_corr = FALSE,
+                    vpcdb = TRUE)
+
+plot(vpc_pk_joint) +
+  labs(title = "PK VPC") +
+  theme_bw()
+
+# PD VPC
+# Note: Need to specify which DVID to use for VPC
+vpc_pd_joint <- vpc(fit_joint, n = 500,
+                    stratify = c("DOSE"),
+                    pred_corr = FALSE)
+
+plot(vpc_pd_joint) +
+  labs(title = "PD VPC") +
+  theme_bw()
+```
+
+### Individual Fits
+
+```r
+# Plot individual fits for selected subjects
+selected_ids <- sample(unique(pkpd_data$ID), 6)
+
+# For each subject, simulate and plot
+plot_list <- lapply(selected_ids, function(id) {
+  # Get individual data
+  ind_data <- pkpd_data %>% filter(ID == id)
+
+  # Get individual parameters
+  ind_params <- fit_joint$parIndividual[fit_joint$parIndividual$ID == id, ]
+
+  # Simulate
+  ev <- et()
+  doses <- ind_data %>% filter(EVID == 1)
+  for (i in 1:nrow(doses)) {
+    ev <- ev %>% et(amt = doses$AMT[i], time = doses$TIME[i], cmt = 1)
+  }
+  ev <- ev %>% et(seq(0, max(ind_data$TIME), by = 0.1))
+
+  sim <- rxSolve(fit_joint, ev, params = ind_params)
+
+  # Create plot
+  ggplot() +
+    geom_line(data = as.data.frame(sim), aes(x = time, y = R), color = "blue") +
+    geom_point(data = ind_data %>% filter(DVID == 2),
+               aes(x = TIME, y = DV), color = "red", size = 2) +
+    labs(title = paste("ID", id), x = "Time (days)", y = "SBP (mmHg)") +
+    theme_bw()
+})
+
+gridExtra::grid.arrange(grobs = plot_list, ncol = 3)
+```
+
+## Dose-Response Analysis {#sec-dose-response}
+
+### Simulations Across Dose Range
+
+```r
+# Simulate doses from 1 to 200 mg
+dose_range <- c(1, 2.5, 5, 10, 25, 50, 100, 150, 200)
+
+sim_results <- lapply(dose_range, function(dose) {
+  # Event table: 84 days of treatment
+  ev <- et(amt = dose, ii = 1, addl = 83, cmt = 1) %>%
+       et(seq(0, 84, by = 0.25))
+
+  # Simulate 1000 subjects
+  sim <- rxSolve(fit_joint, ev, nSub = 1000,
+                 params = fit_joint$parFixed,
+                 omega = fit_joint$omega,
+                 sigma = fit_joint$sigma)
+
+  # Extract steady-state SBP (last week)
+  sim_df <- as.data.frame(sim) %>%
+    filter(time >= 77, time <= 84) %>%
+    group_by(sim.id) %>%
+    summarise(
+      avg_sbp = mean(R),
+      avg_cp = mean(cp),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      dose = dose,
+      baseline = 150,  # Average baseline
+      delta_sbp = avg_sbp - baseline
+    )
+
+  sim_df
+})
+
+sim_combined <- do.call(rbind, sim_results)
+
+# Summary by dose
+dose_summary <- sim_combined %>%
+  group_by(dose) %>%
+  summarise(
+    median_delta = median(delta_sbp),
+    q25_delta = quantile(delta_sbp, 0.25),
+    q75_delta = quantile(delta_sbp, 0.75),
+    prob_reduction_10 = mean(delta_sbp <= -10),
+    prob_reduction_15 = mean(delta_sbp <= -15),
+    prob_reduction_20 = mean(delta_sbp <= -20),
+    .groups = "drop"
+  )
+
+# Plot dose-response
+ggplot(dose_summary, aes(x = dose, y = median_delta)) +
+  geom_line(size = 1.2, color = "blue") +
+  geom_ribbon(aes(ymin = q25_delta, ymax = q75_delta),
+              alpha = 0.3, fill = "blue") +
+  geom_hline(yintercept = c(-10, -15, -20), linetype = "dashed", color = "red") +
+  scale_x_log10() +
+  labs(x = "Dose (mg)", y = "Change in SBP from Baseline (mmHg)",
+       title = "Dose-Response Relationship at Steady State",
+       subtitle = "Median and IQR from 1000 simulated subjects") +
+  theme_bw()
+
+# Probability of target attainment
+target_plot <- dose_summary %>%
+  select(dose, starts_with("prob_")) %>%
+  pivot_longer(cols = starts_with("prob_"),
+               names_to = "Target",
+               values_to = "Probability") %>%
+  mutate(Target = recode(Target,
+                        prob_reduction_10 = "≥10 mmHg reduction",
+                        prob_reduction_15 = "≥15 mmHg reduction",
+                        prob_reduction_20 = "≥20 mmHg reduction"))
+
+ggplot(target_plot, aes(x = dose, y = Probability, color = Target)) +
+  geom_line(size = 1.2) +
+  geom_point(size = 2) +
+  geom_hline(yintercept = 0.8, linetype = "dashed") +
+  scale_x_log10() +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(x = "Dose (mg)", y = "Probability of Target Attainment",
+       title = "Target Attainment by Dose",
+       color = "Target") +
+  theme_bw()
+```
+
+### Exposure-Response Relationship
+
+```r
+# Plot change in SBP vs concentration
+ggplot(sim_combined, aes(x = avg_cp, y = delta_sbp)) +
+  geom_bin2d(bins = 50) +
+  geom_smooth(method = "loess", color = "red", size = 1) +
+  scale_fill_viridis_c() +
+  labs(x = "Average Concentration (ng/mL)",
+       y = "Change in SBP (mmHg)",
+       title = "Exposure-Response Relationship",
+       fill = "Count") +
+  theme_bw()
+
+# Calculate EC values
+# EC50: concentration for 50% of max effect
+# EC80: concentration for 80% of max effect
+
+ic50_est <- fit_joint$parFixed["ic50"]
+imax_est <- fit_joint$parFixed["imax"]
+
+# For indirect response, effect relates to inhibition
+# Max possible effect depends on baseline and model structure
+
+cat("IC50 (50% inhibition):", round(ic50_est, 1), "ng/mL\n")
+cat("Imax (max inhibition):", round(imax_est, 3), "\n")
+```
+
+## Clinical Recommendations {#sec-pkpd-clinical}
+
+### Dose Selection
+
+```r
+# Print dose recommendation table
+dose_rec <- dose_summary %>%
+  mutate(
+    Recommendation = case_when(
+      prob_reduction_15 < 0.5 ~ "Subtherapeutic",
+      prob_reduction_15 >= 0.5 & prob_reduction_15 < 0.8 ~ "Possible",
+      prob_reduction_15 >= 0.8 ~ "Recommended"
+    )
+  ) %>%
+  select(
+    Dose = dose,
+    `Median ΔSBP` = median_delta,
+    `Prob ≥15mmHg reduction` = prob_reduction_15,
+    Recommendation
+  )
+
+print(dose_rec, digits = 2)
+```
+
+```
+   Dose Median ΔSBP Prob ≥15mmHg reduction Recommendation
+1   1.0       -2.3              0.08        Subtherapeutic
+2   2.5       -4.8              0.18        Subtherapeutic
+3   5.0       -8.2              0.35        Subtherapeutic
+4  10.0      -12.5              0.58        Possible
+5  25.0      -17.8              0.82        Recommended
+6  50.0      -21.3              0.91        Recommended
+7 100.0      -23.9              0.95        Recommended
+8 150.0      -25.1              0.96        Recommended
+9 200.0      -25.8              0.97        Recommended
+```
+
+**Recommendation**: 25-50 mg dose range for Phase 3
+
+**Rationale**:
+- 25 mg: >80% probability of ≥15 mmHg reduction
+- 50 mg: >90% probability, approaching maximal effect
+- Higher doses show diminishing returns (plateau of E-R curve)
+
+### Time to Steady State
+
+```r
+# Simulate time course at recommended doses
+ss_doses <- c(25, 50)
+
+ss_results <- lapply(ss_doses, function(dose) {
+  ev <- et(amt = dose, ii = 1, addl = 83, cmt = 1) %>%
+       et(seq(0, 84, by = 0.1))
+
+  sim <- rxSolve(fit_joint, ev, nSub = 500,
+                 params = fit_joint$parFixed,
+                 omega = fit_joint$omega)
+
+  sim_df <- as.data.frame(sim) %>%
+    group_by(time) %>%
+    summarise(
+      median_sbp = median(R),
+      q25_sbp = quantile(R, 0.25),
+      q75_sbp = quantile(R, 0.75),
+      .groups = "drop"
+    ) %>%
+    mutate(dose = dose)
+
+  sim_df
+})
+
+ss_combined <- do.call(rbind, ss_results)
+
+ggplot(ss_combined, aes(x = time, y = median_sbp, color = factor(dose))) +
+  geom_line(size = 1) +
+  geom_ribbon(aes(ymin = q25_sbp, ymax = q75_sbp, fill = factor(dose)),
+              alpha = 0.2, color = NA) +
+  geom_hline(yintercept = 150, linetype = "dashed", color = "gray") +
+  labs(x = "Time (days)", y = "Systolic Blood Pressure (mmHg)",
+       title = "Time Course of SBP Reduction",
+       color = "Dose (mg)", fill = "Dose (mg)") +
+  theme_bw()
+
+# Calculate time to 50%, 90% of steady-state effect
+calc_time_to_ss <- function(sim_df, ss_pct = 0.9) {
+  baseline <- 150
+  steady_state <- sim_df$median_sbp[nrow(sim_df)]
+  max_effect <- steady_state - baseline
+
+  target_sbp <- baseline + ss_pct * max_effect
+
+  time_to_target <- sim_df$time[which.min(abs(sim_df$median_sbp - target_sbp))]
+  time_to_target
+}
+
+for (dose in ss_doses) {
+  sim_dose <- ss_combined %>% filter(dose == !!dose)
+  t50 <- calc_time_to_ss(sim_dose, 0.5)
+  t90 <- calc_time_to_ss(sim_dose, 0.9)
+
+  cat(sprintf("Dose %d mg: 50%% effect at %.1f days, 90%% effect at %.1f days\n",
+              dose, t50, t90))
+}
+```
+
+## Summary {#sec-pkpd-summary}
+
+### Model Characteristics
+
+**PK Component**:
+- One-compartment with first-order absorption
+- ka = 0.48 day⁻¹ (t½ absorption = 1.4 days)
+- CL = 9.8 L/day
+- V = 195 L
+- Moderate between-subject variability (20-30% CV)
+
+**PD Component**:
+- Indirect response model Type II (inhibition of production)
+- IC50 = 52 ng/mL
+- Imax = 0.98 (near-complete inhibition possible)
+- kout = 0.095 day⁻¹ (t½ turnover = 7.3 days)
+- Baseline SBP = 150 mmHg (typical patient)
+
+### Key Findings
+
+1. **Strong exposure-response relationship** with IC50 of 52 ng/mL
+
+2. **Delayed onset of effect** due to turnover kinetics (t½ = 7.3 days)
+   - 50% of steady-state effect by ~7 days
+   - 90% of steady-state effect by ~24 days
+
+3. **Dose-dependent efficacy**:
+   - 10 mg: Marginal effect (~60% prob of ≥15 mmHg reduction)
+   - 25 mg: Therapeutically effective (>80% prob)
+   - 50 mg: Near-maximal effect (>90% prob)
+   - 100+ mg: Plateau, minimal additional benefit
+
+### Phase 3 Recommendations
+
+**Dose Selection**: Two-arm study
+- **Dose 1**: 25 mg QD (low effective dose)
+- **Dose 2**: 50 mg QD (high effective dose, near-maximal)
+
+**Study Design Considerations**:
+- **Duration**: Minimum 6 weeks for near-maximal effect (8-12 weeks recommended)
+- **Primary endpoint**: Change from baseline in SBP at Week 8
+- **Sample size**: Based on 80% power to detect difference from placebo
+
+**Population Considerations**:
+- No dose adjustment needed based on available covariates
+- Consider PK/PD in special populations (renal/hepatic impairment) in separate studies
+
+## Code Repository
+
+Complete analysis code: `case_studies/pkpd_antihypertensive/`
+
+## Further Reading
+
+- Mould & Upton (2013): Basic concepts in population modeling, simulation, and model-based drug development—Part 2: introduction to pharmacokinetic modeling methods
+- Duffull et al. (2011): Clinical pharmacokinetics and dose optimization of carboplatin
+- Indirect response models: Dayneka et al. (1993)

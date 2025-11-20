@@ -1,0 +1,587 @@
+# Model-Based Simulations for Decision Making {#sec-model-based-simulations}
+
+Population PK/PD models enable simulation-based decision making: dose selection, trial design, label optimization, and clinical utility assessment. This chapter covers practical simulation workflows for supporting drug development and clinical decisions.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Design and execute simulation workflows for dose selection
+- Perform clinical trial simulations
+- Conduct probability of success analyses
+- Simulate special populations and scenarios
+- Quantify uncertainty in simulations
+- Communicate simulation results effectively
+- Use simulations for regulatory submissions
+
+## Why Model-Based Simulations? {#sec-why-simulations}
+
+**Traditional approach:** Empirical dose escalation, fixed trial designs
+
+**Model-based approach:** Simulate thousands of virtual patients to predict outcomes
+
+**Applications:**
+
+| Use Case | Question Answered | Impact |
+|----------|-------------------|--------|
+| **Dose selection** | What dose achieves target exposure? | Phase 2 design |
+| **Trial design** | How many patients for 80% power? | Sample size |
+| **Label optimization** | Which subgroups need adjustment? | Dosing guidance |
+| **Go/no-go decisions** | What's probability of success? | Portfolio decisions |
+
+## Simulation Workflow {#sec-simulation-workflow}
+
+### Basic Steps
+
+```r
+library(nlmixr2)
+library(rxode2)
+library(dplyr)
+library(ggplot2)
+
+# 1. Fit population model
+fit <- nlmixr(my_model, data, est = "focei")
+
+# 2. Define simulation scenario
+scenario <- list(
+  dose = 100,           # mg
+  regimen = "QD",       # Once daily
+  duration = 28,        # days
+  n_subjects = 1000     # Virtual patients
+)
+
+# 3. Create event table
+ev <- et(amt = scenario$dose, ii = 24, addl = scenario$duration - 1) %>%
+      et(seq(0, scenario$duration * 24, by = 1))
+
+# 4. Simulate
+sim <- rxSolve(fit, ev, nSub = scenario$n_subjects)
+
+# 5. Analyze results
+results <- sim %>%
+  group_by(id) %>%
+  summarize(
+    Cmax = max(Cp),
+    Cmin = min(Cp[time >= 24 * 7]),  # After week 1
+    AUC = sum(Cp[time <= 24]) * 1     # Day 1 AUC
+  )
+
+# 6. Evaluate targets
+target_Cmin <- 5  # mg/L
+prob_above_target <- mean(results$Cmin > target_Cmin)
+
+cat(sprintf("Probability Cmin > %.1f: %.1f%%\n",
+            target_Cmin, prob_above_target * 100))
+```
+
+## Dose Selection Simulations {#sec-dose-selection}
+
+### Target Exposure Matching
+
+```r
+# Objective: Find dose achieving target AUC in 80% of patients
+
+# Target: AUC0-24 = 200-400 mg·h/L
+
+doses <- c(50, 100, 150, 200, 300, 400)
+results_all <- list()
+
+for (dose in doses) {
+  ev <- et(amt = dose, ii = 24, addl = 6) %>%
+        et(seq(0, 168, by = 1))
+
+  sim <- rxSolve(fit, ev, nSub = 1000)
+
+  auc_day1 <- sim %>%
+    filter(time <= 24) %>%
+    group_by(id) %>%
+    summarize(AUC = sum(Cp))
+
+  results_all[[as.character(dose)]] <- data.frame(
+    Dose = dose,
+    N = nrow(auc_day1),
+    Pct_in_target = mean(auc_day1$AUC >= 200 & auc_day1$AUC <= 400) * 100,
+    Pct_below = mean(auc_day1$AUC < 200) * 100,
+    Pct_above = mean(auc_day1$AUC > 400) * 100,
+    AUC_median = median(auc_day1$AUC),
+    AUC_90CI_lower = quantile(auc_day1$AUC, 0.05),
+    AUC_90CI_upper = quantile(auc_day1$AUC, 0.95)
+  )
+}
+
+dose_summary <- do.call(rbind, results_all)
+print(dose_summary)
+
+# Find dose with highest % in target
+best_dose <- dose_summary$Dose[which.max(dose_summary$Pct_in_target)]
+cat(sprintf("Recommended dose: %d mg (%.1f%% in target)\n",
+            best_dose,
+            max(dose_summary$Pct_in_target)))
+
+# Visualize
+ggplot(dose_summary) +
+  geom_col(aes(x = Dose, y = Pct_in_target), fill = "green", alpha = 0.6) +
+  geom_col(aes(x = Dose, y = Pct_below), fill = "blue", alpha = 0.6) +
+  geom_col(aes(x = Dose, y = -Pct_above), fill = "red", alpha = 0.6) +
+  geom_hline(yintercept = 80, linetype = "dashed") +
+  labs(title = "Dose Selection: Target Attainment",
+       x = "Dose (mg)", y = "% of Patients",
+       caption = "Green: in target, Blue: below, Red: above") +
+  theme_bw()
+```
+
+### Dose-Response Simulation
+
+```r
+# Simulate efficacy and safety across doses
+
+pkpd_model <- function() {
+  ini({
+    # PK parameters from previous fit...
+
+    # PD parameters
+    tEC50_eff <- log(100)   # EC50 for efficacy
+    tEmax_eff <- log(90)    # Maximum efficacy
+    tEC50_ae <- log(200)    # EC50 for adverse event
+    tEmax_ae <- log(0.5)    # Maximum AE rate
+
+    # Residual variability
+    eta.eff ~ 0.1
+  })
+  model({
+    # PK model...
+    Cp = central / V
+
+    # Efficacy (Emax model)
+    EC50_eff <- exp(tEC50_eff)
+    Emax_eff <- exp(tEmax_eff + eta.eff)
+    Efficacy = Emax_eff * Cp / (EC50_eff + Cp)
+
+    # Safety (probability of AE)
+    EC50_ae <- exp(tEC50_ae)
+    Emax_ae <- exp(tEmax_ae)
+    Prob_AE = Emax_ae * Cp / (EC50_ae + Cp)
+  })
+}
+
+# Simulate dose-response
+doses <- seq(50, 400, by = 50)
+dr_results <- data.frame()
+
+for (dose in doses) {
+  ev <- et(amt = dose, ii = 24, addl = 27) %>%
+        et(seq(0, 28*24, by = 24))
+
+  sim <- rxSolve(pkpd_model, ev, nSub = 500)
+
+  # Average efficacy and AE rate over treatment
+  summary_dose <- sim %>%
+    filter(time > 7*24, time <= 28*24) %>%  # Steady state
+    group_by(id) %>%
+    summarize(
+      Efficacy_mean = mean(Efficacy),
+      AE_prob_mean = mean(Prob_AE)
+    )
+
+  dr_results <- rbind(dr_results, data.frame(
+    Dose = dose,
+    Efficacy_median = median(summary_dose$Efficacy_mean),
+    Efficacy_95CI_lower = quantile(summary_dose$Efficacy_mean, 0.025),
+    Efficacy_95CI_upper = quantile(summary_dose$Efficacy_mean, 0.975),
+    AE_rate = mean(summary_dose$AE_prob_mean > 0.2)  # AE threshold
+  ))
+}
+
+# Plot benefit-risk
+ggplot(dr_results, aes(x = Dose)) +
+  geom_ribbon(aes(ymin = Efficacy_95CI_lower, ymax = Efficacy_95CI_upper),
+              fill = "blue", alpha = 0.3) +
+  geom_line(aes(y = Efficacy_median), color = "blue", size = 1.5) +
+  geom_line(aes(y = AE_rate * 100), color = "red", size = 1.5, linetype = "dashed") +
+  labs(title = "Dose-Response: Efficacy vs Safety",
+       x = "Dose (mg)",
+       y = "Efficacy (blue) / AE Rate % (red)") +
+  theme_bw()
+
+# Find optimal dose (balance efficacy/safety)
+# E.g., maximize efficacy subject to AE rate < 20%
+safe_doses <- dr_results[dr_results$AE_rate < 0.2, ]
+optimal_dose <- safe_doses$Dose[which.max(safe_doses$Efficacy_median)]
+```
+
+## Clinical Trial Simulations {#sec-clinical-trial-sims}
+
+### Power Analysis
+
+```r
+# Simulate trial to detect covariate effect
+
+# Scenario: Test if females have 20% lower clearance
+
+trial_simulation <- function(n_per_arm = 100, true_effect = -0.2) {
+  # Simulate population: 50% male, 50% female
+  n_total <- n_per_arm * 2
+
+  covariates <- data.frame(
+    ID = 1:n_total,
+    SEX = rep(c(1, 2), each = n_per_arm),  # 1=male, 2=female
+    WT = rnorm(n_total, 70, 15)
+  )
+
+  # Event table
+  ev <- et(amt = 1000, ii = 24, addl = 6) %>%
+        et(c(1, 2, 4, 8, 12, 24, 72, 168))
+
+  # Simulate with sex effect
+  model_with_sex <- function() {
+    ini({
+      tcl <- log(5)
+      tv <- log(20)
+      dCLdSEX <- true_effect  # -0.2 = 20% lower in females
+
+      eta.cl ~ 0.1
+      eta.v ~ 0.1
+      prop.sd <- 0.2
+    })
+    model({
+      CL <- exp(tcl + dCLdSEX * (SEX == 2) + eta.cl)
+      V <- exp(tv + eta.v)
+      d/dt(central) = -CL/V * central
+      Cp = central / V
+      Cp ~ prop(prop.sd)
+    })
+  }
+
+  # Simulate data
+  sim_data <- rxSolve(model_with_sex, ev, covariates, addResiduals = TRUE)
+
+  # Fit model with sex effect
+  fit <- nlmixr(model_with_sex, as.data.frame(sim_data), est = "focei")
+
+  # Test significance of sex effect
+  sex_estimate <- fit$parFixed["dCLdSEX"]
+  sex_se <- fit$parFixedDf$SE[fit$parFixedDf$Parameter == "dCLdSEX"]
+
+  p_value <- 2 * pnorm(-abs(sex_estimate / sex_se))
+
+  return(list(
+    estimate = sex_estimate,
+    p_value = p_value,
+    significant = p_value < 0.05
+  ))
+}
+
+# Run 100 trial simulations
+library(future.apply)
+plan(multisession, workers = 4)
+
+trial_results <- future_replicate(100, {
+  trial_simulation(n_per_arm = 100, true_effect = -0.2)
+}, future.seed = TRUE)
+
+# Calculate power
+power <- mean(sapply(trial_results["significant", ], identity))
+cat(sprintf("Power to detect 20%% effect: %.1f%%\n", power * 100))
+
+# Test different sample sizes
+sample_sizes <- c(30, 50, 75, 100, 150, 200)
+power_results <- data.frame()
+
+for (N in sample_sizes) {
+  trials_N <- replicate(50, trial_simulation(n_per_arm = N, true_effect = -0.2))
+  power_N <- mean(sapply(trials_N["significant", ], identity))
+
+  power_results <- rbind(power_results, data.frame(
+    N_per_arm = N,
+    Power = power_N
+  ))
+}
+
+# Plot
+ggplot(power_results, aes(x = N_per_arm * 2, y = Power)) +
+  geom_line(size = 1) +
+  geom_point(size = 3) +
+  geom_hline(yintercept = 0.8, linetype = "dashed", color = "red") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Power vs Sample Size",
+       subtitle = "Detect 20% sex effect on clearance",
+       x = "Total Sample Size", y = "Power") +
+  theme_bw()
+```
+
+## Special Population Simulations {#sec-special-populations}
+
+### Pediatric Dosing
+
+```r
+# Simulate pediatric doses using allometric scaling
+
+pediatric_simulation <- function() {
+  # Age-weight distribution
+  pediatric_pop <- data.frame(
+    AGE_group = c("2-5y", "6-11y", "12-17y", "Adult"),
+    AGE_mean = c(3.5, 8.5, 14.5, 35),
+    WT_mean = c(15, 25, 50, 70),
+    WT_sd = c(3, 5, 10, 15)
+  )
+
+  results_all <- list()
+
+  for (i in 1:nrow(pediatric_pop)) {
+    group <- pediatric_pop$AGE_group[i]
+
+    # Generate population
+    n <- 100
+    covs <- data.frame(
+      ID = 1:n,
+      AGE = rnorm(n, pediatric_pop$AGE_mean[i], 1),
+      WT = rnorm(n, pediatric_pop$WT_mean[i], pediatric_pop$WT_sd[i])
+    )
+
+    # Dose: mg/kg approach
+    covs$DOSE <- covs$WT * 10  # 10 mg/kg
+
+    # Simulate
+    model_allometric <- function() {
+      ini({
+        tcl <- log(5)
+        tv <- log(20)
+        eta.cl ~ 0.1
+        eta.v ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        # Allometric scaling
+        CL <- exp(tcl) * (WT / 70)^0.75 * exp(eta.cl)
+        V <- exp(tv) * (WT / 70)^1.0 * exp(eta.v)
+
+        d/dt(central) = -CL/V * central
+        Cp = central / V
+        Cp ~ prop(prop.sd)
+      })
+    }
+
+    ev <- et(amt = 1, ii = 24, addl = 6) %>%
+          et(seq(0, 168, by = 1))
+
+    # Note: amt will be scaled by DOSE in covs
+    sim <- rxSolve(model_allometric, ev, covs)
+
+    # Calculate AUC
+    auc <- sim %>%
+      filter(time <= 24) %>%
+      group_by(id) %>%
+      summarize(AUC = sum(Cp))
+
+    results_all[[group]] <- data.frame(
+      Age_group = group,
+      AUC_median = median(auc$AUC),
+      AUC_90CI_lower = quantile(auc$AUC, 0.05),
+      AUC_90CI_upper = quantile(auc$AUC, 0.95)
+    )
+  }
+
+  do.call(rbind, results_all)
+}
+
+ped_results <- pediatric_simulation()
+
+# Plot exposure across age groups
+ggplot(ped_results, aes(x = Age_group, y = AUC_median)) +
+  geom_col(fill = "steelblue") +
+  geom_errorbar(aes(ymin = AUC_90CI_lower, ymax = AUC_90CI_upper),
+                width = 0.2) +
+  geom_hline(yintercept = c(200, 400), linetype = "dashed", color = "red") +
+  labs(title = "Pediatric AUC by Age Group",
+       subtitle = "Dose: 10 mg/kg, Red lines: target range",
+       x = "Age Group", y = "AUC0-24 (mg·h/L)") +
+  theme_bw()
+```
+
+### Renal Impairment
+
+```r
+# Simulate dose adjustment for renal impairment
+
+renal_simulation <- function() {
+  # CrCL categories
+  renal_groups <- data.frame(
+    Group = c("Normal", "Mild", "Moderate", "Severe"),
+    CrCL_mean = c(100, 70, 45, 25),
+    CrCL_sd = c(15, 10, 8, 5)
+  )
+
+  # Standard dose and adjusted doses
+  dose_adjustments <- data.frame(
+    Group = c("Normal", "Mild", "Moderate", "Severe"),
+    Dose = c(100, 100, 75, 50)  # mg
+  )
+
+  results <- list()
+
+  for (i in 1:nrow(renal_groups)) {
+    group <- renal_groups$Group[i]
+
+    # Simulate population
+    n <- 200
+    covs <- data.frame(
+      ID = 1:n,
+      CrCL = rnorm(n, renal_groups$CrCL_mean[i], renal_groups$CrCL_sd[i]),
+      WT = rnorm(n, 70, 15)
+    )
+
+    # Model with CrCL effect
+    model_renal <- function() {
+      ini({
+        tcl <- log(5)
+        tv <- log(20)
+        dCLdCRCL <- 0.8  # From previous fit
+
+        eta.cl ~ 0.1
+        prop.sd <- 0.2
+      })
+      model({
+        CL <- exp(tcl) * (CrCL / 100)^dCLdCRCL * exp(eta.cl)
+        V <- exp(tv)
+        d/dt(central) = -CL/V * central
+        Cp = central / V
+        Cp ~ prop(prop.sd)
+      })
+    }
+
+    dose <- dose_adjustments$Dose[dose_adjustments$Group == group]
+
+    ev <- et(amt = dose, ii = 24, addl = 6) %>%
+          et(seq(0, 168, by = 1))
+
+    sim <- rxSolve(model_renal, ev, covs)
+
+    # Steady-state Cmin
+    cmin_ss <- sim %>%
+      filter(time >= 144, time <= 168) %>%  # Day 7
+      group_by(id) %>%
+      summarize(Cmin = min(Cp))
+
+    results[[group]] <- data.frame(
+      Group = group,
+      Dose = dose,
+      Cmin_median = median(cmin_ss$Cmin),
+      Pct_in_target = mean(cmin_ss$Cmin > 5 & cmin_ss$Cmin < 20) * 100
+    )
+  }
+
+  do.call(rbind, results)
+}
+
+renal_results <- renal_simulation()
+print(renal_results)
+```
+
+## Uncertainty in Simulations {#sec-uncertainty}
+
+### Parameter Uncertainty (Bootstrap)
+
+```r
+# Propagate parameter uncertainty through simulations
+
+# Assume bootstrap results available
+boot_params <- readRDS("bootstrap_parameters.rds")
+
+# Sample from bootstrap distribution
+n_scenarios <- 100
+sampled_params <- boot_params[sample(nrow(boot_params), n_scenarios), ]
+
+# Simulate with each parameter set
+library(progressr)
+handlers(global = TRUE)
+
+all_sims <- list()
+p <- progressor(steps = n_scenarios)
+
+for (i in 1:n_scenarios) {
+  # Update model with sampled parameters
+  params_i <- sampled_params[i, ]
+
+  # Simulate (using params_i)
+  # ... simulation code ...
+
+  all_sims[[i]] <- sim_result
+  p()
+}
+
+# Aggregate uncertainty
+# ... analysis incorporating parameter uncertainty ...
+```
+
+## Reporting Simulations {#sec-reporting-simulations}
+
+### Structured Summary
+
+```r
+# Create simulation summary report
+
+simulation_summary <- list(
+  Objective = "Dose selection for Phase 2 study",
+  Model = "Two-compartment PK with weight covariate",
+  Scenarios = data.frame(
+    Dose_mg = c(50, 100, 200, 400),
+    N_subjects = rep(1000, 4),
+    Duration_days = rep(28, 4)
+  ),
+  Target = "AUC0-24 200-400 mg·h/L in ≥80% patients",
+  Results = dose_summary,
+  Recommendation = sprintf("Recommended dose: %d mg", best_dose),
+  Uncertainty = "Parameter uncertainty from bootstrap (n=200)"
+)
+
+# Save report
+saveRDS(simulation_summary, "simulation_report.rds")
+
+# Generate markdown report
+# ... using R Markdown ...
+```
+
+## Summary
+
+**Key Simulation Applications:**
+
+1. **Dose selection**: Find dose achieving target exposure
+2. **Trial design**: Determine sample size and power
+3. **Special populations**: Predict dose adjustments needed
+4. **Benefit-risk**: Balance efficacy and safety
+5. **Label optimization**: Support dosing recommendations
+
+**Best Practices:**
+
+- Use adequate sample size (n ≥ 1000 virtual patients)
+- Incorporate parameter uncertainty (bootstrap)
+- Test robustness to assumptions
+- Visualize distributions, not just means
+- Document all assumptions clearly
+- Validate simulations when possible
+
+**Common Pitfalls:**
+
+- Ignoring parameter uncertainty
+- Over-interpreting small differences
+- Not testing extreme scenarios
+- Failing to communicate limitations
+
+## Exercises
+
+1. **Dose Finding**: Simulate 6 doses. Find dose achieving Cmin > 5 mg/L in 90% of patients.
+
+2. **Power Calculation**: Determine sample size needed for 80% power to detect 30% covariate effect.
+
+3. **Pediatric Dosing**: Simulate weight-based dosing (5, 10, 15 mg/kg) across age 2-17 years. Recommend dosing strategy.
+
+4. **Benefit-Risk**: Simulate dose-response for efficacy and toxicity. Find optimal dose maximizing benefit/risk ratio.
+
+5. **Uncertainty**: Incorporate bootstrap parameter uncertainty into dose selection. Compare to point estimate only.
+
+## Further Reading
+
+- FDA M&S guidance (2016)
+- Holford et al. (2010) CPT
+- Trial simulation: Kimko & Peck (2010) Clinical Trial Simulations
+- Dose selection: Wang et al. (2009) AAPS J

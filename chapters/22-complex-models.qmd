@@ -1,0 +1,905 @@
+# Complex and Advanced Model Structures {#sec-complex-models}
+
+Beyond standard compartmental models lie complex structures that capture intricate biological systems: target-mediated drug disposition (TMDD), quantitative systems pharmacology (QSP), disease progression models, and more. This chapter explores these advanced modeling approaches in nlmixr2.
+
+## Learning Objectives
+
+By the end of this chapter, you will be able to:
+
+- Implement target-mediated drug disposition (TMDD) models
+- Build indirect response and turnover models
+- Create disease progression models
+- Develop transit compartment models for delayed effects
+- Implement drug-drug interaction (DDI) models
+- Model parent-metabolite systems
+- Handle complex dosing scenarios
+- Use model reduction techniques for computational efficiency
+
+## Target-Mediated Drug Disposition (TMDD) {#sec-tmdd}
+
+TMDD occurs when drugs bind to pharmacological targets at concentrations comparable to target levels, affecting their own disposition.
+
+### Full TMDD Model
+
+The mechanistic TMDD model includes:
+
+- **Drug** (C): Free drug concentration
+- **Target** (R): Free receptor/target
+- **Complex** (RC): Drug-target complex
+
+**Equations:**
+
+$$
+\begin{aligned}
+\frac{dC}{dt} &= \text{Input} - k_{\text{on}} \cdot C \cdot R + k_{\text{off}} \cdot RC - k_{\text{el}} \cdot C \\
+\frac{dR}{dt} &= k_{\text{syn}} - k_{\text{deg}} \cdot R - k_{\text{on}} \cdot C \cdot R + k_{\text{off}} \cdot RC \\
+\frac{dRC}{dt} &= k_{\text{on}} \cdot C \cdot R - k_{\text{off}} \cdot RC - k_{\text{int}} \cdot RC
+\end{aligned}
+$$
+
+**Parameters:**
+- $k_{\text{on}}$: Binding rate constant
+- $k_{\text{off}}$: Dissociation rate constant
+- $k_{\text{syn}}$: Target synthesis rate
+- $k_{\text{deg}}$: Target degradation rate
+- $k_{\text{int}}$: Complex internalization rate
+- $k_{\text{el}}$: Linear elimination rate
+
+### Full TMDD Implementation
+
+```r
+library(nlmixr2)
+
+tmdd_full_model <- function() {
+  ini({
+    # Drug parameters (central compartment volume = 1 for simplicity)
+    tkel <- log(0.1)      # Elimination rate (1/h)
+
+    # Target parameters
+    tksyn <- log(10)      # Synthesis rate (nM/h)
+    tkdeg <- log(0.01)    # Degradation rate (1/h)
+    tR0 <- log(1000)      # Baseline target (nM)
+
+    # Binding parameters
+    tkon <- log(0.1)      # Binding rate (1/(nM·h))
+    tkoff <- log(1)       # Dissociation rate (1/h)
+    tkint <- log(0.1)     # Internalization rate (1/h)
+
+    # BSV
+    eta.kel ~ 0.1
+    eta.R0 ~ 0.2
+
+    # Residual error
+    prop.sd <- 0.2
+  })
+
+  model({
+    # Individual parameters
+    kel <- exp(tkel + eta.kel)
+    ksyn <- exp(tksyn)
+    kdeg <- exp(tkdeg)
+    R0 <- exp(tR0 + eta.R0)
+    kon <- exp(tkon)
+    koff <- exp(tkoff)
+    kint <- exp(tkint)
+
+    # Derived: synthesis rate to achieve baseline
+    # At steady state: ksyn = kdeg * R0
+    ksyn_adj <- kdeg * R0
+
+    # Differential equations
+    d/dt(C) = -kon * C * R + koff * RC - kel * C
+    d/dt(R) = ksyn_adj - kdeg * R - kon * C * R + koff * RC
+    d/dt(RC) = kon * C * R - koff * RC - kint * RC
+
+    # Observed concentration (free + bound)
+    Ctotal = C + RC
+
+    # Or just free drug
+    Cfree = C
+
+    # Observation model
+    Cfree ~ prop(prop.sd)
+  })
+}
+
+# Simulate to test
+library(rxode2)
+
+ev_tmdd <- et(amt = 1000, addl = 0) %>%
+           et(seq(0, 168, by = 1))
+
+sim_tmdd <- rxSolve(tmdd_full_model, ev_tmdd)
+
+library(ggplot2)
+ggplot(sim_tmdd, aes(x = time)) +
+  geom_line(aes(y = C, color = "Free Drug")) +
+  geom_line(aes(y = R, color = "Free Target")) +
+  geom_line(aes(y = RC, color = "Complex")) +
+  geom_line(aes(y = Ctotal, color = "Total Drug")) +
+  scale_y_log10() +
+  labs(title = "Full TMDD Model",
+       x = "Time (h)", y = "Concentration (nM)",
+       color = "Species") +
+  theme_bw()
+```
+
+### Quasi-Equilibrium (QE) Approximation
+
+When binding/dissociation is fast relative to other processes:
+
+$$K_D = \frac{k_{\text{off}}}{k_{\text{on}}}$$
+
+Simplifies to:
+
+$$
+\begin{aligned}
+\frac{dC_{\text{total}}}{dt} &= \text{Input} - k_{\text{el}} \cdot C - k_{\text{int}} \cdot RC \\
+RC &= \frac{C \cdot R_{\text{total}}}{K_D + C}
+\end{aligned}
+$$
+
+```r
+tmdd_qe_model <- function() {
+  ini({
+    tkel <- log(0.1)
+    tkint <- log(0.1)
+    tKD <- log(10)        # Dissociation constant (nM)
+    tRtot <- log(1000)    # Total target (nM)
+
+    eta.kel ~ 0.1
+    eta.Rtot ~ 0.2
+
+    prop.sd <- 0.2
+  })
+
+  model({
+    kel <- exp(tkel + eta.kel)
+    kint <- exp(tkint)
+    KD <- exp(tKD)
+    Rtot <- exp(tRtot + eta.Rtot)
+
+    # Quasi-equilibrium binding
+    # Solve quadratic for free drug C
+    # C + RC = Ctotal and RC = C*Rtot/(KD + C)
+
+    d/dt(Ctotal) = -kel * C - kint * RC
+
+    # Free drug (solving quadratic or approximation)
+    # Approximation: C ≈ Ctotal - RC
+    RC <- C * Rtot / (KD + C)
+    C <- Ctotal - RC  # Iteratively solved
+
+    # Observation
+    C ~ prop(prop.sd)
+  })
+}
+```
+
+### Michaelis-Menten Approximation
+
+For irreversible binding (or very slow dissociation):
+
+$$\frac{dC}{dt} = \text{Input} - \frac{V_{\max} \cdot C}{K_m + C} - k_{\text{el}} \cdot C$$
+
+where $V_{\max} = k_{\text{int}} \cdot R_{\text{total}}$ and $K_m = K_D$.
+
+```r
+tmdd_mm_model <- function() {
+  ini({
+    tkel <- log(0.1)
+    tVmax <- log(100)     # Maximum elimination rate (nM/h)
+    tKm <- log(10)        # Michaelis constant (nM)
+
+    eta.kel ~ 0.1
+    eta.Vmax ~ 0.2
+
+    prop.sd <- 0.2
+  })
+
+  model({
+    kel <- exp(tkel + eta.kel)
+    Vmax <- exp(tVmax + eta.Vmax)
+    Km <- exp(tKm)
+
+    # Michaelis-Menten elimination
+    d/dt(central) = -(Vmax * central / (Km + central) + kel * central)
+
+    C = central
+    C ~ prop(prop.sd)
+  })
+}
+```
+
+### Choosing TMDD Model Complexity
+
+| Model | When to Use | Advantages | Disadvantages |
+|-------|-------------|------------|---------------|
+| **Full TMDD** | Rich data, mechanistic insight needed | Most realistic | Many parameters, slow |
+| **QE** | Moderate data, fast binding | Fewer parameters | Assumes rapid equilibrium |
+| **MM** | Sparse data, pragmatic approach | Fewest parameters, fast | Empirical, no target dynamics |
+
+**Decision criteria:**
+
+```r
+# 1. Check if binding is fast (QE vs Full)
+# If koff/kon >> kel, kint: Use QE
+
+# 2. Check if target depletion matters
+# If Dose << R0 * KD: Use MM (target not saturated)
+
+# 3. Data requirements
+# Full TMDD: Need total and/or free measurements
+# MM: Total concentration sufficient
+```
+
+## Indirect Response Models {#sec-indirect-response}
+
+Drugs often act indirectly on biomarkers through stimulation or inhibition of production/loss.
+
+### Four Basic Types
+
+$$\frac{dR}{dt} = k_{\text{in}} - k_{\text{out}} \cdot R$$
+
+**Type I: Inhibition of input**
+$$k_{\text{in,eff}} = k_{\text{in}} \cdot (1 - \frac{I_{\max} \cdot C}{IC_{50} + C})$$
+
+**Type II: Stimulation of input**
+$$k_{\text{in,eff}} = k_{\text{in}} \cdot (1 + \frac{E_{\max} \cdot C}{EC_{50} + C})$$
+
+**Type III: Inhibition of output**
+$$k_{\text{out,eff}} = k_{\text{out}} \cdot (1 - \frac{I_{\max} \cdot C}{IC_{50} + C})$$
+
+**Type IV: Stimulation of output**
+$$k_{\text{out,eff}} = k_{\text{out}} \cdot (1 + \frac{E_{\max} \cdot C}{EC_{50} + C})$$
+
+### Example: Type II (Stimulation of Production)
+
+```r
+# Erythropoietin stimulating hemoglobin production
+indirect_response_ii <- function() {
+  ini({
+    # PK parameters
+    tcl <- log(5)
+    tv <- log(20)
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+
+    # PD parameters
+    tR0 <- log(15)        # Baseline response (g/dL)
+    tkout <- log(0.01)    # Loss rate (1/day)
+    tEmax <- log(2)       # Maximum stimulation (fold)
+    tEC50 <- log(10)      # EC50 (ng/mL)
+
+    eta.R0 ~ 0.05
+
+    # Residual errors
+    prop.sd.pk <- 0.2
+    add.sd.pd <- 0.5
+  })
+
+  model({
+    # PK
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+
+    d/dt(central) = -CL/V * central
+    Cp = central / V
+
+    # PD
+    R0 <- exp(tR0 + eta.R0)
+    kout <- exp(tkout)
+    Emax <- exp(tEmax)
+    EC50 <- exp(tEC50)
+
+    # Baseline: kin = kout * R0
+    kin <- kout * R0
+
+    # Stimulation of production
+    kin_eff <- kin * (1 + Emax * Cp / (EC50 + Cp))
+
+    # Response dynamics
+    d/dt(Response) = kin_eff - kout * Response
+
+    # Initial condition
+    Response(0) = R0
+
+    # Observations
+    Cp ~ prop(prop.sd.pk) | DVID == 1
+    Response ~ add(add.sd.pd) | DVID == 2
+  })
+}
+
+# Simulate effect
+ev_idr <- et(amt = 1000, ii = 7, addl = 3) %>%
+          et(seq(0, 28, by = 0.5))
+
+sim_idr <- rxSolve(indirect_response_ii, ev_idr)
+
+ggplot(sim_idr, aes(x = time)) +
+  geom_line(aes(y = Cp), color = "blue") +
+  geom_line(aes(y = Response), color = "red") +
+  geom_hline(yintercept = 15, linetype = "dashed", color = "red") +
+  labs(title = "Indirect Response Type II",
+       x = "Time (days)",
+       y = "Concentration (blue) / Response (red)") +
+  theme_bw()
+```
+
+### Delayed Indirect Response
+
+Add transit compartments for effect delay:
+
+```r
+indirect_delayed <- function() {
+  ini({
+    # PK/PD parameters...
+    tktr <- log(0.1)      # Transit rate
+  })
+
+  model({
+    # PK model...
+
+    # Transit compartments for delayed effect
+    ktr <- exp(tktr)
+
+    d/dt(transit1) = Cp - ktr * transit1
+    d/dt(transit2) = ktr * transit1 - ktr * transit2
+    d/dt(transit3) = ktr * transit2 - ktr * transit3
+
+    # Use delayed concentration for PD
+    Ce = transit3
+
+    # Indirect response with delayed effect
+    kin_eff <- kin * (1 + Emax * Ce / (EC50 + Ce))
+    d/dt(Response) = kin_eff - kout * Response
+  })
+}
+```
+
+## Disease Progression Models {#sec-disease-progression}
+
+### Tumor Growth Inhibition (TGI)
+
+Combine tumor growth with drug effect:
+
+```r
+tgi_model <- function() {
+  ini({
+    # PK parameters
+    tcl <- log(5)
+    tv <- log(20)
+
+    # Tumor growth parameters
+    tTS0 <- log(100)      # Baseline tumor size (mm³)
+    tkg <- log(0.01)      # Growth rate (1/day)
+
+    # Drug effect parameters
+    tkkill <- log(0.1)    # Killing rate constant
+    tEC50 <- log(10)      # EC50 (ng/mL)
+
+    # BSV
+    eta.cl ~ 0.1
+    eta.TS0 ~ 0.2
+    eta.kg ~ 0.3
+
+    prop.sd <- 0.2
+  })
+
+  model({
+    # PK
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv + eta.v)
+    d/dt(central) = -CL/V * central
+    Cp = central / V
+
+    # Tumor dynamics
+    TS0 <- exp(tTS0 + eta.TS0)
+    kg <- exp(tkg + eta.kg)
+    kkill <- exp(tkkill)
+    EC50 <- exp(tEC50)
+
+    # Exponential growth with drug-induced death
+    drug_effect <- kkill * Cp / (EC50 + Cp)
+
+    d/dt(TumorSize) = kg * TumorSize - drug_effect * TumorSize
+
+    # Initial condition
+    TumorSize(0) = TS0
+
+    # Log-transform for observation
+    log_TS = log(TumorSize)
+    log_TS ~ add(add.sd)
+  })
+}
+```
+
+### Claret Model (TGI with Resistance)
+
+Includes resistant cell population:
+
+```r
+claret_model <- function() {
+  ini({
+    # PK parameters...
+
+    # Tumor parameters
+    tTS0 <- log(100)
+    tkg <- log(0.01)
+    tkkill <- log(0.1)
+    tEC50 <- log(10)
+    tpsi <- log(20)       # Resistance threshold
+
+    eta.TS0 ~ 0.2
+
+    add.sd <- 0.3
+  })
+
+  model({
+    # PK model...
+
+    # Tumor dynamics
+    TS0 <- exp(tTS0 + eta.TS0)
+    kg <- exp(tkg)
+    kkill <- exp(tkkill)
+    EC50 <- exp(tEC50)
+    psi <- exp(tpsi)
+
+    # Sensitive and resistant populations
+    drug_effect <- kkill * Cp / (EC50 + Cp)
+
+    # Sensitive cells
+    d/dt(TS_sens) = kg * TS_sens * (1 - (TS_sens + TS_res)/psi) -
+                    drug_effect * TS_sens
+
+    # Resistant cells (grow but not killed)
+    d/dt(TS_res) = kg * TS_res * (1 - (TS_sens + TS_res)/psi)
+
+    # Total tumor size
+    TumorSize = TS_sens + TS_res
+
+    # Initial conditions
+    TS_sens(0) = TS0
+    TS_res(0) = 0.01 * TS0  # Small resistant fraction
+
+    log_TS = log(TumorSize)
+    log_TS ~ add(add.sd)
+  })
+}
+```
+
+## Transit Compartment Models {#sec-transit-compartments}
+
+For delayed drug effects (e.g., myelosuppression):
+
+### Friberg Model for Neutropenia
+
+```r
+friberg_model <- function() {
+  ini({
+    # PK parameters
+    tcl <- log(5)
+    tv <- log(20)
+
+    # Neutrophil parameters
+    tBaseline <- log(5000)    # Baseline ANC (cells/μL)
+    tMTT <- log(100)          # Mean transit time (h)
+    tslope <- log(10)         # Drug effect slope
+    tgamma <- 0.2             # Feedback parameter
+
+    eta.cl ~ 0.1
+    eta.baseline ~ 0.2
+
+    prop.sd <- 0.3
+  })
+
+  model({
+    # PK
+    CL <- exp(tcl + eta.cl)
+    V <- exp(tv)
+    d/dt(central) = -CL/V * central
+    Cp = central / V
+
+    # Neutrophil dynamics
+    Baseline <- exp(tBaseline + eta.baseline)
+    MTT <- exp(tMTT)
+    slope <- exp(tslope)
+    gamma <- exp(tgamma)
+
+    # Number of transit compartments
+    n <- 4
+    ktr <- (n + 1) / MTT
+
+    # Drug effect on proliferation
+    Edrug <- 1 - slope * Cp
+
+    # Feedback
+    Feedback <- (Baseline / Circ)^gamma
+
+    # Proliferation → Transit → Circulation
+    Prol_rate <- ktr * Prol * Edrug * Feedback
+
+    d/dt(Prol) = Prol_rate - ktr * Prol
+    d/dt(Transit1) = ktr * Prol - ktr * Transit1
+    d/dt(Transit2) = ktr * Transit1 - ktr * Transit2
+    d/dt(Transit3) = ktr * Transit2 - ktr * Transit3
+    d/dt(Circ) = ktr * Transit3 - ktr * Circ
+
+    # Initial conditions
+    Prol(0) = Baseline
+    Transit1(0) = Baseline
+    Transit2(0) = Baseline
+    Transit3(0) = Baseline
+    Circ(0) = Baseline
+
+    # Observed neutrophil count
+    ANC = Circ
+    ANC ~ prop(prop.sd)
+  })
+}
+```
+
+## Drug-Drug Interaction Models {#sec-ddi-models}
+
+### Competitive Inhibition
+
+Drug A inhibits metabolism of Drug B:
+
+```r
+ddi_inhibition_model <- function() {
+  ini({
+    # Drug B (victim) parameters
+    tclB <- log(10)       # Baseline clearance
+    tvB <- log(50)
+
+    # Drug A (perpetrator) parameters
+    tclA <- log(20)
+    tvA <- log(30)
+
+    # Inhibition parameters
+    tKi <- log(100)       # Inhibition constant (ng/mL)
+
+    eta.clB ~ 0.1
+
+    prop.sd <- 0.2
+  })
+
+  model({
+    # Drug A PK (perpetrator)
+    clA <- exp(tclA)
+    vA <- exp(tvA)
+    d/dt(centralA) = -clA/vA * centralA
+    CpA = centralA / vA
+
+    # Drug B PK (victim)
+    clB_baseline <- exp(tclB + eta.clB)
+    vB <- exp(tvB)
+    Ki <- exp(tKi)
+
+    # Competitive inhibition
+    clB_eff <- clB_baseline / (1 + CpA / Ki)
+
+    d/dt(centralB) = -clB_eff/vB * centralB
+    CpB = centralB / vB
+
+    # Observations (use DVID to distinguish)
+    CpA ~ prop(prop.sd) | DVID == 1
+    CpB ~ prop(prop.sd) | DVID == 2
+  })
+}
+```
+
+### Mechanism-Based Inactivation
+
+Time-dependent inhibition:
+
+```r
+mbi_model <- function() {
+  ini({
+    # Victim drug parameters...
+
+    # Inactivation parameters
+    tKI <- log(10)        # Inactivation constant
+    tkinact <- log(0.1)   # Inactivation rate
+    tkdeg <- log(0.01)    # Enzyme degradation/synthesis
+
+    eta.clB ~ 0.1
+  })
+
+  model({
+    # Perpetrator PK...
+
+    # Enzyme dynamics
+    KI <- exp(tKI)
+    kinact <- exp(tkinact)
+    kdeg <- exp(tkdeg)
+
+    # Enzyme inactivation by perpetrator
+    inact_rate <- kinact * CpA / (KI + CpA)
+
+    d/dt(Enzyme) = kdeg * (1 - Enzyme) - inact_rate * Enzyme
+
+    # Initial condition (baseline enzyme = 1)
+    Enzyme(0) = 1
+
+    # Victim clearance proportional to enzyme
+    clB_eff <- clB_baseline * Enzyme
+
+    d/dt(centralB) = -clB_eff/vB * centralB
+    CpB = centralB / vB
+  })
+}
+```
+
+## Parent-Metabolite Models {#sec-parent-metabolite}
+
+### Sequential Metabolism
+
+```r
+parent_metabolite_model <- function() {
+  ini({
+    # Parent parameters
+    tcl_p <- log(10)      # Parent clearance (L/h)
+    tv_p <- log(30)       # Parent volume (L)
+    tka <- log(1.0)       # Absorption rate
+    tFm <- 0.3            # Fraction metabolized
+
+    # Metabolite parameters
+    tcl_m <- log(5)       # Metabolite clearance (L/h)
+    tv_m <- log(50)       # Metabolite volume (L)
+
+    # BSV
+    eta.cl.p ~ 0.09
+    eta.v.p ~ 0.04
+    eta.ka ~ 0.16
+    eta.Fm ~ 0.04
+    eta.cl.m ~ 0.09
+    eta.v.m ~ 0.04
+
+    prop.sd <- 0.15
+  })
+
+  model({
+    # Individual parameters
+    cl_p <- exp(tcl_p + eta.cl.p)
+    v_p <- exp(tv_p + eta.v.p)
+    Ka <- exp(tka + eta.ka)
+
+    # Fraction metabolized (logit for 0-1 bounds)
+    Fm <- plogis(tFm + eta.Fm)
+
+    cl_m <- exp(tcl_m + eta.cl.m)
+    v_m <- exp(tv_m + eta.v.m)
+
+    # Parent PK
+    d/dt(depot) = -Ka * depot
+    d/dt(parent) = Ka * depot - cl_p/v_p * parent
+
+    # Metabolite formation and elimination
+    # Formation rate = Fm * CL_parent * C_parent
+    formation_rate <- Fm * (cl_p/v_p) * parent
+
+    d/dt(metabolite) = formation_rate - cl_m/v_m * metabolite
+
+    # Concentrations
+    Cp_parent = parent / v_p
+    Cp_metab = metabolite / v_m
+
+    # Observations (use DVID)
+    Cp_parent ~ prop(prop.sd) | DVID == 1
+    Cp_metab ~ prop(prop.sd) | DVID == 2
+  })
+}
+```
+
+### Active Metabolite with PD
+
+```r
+parent_metab_pd_model <- function() {
+  ini({
+    # PK parameters (parent and metabolite)...
+
+    # PD parameters
+    tEC50_p <- log(10)    # Parent EC50
+    tEC50_m <- log(5)     # Metabolite EC50
+    tEmax <- log(100)
+    te0 <- log(50)        # Baseline
+
+    eta.e0 ~ 0.1
+
+    add.sd.pd <- 5
+  })
+
+  model({
+    # PK model for parent and metabolite...
+
+    # Combined PD effect
+    EC50_p <- exp(tEC50_p)
+    EC50_m <- exp(tEC50_m)
+    Emax <- exp(tEmax)
+    E0 <- exp(te0 + eta.e0)
+
+    # Additive effect from parent and metabolite
+    Effect = E0 + Emax * (Cp_parent/EC50_p + Cp_metab/EC50_m) /
+                         (1 + Cp_parent/EC50_p + Cp_metab/EC50_m)
+
+    # Observations
+    Cp_parent ~ prop(prop.sd) | DVID == 1
+    Cp_metab ~ prop(prop.sd) | DVID == 2
+    Effect ~ add(add.sd.pd) | DVID == 3
+  })
+}
+```
+
+## Model Reduction Techniques {#sec-model-reduction}
+
+### Steady-State Assumptions
+
+For fast processes, assume steady state:
+
+```r
+# Full model (slow)
+d/dt(R) = ksyn - kdeg * R - kon * C * R + koff * RC
+
+# Steady-state approximation (fast)
+# If R dynamics much faster than C:
+R_ss = ksyn / (kdeg + kon * C)
+```
+
+### Quasi-Steady-State Approximation (QSSA)
+
+For TMDD, if complex formation is fast:
+
+```r
+# Instead of solving full ODEs:
+# Solve algebraic equation at each time point
+RC = (C * Rtot) / (KD + C)
+C_free = C_total - RC
+```
+
+### Numerical Efficiency
+
+```r
+# Use appropriate ODE solver
+fit <- nlmixr(complex_model, data, est = "focei",
+               control = foceiControl(
+                 rxControl = rxControl(
+                   method = "liblsoda",    # Good for stiff systems
+                   atol = 1e-8,
+                   rtol = 1e-6
+                 )
+               ))
+
+# For very stiff systems
+rxControl(method = "lsoda", maxsteps = 5000)
+```
+
+## Practical Workflow for Complex Models {#sec-complex-workflow}
+
+### 1. Start Simple, Build Complexity
+
+```r
+# Step 1: Basic PK
+model_pk <- one_compartment_model
+
+# Step 2: Add PD (indirect response)
+model_pkpd <- add_indirect_response(model_pk)
+
+# Step 3: Add disease progression
+model_full <- add_tumor_growth(model_pkpd)
+
+# Fit each step, check diagnostics
+fit1 <- nlmixr(model_pk, data)
+fit2 <- nlmixr(model_pkpd, data)
+fit3 <- nlmixr(model_full, data)
+
+# Compare
+compare_models(fit1, fit2, fit3)
+```
+
+### 2. Simulate Before Fitting
+
+```r
+# Test model specification
+test_params <- c(
+  tcl = log(5), tv = log(20),
+  tkg = log(0.01), tkkill = log(0.1)
+  # ... all parameters
+)
+
+ev_test <- et(amt = 1000, ii = 7, addl = 3) %>%
+           et(seq(0, 28, by = 1))
+
+sim_test <- rxSolve(complex_model, ev_test, params = test_params)
+
+# Check for:
+# - Numerical stability
+# - Biologically plausible behavior
+# - No negative values where inappropriate
+plot(sim_test)
+```
+
+### 3. Fix Unidentifiable Parameters
+
+```r
+model_reduced <- function() {
+  ini({
+    # Fix poorly identified parameters to literature values
+    tkon <- fix(log(0.1))     # From literature
+    tkoff <- fix(log(1))      # From in vitro data
+
+    # Estimate remaining
+    tKD <- log(10)            # KD = koff/kon (identifiable)
+    tRtot <- log(1000)
+  })
+  # ...
+}
+```
+
+### 4. Use Informative Priors (Bayesian)
+
+```r
+# For complex models with limited data
+complex_bayesian <- function() {
+  ini({
+    # Parameter with prior
+    tkg <- log(0.01)          # Prior mean
+    tkg ~ dnorm(log(0.01), sd = 0.5)  # Prior distribution
+
+    # ...
+  })
+  # ...
+}
+```
+
+## Summary
+
+**Complex Model Types:**
+
+| Model | Application | Key Challenge |
+|-------|-------------|---------------|
+| **TMDD** | Biologics, mAbs | Parameter identifiability |
+| **Indirect Response** | Biomarker effects | Choosing correct type (I-IV) |
+| **Disease Progression** | Oncology, CNS | Separating drug from disease |
+| **Transit Compartments** | Delayed effects | Number of compartments |
+| **DDI** | Drug combinations | Temporal dynamics |
+| **Parent-Metabolite** | Active metabolites | Simultaneous fitting |
+
+**Best Practices:**
+
+1. **Start simple**, add complexity only when justified
+2. **Simulate first** to ensure model is well-specified
+3. **Fix parameters** when data insufficient
+4. **Use model reduction** when full model too complex
+5. **Check identifiability** (condition number, profile likelihood)
+6. **Validate thoroughly** with VPC, bootstrap
+7. **Document assumptions** clearly
+
+**Next Steps:**
+
+- Chapter 23: Parallel computing for complex models
+- Chapter 24: Optimal design for parameter estimation
+- Case studies (Chapters 33-36) show real applications
+
+## Exercises
+
+1. **TMDD Models**: Implement all three TMDD models (full, QE, MM). Simulate data from full model and fit with each approach. Compare performance.
+
+2. **Indirect Response**: For a given drug-biomarker pair, identify which indirect response type (I-IV) is most appropriate. Implement and fit.
+
+3. **TGI Model**: Simulate tumor growth-inhibition data with and without drug resistance. Fit Claret model and assess if resistance is detectable.
+
+4. **Transit Compartments**: Implement Friberg model for neutropenia. Determine optimal number of transit compartments using AIC.
+
+5. **DDI Model**: Simulate DDI scenario with competitive inhibition. Predict magnitude of interaction at different perpetrator doses.
+
+6. **Model Reduction**: Take full TMDD model and apply QE approximation. Compare computational time and parameter estimates.
+
+## Further Reading
+
+- TMDD models: Mager & Jusko (2001) Journal of Pharmacokinetics and Pharmacodynamics
+- Indirect response: Dayneka et al. (1993) Journal of Pharmacokinetics and Biopharmaceutics
+- TGI models: Claret et al. (2009) Cancer Research
+- Friberg model: Friberg et al. (2002) Journal of Clinical Oncology
+- Model reduction: Gibiansky et al. (2008) AAPS Journal
+- nlmixr2 complex models: `vignette("complex_models", package = "nlmixr2")`
