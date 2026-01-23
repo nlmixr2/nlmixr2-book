@@ -19,19 +19,19 @@ graph TD
     C -.->|Residual Variability<br/>RUV/RV| D
 ```
 
-1. **Between-Subject Variability (BSV/IIV)**: Why patient A differs from patient B
-2. **Between-Occasion Variability (BOV/IOV)**: Why visit 1 differs from visit 2 in same patient
-3. **Residual Unexplained Variability (RUV)**: Measurement error, model misspecification, within-occasion variability
+1.  **Between-Subject Variability (BSV/IIV)**: Why patient A differs from patient B
+2.  **Between-Occasion Variability (BOV/IOV)**: Why visit 1 differs from visit 2 in same patient
+3.  **Residual Unexplained Variability (RUV)**: Measurement error, model misspecification, within-occasion variability
 
-::: {.callout-note}
+::: callout-note
 ## Terminology
 
-- **BSV** = Between-Subject Variability
-- **IIV** = Inter-Individual Variability (same as BSV)
-- **BOV** = Between-Occasion Variability
-- **IOV** = Inter-Occasion Variability (same as BOV)
-- **RUV** = Residual Unexplained Variability
-- **RV** = Residual Variability (same as RUV)
+-   **BSV** = Between-Subject Variability
+-   **IIV** = Inter-Individual Variability (same as BSV)
+-   **BOV** = Between-Occasion Variability
+-   **IOV** = Inter-Occasion Variability (same as BOV)
+-   **RUV** = Residual Unexplained Variability
+-   **RV** = Residual Variability (same as RUV)
 
 We'll use BSV, BOV, and RUV in this book.
 :::
@@ -44,10 +44,7 @@ The most common approach assumes parameters are log-normally distributed:
 
 $$P_i = P_{typ} \cdot e^{\eta_i}$$
 
-Where:
-- $P_i$ = Individual parameter value
-- $P_{typ}$ = Typical population value
-- $\eta_i \sim N(0, \omega^2)$ = Random effect for individual $i$
+Where: - $P_i$ = Individual parameter value - $P_{typ}$ = Typical population value - $\eta_i \sim N(0, \omega^2)$ = Random effect for individual $i$
 
 ```{r}
 #| eval: false
@@ -91,16 +88,15 @@ sim <- rxSolve(mod, ev, omega = omega, nSub = 100)
 
 The omega matrix contains **variances** on the log-scale:
 
-| Omega | SD (log) | CV% (original scale) | Interpretation |
-|-------|----------|---------------------|----------------|
-| 0.01 | 0.1 | ~10% | Low variability |
-| 0.04 | 0.2 | ~20% | Typical for well-controlled parameters |
-| 0.09 | 0.3 | ~30% | Moderate variability |
-| 0.25 | 0.5 | ~50% | High variability |
-| 1.0 | 1.0 | ~100% | Very high variability |
+| Omega | SD (log) | CV% (original scale) | Interpretation                         |
+|---------------|---------------|---------------|---------------------------|
+| 0.01  | 0.1      | \~10%                | Low variability                        |
+| 0.04  | 0.2      | \~20%                | Typical for well-controlled parameters |
+| 0.09  | 0.3      | \~30%                | Moderate variability                   |
+| 0.25  | 0.5      | \~50%                | High variability                       |
+| 1.0   | 1.0      | \~100%               | Very high variability                  |
 
-**Conversion formula**:
-$$CV\% \approx 100 \times \sqrt{e^{\omega^2} - 1}$$
+**Conversion formula**: $$CV\% \approx 100 \times \sqrt{e^{\omega^2} - 1}$$
 
 ```{r}
 #| eval: false
@@ -172,23 +168,14 @@ omega <- lotri({
 })
 ```
 
-::: {.callout-tip}
+::: callout-tip
 ## Exponential vs Proportional
 
-**Exponential (log-normal)**:
-- Ensures positive values
-- More stable numerically
-- Standard in pharmacometrics
-- Use for CL, V, ka, etc.
+**Exponential (log-normal)**: - Ensures positive values - More stable numerically - Standard in pharmacometrics - Use for CL, V, ka, etc.
 
-**Proportional**:
-- Can give negative values
-- Less common
-- Use only when appropriate
+**Proportional**: - Can give negative values - Less common - Use only when appropriate
 
-**Additive**:
-- Can give any value
-- Use for slopes, intercepts, baseline values
+**Additive**: - Can give any value - Use for slopes, intercepts, baseline values
 :::
 
 ### Correlated Random Effects
@@ -380,20 +367,1191 @@ ggplot(params_by_occ %>% filter(id <= 9),
 
 ### When to Use BOV
 
-::: {.callout-note}
+::: callout-note
 ## BOV Applications
 
-Use BOV when:
-- **Multiple study visits** with PK sampling at each
-- **Food effect studies** (fed vs fasted occasions)
-- **Formulation comparisons** (test vs reference)
-- **Long-term studies** (parameters may drift over time)
+Use BOV when: - **Multiple study visits** with PK sampling at each - **Food effect studies** (fed vs fasted occasions) - **Formulation comparisons** (test vs reference) - **Long-term studies** (parameters may drift over time)
 
-BOV is less common than BSV but important for:
-- Explaining within-subject variability
-- Understanding study design impact
-- Separating true variability from noise
+BOV is less common than BSV but important for: - Explaining within-subject variability - Understanding study design impact - Separating true variability from noise
 :::
+
+## Covariates in rxode2 Simulations
+
+Covariates represent measurable patient characteristics that influence pharmacokinetic or pharmacodynamic parameters. Common examples include body weight, age, sex, renal function, and genotype. This section demonstrates how to incorporate covariates into rxode2 simulations.
+
+### Why Use Covariates?
+
+Covariates help explain variability and guide dosing decisions:
+
+- **Reduce unexplained BSV**: Weight explains V and CL differences
+- **Identify special populations**: Renal impairment reduces CL
+- **Personalize dosing**: Adjust doses based on patient characteristics
+- **Clinical trial simulation**: Represent realistic populations
+
+### Basic Covariate Implementation
+
+The simplest approach uses typical covariate values in the model:
+
+```{r}
+#| eval: false
+library(rxode2)
+library(lotri)
+
+# Model with weight covariate
+mod_cov <- rxode2({
+  # Typical values (for 70 kg individual)
+  tCL = 10
+  tV = 80
+
+  # Allometric scaling (weight effect)
+  CL = tCL * (WT / 70)^0.75 * exp(eta.CL)
+  V = tV * (WT / 70)^1.0 * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Omega (residual variability after accounting for weight)
+omega <- lotri({
+  eta.CL ~ 0.02   # Reduced from 0.04 due to weight explaining some BSV
+  eta.V ~ 0.01    # Reduced from 0.0225
+})
+
+# Event table (same for all subjects)
+ev <- et(amt = 100) %>%
+      et(seq(0, 24, by = 2))
+
+# Method 1: Simulate with fixed weight for all subjects
+sim <- rxSolve(mod_cov, ev,
+               params = c(WT = 70),
+               omega = omega,
+               nSub = 100)
+
+# Method 2: Use iCov with different weights per subject
+# IMPORTANT: When using iCov, the event table must include subject IDs
+cov_example <- data.frame(
+  id = 1:100,
+  WT = rnorm(100, 70, 15)
+)
+cov_example$WT <- pmax(40, pmin(120, cov_example$WT))
+
+# Create event table with IDs for iCov
+ev_icov <- et(id = 1:100) %>%
+           et(amt = 100) %>%
+           et(seq(0, 24, by = 2))
+
+sim_icov <- rxSolve(mod_cov, ev_icov,
+                    omega = omega,
+                    iCov = cov_example)
+```
+
+### Individual Covariate Values: The `iCov` Argument
+
+To assign different covariate values to each subject, use the `iCov` argument:
+
+```{r}
+#| eval: false
+# Create covariate data frame
+# One row per subject
+set.seed(123)
+n_subjects <- 100
+
+cov_data <- data.frame(
+  id = 1:n_subjects,
+  WT = rnorm(n_subjects, mean = 70, sd = 15),  # Weight in kg
+  AGE = rnorm(n_subjects, mean = 45, sd = 15), # Age in years
+  CRCL = rnorm(n_subjects, mean = 100, sd = 25) # Creatinine clearance
+)
+
+# Ensure realistic ranges
+cov_data$WT <- pmax(40, pmin(120, cov_data$WT))
+cov_data$AGE <- pmax(18, pmin(80, cov_data$AGE))
+cov_data$CRCL <- pmax(30, pmin(150, cov_data$CRCL))
+
+head(cov_data)
+```
+
+**Important**: When using `iCov`, you must:
+1. Include an `id` column in the iCov data frame
+2. Create an event table with matching subject IDs using `et(id = ...)`
+3. Have one row per subject in iCov
+4. Use column names in iCov that match covariate names in the model
+
+```{r}
+#| eval: false
+# Model with multiple covariates
+mod_multi_cov <- rxode2({
+  # Typical values (70 kg, 45 years, CRCL 100 mL/min)
+  tCL = 10
+  tV = 80
+
+  # Covariate effects
+  CL = tCL * (WT / 70)^0.75 *      # Allometric weight
+            (CRCL / 100)^0.8 *      # Renal function
+            exp(eta.CL)
+
+  V = tV * (WT / 70) *              # Linear weight effect
+          exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Create event table with subject IDs
+ev_multi <- et(id = 1:n_subjects) %>%
+            et(amt = 100) %>%
+            et(seq(0, 24, by = 2))
+
+# Simulate with individual covariates
+sim_cov <- rxSolve(mod_multi_cov, ev_multi,
+                   omega = omega,
+                   iCov = cov_data)   # Individual covariate data
+
+# View results - covariates are included in output
+head(sim_cov)
+```
+
+### Event Tables with Time-Varying Covariates
+
+Some covariates change over time (e.g., weight during growth, creatinine clearance during disease progression). Event tables can include time-varying covariate information.
+
+#### Method 1: Using `add.dosing()` and Covariate Rows
+
+```{r}
+#| eval: false
+# Create event table with time-varying weight
+# Each subject can have different weight trajectories
+
+# Subject 1: Weight increases over time
+ev_tv1 <- et(amt = 100, time = 0) %>%
+          et(time = 0, WT = 70) %>%      # Initial weight
+          et(seq(0, 168, by = 12)) %>%
+          et(time = 84, WT = 72) %>%     # Weight at day 3.5
+          et(time = 168, WT = 75)        # Weight at day 7
+
+# Subject 2: Stable weight
+ev_tv2 <- et(amt = 100, time = 0) %>%
+          et(time = 0, WT = 85) %>%
+          et(seq(0, 168, by = 12))
+
+# Combine for multiple subjects
+ev_list <- list(ev_tv1, ev_tv2)
+
+sim_tv <- rxSolve(mod_cov, ev_list, omega = omega)
+```
+
+#### Method 2: Complete Event Table Data Frame
+
+For complex scenarios, construct the event table as a data frame:
+
+```{r}
+#| eval: false
+# Detailed event table with time-varying covariates
+library(dplyr)
+
+# Create dosing events
+dose_events <- data.frame(
+  id = rep(1:10, each = 7),
+  time = rep(seq(0, 144, by = 24), 10),
+  evid = 1,      # Dose event
+  amt = 100,
+  cmt = 1
+)
+
+# Create sampling events
+sample_times <- c(0, 2, 4, 8, 12, 24)
+sample_events <- expand.grid(
+  id = 1:10,
+  offset = sample_times
+) %>%
+  left_join(
+    data.frame(id = 1:10,
+               dose_day = rep(seq(0, 144, by = 24), each = 10)[1:10]),
+    by = "id"
+  ) %>%
+  mutate(
+    time = dose_day + offset,
+    evid = 0,  # Observation
+    amt = 0,
+    cmt = 2
+  ) %>%
+  select(id, time, evid, amt, cmt)
+
+# Time-varying weight (changes every 48 hours)
+weight_events <- expand.grid(
+  id = 1:10,
+  time = seq(0, 168, by = 48)
+) %>%
+  mutate(
+    evid = 2,     # Covariate event (evid=2 for rxode2)
+    WT = rnorm(n(), mean = 70 + id * 2, sd = 5),
+    amt = 0,
+    cmt = 0
+  )
+
+# Combine all events
+ev_complete <- bind_rows(dose_events, sample_events, weight_events) %>%
+  arrange(id, time, desc(evid)) %>%
+  as.data.frame()
+
+sim_complete <- rxSolve(mod_cov, ev_complete, omega = omega)
+```
+
+::: callout-note
+## Event ID (evid) Values
+
+In rxode2 event tables:
+- `evid = 0`: Observation record (no dose)
+- `evid = 1`: Dosing event
+- `evid = 2`: Other event type (can be used for covariate updates)
+- `evid = 3`: Reset event (reset compartments)
+- `evid = 4`: Reset and dose
+
+For time-varying covariates, you can:
+1. Include covariate columns in any event row
+2. Use `evid = 2` for covariate-only update rows
+3. Let rxode2 carry forward covariate values between updates
+:::
+
+### Common Covariate Relationships
+
+#### Allometric Scaling for Size
+
+Standard approach for weight effects:
+
+```{r}
+#| eval: false
+mod_allometric <- rxode2({
+  tCL = 10
+  tV = 80
+
+  # Allometric scaling (Holford, 1996)
+  CL = tCL * (WT / 70)^0.75 * exp(eta.CL)
+  V = tV * (WT / 70)^1.0 * exp(eta.V)
+
+  # Alternative: use lean body weight or BSA
+  # LBW for males: 1.1 * WT - 128 * (WT/HT)^2
+  # LBW for females: 1.07 * WT - 148 * (WT/HT)^2
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+Typical allometric exponents:
+- **Clearance**: 0.75
+- **Volume**: 1.0
+- **Rate constants**: 0.25 (= 1 - 0.75)
+
+#### Renal Function
+
+Creatinine clearance affects renal clearance:
+
+```{r}
+#| eval: false
+mod_renal <- rxode2({
+  tCLnr = 7    # Non-renal clearance
+  tCLr = 3     # Renal clearance (at CRCL = 100)
+  tV = 80
+
+  # Renal function effect
+  CLnr = tCLnr * exp(eta.CLnr)
+  CLr = tCLr * (CRCL / 100) * exp(eta.CLr)
+  CL = CLnr + CLr
+
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Simulate renal impairment scenarios
+cov_renal <- data.frame(
+  id = 1:4,
+  CRCL = c(100, 70, 50, 30),  # Normal to severe impairment
+  group = c("Normal", "Mild", "Moderate", "Severe")
+)
+
+omega_renal <- lotri({
+  eta.CLnr ~ 0.02
+  eta.CLr ~ 0.04   # Higher variability in renal clearance
+  eta.V ~ 0.0225
+})
+
+# Event table with IDs for the 4 groups
+ev_renal <- et(id = 1:4) %>%
+            et(amt = 100) %>%
+            et(seq(0, 24, by = 2))
+
+sim_renal <- rxSolve(mod_renal, ev_renal,
+                     omega = omega_renal,
+                     iCov = cov_renal)
+```
+
+#### Categorical Covariates
+
+Sex, genotype, or other categorical variables:
+
+```{r}
+#| eval: false
+# Model with sex as categorical covariate
+mod_sex <- rxode2({
+  tCL = 10
+  tV = 80
+
+  # Sex effect: males have 20% higher CL
+  # SEX: 0 = female, 1 = male
+  CL = tCL * (1 + 0.20 * SEX) * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Create covariate data with sex
+cov_sex <- data.frame(
+  id = 1:100,
+  SEX = sample(0:1, 100, replace = TRUE)
+)
+
+# Event table with IDs
+ev_sex <- et(id = 1:100) %>%
+          et(amt = 100) %>%
+          et(seq(0, 24, by = 2))
+
+sim_sex <- rxSolve(mod_sex, ev_sex,
+                   omega = omega,
+                   iCov = cov_sex)
+
+# Compare males vs females
+library(ggplot2)
+library(dplyr)
+
+df_sex <- as.data.frame(sim_sex) %>%
+  mutate(sex_label = ifelse(SEX == 1, "Male", "Female"))
+
+ggplot(df_sex %>% filter(id <= 20),
+       aes(x = time, y = cp, group = id, color = sex_label)) +
+  geom_line(alpha = 0.6) +
+  facet_wrap(~sex_label) +
+  scale_y_log10() +
+  labs(title = "PK by Sex", x = "Time (h)", y = "Concentration") +
+  theme_minimal()
+```
+
+#### Multiple Categorical Covariates
+
+```{r}
+#| eval: false
+# Genotype effect on metabolism
+mod_genotype <- rxode2({
+  tCL = 10
+  tV = 80
+
+  # Genotype effect on CL
+  # GT: 0 = normal metabolizer (NM)
+  #     1 = poor metabolizer (PM)
+  #     2 = ultra-rapid metabolizer (UM)
+
+  GT_effect = (GT == 0) * 1.0 +      # NM: reference
+              (GT == 1) * 0.3 +      # PM: 70% reduced
+              (GT == 2) * 2.0        # UM: 2x higher
+
+  CL = tCL * GT_effect * exp(eta.CL)
+  V = tV * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Simulate different genotypes
+cov_gt <- data.frame(
+  id = 1:300,
+  GT = sample(0:2, 300, replace = TRUE,
+              prob = c(0.70, 0.20, 0.10))  # Realistic frequencies
+)
+
+# Event table with IDs
+ev_gt <- et(id = 1:300) %>%
+         et(amt = 100) %>%
+         et(seq(0, 24, by = 2))
+
+sim_gt <- rxSolve(mod_genotype, ev_gt,
+                  omega = omega,
+                  iCov = cov_gt)
+```
+
+### Advanced Covariate Modeling
+
+#### Power Model for Continuous Covariates
+
+Estimate the exponent from data:
+
+```{r}
+#| eval: false
+mod_power <- rxode2({
+  tCL = 10
+  tV = 80
+  theta_CL_WT = 0.75   # Could be estimated
+  theta_V_WT = 1.0
+
+  CL = tCL * (WT / 70)^theta_CL_WT * exp(eta.CL)
+  V = tV * (WT / 70)^theta_V_WT * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+#### Linear and Exponential Models
+
+Alternative parameterizations:
+
+```{r}
+#| eval: false
+mod_linear <- rxode2({
+  tCL = 10
+  theta_WT = 0.1   # Linear slope
+
+  # Linear relationship
+  CL = tCL * (1 + theta_WT * (WT - 70)) * exp(eta.CL)
+
+  # Or exponential
+  CL_exp = tCL * exp(theta_WT * (WT - 70)) * exp(eta.CL)
+
+  V = tV * exp(eta.V)
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+#### Covariate Interactions
+
+Combined effects:
+
+```{r}
+#| eval: false
+mod_interaction <- rxode2({
+  tCL = 10
+  tV = 80
+
+  # Weight and renal function both affect CL
+  CL = tCL *
+       (WT / 70)^0.75 *           # Size effect
+       (CRCL / 100)^0.8 *         # Renal function
+       (1 + 0.2 * SEX) *          # Sex effect
+       exp(eta.CL)
+
+  # Weight affects volume, with sex interaction
+  V = tV *
+      (WT / 70)^1.0 *
+      (1 - 0.15 * SEX) *          # Females have ~15% lower V/kg
+      exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Complex covariate data
+cov_complex <- data.frame(
+  id = 1:200,
+  WT = rnorm(200, 70, 15),
+  CRCL = rnorm(200, 100, 25),
+  SEX = sample(0:1, 200, replace = TRUE)
+) %>%
+  mutate(
+    WT = pmax(40, pmin(120, WT)),
+    CRCL = pmax(30, pmin(150, CRCL))
+  )
+
+# Event table with IDs
+ev_complex <- et(id = 1:200) %>%
+              et(amt = 100) %>%
+              et(seq(0, 24, by = 2))
+
+sim_interaction <- rxSolve(mod_interaction, ev_complex,
+                           omega = omega,
+                           iCov = cov_complex)
+```
+
+### Visualizing Covariate Effects
+
+#### Covariate Distribution
+
+```{r}
+#| eval: false
+library(ggplot2)
+
+# Plot covariate distributions
+ggplot(cov_complex, aes(x = WT, fill = factor(SEX))) +
+  geom_histogram(bins = 30, alpha = 0.6, position = "identity") +
+  labs(title = "Weight Distribution by Sex",
+       x = "Weight (kg)", fill = "Sex") +
+  theme_minimal()
+
+# Scatter plot of covariates
+ggplot(cov_complex, aes(x = WT, y = CRCL, color = factor(SEX))) +
+  geom_point(alpha = 0.6) +
+  labs(title = "Weight vs Creatinine Clearance",
+       x = "Weight (kg)", y = "CRCL (mL/min)", color = "Sex") +
+  theme_minimal()
+```
+
+#### Parameter vs Covariate Relationships
+
+```{r}
+#| eval: false
+# Extract individual parameters
+df_cov <- as.data.frame(sim_interaction) %>%
+  filter(time == 0) %>%
+  select(id, WT, CRCL, SEX, CL, V)
+
+# CL vs Weight
+ggplot(df_cov, aes(x = WT, y = CL, color = factor(SEX))) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "loess") +
+  labs(title = "Clearance vs Weight",
+       x = "Weight (kg)", y = "CL (L/h)", color = "Sex") +
+  theme_minimal()
+
+# CL vs CRCL
+ggplot(df_cov, aes(x = CRCL, y = CL, color = factor(SEX))) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "loess") +
+  labs(title = "Clearance vs Renal Function",
+       x = "CRCL (mL/min)", y = "CL (L/h)", color = "Sex") +
+  theme_minimal()
+```
+
+#### Concentration Profiles by Covariate Subgroup
+
+```{r}
+#| eval: false
+# Categorize by weight
+df_all <- as.data.frame(sim_interaction) %>%
+  mutate(
+    WT_cat = cut(WT, breaks = c(0, 60, 80, 120),
+                 labels = c("Low (<60kg)", "Medium (60-80kg)", "High (>80kg)"))
+  )
+
+# Plot concentration by weight category
+ggplot(df_all %>% filter(id <= 30),
+       aes(x = time, y = cp, group = id, color = WT_cat)) +
+  geom_line(alpha = 0.6) +
+  facet_wrap(~WT_cat) +
+  scale_y_log10() +
+  labs(title = "Concentration-Time by Weight Category",
+       x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+### Practical Tips for Using `iCov`
+
+::: callout-tip
+## Best Practices
+
+1. **Column Names**: Must exactly match covariate names in model
+   ```r
+   # In model: WT, CRCL
+   # In iCov: must have columns named WT, CRCL
+   ```
+
+2. **ID Matching**: `id` column in `iCov` must be present and unique
+   ```r
+   # iCov determines number of subjects (no need for nSub)
+   # iCov should have id = 1:n where n is number of subjects
+   ```
+
+3. **Missing Values**: Avoid NA values in covariates
+   ```r
+   # Check for missing data
+   any(is.na(cov_data))
+   ```
+
+4. **Realistic Distributions**: Use appropriate distributions
+   ```r
+   # Weight: log-normal or truncated normal
+   # Age: uniform or normal within realistic bounds
+   # Categorical: realistic frequencies
+   ```
+
+5. **Covariate Correlations**: Consider realistic correlations
+   ```r
+   library(MASS)
+   # Correlated weight and CRCL
+   cov_corr <- mvrnorm(n = 100,
+                       mu = c(70, 100),
+                       Sigma = matrix(c(225, 100, 100, 625), 2, 2))
+   ```
+:::
+
+### Complete Example: Pediatric Population
+
+```{r}
+#| eval: false
+# Simulate pediatric population with age and weight
+library(dplyr)
+
+# Create pediatric covariate data
+set.seed(456)
+n_ped <- 60
+
+# Age-appropriate weights (simplified)
+cov_pediatric <- data.frame(
+  id = 1:n_ped,
+  AGE = runif(n_ped, min = 2, max = 18)
+) %>%
+  mutate(
+    # Weight based on age (approximate)
+    WT = case_when(
+      AGE < 5 ~ 10 + AGE * 2.5 + rnorm(n(), 0, 2),
+      AGE < 12 ~ 20 + (AGE - 5) * 3 + rnorm(n(), 0, 3),
+      TRUE ~ 40 + (AGE - 12) * 5 + rnorm(n(), 0, 5)
+    ),
+    WT = pmax(10, pmin(80, WT))
+  )
+
+# Pediatric model with maturation
+mod_pediatric <- rxode2({
+  tCL = 10
+  tV = 80
+
+  # Maturation function for CL (reaches adult at ~2 years)
+  TM50 = 0.5    # Age at 50% maturation (years)
+  Hill = 3      # Hill coefficient
+  Mat = AGE^Hill / (TM50^Hill + AGE^Hill)
+
+  # Allometric scaling + maturation
+  CL = tCL * (WT / 70)^0.75 * Mat * exp(eta.CL)
+  V = tV * (WT / 70)^1.0 * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Event table with IDs
+ev_ped <- et(id = 1:n_ped) %>%
+          et(amt = 100) %>%
+          et(seq(0, 24, by = 2))
+
+omega_ped <- lotri({
+  eta.CL ~ 0.03   # Moderate variability
+  eta.V ~ 0.02
+})
+
+sim_ped <- rxSolve(mod_pediatric, ev_ped,
+                   omega = omega_ped,
+                   iCov = cov_pediatric)
+
+# Visualize maturation effect
+df_ped <- as.data.frame(sim_ped) %>%
+  filter(time == 0) %>%
+  mutate(
+    CL_per_kg = CL / WT,
+    Mat = AGE^3 / (0.5^3 + AGE^3)
+  )
+
+ggplot(df_ped, aes(x = AGE, y = CL_per_kg)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "loess", color = "blue") +
+  labs(title = "Clearance per kg vs Age (Maturation Effect)",
+       x = "Age (years)", y = "CL/kg (L/h/kg)") +
+  theme_minimal()
+```
+
+### Event Table Construction Summary
+
+Three main approaches for including covariates:
+
+1. **Fixed covariates via `iCov`**: One value per subject
+   ```r
+   ev <- et(id = 1:n) %>% et(amt = 100) %>% et(seq(0, 24))
+   rxSolve(model, ev, iCov = covariate_df)
+   ```
+
+2. **Time-varying via event table columns**: Changes at specific times
+   ```r
+   events <- et(amt = 100, time = 0, WT = 70) %>%
+             et(time = 24, WT = 72)
+   ```
+
+3. **Combined approach**: Use `iCov` for baseline, event table for changes
+   ```r
+   # Baseline in iCov
+   iCov <- data.frame(id = 1:10, WT_baseline = 70)
+   # Changes in event table
+   events <- et(amt = 100) %>% et(time = 48, WT = 75)
+   ```
+
+## Using NONMEM-Style Datasets with rxSolve
+
+While `et()` event tables are convenient for designing simulations, rxode2 can also work directly with NONMEM-style data frames. This is useful when:
+
+- You have existing clinical trial datasets
+- You want to simulate from real dosing records
+- You're validating models against observed data
+- You need to convert between NONMEM and rxode2 workflows
+
+### NONMEM Dataset Format Review
+
+A standard NONMEM dataset has these key columns:
+
+| Column | Description | Required |
+|--------|-------------|----------|
+| **ID** | Subject identifier | Yes |
+| **TIME** | Time from first dose | Yes |
+| **AMT** | Dose amount (0 or NA for observations) | Yes |
+| **DV** | Dependent variable (observation) | For estimation* |
+| **EVID** | Event ID (0=obs, 1=dose) | Yes |
+| **CMT** | Compartment number | No** |
+| **RATE** | Infusion rate | No |
+| **MDV** | Missing DV flag (1=missing) | No |
+
+\* Not required for simulation
+\** Defaults to 1 for doses, 2 for observations
+
+### Basic Example: Single Subject
+
+```{r}
+#| eval: false
+library(rxode2)
+library(dplyr)
+
+# Create NONMEM-style dataset
+data_nm <- data.frame(
+  ID = 1,
+  TIME = c(0, 0.5, 1, 2, 4, 8, 12, 24),
+  AMT = c(100, 0, 0, 0, 0, 0, 0, 0),
+  EVID = c(1, 0, 0, 0, 0, 0, 0, 0),
+  CMT = c(1, 2, 2, 2, 2, 2, 2, 2)
+)
+
+# Simple PK model
+mod <- rxode2({
+  CL = 10 * exp(eta.CL)
+  V = 80 * exp(eta.V)
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+omega <- lotri({
+  eta.CL ~ 0.04
+  eta.V ~ 0.0225
+})
+
+# Simulate using data frame directly
+sim <- rxSolve(mod, events = data_nm, omega = omega)
+
+head(sim)
+```
+
+**Key point**: Use the `events` parameter (not the first positional argument) when passing a data frame.
+
+### Multiple Subjects with Covariates
+
+NONMEM datasets typically include covariates as columns:
+
+```{r}
+#| eval: false
+# Multi-subject dataset with covariates
+data_multi <- data.frame(
+  ID = c(rep(1, 8), rep(2, 8), rep(3, 8)),
+  TIME = rep(c(0, 0.5, 1, 2, 4, 8, 12, 24), 3),
+  AMT = rep(c(100, 0, 0, 0, 0, 0, 0, 0), 3),
+  EVID = rep(c(1, 0, 0, 0, 0, 0, 0, 0), 3),
+  CMT = rep(c(1, 2, 2, 2, 2, 2, 2, 2), 3),
+  WT = c(rep(70, 8), rep(85, 8), rep(60, 8)),  # Weight covariate
+  SEX = c(rep(1, 8), rep(1, 8), rep(0, 8))     # Sex (0=F, 1=M)
+)
+
+# Model with covariates
+mod_cov <- rxode2({
+  tCL = 10
+  tV = 80
+
+  # Covariate effects
+  CL = tCL * (WT / 70)^0.75 * (1 + 0.2 * SEX) * exp(eta.CL)
+  V = tV * (WT / 70) * exp(eta.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Simulate with covariates from data
+sim_multi <- rxSolve(mod_cov, events = data_multi, omega = omega)
+
+# Covariates are automatically available from the dataset
+head(sim_multi)
+```
+
+::: callout-note
+## Covariate Handling
+
+When using NONMEM-style datasets:
+- Covariates as columns are **automatically** available to the model
+- No need for `iCov` argument
+- Covariates can vary by row (time-varying)
+- rxode2 carries forward covariate values between rows (LOCF)
+:::
+
+### Reading Real NONMEM Datasets
+
+Typical workflow with external data files:
+
+```{r}
+#| eval: false
+# Read NONMEM dataset from CSV
+nm_data <- read.csv("data/pk_study_data.csv")
+
+# Check structure
+head(nm_data)
+str(nm_data)
+
+# Verify required columns
+required_cols <- c("ID", "TIME", "AMT", "EVID")
+missing_cols <- setdiff(required_cols, names(nm_data))
+if (length(missing_cols) > 0) {
+  stop("Missing required columns: ", paste(missing_cols, collapse = ", "))
+}
+
+# Clean data if needed
+nm_data_clean <- nm_data %>%
+  mutate(
+    # Ensure numeric columns
+    ID = as.integer(ID),
+    TIME = as.numeric(TIME),
+    AMT = as.numeric(AMT),
+    EVID = as.integer(EVID),
+    # Add CMT if missing
+    CMT = if("CMT" %in% names(.)) CMT else ifelse(EVID == 1, 1, 2)
+  ) %>%
+  # Remove rows with missing critical data
+  filter(!is.na(ID), !is.na(TIME)) %>%
+  # Sort by ID and TIME (important!)
+  arrange(ID, TIME)
+
+# Simulate
+sim <- rxSolve(mod_cov, events = nm_data_clean, omega = omega)
+```
+
+### Multiple Dose Regimens in Datasets
+
+NONMEM datasets can represent multiple doses two ways:
+
+#### Method 1: Explicit Dose Records
+
+```{r}
+#| eval: false
+# Each dose as a separate row
+data_explicit <- data.frame(
+  ID = 1,
+  TIME = c(0, 1, 2, 4, 8, 12,      # First dose + obs
+          24, 25, 28,               # Second dose + obs
+          48, 49, 52),              # Third dose + obs
+  AMT = c(100, 0, 0, 0, 0, 0,
+          100, 0, 0,
+          100, 0, 0),
+  EVID = c(1, 0, 0, 0, 0, 0,
+           1, 0, 0,
+           1, 0, 0),
+  CMT = c(1, 2, 2, 2, 2, 2,
+          1, 2, 2,
+          1, 2, 2)
+)
+
+sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega)
+```
+
+#### Method 2: ADDL/II Notation
+
+NONMEM's `ADDL` (additional doses) and `II` (interdose interval) can also be used:
+
+```{r}
+#| eval: false
+# Using ADDL and II for repeated dosing
+data_addl <- data.frame(
+  ID = 1,
+  TIME = c(0, 1, 2, 4, 8, 12, 24, 48),
+  AMT = c(100, 0, 0, 0, 0, 0, 0, 0),
+  EVID = c(1, 0, 0, 0, 0, 0, 0, 0),
+  CMT = c(1, 2, 2, 2, 2, 2, 2, 2),
+  II = c(24, 0, 0, 0, 0, 0, 0, 0),    # Dosing interval
+  ADDL = c(2, 0, 0, 0, 0, 0, 0, 0)    # 2 additional doses (3 total)
+)
+
+sim_addl <- rxSolve(mod, events = data_addl, omega = omega)
+```
+
+### Infusions in Datasets
+
+Infusions use the `RATE` column or negative `RATE` for duration:
+
+```{r}
+#| eval: false
+# Infusion specified by rate
+data_infusion <- data.frame(
+  ID = 1,
+  TIME = c(0, 1, 2, 4, 8, 12, 24),
+  AMT = c(1000, 0, 0, 0, 0, 0, 0),   # 1000 mg dose
+  RATE = c(100, 0, 0, 0, 0, 0, 0),   # 100 mg/h → 10 hour infusion
+  EVID = c(1, 0, 0, 0, 0, 0, 0),
+  CMT = c(1, 2, 2, 2, 2, 2, 2)
+)
+
+# Alternative: specify duration with negative RATE
+data_duration <- data.frame(
+  ID = 1,
+  TIME = c(0, 1, 2, 4, 8, 12, 24),
+  AMT = c(1000, 0, 0, 0, 0, 0, 0),
+  RATE = c(-10, 0, 0, 0, 0, 0, 0),   # Negative = duration in hours
+  EVID = c(1, 0, 0, 0, 0, 0, 0),
+  CMT = c(1, 2, 2, 2, 2, 2, 2)
+)
+
+sim_inf <- rxSolve(mod, events = data_infusion, omega = omega)
+```
+
+### Time-Varying Covariates in Datasets
+
+One advantage of NONMEM datasets is natural handling of time-varying covariates:
+
+```{r}
+#| eval: false
+# Weight changes over time (e.g., oncology study)
+data_tv_cov <- data.frame(
+  ID = c(rep(1, 12)),
+  TIME = c(0, 1, 4, 8, 12,          # Week 1
+           168, 169, 172,            # Week 24 (day 168)
+           336, 337, 340, 344),      # Week 48
+  AMT = c(100, 0, 0, 0, 0,
+          100, 0, 0,
+          100, 0, 0, 0),
+  EVID = c(1, 0, 0, 0, 0,
+           1, 0, 0,
+           1, 0, 0, 0),
+  CMT = c(1, 2, 2, 2, 2,
+          1, 2, 2,
+          1, 2, 2, 2),
+  WT = c(rep(80, 5),    # Baseline: 80 kg
+         rep(75, 3),    # Week 24: lost 5 kg
+         rep(70, 4))    # Week 48: lost 10 kg total
+)
+
+# Model automatically uses changing weight
+sim_tv <- rxSolve(mod_cov, events = data_tv_cov, omega = omega)
+
+# Plot weight effect over time
+library(ggplot2)
+df_tv <- as.data.frame(sim_tv)
+
+ggplot(df_tv, aes(x = TIME / 24, y = cp)) +
+  geom_line() +
+  geom_point(aes(color = factor(WT)), size = 3) +
+  scale_x_continuous("Time (days)") +
+  scale_y_continuous("Concentration (mg/L)") +
+  labs(color = "Weight (kg)",
+       title = "PK with Time-Varying Weight") +
+  theme_minimal()
+```
+
+### Converting Event Tables to Data Frames
+
+You can convert `et()` event tables to NONMEM-style data frames:
+
+```{r}
+#| eval: false
+# Create event table
+ev <- et(id = 1:3) %>%
+      et(amt = 100) %>%
+      et(seq(0, 24, by = 4))
+
+# Convert to data frame
+df_from_et <- as.data.frame(ev)
+
+# Now a standard data frame
+head(df_from_et)
+
+# Can modify and use
+df_modified <- df_from_et %>%
+  mutate(WT = c(rep(70, 7), rep(85, 7), rep(60, 7)))
+
+sim <- rxSolve(mod_cov, events = df_modified, omega = omega)
+```
+
+### Combining Multiple Datasets
+
+For complex simulations, you might combine datasets:
+
+```{r}
+#| eval: false
+# Population 1: Standard dosing
+pop1 <- data.frame(
+  ID = 1:50,
+  TIME = 0,
+  AMT = 100,
+  EVID = 1,
+  CMT = 1,
+  WT = rnorm(50, 70, 10),
+  DOSE_GROUP = "Standard"
+)
+
+# Population 2: High dose
+pop2 <- data.frame(
+  ID = 51:100,
+  TIME = 0,
+  AMT = 200,
+  EVID = 1,
+  CMT = 1,
+  WT = rnorm(50, 70, 10),
+  DOSE_GROUP = "High"
+)
+
+# Add observation times
+obs_times <- expand.grid(
+  ID = 1:100,
+  TIME = c(1, 2, 4, 8, 12, 24)
+) %>%
+  mutate(
+    AMT = 0,
+    EVID = 0,
+    CMT = 2
+  )
+
+# Merge doses and observations
+combined_data <- bind_rows(pop1, pop2, obs_times) %>%
+  arrange(ID, TIME) %>%
+  # Carry forward covariates
+  group_by(ID) %>%
+  fill(WT, DOSE_GROUP, .direction = "down") %>%
+  ungroup()
+
+# Simulate
+sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
+```
+
+### Practical Tips for NONMEM Datasets
+
+::: callout-tip
+## Best Practices
+
+1. **Always sort by ID and TIME**
+   ```r
+   data <- data %>% arrange(ID, TIME)
+   ```
+
+2. **Check for duplicate time points**
+   ```r
+   # Find duplicates
+   duplicates <- data %>%
+     group_by(ID, TIME) %>%
+     filter(n() > 1)
+   ```
+
+3. **Handle missing covariates with LOCF**
+   ```r
+   data <- data %>%
+     group_by(ID) %>%
+     fill(WT, AGE, SEX, .direction = "down")
+   ```
+
+4. **Validate EVID and AMT consistency**
+   ```r
+   # Doses should have AMT > 0
+   # Observations should have AMT = 0 or NA
+   data %>%
+     mutate(
+       valid = (EVID == 1 & AMT > 0) | (EVID == 0 & (AMT == 0 | is.na(AMT)))
+     ) %>%
+     filter(!valid)
+   ```
+
+5. **Use CMT consistently**
+   ```r
+   # Typically: CMT=1 for depot doses, CMT=2 for observations
+   data <- data %>%
+     mutate(CMT = ifelse(is.na(CMT), ifelse(EVID == 1, 1, 2), CMT))
+   ```
+
+6. **Preserve original data**
+   ```r
+   # Always work with a copy
+   data_sim <- data_original %>%
+     filter(EVID == 1) %>%  # Keep only doses for simulation
+     select(ID, TIME, AMT, EVID, CMT, WT, AGE)
+   ```
+:::
+
+### Common Issues and Solutions
+
+#### Issue 1: Missing TIME Values
+
+```{r}
+#| eval: false
+# Problem: Missing TIME
+data_bad <- data.frame(ID = 1, AMT = 100, EVID = 1)
+
+# Solution: Always specify TIME
+data_good <- data.frame(ID = 1, TIME = 0, AMT = 100, EVID = 1)
+```
+
+#### Issue 2: Unsorted Data
+
+```{r}
+#| eval: false
+# rxode2 expects data sorted by ID, TIME
+data_unsorted <- data.frame(
+  ID = c(1, 1, 1, 2, 2, 2),
+  TIME = c(0, 12, 4, 0, 8, 4),  # NOT sorted!
+  AMT = c(100, 0, 0, 100, 0, 0),
+  EVID = c(1, 0, 0, 1, 0, 0)
+)
+
+# Always sort first
+data_sorted <- data_unsorted %>% arrange(ID, TIME)
+```
+
+#### Issue 3: Covariate NAs
+
+```{r}
+#| eval: false
+# Problem: Covariates only on dose rows
+data_sparse_cov <- data.frame(
+  ID = c(1, 1, 1),
+  TIME = c(0, 4, 8),
+  AMT = c(100, 0, 0),
+  EVID = c(1, 0, 0),
+  WT = c(70, NA, NA)  # Missing on obs rows
+)
+
+# Solution: Fill forward (LOCF)
+library(tidyr)
+data_filled <- data_sparse_cov %>%
+  fill(WT, .direction = "down")
+```
+
+### Comparison: Event Tables vs NONMEM Datasets
+
+| Feature | Event Tables (`et()`) | NONMEM Datasets |
+|---------|----------------------|-----------------|
+| **Ease of creation** | High (programmatic) | Medium (manual or import) |
+| **External data** | Must convert | Direct import |
+| **Time-varying covariates** | Requires event rows | Natural (column values) |
+| **Complex regimens** | Very easy | More verbose |
+| **Clinical trial data** | Requires conversion | Native format |
+| **Best for** | Designed simulations | Real-world data |
 
 ## Residual Unexplained Variability (RUV)
 
@@ -403,8 +1561,7 @@ RUV represents all unexplained variability: measurement error, model misspecific
 
 Constant error across all concentration ranges:
 
-$$Y_{ij} = F_{ij} + \epsilon_{ij}$$
-$$\epsilon_{ij} \sim N(0, \sigma^2_{add})$$
+$$Y_{ij} = F_{ij} + \epsilon_{ij}$$ $$\epsilon_{ij} \sim N(0, \sigma^2_{add})$$
 
 ```{r}
 #| eval: false
@@ -435,8 +1592,7 @@ sim <- rxSolve(mod_add_error, ev, omega = omega, sigma = sigma, nSub = 100)
 
 Error proportional to concentration:
 
-$$Y_{ij} = F_{ij} \cdot (1 + \epsilon_{ij})$$
-$$\epsilon_{ij} \sim N(0, \sigma^2_{prop})$$
+$$Y_{ij} = F_{ij} \cdot (1 + \epsilon_{ij})$$ $$\epsilon_{ij} \sim N(0, \sigma^2_{prop})$$
 
 ```{r}
 #| eval: false
@@ -522,8 +1678,7 @@ sigma <- lotri({
 
 For strictly positive data:
 
-$$\ln(Y_{ij}) = \ln(F_{ij}) + \epsilon_{ij}$$
-$$\epsilon_{ij} \sim N(0, \sigma^2)$$
+$$\ln(Y_{ij}) = \ln(F_{ij}) + \epsilon_{ij}$$ $$\epsilon_{ij} \sim N(0, \sigma^2)$$
 
 ```{r}
 #| eval: false
@@ -631,28 +1786,23 @@ head(sim)
 
 Typical ranges from literature:
 
-| Parameter | Typical CV% | Typical Omega |
-|-----------|-------------|---------------|
-| Clearance (CL) | 20-40% | 0.04-0.15 |
-| Volume (V) | 15-30% | 0.02-0.09 |
-| Absorption (ka) | 30-60% | 0.09-0.30 |
-| Bioavailability (F) | 20-40% | 0.04-0.15 |
-| EC50, IC50 | 30-100% | 0.09-1.0 |
-| Emax | 20-50% | 0.04-0.22 |
+| Parameter           | Typical CV% | Typical Omega |
+|---------------------|-------------|---------------|
+| Clearance (CL)      | 20-40%      | 0.04-0.15     |
+| Volume (V)          | 15-30%      | 0.02-0.09     |
+| Absorption (ka)     | 30-60%      | 0.09-0.30     |
+| Bioavailability (F) | 20-40%      | 0.04-0.15     |
+| EC50, IC50          | 30-100%     | 0.09-1.0      |
+| Emax                | 20-50%      | 0.04-0.22     |
 
-::: {.callout-tip}
+::: callout-tip
 ## Rules of Thumb
 
 **Conservative approach**: Start with 30% CV (omega = 0.09) for unknown parameters
 
-**Well-characterized drugs**:
-- CL: 25-30% CV
-- V: 20-25% CV
-- ka: 40-50% CV
+**Well-characterized drugs**: - CL: 25-30% CV - V: 20-25% CV - ka: 40-50% CV
 
-**Highly variable drugs**:
-- CL: 40-60% CV
-- Can reach 100% CV for some parameters
+**Highly variable drugs**: - CL: 40-60% CV - Can reach 100% CV for some parameters
 :::
 
 ### Choosing Sigma Values
@@ -660,7 +1810,7 @@ Typical ranges from literature:
 Depends on assay and concentration range:
 
 | Error Type | When to Use | Typical Values |
-|------------|-------------|----------------|
+|----|----|----|
 | **Additive** | Narrow range, low conc | SD = 5-10% of mean |
 | **Proportional** | Wide range | CV = 10-30% |
 | **Combined** | Most real data | Add SD = 0.01-0.1, Prop CV = 15-25% |
@@ -688,19 +1838,12 @@ sigma_combined <- lotri({
 
 Not all variability can be estimated:
 
-::: {.callout-warning}
+::: callout-warning
 ## Identifiability Issues
 
-**Cannot estimate**:
-- BSV on both ka and lag time (confounded)
-- BSV on all parameters in a linear model
-- BOV with single occasion
-- Very small BSV (< 1% CV) with sparse data
+**Cannot estimate**: - BSV on both ka and lag time (confounded) - BSV on all parameters in a linear model - BOV with single occasion - Very small BSV (\< 1% CV) with sparse data
 
-**Difficult to estimate**:
-- Correlations with sparse data
-- RUV components with few observations per subject
-- BOV with only 2 occasions
+**Difficult to estimate**: - Correlations with sparse data - RUV components with few observations per subject - BOV with only 2 occasions
 :::
 
 ### Shrinkage
@@ -1000,37 +2143,24 @@ sim_high <- rxSolve(mod, ev, omega = omega_high, nSub = 100)
 
 Key concepts for variability in rxode2:
 
-✓ **BSV (IIV)**: Between-subject differences, omega matrix, log-normal common
-✓ **BOV (IOV)**: Between-occasion differences, occasion-specific kappas
-✓ **RUV**: Residual error, sigma matrix, multiple error models
-✓ **Omega values**: Variances on log-scale, ~0.04 for 20% CV
-✓ **Error models**: Additive, proportional, combined (most common)
-✓ **Correlations**: Block omega structures, use lotri package
-✓ **Identifiability**: Not all variability can be estimated
-✓ **Visualization**: Essential for understanding population behavior
+✓ **BSV (IIV)**: Between-subject differences, omega matrix, log-normal common ✓ **BOV (IOV)**: Between-occasion differences, occasion-specific kappas ✓ **RUV**: Residual error, sigma matrix, multiple error models ✓ **Omega values**: Variances on log-scale, \~0.04 for 20% CV ✓ **Error models**: Additive, proportional, combined (most common) ✓ **Correlations**: Block omega structures, use lotri package ✓ **Identifiability**: Not all variability can be estimated ✓ **Visualization**: Essential for understanding population behavior
 
 ## Exercises
 
-1. **Basic**: Simulate a population with 30% CV on CL. Calculate the resulting concentration range at 24h after 100 mg dose.
+1.  **Basic**: Simulate a population with 30% CV on CL. Calculate the resulting concentration range at 24h after 100 mg dose.
 
-2. **Intermediate**: Implement a two-occasion study with BOV on bioavailability (representing fed/fasted states). Compare AUC between occasions.
+2.  **Intermediate**: Implement a two-occasion study with BOV on bioavailability (representing fed/fasted states). Compare AUC between occasions.
 
-3. **Advanced**: Create a model with correlated CL and V (correlation = 0.7). Visualize the correlation in simulated parameters.
+3.  **Advanced**: Create a model with correlated CL and V (correlation = 0.7). Visualize the correlation in simulated parameters.
 
-4. **Challenge**: Compare additive, proportional, and combined error models. Which best represents data with 10-fold concentration range?
+4.  **Challenge**: Compare additive, proportional, and combined error models. Which best represents data with 10-fold concentration range?
 
 ## Next Steps
 
 Chapter 11 covers **complete simulation workflows**: designing studies, power analyses, clinical trial simulation, and using simulations to answer quantitative pharmacology questions.
 
-::: {.callout-tip}
+::: callout-tip
 ## Variability Checklist
 
-Before finalizing a simulation:
-- [ ] Omega values realistic for drug class
-- [ ] Correlations justified (or use diagonal)
-- [ ] Error model appropriate for concentration range
-- [ ] BOV included if multiple occasions
-- [ ] Simulated data checked for realistic ranges
-- [ ] Variability documented with references
+Before finalizing a simulation: - \[ \] Omega values realistic for drug class - \[ \] Correlations justified (or use diagonal) - \[ \] Error model appropriate for concentration range - \[ \] BOV included if multiple occasions - \[ \] Simulated data checked for realistic ranges - \[ \] Variability documented with references
 :::
