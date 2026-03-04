@@ -22,6 +22,8 @@ nlmixr2 supports multiple estimation algorithms, each with distinct characterist
 | **SAEM** | Stochastic | Fast | High | Initial estimates, complex models |
 | **FOCEI** | Gradient-based | Moderate | Moderate | Final estimates, standard errors |
 | **FOCEi** | Gradient-based | Moderate | Moderate | Interactive variance |
+| **Laplace** | Gradient-based | Moderate | Moderate | Higher accuracy than FOCEI; normal distributions |
+| **AGQ** | Quadrature | Slow | Moderate | Non-normal distributions; few ETAs; no ODE |
 | **FOi** | Gradient-based | Fast | Low | Simple models, initial exploration |
 | **FO** | Gradient-based | Fast | Low | Very simple models |
 | **nlme** | Adaptive | Fast | High | Simple models, quick estimates |
@@ -210,6 +212,47 @@ fit_focei <- nlmixr(my_model, data, est = "focei",
 -   `"r,s"`: Both (recommended)
 -   `""`: Skip covariance calculation
 
+### Eta Initialization with `mceta` {#sec-mceta}
+
+One aspect of FOCEI estimation that practitioners rarely adjust — but can make a meaningful difference for complex models — is how the between-subject random effects (etas) are initialized at the start of each individual's inner optimization. The `mceta` argument in `foceiControl()` controls this strategy.
+
+| `mceta` value | Behaviour |
+|---------------|-----------|
+| `-1` (nlmixr2 default) | Use the best eta estimate carried forward from the previous outer iteration |
+| `0` (NONMEM default) | Initialize all etas to zero |
+| `1` | Try both zero-initialized and previous-best etas; begin optimization from whichever gives the lower individual objective function |
+| `N > 1` | Try the above, plus N−1 random draws from the current omega matrix; begin from the best of all candidates |
+
+``` r
+# nlmixr2 default: carry forward previous best etas
+fit <- nlmixr(model, data, est = "focei",
+              control = foceiControl(mceta = -1))
+
+# Try zero-start and previous-best, pick the lower individual OFV
+fit <- nlmixr(model, data, est = "focei",
+              control = foceiControl(mceta = 1))
+
+# Add 4 Monte-Carlo eta samples on top of the two above
+fit <- nlmixr(model, data, est = "focei",
+              control = foceiControl(mceta = 5))
+```
+
+For simple, well-specified models the default (`mceta = -1`) is generally sufficient. For complex models — particularly those with many ETAs, a non-trivial random-effects structure, or persistent convergence difficulties — higher `mceta` values give the inner optimizer more starting points to choose from and can improve both the individual estimates and the quality of the overall solution.
+
+::: callout-note
+## `mceta` and reproducibility
+
+When `mceta > 1`, random eta samples are drawn from the omega matrix at each iteration, making the fit non-deterministic. Set a random seed before fitting if you need reproducible results:
+
+``` r
+set.seed(42)
+fit <- nlmixr(model, data, est = "focei",
+              control = foceiControl(mceta = 5))
+```
+:::
+
+`mceta` is available for all FOCEI-family methods: `est = "focei"`, `"foce"`, `"laplace"`, and `"agq"`.
+
 ### When to Use FOCEI
 
 **Use FOCEI when:**
@@ -328,11 +371,105 @@ fit_nlme <- nlmixr(my_model, data, est = "nlme")
 
 **Limitations:** - Cannot handle complex variance structures (block omega) - Limited to certain model types - Fewer diagnostic options
 
+## Laplace and Adaptive Gaussian Quadrature {#sec-laplace-agq}
+
+Both **Laplace** and **AGQ** (Adaptive Gaussian Quadrature) evaluate the marginal likelihood more accurately than FOCEI's first-order Taylor expansion, at the cost of additional computation. They share the same underlying algorithm; the only difference is the number of quadrature points used to evaluate each individual's likelihood contribution.
+
+### How Laplace Works
+
+FOCEI approximates the marginal likelihood by expanding the integrand in a Taylor series around the conditional mode of the random effects. This expansion is fast but introduces approximation error, particularly when the random-effects distribution is not well-approximated by a multivariate normal centred at the mode.
+
+The Laplace method takes a more accurate approach: rather than using a purely numerical second-order Hessian (as in NONMEM's Laplace), nlmixr2 computes the first-order numeric derivative of the exact likelihood gradient. This yields a more precise curvature estimate and can produce greater accuracy with potentially less computation than the NONMEM equivalent.
+
+In practice, `est = "laplace"` is equivalent to AGQ with one quadrature point (`nAGQ = 1`).
+
+### How AGQ Works
+
+AGQ evaluates each individual's likelihood at `nAGQ` quadrature points rather than relying on a single-point approximation. As `nAGQ` increases, the approximation converges to the exact marginal likelihood — but the number of required model evaluations grows steeply:
+
+- **Even** `nAGQ`: approximately $\text{nAGQ}^{n_\eta}$ additional evaluations per subject
+- **Odd** `nAGQ`: approximately $(\text{nAGQ}^{n_\eta} - 1)$ additional evaluations per subject
+
+For example, with 10 ETAs, `nAGQ = 3`, and 2 subjects, this amounts to roughly 118,000 additional model evaluations. AGQ is therefore only practical when the number of random effects is small and each model evaluation is fast.
+
+For normal random-effects distributions, the marginal accuracy gain beyond `nAGQ = 2` is typically small. Higher `nAGQ` is most valuable when non-normal distributions are needed.
+
+### Usage
+
+```r
+# Laplace (nAGQ = 1 — default for est = "laplace")
+fit_laplace <- nlmixr2(my_model, data, est = "laplace",
+                       control = laplaceControl(print = 0))
+
+# AGQ with default nAGQ = 2
+fit_agq <- nlmixr2(my_model, data, est = "agq",
+                   control = laplaceControl(print = 0))
+
+# AGQ with higher quadrature points (more accurate, much slower)
+fit_agq3 <- nlmixr2(my_model, data, est = "agq",
+                    control = laplaceControl(nAGQ = 3, print = 0))
+```
+
+Because Laplace and AGQ are FOCEI-family methods, the `mceta` eta-initialization strategies described in @sec-mceta are also available here and can be particularly useful for AGQ fits where accurate individual likelihoods matter most.
+
+To make the nlmixr2 Laplace behave more like NONMEM's Laplace, add `+ dnorm()` to the observation model:
+
+```r
+model({
+  # ... structural model ...
+  cp ~ add(add.sd) + dnorm()   # closer to NONMEM Laplace behaviour
+})
+```
+
+### When to Use Laplace
+
+**Prefer Laplace when:**
+
+- You have an established model and want a more accurate likelihood estimate than FOCEI provides
+- The random-effects distribution is approximately normal
+- You are comparing competing models and want the OFV to reflect a tighter likelihood approximation
+- Computation time is similar to FOCEI on your hardware
+
+**Limitations:**
+
+- Still an approximation (single quadrature point)
+- Does not help when the random-effects distribution is genuinely non-normal
+
+### When to Use AGQ
+
+**Use AGQ when:**
+
+- Non-normal random-effects or endpoint distributions are required (e.g., beta-distributed PD endpoints, count data)
+- The model has **few ETAs** (the computational burden scales exponentially with $n_\eta$)
+- The model has **no ODE solving**, or the ODE system is very fast to evaluate
+- The dataset is small to moderate in size
+- Likelihood accuracy is critical (e.g., precise AIC/BIC comparisons between non-nested models)
+
+**Avoid AGQ when:**
+
+- The model contains ODE solving with many subjects or ETAs — each quadrature point requires a full solve per subject
+- $n_\eta$ is large (the runtime quickly becomes prohibitive)
+
+::: callout-note
+## AGQ and non-normal distributions
+
+AGQ is particularly compelling when the observation model is non-normal — for example, modelling a proportion endpoint with a beta distribution, or count data with a negative binomial. In these cases, FOCEI and even Laplace (`nAGQ = 1`) may give inaccurate likelihood values, while AGQ with even `nAGQ = 2` can substantially improve accuracy.
+:::
+
+### Accuracy vs. Speed Summary
+
+| Method  | `nAGQ` | Relative accuracy | Relative speed |
+|---------|--------|-------------------|----------------|
+| FOCEI   | —      | Baseline          | Fast           |
+| Laplace | 1      | Moderate gain     | Moderate       |
+| AGQ     | 2      | Good gain         | Slow           |
+| AGQ     | 3+     | Diminishing gain (normal) | Very slow |
+
 ## Choosing the Right Method {#sec-choosing-method}
 
 ### Decision Tree
 
-```         
+```
 Start
   ├─ First time fitting this model?
   │   └─ YES → Use SAEM
@@ -340,9 +477,16 @@ Start
   │       │   └─ YES → Use FOCEI with SAEM initial estimates
   │       │   └─ NO → Increase nBurn/nEm, check model specification
   │
-  └─ Have good initial estimates?
-      ├─ YES → Use FOCEI
-      └─ NO → Use SAEM first
+  ├─ Have good initial estimates?
+  │   ├─ YES → Use FOCEI
+  │   └─ NO → Use SAEM first
+  │
+  ├─ Need higher accuracy than FOCEI?
+  │   ├─ Normal distributions, few ETAs → Try Laplace
+  │   └─ Non-normal distributions, few ETAs, no ODE → Try AGQ
+  │
+  └─ Non-normal endpoint distribution?
+      └─ YES → AGQ is strongly preferred over FOCEI/Laplace
 ```
 
 ### Typical Workflow
@@ -747,10 +891,12 @@ fit2$objf
 **Key Takeaways:**
 
 1.  **SAEM** is robust and great for initial estimates
-2.  **FOCEI** provides gold-standard final estimates with precise SEs
+2.  **FOCEI** provides the standard final estimates with precise SEs
 3.  **Two-step approach** (SAEM → FOCEI) combines robustness and precision
-4.  **Always check convergence** before trusting results
-5.  **Method choice matters** based on model complexity and goals
+4.  **Laplace** (`est = "laplace"`) offers higher accuracy than FOCEI with similar computation; useful when FOCEI's approximation is suspect
+5.  **AGQ** (`est = "agq"`) is the most accurate option but scales poorly with the number of ETAs; best reserved for non-normal distributions and fast models
+6.  **Always check convergence** before trusting results
+7.  **Method choice matters** based on model complexity, distribution assumptions, and goals
 
 **Recommended Workflow:**
 
@@ -787,6 +933,10 @@ In the next chapter (@sec-model-diagnostics), we'll explore how to evaluate mode
 4.  **Two-Step Workflow**: Implement the SAEM → FOCEI workflow on a complex model with block omega.
 
 5.  **Troubleshooting**: Take a model that fails to converge and systematically apply troubleshooting steps until it succeeds.
+
+6.  **Laplace vs. FOCEI**: Fit the theophylline model with `est = "focei"` and then `est = "laplace"`. Compare the OFV, parameter estimates, and standard errors. Does Laplace change the conclusions?
+
+7.  **AGQ scaling**: Fit a simple algebraic (no ODE) one-compartment model using AGQ with `nAGQ = 1`, `2`, and `3`. Record the OFV and run time for each. At what point do the OFV improvements become negligible?
 
 ## Further Reading
 

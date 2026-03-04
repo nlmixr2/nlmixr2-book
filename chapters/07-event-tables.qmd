@@ -1,15 +1,15 @@
 # Event Tables {#sec-event-tables}
 
-Event tables are the foundation of rxode2 simulations. They specify when and how events occur: dosing, observations, resets, and other interventions. This chapter covers everything you need to create flexible, complex dosing regimens.
+Event tables are the foundation of `rxode2` simulations. They specify when and how events occur: dosing, observations, resets, and other interventions. This chapter covers everything you need to create flexible, complex dosing regimens. We've touched on this idea already in some of the examples in previous chapters, but now we'll have a closer look.
 
 ## What are Event Tables?
 
-rxode2, like NONMEM and other pharmacometric tools in common use, uses an events paradigm. An **event table** is a data structure that tells rxode2 when to administer doses, when to observe the system, when to reset compartments and when to change parameters. 
+`rxode2`, like NONMEM and other pharmacometric tools in common use, uses an "events" paradigm. An **event table** is a data structure that tells `rxode2` when to administer doses, when to observe the system, when to reset compartments and when to change parameters.
 
 ::: callout-note
 ## Event Tables vs Data
 
-Event tables are for simulations, predicting new data from a model. For parameter estimation, you'll use dose records and observed data in NONMEM-analogous format. Understanding event tables, however, is crucial, because nlmixr2 internally converts your data to event tables during fitting.
+Event tables are for simulations, predicting new data from a model. For parameter estimation, you'll use dose records and observed data in NONMEM-analogous format. Understanding event tables, however, is crucial, because `nlmixr2` internally converts your data to event tables during fitting.
 :::
 
 ## Basic Event Tables
@@ -18,7 +18,7 @@ Let's start at the beginning: with doses. If there are no doses, there is nothin
 
 ### A Single Dose
 
-Let's add a single dose of 100 mg to the system. If not otherwise specified, rxode2 puts it into compartment 1 at time 0. 
+Let's add a single dose of 100 mg to the system. If not otherwise specified, `rxode2` puts it into compartment 1 at time 0.
 
 ```{r}
 library(rxode2)
@@ -28,10 +28,11 @@ ev <- et(amt = 100)
 print(ev)
 ```
 
-The columns are: 
-- **time**: When the event occurs 
-- **amt**: Amount (for dosing events) 
-- **evid**: Event ID (1 = dose, 0 = observation) 
+The columns are:
+
+-   **time**: When the event occurs
+-   **amt**: Amount (for dosing events)
+-   **evid**: Event ID (1 = dose, 0 = observation)
 
 **cmt**, compartment number, is not shown here but is implied.
 
@@ -65,7 +66,7 @@ ev <- et(amt = 100) %>%        # Dose
       et(amt = 50, time = 12)  # Another dose
 ```
 
-Each `et()` call adds to the event table.
+Each `et()` call adds to the event table. We've used the version from the `magrittr` package here, but you can use the internal R pipe operator (`|>`) as well.
 :::
 
 ## Multiple Dosing
@@ -79,11 +80,10 @@ There are several ways to add multiple doses. You could chain multiple dose even
 # 100 mg every 24 hours for 7 days (7 total doses)
 ev <- et(amt = 100, ii = 24, addl = 6)
 
-# Breakdown:
 # - amt = 100: dose amount
 # - ii = 24: interdose interval (hours)
 # - addl = 6: additional doses (beyond first dose)
-# - Total doses = 1 + addl = 7
+# - Total doses = 1 + 6 = 7
 ```
 
 This is equivalent to going the long way around:
@@ -107,17 +107,17 @@ Now that we have established the basics, we can make things a bit more complicat
 ```{r}
 #| eval: false
 # Loading dose followed by maintenance
-ev <- et(amt = 200, ii = 12, addl = 1) %>%  # 200 mg BID for 1 day
+ev <- et(amt = 200, ii = 12, addl = 1) %>%         # 200 mg BID for 1 day
       et(amt = 100, time = 24, ii = 24, addl = 6)  # Then 100 mg QD
 
 # TID dosing
 ev <- et(amt = 100, ii = 8, addl = 20) %>%  # Every 8 hours for 7 days
-      et(seq(0, 168, by = 1))  # Hourly observations
+      et(seq(0, 168, by = 1))               # Hourly observations
 ```
 
 ### Steady State Dosing
 
-Sometimes it's useful to start our simulations at steady state, avoiding the need for a run of burn-in doses. We can do this by setting the `ss` variable. 
+Sometimes it's useful to start our simulations at steady state, avoiding the need for a run of burn-in doses. We can do this by setting the `ss` variable.
 
 ```{r}
 #| eval: false
@@ -131,12 +131,12 @@ ev <- et(amt = 100, ii = 24, ss = 1)
 ```
 
 ::: callout-warning
-## Steady State Requires ii
+## Steady State Requires `ii`
 
-The `ss = 1` flag only works when `ii` (interdose interval) is specified. Without `ii`, rxode2 doesn't know what steady-state means.
+The `ss = 1` flag only works when `ii` (interdose interval) is specified. Without `ii`, `rxode2` doesn't know what steady-state means.
 
 ``` r
-et(amt = 100, ss = 1)           # No
+et(amt = 100, ss = 1)           # Not going to work
 et(amt = 100, ii = 24, ss = 1)  # Correct
 ```
 :::
@@ -153,7 +153,7 @@ ev <- et(amt = 100, ii = 24, ss = 1) %>%
       et(seq(0, 168, by = 4))    # Observations
 
 # Or give one SS dose, then different maintenance
-ev <- et(amt = 100, ii = 24, ss = 1) %>%     # Load to SS
+ev <- et(amt = 100, ii = 24, ss = 1) %>%          # Load to SS
       et(amt = 50, time = 24, ii = 24, addl = 6)  # Lower maintenance
 ```
 
@@ -233,7 +233,7 @@ ev <- et(amt = 1000, rate = 500, time = 0) %>%   # 2h infusion
 
 -   Use **rate** when you know the infusion rate (e.g., "100 mg/h")
 -   Use **dur** when you know the infusion duration (e.g., "2 hour infusion")
--   Don't specify both (rxode2 will use rate and ignore dur)
+-   Don't specify both (if you do, `rxode2` will use `rate` and ignore `dur`)
 :::
 
 ## Covariates
@@ -243,39 +243,38 @@ We can define covariates for our simulation population very easily, by using the
 ```{r individual-covariates}
 library(rxode2)
 
-library(units)
-library(xgxr)
-
-mod3 <- function() {
+mod <- function() {
   ini({
-    TKA   <- 2.94E-01
-    ## Clearance with individuals
-    TCL   <- 1.86E+01 
-    TV2   <-4.02E+01
-    TQ    <-1.05E+01
-    TV3   <-2.97E+02
+    TKA   <- 0.294
+    TCL   <- 18.6 
+    TV2   <- 40.2
+    TQ    <- 10.5
+    TV3   <- 297
     TKin  <- 1
     TKout <- 1
-    TEC50 <-200
+    TEC50 <- 200
   })
   model({
     KA            <- TKA
-    CL            <- TCL * (WT / 70) ^ 0.75
+    CL            <- TCL * (WT/70)^0.75
     V2            <- TV2
     Q             <- TQ
     V3            <- TV3
+    
     Kin           <- TKin
     Kout          <- TKout
     EC50          <- TEC50
+    
     Tz            <- 8
     amp           <- 0.1
     C2            <- central/V2
     C3            <- peri/V3
+    
     d/dt(depot)   <- -KA*depot
     d/dt(central) <- KA*depot - CL*C2 - Q*C2 + Q*C3
     d/dt(peri)    <-                    Q*C2 - Q*C3
-    d/dt(eff)     <-  Kin - Kout*(1-C2/(EC50+C2))*eff
-    eff(0)        <- 1  ## This specifies that the effect compartment starts at 1.
+    d/dt(eff)     <- Kin - Kout*(1-C2/(EC50+C2))*eff
+    eff(0)        <- 1 ## This specifies that the effect compartment starts at 1.
   })
 }
 
@@ -287,9 +286,9 @@ ev <- et(amount.units="mg", time.units="hours") %>%
 set.seed(10)
 rxSetSeed(10)
 ## Now use iCov to simulate a 4-id sample
-r1 <- solve(mod3, ev,
+r1 <- solve(mod, ev,
             # Create individual covariate data-frame
-            iCov=data.frame(id=1:4, WT=rnorm(4, 70, 10)))
+            iCov=data.frame(id=1:4, WT=rnorm(4, 70, 25)))
 print(r1)
 
 plot(r1, C2, log="y")
@@ -312,91 +311,88 @@ Sys.setenv(RSTUDIO_CONSOLE_WIDTH=80)
 
 Time-varying covariates, like clock time in a circadian rhythm model, can also be used. Extending the indirect response model above (by using piping, which we'll discuss a bit later on), we can do the following:
 
-
 ```{r}
 library(rxode2)
 library(units)
 
-mod4 <- mod3 %>%
+mod2 <- mod %>%
   model(d/dt(eff) <-  Kin - Kout*(1-C2/(EC50+C2))*eff) %>%
   model(-Kin) %>%
   model(Kin <- TKin + amp *cos(2*pi*(ctime-Tz)/24), append=C2, cov="ctime")
  
 ev <- et(amountUnits="mg", timeUnits="hours") %>%
     et(amt=10000, cmt=1) %>%
-    et(0,48,length.out=100)
+    et(0, 48, length.out=100)
 
 
 ## Create data frame of 8 am dosing for the first dose This is done
 ## with base R but it can be done with dplyr or data.table
-ev$ctime <- (ev$time+set_units(8,hr)) %% 24
-ev$WT <- 70
+ev$ctime <- (ev$time + set_units(8, hr)) %% 24
+ev$WT    <- 70
 
 ```
 
-The time-varying covariate `ctime` has been added to the system. Let's solve it... 
+The time-varying covariate `ctime` has been added to the system. Let's solve it...
 
 ```{r}
-r1 <- solve(mod4, ev, covsInterpolation="linear")
+r1 <- solve(mod2, ev, covsInterpolation="linear")
 print(r1)
 ```
 
-Notice the argument `covsInterpolation`, here set to `linear`. When solving ODE equations, the solver may encounter sample times outside of the data.  When this happens, this ODE solver can "fill in" the missing covariate values using linear interpolation, equivalent to R's `approxfun` with `method="linear"`. Other options include `locf` (last observation carried forward), `nocb` (next observation carried backward), and `midpoint` (last observation carried forward to midpoint; Next observation carried backward to midpoint).
+Notice the argument `covsInterpolation`, here set to `linear`. When solving ODE equations, the solver may encounter sample times outside of the data. When this happens, this ODE solver can "fill in" the missing covariate values using linear interpolation, equivalent to R's `approxfun` with `method="linear"`. Other options include `locf` (last observation carried forward), `nocb` (next observation carried backward), and `midpoint` (last observation carried forward to midpoint; next observation carried backward to midpoint).
 
 ```{r time-varying-linear-central}
-plot(r1,C2, ylab="Central Concentration")
+plot(r1, C2, ylab="Concentration")
 ```
 
 ```{r time-varying-linear-effect}
-plot(r1,eff) + ylab("Effect") + xlab("Time")
+plot(r1, eff) + ylab("Effect") + xlab("Time")
 ```
 
-Notice that the linear approximation in this case leads to some kinks in the solved system where the covariate has been interpolated linearly. 
+Notice that the linear approximation in this case leads to some kinks in the solved system where the covariate has been interpolated linearly.
 
-In rxode2, the default covariate interpolation is be the last observation carried forward (`locf`), or constant approximation.  This is equivalent to R's `approxfun` with `method="constant"`.
-
+In `rxode2`, the default covariate interpolation is be the last observation carried forward (`locf`), or constant approximation. This is equivalent to R's `approxfun` with `method="constant"`.
 
 ```{r}
-r1 <- solve(mod4, ev,covsInterpolation="locf")
-print(r1)
+r1 <- solve(mod2, ev,covsInterpolation="locf")
 ```
 
 which gives the following result:
 
 ```{r time-varying-constant-effect}
-plot(r1,eff, ylab="Effect", xlab="Time")
+plot(r1, eff, ylab="Effect", xlab="Time")
 ```
 
 In this case, `locf` seems to give smoother results. What happens when we try `nocb`, the NONMEM default?
 
 ```{r}
-r1 <- solve(mod4, ev,covsInterpolation="nocb")
+r1 <- solve(mod2, ev,covsInterpolation="nocb")
 
 plot(r1,eff, ylab="Effect", xlab="Time")
 ```
 
-We see much the same result.
+The results are similar, but not quite the same, with a small shift in the predicted curve due to the change in which `ctime` is handled.
 
 ## Other Event Types
 
-Before we go any further, it will be instructive to go over the variable names that can be included in an event table. 
+Let's recap the variable names that can be included in an event table.
 
 ::: callout-note
 ## Event Table Fields
 
-| Data Item | Meaning               | Notes                                                                        |
-|-----------|-----------------------|------------------------------------------------------------------------------|
-| `id`        | Individual identifier | Can be a integer, factor, character, or numeric value.                           |
-| `time`      | Individual time       | Numeric.                                                       |
-| `amt`       | dose amount           | Positive for doses; zero or `NA` for observations.                                  |
-| `rate`      | infusion rate         | When specified, the infusion duration will be `dur = amt/rate`.                     |
-|           |                       | `rate` = -1, rate modeled; `rate` = -2, duration modeled.                         |
-| `dur`       | infusion duration     | When specified, the infusion rate will be `rate = amt/dur`.                      |
-| `evid`      | event ID              | 0=Observation; 1=Dose; 2=Other; 3=Reset; 4=Reset and dose; 5=Replace; 6=Multiply; 7=Transit. |
-| `cmt`       | Compartment           | Represents compartment number or name for the current dose or observation.                           |
-| `ss`        | Steady state flag     | 0=non-steady-state; 1=steady-state; 2=steady-state + prior states.           |
-| `ii`        | Interdose interval   | Interval between doses (used in combination with `addl`).                                                          |
-| `addl`      | Number of additional doses | Used in combination with `ii`.                                       |
+| Data Item | Meaning | Notes |
+|----------------|----------------|-----------------------------------------|
+| `id` | Individual identifier | Can be a integer, factor, character, or numeric value. |
+| `time` | Individual time | Numeric. |
+| `amt` | dose amount | Positive for doses; zero or `NA` for observations. |
+| `rate` | infusion rate | When specified, the infusion duration will be `dur = amt/rate`. |
+|  |  | `rate` = -1, rate modeled; `rate` = -2, duration modeled. |
+| `dur` | infusion duration | When specified, the infusion rate will be `rate = amt/dur`. |
+| `evid` | event ID | 0=Observation; 1=Dose; 2=Other; 3=Reset; 4=Reset and dose; 5=Replace; 6=Multiply; 7=Transit. |
+| `cmt` | Compartment | Represents compartment number or name for the current dose or observation. |
+| `ss` | Steady state flag | 0=non-steady-state; 1=steady-state; 2=steady-state + prior states. |
+| `ii` | Interdose interval | Interval between doses (used in combination with `addl`). |
+| `addl` | Number of additional doses | Used in combination with `ii`. |
 :::
 
 ### Resetting Compartments
@@ -424,67 +420,82 @@ ev <- et(amt = 100, ii = 24, addl = 6) %>%
 ```
 
 ::: callout-note
-## A Interlude with Event IDs (evid)
+## Event IDs (evid)
 
 The following event types are supported:
 
-| evid | Meaning        | Use Case                    |
-|------|----------------|-----------------------------|
-| 0    | Observation    | Sampling times              |
-| 1    | Dose           | Normal dosing               |
-| 2    | Other event    | Turn off, parameter changes |
-| 3    | Reset          | Set compartment to zero     |
-| 4    | Reset and dose | Reset then dose             |
-| 5    | Replace        | Replaces the value of a compartment with the value specified in the `amt` column             |
-| 6    | Multiply       | Multiplies the value in the compartment with the value specified by the `amt` column             |
-| 7    | Transit or phantom event       | Puts the dose in the `dose()` function and calculates time since last dose (`tad()`) without actually putting the dose in the compartment; used with the  `transit()` function             |
+| evid | Meaning | Use Case |
+|------------------|-------------------|-----------------------------------|
+| 0 | Observation | Sampling times |
+| 1 | Dose | Normal dosing |
+| 2 | Other event | Turn off, parameter changes |
+| 3 | Reset | Set compartment to zero |
+| 4 | Reset and dose | Reset then dose |
+| 5 | Replace | Replaces the value of a compartment with the value specified in the `amt` column |
+| 6 | Multiply | Multiplies the value in the compartment with the value specified by the `amt` column |
+| 7 | Transit or phantom event | Puts the dose in the `dose()` function and calculates time since last dose (`tad()`) without actually putting the dose in the compartment; used with the `transit()` function |
 
 When returning the `rxode2` solved data-set there are a few additional event types that you may encounter, depending on the solving options,
 
-| evid | Meaning        | Notes                    |
-|------|----------------|-----------------------------|
-| -1    | Modeled rate ends    | Corresponds to `rate = -1`              |
-| -2    | Modeled duration ends           | Corresponds to `rate=-2`               |
-| -10    | Rate-specified zero-order infusion ends    | Corresponds to `rate > 0` |
-| -20    | Duration-specified zero-order infusion ends          | Corresponds to `dur > 0`     |
-| 101, 102, 103, ...   | Modeled time `1`, `2`, `3`, ...  | Corresponds to `mtime`             |
+| evid | Meaning | Notes |
+|------------------|-------------------|-----------------------------------|
+| -1 | Modeled rate ends | Corresponds to `rate = -1` |
+| -2 | Modeled duration ends | Corresponds to `rate=-2` |
+| -10 | Rate-specified zero-order infusion ends | Corresponds to `rate > 0` |
+| -20 | Duration-specified zero-order infusion ends | Corresponds to `dur > 0` |
+| 101, 102, 103, ... | Modeled time `1`, `2`, `3`, ... | Corresponds to `mtime` |
 
 These can only be accessed when solving using the switches `addDosing=TRUE` and `subsetNonmem=FALSE`. If you want to see the classic `EVID` equivalents, you can specify `addDosing=NA`.
 :::
-
 
 <!-- ## Between-Occasion Variability -->
 
 <!-- ### Specifying Occasions -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: false -->
+
 <!-- # Add occasion identifier -->
+
 <!-- ev <- et(amt = 100, time = 0, occ = 1) %>% -->
+
 <!--       et(seq(0, 24, by = 2)) %>% -->
+
 <!--       et(amt = 100, time = 168, occ = 2) %>% -->
+
 <!--       et(seq(168, 192, by = 2)) -->
 
 <!-- # Different occasions allow different random effects -->
+
 <!-- ``` -->
 
 <!-- ### Multiple Visits -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: false -->
+
 <!-- # Clinical trial with multiple visits -->
+
 <!-- visit1 <- et(amt = 100, occ = 1) %>% -->
+
 <!--           et(c(0, 1, 2, 4, 8, 12, 24)) -->
 
 <!-- visit2 <- et(amt = 100, time = 28*24, occ = 2) %>% -->
+
 <!--           et(28*24 + c(0, 1, 2, 4, 8, 12, 24)) -->
 
 <!-- visit3 <- et(amt = 100, time = 56*24, occ = 3) %>% -->
+
 <!--           et(56*24 + c(0, 1, 2, 4, 8, 12, 24)) -->
 
 <!-- ev <- visit1 %>% -->
+
 <!--       et(visit2) %>% -->
+
 <!--       et(visit3) -->
+
 <!-- ``` -->
 
 ## Advanced Event Table Functions
@@ -508,8 +519,11 @@ Using the function `etRep()`, you can easily repeat sequences without having to 
 
 ```{r}
 #| eval: false
+# setting units requires the units package
+library(units)
+
 qd <- et(timeUnits = "hr") |>
-      et(amt=10000, ii=24, until=set_units(2, "weeks"), cmt="depot")
+      et(amt=10000, ii=24, until=set_units(2, "weeks"), cmt="depot") 
 
 et <- etRep(qd, times=4, 
             wait=set_units(1,"weeks")) |>   # wait 1 week before starting each replicate
@@ -533,7 +547,6 @@ dosing_schedule <- data.frame(
 ev <- et(dosing_schedule) %>%
       et(seq(0, 96, by = 2))
 ```
-
 
 ## Complex Real-World Examples
 
@@ -616,35 +629,34 @@ ev$get.sampling()
 
 Besides `et()`, you can use the built-in event time functions to manipulate event tables.
 
-| Function | Use                |
-|------|----------------|-----------------------------|
-| `add.dosing()`   | Adds specified dose/s to the event table    |
-| `add.sampling()`   | Adds specified observation time/s to the event table    |
-| `expand()`   | Expands dose records specified with `addl` and `ii`    |
-| `get.dosing()`   | Prints dose records in the event table    |
-| `get.nobs()`   | Returns the number of observations in the event table    |
-| `get.sampling()`   | Prints sampling records in the event table    |
-| `get.units()`   | Prints units for variables that support them    |
-
+| Function         | Use                                                   |     |
+|------------------|-------------------|-----------------------------------|
+| `add.dosing()`   | Adds specified dose/s to the event table              |     |
+| `add.sampling()` | Adds specified observation time/s to the event table  |     |
+| `expand()`       | Expands dose records specified with `addl` and `ii`   |     |
+| `get.dosing()`   | Prints dose records in the event table                |     |
+| `get.nobs()`     | Returns the number of observations in the event table |     |
+| `get.sampling()` | Prints sampling records in the event table            |     |
+| `get.units()`    | Prints units for variables that support them          |     |
 :::
 
 ### Common Errors
 
-Fortunately, rxode2 protects you from most errors with informative error messages. Some, however, are less obvious. Common (silent!) errors include things like putting the dose or observation in the wrong compartment, forgetting to specify durations or rates for infusions, or not using the `transit()` functionality correctly. Check your event tables carefully!
+Fortunately, `rxode2` protects you from most errors with informative error messages. Some, however, are less obvious. Common (silent!) errors include things like putting the dose or observation in the wrong compartment, forgetting to specify durations or rates for infusions, or not using the `transit()` functionality correctly. Check your event tables carefully!
 
 ## Event Tables for Special Situations
 
-### Zero- and first-order absorption
+### Zero- and First-Order Absorption
 
-Sometimes we might need to simulate something like a slow-release oral formulation that dissolves slowly, entering the gut lumen via a zero-order process before being absorbed via a normal first-order process.  
+For a fixed-rate infusion or a dose that enters a compartment at a specified rate, pass the `rate` argument to `et()`:
 
 ```{r}
 #| eval: false
-# Model with absorption duration
-ev <- et(amt = 100, rate = 50, cmt = "depot")  # 2h dissolution
-
-# Rate determines how fast drug enters depot
+# 100 mg dose entering the depot at 50 mg/h (2-hour dissolution)
+ev <- et(amt = 100, rate = 50, cmt = "depot")
 ```
+
+When the rate should be an estimated or covariate-dependent parameter rather than a fixed event-table value, specify it in the model block instead using `rate(cmt)` or `dur(cmt)`. See @sec-modelled-characteristics for the full details of model-side dose properties (`f()`, `alag()`, `rate()`, `dur()`).
 
 ## Performance Considerations
 
@@ -652,7 +664,7 @@ ev <- et(amt = 100, rate = 50, cmt = "depot")  # 2h dissolution
 
 ```{r}
 #| eval: false
-# Inefficient: Too many observations
+# Inefficient: Many, many observations
 ev_slow <- et(amt = 100, ii = 24, addl = 29) %>%
            et(seq(0, 720, by = 0.1))  # 7,200 observations!
 
@@ -702,7 +714,7 @@ ev <- et(100)  # What compartment? What time?
 
 ### 2. Document Complex Schedules
 
-Comments are your friend. (And more importantly your reviewer's friend.) Also, consistent tab spacing and judicious use of whitespace help with readability.
+Comments are your friend. (And more importantly, your reviewer's friend.) Also, consistent tab spacing and judicious use of whitespace help with readability.
 
 ```{r}
 #| eval: false
@@ -729,7 +741,7 @@ ev <- et(amt = 100, cmt = 1) %>%
 
 ### 4. Validate Before Large Simulations
 
-rxode2 is fast, but for big simulations it's always worthwhile to check your design first. Test it on a small population first. 
+`rxode2` is fast, but for big simulations it's always worthwhile to check your design first. Test it on a small population first.
 
 ```{r}
 #| eval: false
@@ -761,32 +773,31 @@ saveRDS(complex_regimen, "standard_regimen.rds")
 ev <- readRDS("standard_regimen.rds")
 ```
 
-## Using NONMEM-Style Datasets with rxSolve
+## Using NONMEM-Style Datasets with `rxode2`
 
-While `et()` event tables are convenient for designing simulations, rxode2 can also work directly with NONMEM-style data frames. This is useful when:
+While `et()` event tables are convenient for designing simulations, `rxode2` can also work directly with NONMEM-style data frames. This is useful when:
 
-- You have existing clinical trial datasets
-- You want to simulate from real dosing records
-- You're validating models against observed data
-- You need to convert between NONMEM and rxode2 workflows
+-   You have existing clinical trial datasets
+-   You want to simulate from real dosing records
+-   You're validating models against observed data
+-   You need to convert between NONMEM and rxode2 workflows
 
 ### NONMEM Dataset Format Review
 
 A standard NONMEM dataset has these key columns:
 
-| Column | Description | Required |
-|--------|-------------|----------|
-| **ID** | Subject identifier | Yes |
-| **TIME** | Time from first dose | Yes |
-| **AMT** | Dose amount (0 or NA for observations) | Yes |
-| **DV** | Dependent variable (observation) | For estimation* |
-| **EVID** | Event ID (0=obs, 1=dose) | Yes |
-| **CMT** | Compartment number | No** |
-| **RATE** | Infusion rate | No |
-| **MDV** | Missing DV flag (1=missing) | No |
+| Column   | Description                            | Required         |
+|----------|----------------------------------------|------------------|
+| **ID**   | Subject identifier                     | Yes              |
+| **TIME** | Time from first dose                   | Yes              |
+| **AMT**  | Dose amount (0 or NA for observations) | Yes              |
+| **DV**   | Dependent variable (observation)       | For estimation\* |
+| **EVID** | Event ID (0=obs, 1=dose)               | Yes              |
+| **CMT**  | Compartment number                     | No\*\*           |
+| **RATE** | Infusion rate                          | No               |
+| **MDV**  | Missing DV flag (1=missing)            | No               |
 
-\* Not required for simulation
-\** Defaults to 1 for doses, 2 for observations
+\* Not required for simulation \*\* Defaults to 1 for doses, 2 for observations
 
 ### Basic Example: Single Subject
 
@@ -824,7 +835,7 @@ sim <- rxSolve(mod, events = data_nm, omega = omega)
 head(sim)
 ```
 
-**Key point**: Use the `events` parameter (not the first positional argument) when passing a data frame.
+Remember to always use the `events` argument (not the first positional argument) when passing a data frame.
 
 ### Multiple Subjects with Covariates
 
@@ -868,10 +879,11 @@ head(sim_multi)
 ## Covariate Handling
 
 When using NONMEM-style datasets:
-- Covariates as columns are **automatically** available to the model
-- No need for `iCov` argument
-- Covariates can vary by row (time-varying)
-- rxode2 carries forward covariate values between rows (LOCF)
+
+-   Covariates as columns are **automatically** available to the model
+-   No need for `iCov` argument
+-   Covariates can vary by row (time-varying)
+-   `rxode2` carries forward covariate values between rows (LOCF)
 :::
 
 ### Reading Real NONMEM Datasets
@@ -942,7 +954,7 @@ data_explicit <- data.frame(
 sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega)
 ```
 
-#### Method 2: ADDL/II Notation
+#### Method 2: `ADDL`/`II` Notation
 
 NONMEM's `ADDL` (additional doses) and `II` (interdose interval) can also be used:
 
@@ -964,7 +976,7 @@ sim_addl <- rxSolve(mod, events = data_addl, omega = omega)
 
 ### Infusions in Datasets
 
-Infusions use the `RATE` column or negative `RATE` for duration:
+Infusions use the `RATE` column:
 
 ```{r}
 #| eval: false
@@ -974,16 +986,6 @@ data_infusion <- data.frame(
   TIME = c(0, 1, 2, 4, 8, 12, 24),
   AMT = c(1000, 0, 0, 0, 0, 0, 0),   # 1000 mg dose
   RATE = c(100, 0, 0, 0, 0, 0, 0),   # 100 mg/h → 10 hour infusion
-  EVID = c(1, 0, 0, 0, 0, 0, 0),
-  CMT = c(1, 2, 2, 2, 2, 2, 2)
-)
-
-# Alternative: specify duration with negative RATE
-data_duration <- data.frame(
-  ID = 1,
-  TIME = c(0, 1, 2, 4, 8, 12, 24),
-  AMT = c(1000, 0, 0, 0, 0, 0, 0),
-  RATE = c(-10, 0, 0, 0, 0, 0, 0),   # Negative = duration in hours
   EVID = c(1, 0, 0, 0, 0, 0, 0),
   CMT = c(1, 2, 2, 2, 2, 2, 2)
 )
@@ -999,7 +1001,7 @@ One advantage of NONMEM datasets is natural handling of time-varying covariates:
 #| eval: false
 # Weight changes over time (e.g., oncology study)
 data_tv_cov <- data.frame(
-  ID = c(rep(1, 12)),
+  ID   = rep(1, 12),
   TIME = c(0, 1, 4, 8, 12,          # Week 1
            168, 169, 172,            # Week 24 (day 168)
            336, 337, 340, 344),      # Week 48
@@ -1012,9 +1014,10 @@ data_tv_cov <- data.frame(
   CMT = c(1, 2, 2, 2, 2,
           1, 2, 2,
           1, 2, 2, 2),
-  WT = c(rep(80, 5),    # Baseline: 80 kg
+  WT  = c(rep(80, 5),    # Baseline: 80 kg
          rep(75, 3),    # Week 24: lost 5 kg
-         rep(70, 4))    # Week 48: lost 10 kg total
+         rep(70, 4)),   # Week 48: lost 10 kg total
+  SEX = rep(1, 12)
 )
 
 # Model automatically uses changing weight
@@ -1024,7 +1027,7 @@ sim_tv <- rxSolve(mod_cov, events = data_tv_cov, omega = omega)
 library(ggplot2)
 df_tv <- as.data.frame(sim_tv)
 
-ggplot(df_tv, aes(x = TIME / 24, y = cp)) +
+ggplot(df_tv, aes(x = time / 24, y = cp)) +
   geom_line() +
   geom_point(aes(color = factor(WT)), size = 3) +
   scale_x_continuous("Time (days)") +
@@ -1053,7 +1056,8 @@ head(df_from_et)
 
 # Can modify and use
 df_modified <- df_from_et %>%
-  mutate(WT = c(rep(70, 7), rep(85, 7), rep(60, 7)))
+  mutate(WT = c(rep(70, 10), rep(85, 7), rep(60, 7)),
+         SEX = rep(1, times=24))
 
 sim <- rxSolve(mod_cov, events = df_modified, omega = omega)
 ```
@@ -1114,56 +1118,62 @@ sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
 ::: callout-tip
 ## Best Practices
 
-1. **Always sort by ID and TIME**
-   ```r
-   data <- data %>% arrange(ID, TIME)
-   ```
+1.  **Always sort by ID and TIME**
 
-2. **Check for duplicate time points**
-   ```r
-   # Find duplicates
-   duplicates <- data %>%
-     group_by(ID, TIME) %>%
-     filter(n() > 1)
-   ```
+    ``` r
+    data <- data %>% arrange(ID, TIME)
+    ```
 
-3. **Handle missing covariates with LOCF**
-   ```r
-   data <- data %>%
-     group_by(ID) %>%
-     fill(WT, AGE, SEX, .direction = "down")
-   ```
+2.  **Check for duplicate time points**
 
-4. **Validate EVID and AMT consistency**
-   ```r
-   # Doses should have AMT > 0
-   # Observations should have AMT = 0 or NA
-   data %>%
-     mutate(
-       valid = (EVID == 1 & AMT > 0) | (EVID == 0 & (AMT == 0 | is.na(AMT)))
-     ) %>%
-     filter(!valid)
-   ```
+    ``` r
+    # Find duplicates
+    duplicates <- data %>%
+      group_by(ID, TIME) %>%
+      filter(n() > 1)
+    ```
 
-5. **Use CMT consistently**
-   ```r
-   # Typically: CMT=1 for depot doses, CMT=2 for observations
-   data <- data %>%
-     mutate(CMT = ifelse(is.na(CMT), ifelse(EVID == 1, 1, 2), CMT))
-   ```
+3.  **Handle missing covariates with LOCF**
 
-6. **Preserve original data**
-   ```r
-   # Always work with a copy
-   data_sim <- data_original %>%
-     filter(EVID == 1) %>%  # Keep only doses for simulation
-     select(ID, TIME, AMT, EVID, CMT, WT, AGE)
-   ```
+    ``` r
+    data <- data %>%
+      group_by(ID) %>%
+      fill(WT, AGE, SEX, .direction = "down")
+    ```
+
+4.  **Validate EVID and AMT consistency**
+
+    ``` r
+    # Doses should have AMT > 0
+    # Observations should have AMT = 0 or NA
+    data %>%
+      mutate(
+        valid = (EVID == 1 & AMT > 0) | (EVID == 0 & (AMT == 0 | is.na(AMT)))
+      ) %>%
+      filter(!valid)
+    ```
+
+5.  **Use CMT consistently**
+
+    ``` r
+    # Typically: CMT=1 for depot doses, CMT=2 for observations
+    data <- data %>%
+      mutate(CMT = ifelse(is.na(CMT), ifelse(EVID == 1, 1, 2), CMT))
+    ```
+
+6.  **Preserve original data**
+
+    ``` r
+    # Always work with a copy
+    data_sim <- data_original %>%
+      filter(EVID == 1) %>%  # Keep only doses for simulation
+      select(ID, TIME, AMT, EVID, CMT, WT, AGE)
+    ```
 :::
 
 ### Common Issues and Solutions
 
-#### Issue 1: Missing TIME Values
+#### Missing Time Values
 
 ```{r}
 #| eval: false
@@ -1174,7 +1184,7 @@ data_bad <- data.frame(ID = 1, AMT = 100, EVID = 1)
 data_good <- data.frame(ID = 1, TIME = 0, AMT = 100, EVID = 1)
 ```
 
-#### Issue 2: Unsorted Data
+#### Unsorted Data
 
 ```{r}
 #| eval: false
@@ -1190,7 +1200,7 @@ data_unsorted <- data.frame(
 data_sorted <- data_unsorted %>% arrange(ID, TIME)
 ```
 
-#### Issue 3: Covariate NAs
+#### Covariate NAs
 
 ```{r}
 #| eval: false
@@ -1212,7 +1222,7 @@ data_filled <- data_sparse_cov %>%
 ### Comparison: Event Tables vs NONMEM Datasets
 
 | Feature | Event Tables (`et()`) | NONMEM Datasets |
-|---------|----------------------|-----------------|
+|------------------|------------------------------|------------------------|
 | **Ease of creation** | High (programmatic) | Medium (manual or import) |
 | **External data** | Must convert | Direct import |
 | **Time-varying covariates** | Requires event rows | Natural (column values) |
@@ -1220,18 +1230,17 @@ data_filled <- data_sparse_cov %>%
 | **Clinical trial data** | Requires conversion | Native format |
 | **Best for** | Designed simulations | Real-world data |
 
-
 ## Summary
 
-Event tables are the interface between your modeling questions and rxode2 simulations. Key concepts:
+Event tables are the interface between your modeling questions and `rxode2` simulations. Key concepts:
 
-- **Creating and editing event tables**: `et()`, `add.dosing()`, `add.sampling()`
-- **Basic structure**: `time`, `amt`, `evid`, `cmt` 
-- **Multiple dosing**: `ii`, `addl`, `ss` 
-- **Infusions**: `rate`, `dur` 
-- **Compartments**: `cmt`
-- **Record types**: `evid` 
-- **Advanced functions**: `etSeq()`, `etRep()` 
+-   **Creating and editing event tables**: `et()`, `add.dosing()`, `add.sampling()`
+-   **Basic structure**: `time`, `amt`, `evid`, `cmt`
+-   **Multiple dosing**: `ii`, `addl`, `ss`
+-   **Infusions**: `rate`, `dur`
+-   **Compartments**: `cmt`
+-   **Record types**: `evid`
+-   **Advanced functions**: `etSeq()`, `etRep()`
 
 Master event tables and you can simulate virtually any dosing scenario.
 
@@ -1251,10 +1260,10 @@ Now that you can create any dosing schedule, Chapter 8 covers **solving ODEs** i
 ::: callout-tip
 ## Practice Makes Perfect
 
-The best way to master event tables is experimentation. Try: 
+The best way to master event tables is experimentation. Try:
 
-- Creating your favorite dosing regimens 
-- Simulating and plotting to verify 
-- Building a personal library of standard schedules 
-- Testing edge cases and unusual scenarios
+-   Creating your favorite dosing regimens
+-   Simulating and plotting to verify
+-   Building a personal library of standard schedules
+-   Testing edge cases and unusual scenarios
 :::

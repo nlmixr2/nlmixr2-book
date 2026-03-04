@@ -10,7 +10,7 @@ An `rxode2` model consists of mathematical expressions that define:
 2.  **Differential equations** - How state variables change over time
 3.  **Derived variables** - Calculated outputs
 
-Here's a quick illustrative example.
+Here's a quick illustrative example, similar to the one we looked at in Chapter 5.
 
 ```{r}
 #| eval: false
@@ -130,7 +130,8 @@ Consider a very simple three-compartment system. Let's assume we know the values
 
 First, and most simply, `rxode2({})` block statements can be used.
 
-```         
+```{r}         
+#| eval: false
 library(rxode2)
 
 mod <- rxode2({
@@ -143,7 +144,8 @@ mod <- rxode2({
 
 One could also put the model inside an `rxode2("")` string statement:
 
-```         
+```{r}      
+#| eval: false
 mod <- rxode2("
   C2 <- central/V2
 
@@ -154,7 +156,8 @@ mod <- rxode2("
 
 We could load the model code from an external file:
 
-```         
+```{r}    
+#| eval: false
 writeLines("
   C2 <- central/V2
 
@@ -168,7 +171,8 @@ mod <- rxode2(filename='modelFile.rxode2')
 
 Or we could specify the model as part of a model function:
 
-```         
+```{r}         
+#| eval: false
 mod <- function() {
   model({
     C2 <- central/V2
@@ -183,7 +187,8 @@ mod <- rxode2(mod)
 
 This last formulation is the most convenient for our purposes, since it is easy to read and write, can be modified by using piping, and is the format used by `nlmixr2`. Model functions often have residual components and initial conditions attached as well - the classical theophylline model, for example, can be defined as:
 
-```         
+```{r} 
+#| eval: false
 one.compartment <- function() {
   ini({
     tka <- 0.45   # log KA
@@ -269,7 +274,7 @@ Currently, the `rxode2` modeling language only recognizes system state variables
 In addition to these event-related terms, the following are also reserved (although most can be accessed).
 
 | Reserved Name | Meaning | Alias |
-|-----------------|-----------------|--------------------------------------|
+|-------------------|-------------------|------------------------------------|
 | `time` | Solver time | `t` |
 | `podo` | Last dose amount (transit models) |  |
 | `tlast` | Time of last dose |  |
@@ -310,176 +315,36 @@ All the functions supported in `rxode2` can be returned using `rxSupportedFuns()
 
 ## Differential Equations
 
-### Basic ODE Syntax
+The core of rxode2 is specifying how compartments change over time using `d/dt(compartment)` notation. Algebraic variables can be defined on the left-hand side of a plain `=` assignment and used anywhere in the model.
 
-The core of `rxode2` is specifying how compartments change over time. Here are some examples of the most common model types.
-
-### One-Compartment Model
+The simplest IV model illustrates the pattern:
 
 ```{r}
 #| eval: false
-
-model_1cmt <- rxode2(function() {
-  ini({
-    CL  <- 1      # CL
-    V   <- 3.45   # V
-  })
-  model({
-    ke = CL / V
-    d/dt(central) = -ke * central
-    cp = central / V
-  })
- }
-)
-  
-```
-
-### Two-Compartment Model
-
-```{r}
-#| eval: false
-model_2cmt <- rxode2(function() {
-  ini({
-    CL  <- 1      # CL
-    V1  <- 3.45   # V1
-    V2  <- 7.5    # V2
-    Q   <- 1      # Q
-    
-  })
-  model({
-    k10 = CL / V1
-    k12 = Q / V1
-    k21 = Q / V2
-
-    d/dt(central)     = -k10 * central - k12 * central + k21 * peripheral
-    d/dt(peripheral)  = k12 * central - k21 * peripheral
-
-    cp = central / V1
-  })
- }
-)
-
-```
-
-### Three-Compartment Model
-
-```{r}
-#| eval: false
-model_3cmt <- rxode2(function() {
-  ini({
-    CL  <- 1      # CL
-    V1  <- 3.45   # V1
-    V2  <- 7.5    # V2
-    V3  <- 7.5    # V3
-    Q2  <- 1      # Q2
-    Q3  <- 0.1    # Q3
-  })
-  model({
-    k10 = CL / V1
-    k12 = Q2 / V1
-    k21 = Q2 / V2
-    k13 = Q3 / V1
-    k31 = Q3 / V3
-
-    d/dt(central) = -k10 * central - k12 * central + k21 * periph1 -
-                  k13 * central + k31 * periph2
-
-    d/dt(periph1) = k12 * central - k21 * periph1
-
-    d/dt(periph2) = k13 * central - k31 * periph2
-
-    cp = central / V1
-  })
- }
-)
-
-```
-
-## Absorption Models
-
-### First-Order Absorption
-
-This model assumes drug is deposited as a bolus in the depot compartment, and asbortbed into the central compartment by means of a first-order process.
-
-```{r}
-#| eval: false
-model <- rxode2({
-  ke = CL/V
-  d/dt(depot)   = -ka * depot
-  d/dt(central) = ka * depot - ke * central
-})
-```
-
-### Infusion
-
-Here we assume that drug is infused directly into the central compartment. The infusion, a zero-order process, is governed by rate and duration variables set in the event table.
-
-```{r}
-#| eval: false
-model <- rxode2({
-  ke = CL/V
-  # Infusion specified in event table with rate or duration
+model_iv <- rxode2({
+  ke = CL / V          # derived rate constant
   d/dt(central) = -ke * central
+  cp = central / V     # observed concentration
 })
 ```
 
-### Transit Compartment Model
-
-The transit compartment model provides an attractive alternative for modeling drug absorption delay, especially when a lag model poorly describes the drug absorption phase or is numerically unstable.
+For oral dosing, add a depot compartment and an absorption rate constant:
 
 ```{r}
 #| eval: false
-model_transit <- rxode2({
-  d/dt(transit1) = -ktr * transit1
-  d/dt(transit2) = ktr * transit1 - ktr * transit2
-  d/dt(transit3) = ktr * transit2 - ktr * transit3
-  d/dt(depot)    = ktr * transit3 - ka * depot
-  d/dt(central)  = ka * depot - ke * central
-
+model_oral <- rxode2({
+  ke = CL / V
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - ke * central
   cp = central / V
 })
 ```
 
-Alternatively, one could use the built-in transit functionality in `rxode2`, based on the much more flexible method introduced by Savic and colleagues [@Savic2007]. This approach implicitly assumes that the absorption through the transit compartment is completed before the next dose begins.
-
-```         
-model_transit <- rxode2({
-  ## Table 3 from Savic 2007
-  cl  = 17.2 # (L/hr)
-  vc  = 45.1 # L
-  ka  = 0.38 # 1/hr
-  mtt = 0.37 # hr
-  bio = 1
-  n   = 20.1
-  k   = cl/v
-  ktr = (n+1)/mtt
-  
-  ## podo(depot) is the last oral dose put into depot
-  ## note that lgammafn is the same as lgamma in R.
-  d/dt(depot)   = exp(log(bio*podo(depot)) + log(ktr) +n*log(ktr*tad(depot)) - 
-                        ktr*tad(depot) - lgammafn(n+1)) - ka*depot
-  d/dt(central) = ka*depot - k*central
-})
-```
-
-Using this approach, the shape of the transit function is defined by mean transit time (`mtt`), the number of transit compartments (`n`), which does not necessarily need to be an integer, and bioavailability (`bio`).
-
-```{r}
-#| eval: false
-
-model_transit <- rxode2({
-  k           <- cl/vc
-  ktr         <- (n+1)/mtt
-  d/dt(depot) <- transit(n,mtt,bio)-ka*depot  # transit function
-  d/dt(cen)   <- ka*depot-k*cen
-
-  cp = central / V
-})
-```
+These two examples cover the essential ODE syntax. For a full catalog of one-, two-, and three-compartment models, absorption variants (zero-order, transit compartments, saturable absorption), elimination variants (Michaelis-Menten, parallel pathways), and PK/PD model types, see @sec-pk-models.
 
 ## Conditional Logic
 
-### IF-THEN-ELSE
+### If-Then-Else
 
 If-then structures are useful for all kinds of things.
 
@@ -496,9 +361,22 @@ model <- rxode2({
 })
 ```
 
+### While
+
+```{r}
+#| eval: false
+model <- rxode2({
+  adjusted_cl = 1
+  while(t < 6) {
+    adjusted_cl = 1.3
+  } 
+  CL = CL * adjusted_cl
+})
+```
+
 ### Piecewise Functions
 
-We can do the time for time.
+We can use time as well. Here, we chnage drug input depending on what the solver time is.
 
 ```{r}
 #| eval: false
@@ -512,11 +390,19 @@ model <- rxode2({
 })
 ```
 
+::: callout-tip
+## Solver Time
+
+"Solver time" refers to the time that the system is using, as opposed to the observed time values included in the dataset. Solver time is the time variable used internally by the numerical integrator to advance the solution of the ODE system. These are chosen adaptively by the system (unless forced otherwise). They are not necessarily evenly spaced. and depend on stiffness, tolerances, events, discontinuities, and a myriad of other factors. You don't usually see them unless explicitly requested.
+
+If you need to use time in your model, solver time (`time` or `t`) is usually what you would want to use.
+:::
+
 ## Special Variables
 
-### Using Time
+### Time
 
-Here are a couple of examples of using time.
+Solver time is often very useful, as in this example, which provides models for circadian rhythm in CL and a time-varying effect.
 
 ```{r}
 #| eval: false
@@ -531,13 +417,102 @@ model <- rxode2({
 
 ## Random Effects (Between-Subject Variability)
 
-So far, we've just been looking at individuals. Individuals, however, vary between one another. To handle thisd, we need to specify between-subject variability (BSV, also called interindividual variability, IIV). Between-subject random effects are traditionally normally distributed with mean 0 and variance $\omega^2$.
+So far, we've just been looking at individuals. Individuals, however, vary between one another. To handle this, we need to specify between-subject variability (BSV, also called interindividual variability, IIV). Between-subject random effects are traditionally normally distributed with mean 0 and variance $\omega^2$.
 
-We can parameterize BSV in a number of ways.
+### Setting Values
+
+In rxode2 syntax, we use the tilde (`~`) to set the values for BSV parameters. Consider that an $\omega$ block for model parameters CL, V and KA looks like this:
+
+$$
+\omega(CL, V, KA) = \begin{pmatrix}
+\omega_{CL}^2 & \omega_{CL,V} & \omega_{CL,KA}\\
+\omega_{CL,V} & \omega_{V}^2 & \omega_{V,KA}\\
+\omega_{CL,KA} & \omega_{V,KA} & \omega_{KA}^2
+\end{pmatrix}
+$$
+
+In pharmacometrics these structures are typically shown as lower triangular matrices:
+
+$$
+\omega(CL, V, KA) = \begin{pmatrix}
+\omega_{CL}^2 &   &  \\
+\omega_{CL,V} & \omega_{V}^2 &  \\
+\omega_{CL,KA} & \omega_{V,KA} & \omega_{KA}^2
+\end{pmatrix}
+$$
+
+When we want to specify just the diagonal elements of the $\omega$ matrix, we can do it as follows:
+
+```         
+eta.CL ~ 0.1
+eta.V  ~ 0.1
+eta.KA ~ 0.1
+```
+
+This is equivalent to an $\omega$ matrix like this:
+
+$$
+\omega(CL, V, KA) = \begin{pmatrix}
+0.1 &   &  \\
+0 & 0.1 &  \\
+0 & 0 & 0.1
+\end{pmatrix}
+$$ Here, each of CL, V and KA have between-subject variability values ($\omega_{CL}^2$, $\omega_{V}^2$, and $\omega_{KA}^2$ respectively) of 0.1 (which is a variance).
+
+One could also define a block structure including variances and covariances, as follows:
+
+```         
+eta.CL + eta.V + eta. KA ~ c(0.1,
+                             0.01, 0.1,
+                             0.01, 0.01, 0.1)
+```
+
+This indicates that CL, V and KA are not independent of one another, and co-vary:
+
+$$
+\omega(CL, V, KA) = \begin{pmatrix}
+0.1 &   &  \\
+0.01 & 0.1 &  \\
+0.01 & 0.01 & 0.1
+\end{pmatrix}
+$$
+
+### Specifying Omega Matrices with `lotri`
+
+The `~` notation shown above, whether inside a model block or an `ini()` block, declares which parameters carry random effects and sets their variance values. When running a population simulation, you could supply an omega matrix as the `omega` argument. The `lotri` package provides a compact lower-triangular syntax for constructing this matrix that mirrors the way pharmacometricians write omega blocks on paper.
+
+```{r}
+#| eval: false
+library(lotri)
+
+# Diagonal omega: no correlations between etas
+omega_diag <- lotri(eta.CL ~ 0.09,
+                    eta.V  ~ 0.25)
+
+# Block omega: covariance between eta.CL and eta.V
+omega_corr <- lotri(eta.CL ~ 0.09,
+                    eta.V  ~ c(0.03, 0.25))
+
+# Pass to rxSolve for population simulation
+sim <- rxSolve(mod, ev, omega = omega_corr, nSub = 1000)
+```
+
+In the correlated example, `c(0.03, 0.25)` supplies the lower triangle of the second row: 0.03 is the covariance between `eta.CL` and `eta.V`, and 0.25 is the variance of `eta.V`. This corresponds to:
+
+$$
+\omega(CL, V) = \begin{pmatrix}
+0.09 &   \\
+0.03 & 0.25
+\end{pmatrix}
+$$
+
+The `lotri` syntax scales cleanly to large omega matrices without becoming hard to read, and is the approach used throughout this book wherever omega is passed to `rxSolve()`.
 
 ### Exponential (Log-Normal) Parameterization
 
-This parameterization gives us a log-normal distribution of paraemters in the population. This is often used for parameters which can never go below 0, such as CL or V.
+We can parameterize BSV in a number of ways.
+
+This parameterization gives us a log-normal distribution of parameters in the population. This is often used for parameters which can never go below 0, such as CL or V.
 
 ```{r}
 #| eval: false
@@ -545,6 +520,9 @@ model <- rxode2({
   # Typical values
   tCL = 10
   tV = 80
+  
+  eta.CL ~ 0.3
+  eta.V  ~ 0.1
 
   # Individual parameters with BSV
   CL = tCL * exp(eta.CL)
@@ -555,6 +533,21 @@ model <- rxode2({
   d/dt(central) = -ke * central
 })
 ```
+
+::: callout-tip
+## Setting Initial Estimates
+
+While values for fixed-effect parameters can be set using assignment operators (`<-`, `=`), initial estimates for between-subject random effect parameters are set using the tilde (`~`).
+
+Initial estimates for RUV (residual error) parameters, however, use the assignment operator, but are applied to dependent variables or compartments using the tilde, as in the example below:
+
+```         
+# ...
+add.err <- 0.1
+# ...
+cp ~ add(add.error)
+```
+:::
 
 ### Additive Parameterization
 
@@ -586,11 +579,65 @@ model <- rxode2({
 })
 ```
 
+## Inter-Occasion Variability (IOV)
+
+Between-subject variability (BSV) captures differences between individuals. Within an individual, however, parameters can also shift from one occasion to the next - for example, clearance may differ between a patient's first and second study visit, or between dosing periods separated by a washout. This within-subject, between-occasion variation is called inter-occasion variability (IOV).
+
+IOV is declared with the same `~` syntax as BSV, but with a `| occ` qualifier that names the column in your dataset that identifies the occasion:
+
+```
+iov.CL ~ 0.05 | occ
+iov.V  ~ 0.02 | occ
+```
+
+This states that `iov.CL` and `iov.V` are occasion-specific random deviates drawn from normal distributions with the given variances. Each individual gets a fresh draw for each occasion.
+
+The IOV terms are then incorporated into parameter expressions alongside the BSV terms:
+
+```{r}
+#| eval: false
+model <- rxode2({
+  iov.CL ~ 0.05 | occ
+  iov.V  ~ 0.02 | occ
+
+  CL = tCL * exp(eta.CL + iov.CL)
+  V  = tV  * exp(eta.V  + iov.V)
+
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+```
+
+Here `eta.CL` is the individual's persistent deviation from the population mean (BSV), and `iov.CL` is the additional shift on this particular occasion.
+
+### Setting Up Occasions in the Dataset
+
+For IOV to work, the dataset must contain a column that assigns each record to an occasion. A simple approach is to define occasions by time:
+
+```{r}
+#| eval: false
+# Two occasions: before and after a washout at 144 hours
+dat$occ <- ifelse(dat$TIME < 144, 1, 2)
+```
+
+The values must be integers. Each unique value in the `occ` column is treated as a separate occasion, so `rxode2` draws a new set of `iov.*` deviates for each one.
+
+### IOV and BSV Together
+
+BSV (`eta.*`) and IOV (`iov.*`) coexist in the same model. BSV captures the persistent characteristics of each individual; IOV captures the additional fluctuation from visit to visit. An individual who tends to have high clearance (positive `eta.CL`) can still show visit-to-visit variation around that individual mean (positive or negative `iov.CL` on each occasion).
+
+::: callout-note
+## Current Limitations
+
+Covariance between IOV terms is not currently supported. Each `iov.*` term must be declared independently (diagonal omega structure for the IOV block). Correlation between IOV and BSV terms is also not supported at the time of writing.
+:::
+
 ## Residual Error Models
 
 ### Simple form
 
-The tilde (`~`) is used to specify a residual output or endpoint. For variable `var`, the variable that represents the individual central tendency of the model's dependent variable as well as the compartment specification in the dataset, a residual error statement can be written like this:
+The tilde (`~`) is used to specify a residual output or endpoint. For variable `var`, the variable that represents the individual central tendency of the model's dependent variable or the compartment specification in the dataset, a residual error statement can be written like this:
 
 ```         
 var ~ add(add.sd)
@@ -600,7 +647,9 @@ which corresponds to
 
 $$
 y = f + a \cdot \epsilon
-$$ where `y` is the value of the dependent variable in the current individual, `f` is the central tendency of the observation in the current individual, `a` is the standard deviation of the residual error, and $\epsilon$ is normally-distributed with mean 0 and standard deviation 1, or
+$$
+
+where `y` is the value of the dependent variable in the current individual, `f` is the central tendency of the observation in the current individual, `a` is the standard deviation of the residual error, and $\epsilon$ is normally-distributed with mean 0 and standard deviation 1, or
 
 ```         
 var ~ prop(prop.sd)
@@ -636,7 +685,9 @@ The second variant, `combined2`, assumes that additive and proportional componen
 
 $$
 y = f + \sqrt{(a^2+b^2 \cdot f^{2c})} \cdot \epsilon
-$$ Here we have a combination of constant term `a` and a term proportional to the structural model `f` (`b`). Again, `c` is typically fixed to 1. If not otherwise specified, `combined2` is the default, and is considered to have "better" statistical properties. Combined models can be specified like this:
+$$
+
+Here we have a combination of constant term `a` and a term proportional to the structural model `f` (`b`). Again, `c` is typically fixed to 1. If not otherwise specified, `combined2` is the default, and is considered to have "better" statistical properties. Combined models can be specified like this:
 
 ```         
 var ~ add(add.sd) + prop(prop.sd) + combined1()
@@ -653,7 +704,7 @@ var ~ add(add.sd) + prop(prop.sd) # combined2 is the default
 Sometimes, if our residual error distribution is not normal, using the default normal distribution for the residual error model is just not going to be adequate. Fortunately, `rxode2` and `nlmixr2` support several transformations that might be of use. Be warned, though: here there be tygers.
 
 | Transformation | Usage |
-|-----------------------|-------------------------------------------------|
+|------------------------|-----------------------------------------------|
 | Box-Cox [@box_analysis_1964] | `+boxCox(lambda)` |
 | Yeo-Johnson [@yeo_new_2000] | `+yeoJohnson(lambda)` |
 | logit-normal [@aitchison_logistic-normal_1980] | `+logitNorm(logit.sd, low, hi)` |
@@ -732,41 +783,167 @@ model <- rxode2({
 })
 ```
 
-## Modelled Characteristics and Events
+## Modelled Characteristics and Events {#sec-modelled-characteristics}
 
-### Bioavailability
+rxode2 provides four special functions that control how doses enter compartments. These are set inside the model block and can be fixed constants, expressions depending on covariates, or estimated parameters.
 
-Bioavailability can be set or estimated using the `f()` function. Here we are setting it to 0.85, but it can be estimated as well.
+| Function | Controls | Typical use |
+|------------------------|------------------------|------------------------|
+| `f(cmt)` | Bioavailability (fraction absorbed) | Oral formulations, first-pass effect |
+| `alag(cmt)` | Absorption lag time | Delayed-release tablets |
+| `rate(cmt)` | Zero-order input rate | Controlled-release devices |
+| `dur(cmt)` | Zero-order input duration | Extended-release formulations |
+
+### Bioavailability — `f()`
+
+The `f()` function sets the fraction of the administered dose that enters the compartment. A value of `0.85` means 85% of the dose is absorbed.
 
 ```{r}
 #| eval: false
 model <- rxode2({
-  # Absorption starts after lag time
-  f(depot) = 0.85   # Bioavailabiloity of the depot compartment
+  f(depot) = 0.85   # 85% bioavailability
 
-  d/dt(depot) = -ka * depot
-  d/dt(central) = ka * depot - ke * central
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - (CL/V) * central
+  cp = central / V
 })
 ```
 
-### Lagged Dosing
+`f()` can also be an expression that depends on covariates or estimated parameters. For example, a food effect modelled as a covariate:
 
-Lag times can be added using the `alag()` function. Although lag time is here supplied with a value of 1, it can be an estimated parameter as well.
+```{r}
+#| eval: false
+model_food <- rxode2({
+  food_effect = ifelse(fed == 1, 1.3, 1.0)   # 30% higher F when fed
+  f(depot) = F_base * food_effect
+
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - (CL/V) * central
+  cp = central / V
+})
+```
+
+### Absorption Lag Time — `alag()`
+
+The `alag()` function delays the onset of absorption by a specified number of hours. Absorption begins only after this lag period has elapsed. It is commonly used for enteric-coated tablets or other delayed-release formulations.
 
 ```{r}
 #| eval: false
 model <- rxode2({
-  # Absorption starts after lag time
-  alag(depot) = 1   # lag time of 1 hour
+  alag(depot) = 1   # 1-hour lag before absorption starts
 
-  d/dt(depot) = -ka * depot
-  d/dt(central) = ka * depot - ke * central
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - (CL/V) * central
+  cp = central / V
 })
+```
+
+Like `f()`, the lag time can be an estimated parameter (`alag(depot) = tlag`) or a covariate-dependent expression.
+
+### Modelled Infusion Rate — `rate()`
+
+When `rate(cmt)` is set in the model, rxode2 applies zero-order input at the specified rate regardless of what the event table specifies. This is useful when the release rate is part of the pharmacokinetic model itself — for example, a drug delivery implant whose release rate varies with a covariate.
+
+```{r}
+#| eval: false
+model_rate <- rxode2({
+  rate(depot) = release_rate   # zero-order input at modelled rate
+
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - (CL/V) * central
+  cp = central / V
+})
+
+params <- c(release_rate = 25, ka = 0.5, CL = 5, V = 50)
+ev    <- et(amt = 200, cmt = "depot") %>% et(seq(0, 24, by = 0.5))
+sim   <- rxSolve(model_rate, ev, params = params)
+```
+
+::: callout-note
+## Model-side `rate()` vs event-table `rate` argument
+
+These two mechanisms look similar but serve different purposes:
+
+| Approach | Where set | What it does |
+|------------------------|------------------------|------------------------|
+| `rate(cmt) = value` in model | Model block | Rate is a model parameter; `amt` ÷ `rate` determines duration |
+| `rate = value` in `et()` | Event table | Fixes the input rate for that specific dose event |
+
+Use `rate(cmt)` in the model when the rate should be an estimated or covariate-dependent parameter. Use `rate` in the event table for simple, fixed-rate infusions. See @sec-event-tables for event-table details.
+:::
+
+### Modelled Absorption Duration — `dur()`
+
+The `dur()` function specifies the duration of zero-order input. The dose is delivered uniformly over this window. `dur()` is the natural choice when the release window is known rather than the release rate.
+
+```{r}
+#| eval: false
+model_dur <- rxode2({
+  dur(depot) = absorption_time   # zero-order input over this many hours
+
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - (CL/V) * central
+  cp = central / V
+})
+
+# Modified-release tablet with 4-hour absorption window
+params <- c(absorption_time = 4, ka = 0.5, CL = 5, V = 50)
+ev    <- et(amt = 200, cmt = "depot") %>% et(seq(0, 24, by = 0.5))
+sim   <- rxSolve(model_dur, ev, params = params)
+```
+
+The three quantities are related by `rate = amt / dur`. You can specify any two and rxode2 computes the third.
+
+### Initial Amounts for Compartments
+
+By default every compartment starts at zero. Use the `cmt(0) = value` syntax to set a non-zero initial condition — most commonly for effect compartments or when modelling a pre-existing baseline concentration.
+
+```{r}
+#| eval: false
+model <- rxode2({
+  eff(0) = 1   # Effect compartment starts at a baseline of 1
+
+  d/dt(central) = -(CL/V) * central
+  d/dt(eff)     = keo * (central/V - eff)
+  cp = central / V
+})
+```
+
+### Combined Example: Oral Formulation with a PK/PD Link
+
+The four functions can be combined freely. The following model uses estimated bioavailability and lag time together with an effect compartment:
+
+```{r}
+#| eval: false
+pk_pd_model <- rxode2({
+  # Dose-delivery properties
+  f(depot)    = F       # Estimated bioavailability
+  alag(depot) = tlag    # Estimated lag time
+
+  # Effect-compartment initial condition
+  eff(0) = 1
+
+  # PK
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - (CL/V) * central
+
+  # PK/PD link
+  cp  = central / V
+  d/dt(eff) = keo * (cp - eff)   # Equilibration with plasma
+
+  # Emax response
+  effect = Emax * eff / (EC50 + eff)
+})
+
+params <- c(F = 0.75, tlag = 0.5, ka = 1.2, CL = 8, V = 60,
+            keo = 0.3, Emax = 100, EC50 = 2)
+ev  <- et(amt = 100, cmt = "depot") %>% et(seq(0, 24, by = 0.25))
+sim <- rxSolve(pk_pd_model, ev, params = params)
 ```
 
 ## Comments
 
-As you've seen from the examples in this chapter and elsewhere, comments are supported, and are identified by the hash (`#`) symbol. If placed in line with a aprameter, it will be used as the parameter label.
+As you've seen from the examples in this chapter and elsewhere, comments are supported, and are identified by the hash (`#`) symbol. If placed in line with a parameter, it will be used as the parameter label.
 
 ```{r}
 #| eval: false
@@ -784,7 +961,7 @@ model <- rxode2({
 
 ## Syntax Validation
 
-You can always check the syntax of your model before using it, simply by compiling and printing it. (Models with syntax errors won't compile, and printing can identify structural problems if there are any). If you're so inclined, you can also see the underlying C code using `rxCat()`.
+You can always check the syntax of your model before using it, simply by compiling and printing it. (Models with syntax errors won't compile, and printing can identify structural problems if there are any).
 
 ```{r}
 #| eval: false
@@ -795,9 +972,6 @@ model <- rxode2({
 
 # Check compiled successfully
 print(model)
-
-# View generated C code (advanced)
-rxCat(model)
 ```
 
 ## Common Syntax Errors
@@ -805,13 +979,12 @@ rxCat(model)
 ::: callout-warning
 ## Some common mistakes
 
-1.  **Missing multiplication**: `2x` should be `2 * x`
-2.  **Using `=` instead of `==`**: `if(time = 0)` should be `ifelse(time == 0, ...)`
-3.  **Undefined variables**: All parameters must be defined or in input data
-4.  **Inconsistent compartment names**: `central` vs `Central` are different
-5.  **Missing parentheses**: `d/dt(depot) = -ka*depot` needs `(depot)` not `depot`
+-  **Missing multiplication**: `2x` should be `2 * x`
+-  **Using `=` instead of `==`**: `if(time = 0)` should be `ifelse(time == 0, ...)`
+-  **Undefined variables**: All parameters must be defined or provided in input data
+-  **Inconsistent compartment names**: `central` and `Central` are different
 :::
 
 ## Next Steps
 
-Now that you understand rxode2 syntax, Chapter 7 covers event tables in detail - how to specify complex dosing regimens, observations, and other events that drive your simulations.
+Now that you understand `rxode2` syntax, Chapter 7 covers event tables in detail: how to specify complex dosing regimens, observations, and other events that drive your simulations and what you get out of them.

@@ -1,549 +1,412 @@
 # Quickstart Tutorial {#sec-quickstart}
 
-Let's get hands-on immediately. This chapter walks through a complete pharmacometric workflow in about 30 minutes. We'll simulate PK data, visualize it, fit a model, and interpret results.
-
-::: callout-note
-## Prerequisites
-
-Make sure `nlmixr2` is installed (see @sec-installation). All code in this chapter should run without errors if your installation is correct.
-:::
+This chapter walks through a complete pharmacometric workflow from end to end. We will define a one-compartment PK model, simulate data from a synthetic population, fit a nonlinear mixed-effects model to that data using two estimation methods, evaluate the fit, and then use the result to simulate a new dosing scenario. If you work through this chapter without errors, you have a functioning `nlmixr2` installation and the conceptual scaffolding for everything that follows. Make sure `nlmixr2` is installed before proceeding (see @sec-installation).
 
 ## Load Packages
 
 ```{r}
-#| eval: false
-library(nlmixr2)      # Main modeling package
-library(ggplot2)      # Plotting
-library(dplyr)        # Data manipulation
+#| label: ch03-setup
+#| eval: true
+library(nlmixr2)
+library(ggplot2)
+library(patchwork)
+library(ggPMX)
 ```
 
-## Part 1: Simulating with `rxode2`
+Loading `nlmixr2` automatically attaches `rxode2` and several other dependencies. You will see a startup message listing the packages and some notes about namespace conflicts, which you can safely ignore. All data manipulation in this chapter uses base R - we're adding `patchwork` and `ggPMX` for the diagnostic plots.
+
+## Simulating with `rxode2`
 
 ### Define a One-Compartment PK Model
 
-Let's create a simple one-compartment model with first-order absorption:
+Our model describes a drug administered orally into a depot compartment that transfers into a central compartment with first-order absorption rate $k_a$, and is eliminated from the central compartment with rate $k_e = \text{CL}/V$:
 
 $$
-\frac{dA_{depot}}{dt} = -k_a \cdot A_{depot}
+\frac{dA_{\text{depot}}}{dt} = -k_a \cdot A_{\text{depot}}
 $$
 
 $$
-\frac{dA_{central}}{dt} = k_a \cdot A_{depot} - \frac{CL}{V} \cdot A_{central}
+\frac{dA_{\text{central}}}{dt} = k_a \cdot A_{\text{depot}} - \frac{\text{CL}}{V} \cdot A_{\text{central}}
 $$
 
-Where plasma concentration is $C_p = \frac{A_{central}}{V}$.
+$$
+C_p = \frac{A_{\text{central}}}{V}
+$$
 
 In `rxode2` syntax:
 
 ```{r}
-#| eval: false
-# Define the model
+#| label: ch03-model1cmt
+#| eval: true
 model_1cmt <- rxode2({
-  # Parameters
   ke = CL / V
-
-  # Differential equations
   d/dt(depot)   = -ka * depot
-  d/dt(central) = ka * depot - ke * central
-
-  # Derived variables
+  d/dt(central) =  ka * depot - ke * central
   cp = central / V
 })
 
 print(model_1cmt)
 ```
 
-::: callout-tip
-## Model Compilation
-
-When you run `rxode2()`, the model is translated to C code, compiled, and loaded into R. The first run takes a few seconds; subsequent uses are instant thanks to caching.
-:::
+When you run `rxode2()`, the model specification is translated to C code, compiled, and loaded as a shared library. The first compilation takes a few seconds; after that rxode2 caches the result so subsequent calls are near-instantaneous. The printed summary lists the model's state variables, unresolved parameters, and derived quantities.
 
 ### Create a Dosing Schedule
 
-Use event tables to specify dosing:
+Event tables describe what happens to a subject over time — doses, observations, or both. The `+` operator combines two event tables:
 
 ```{r}
-#| eval: false
-# 100 mg oral dose every 24 hours for 7 days
-events <- et(amt = 100,        # Dose amount
-             ii = 24,          # Dosing interval (hours)
-             addl = 6,         # Additional doses (7 total)
-             cmt = "depot") %>% # Compartment for dosing
-  et(0:168)                    # Observation times (0-168 hours)
-
-print(events)
+#| label: ch03-events-dense
+#| eval: true
+# 100 mg oral dose every 24 hours for 7 days, observations every hour
+ev_dense <- et(amt = 100, ii = 24, addl = 6) %>% et(seq(0, 168, by = 1))
+print(ev_dense)
 ```
 
-### Simulate PK Profiles
+The first `et()` call defines a 100 mg dose with a 24-hour interval and 6 additional doses (7 total, at hours 0, 24, 48, 72, 96, 120, and 144). The second adds observation times from 0 to 168 hours.
+
+### Simulate Five Subjects
+
+For an initial exploration we simulate five subjects with individual parameters drawn from log-normal distributions around plausible population values. The `params` data frame contains one row per subject with an `id` column; `rxSolve` uses it to set up the per-subject simulations.
 
 ```{r}
-#| eval: false
-# Define parameters for 5 subjects
-params <- data.frame(
+#| label: ch03-sim5
+#| eval: true
+set.seed(42)
+params_5 <- data.frame(
   id = 1:5,
-  ka = rnorm(5, mean = 1.0, sd = 0.3),
-  CL = rlnorm(5, log(10), 0.2),
-  V  = rlnorm(5, log(80), 0.15)
+  ka = rlnorm(5, log(1.0), 0.3),
+  CL = rlnorm(5, log(10),  0.2),
+  V  = rlnorm(5, log(80),  0.15)
 )
 
-# Simulate
-sim <- rxSolve(model_1cmt, params, events)
-
-# View first few rows
-head(sim)
+sim_5 <- rxSolve(model_1cmt, params_5, ev_dense)
+head(as.data.frame(sim_5))
 ```
 
-### Visualize Simulations
+The output data frame uses `sim.id` as the subject identifier regardless of what the input `params` column was named.
 
 ```{r}
-#| eval: false
-# Quick plot using built-in method
-plot(sim)
-
-# Or with ggplot2 for more control
-ggplot(as.data.frame(sim), aes(x = time, y = cp, color = factor(sim.id))) +
-  geom_line(linewidth = 1) +
+#| label: fig-sim5subj
+#| fig-cap: "Simulated concentration–time profiles for five subjects on a 100 mg once-daily regimen. Parameters were drawn from log-normal distributions representing typical PK variability. The log scale makes the terminal elimination phase linear."
+#| eval: true
+ggplot(as.data.frame(sim_5), aes(x = time, y = cp, colour = factor(sim.id))) +
+  geom_line(linewidth = 0.8) +
   scale_y_log10() +
-  labs(x = "Time (hours)",
-       y = "Concentration (ng/mL)",
-       color = "Subject") +
-  theme_light() +
-  annotation_logticks(side="l")+
-  ggtitle("Simulated PK Profiles: 100 mg QD")
+  annotation_logticks(side = "l") +
+  labs(x = "Time (hours)", y = "Concentration (ng/mL)", colour = "Subject") +
+  theme_bw()
 ```
 
-You should see multiple subjects with similar but distinct concentration-time profiles, reflecting inter-individual variability.
+The profiles are similar in shape but spread across roughly an order of magnitude in concentration, which is typical of drugs with moderate to high inter-individual variability.
 
-## Part 2: Adding Variability
+## Adding Variability
 
-Real data has multiple sources of variability. Let's add between-subject variability (BSV; subjects differ in PK parameters) and residual variability (RUV; measurement error and model misspecification).
-
-### Model with Explicit Variability
+The five-subject simulation required us to specify each subject's parameters by hand. In population PK/PD work, we instead describe the population with typical parameter values and a variance model. Individual parameters are then log-normally distributed around the population mean, and observations are scattered around the individual predictions by a residual error term.
 
 ```{r}
-#| eval: false
+#| label: ch03-model-var
+#| eval: true
 model_with_var <- rxode2({
   # Typical values
-  tka = 1.0
-  tCL = 10
-  tV  = 80
+  tka = 1.0; tCL = 10; tV = 80
 
-  # Individual parameters with BSV (log-normal distribution)
-  ka = tka * exp(eta.ka)
-  CL = tCL * exp(eta.CL)
-  V  = tV  * exp(eta.V)
+  # Individual parameters (log-normal BSV)
+  ka  = tka * exp(eta.ka)
+  CL  = tCL * exp(eta.CL)
+  V   = tV  * exp(eta.V)
 
-  # ODEs
-  ke = CL / V
+  ke  = CL / V
   d/dt(depot)   = -ka * depot
-  d/dt(central) = ka * depot - ke * central
+  d/dt(central) =  ka * depot - ke * central
 
-  # Concentration
-  cp = central / V
-
-  # Observed concentration with proportional error
-  cpobs = cp * (1 + prop.err)
+  cp    = central / V
+  cpobs = cp * (1 + prop.err)   # proportional residual error
 })
-```
 
-### Simulate with Random Effects
-
-```{r}
-#| eval: false
-# Variability parameters
 omega <- lotri({
-  eta.ka ~ 0.09    # 30% CV
-  eta.CL ~ 0.04    # 20% CV
-  eta.V  ~ 0.0225  # 15% CV
+  eta.ka ~ 0.09    # ~30% between-subject CV on ka
+  eta.CL ~ 0.04    # ~20% BSV on CL
+  eta.V  ~ 0.0225  # ~15% BSV on V
 })
 
 sigma <- lotri({
-  prop.err ~ 0.04  # 20% proportional error
+  prop.err ~ 0.04  # 20% proportional residual error
 })
-
-# Simulate 50 subjects
-sim_pop <- rxSolve(
-  model_with_var,
-  events,
-  nSub = 50,             # Number of subjects
-  omega = omega,         # BSV
-  sigma = sigma,         # RUV
-  theta = c(
-    tka = 1.0,
-    tCL = 10,
-    tV  = 80
-  )
-)
-
-# Plot population
-ggplot(as.data.frame(sim_pop), aes(x = time, y = cp, group = sim.id)) +
-  geom_line(alpha = 0.3) +
-  scale_y_log10() +
-  labs(x = "Time (hours)", y = "Observed Concentration (ng/mL)") +
-  theme_light() +
-  annotation_logticks(side="l")+
-  ggtitle("Population Simulation: 50 Subjects without Residual Variability")
-
-ggplot(as.data.frame(sim_pop), aes(x = time, y = cpobs, group = sim.id)) +
-  geom_line(alpha = 0.3) +
-  scale_y_log10() +
-  labs(x = "Time (hours)", y = "Observed Concentration (ng/mL)") +
-  theme_light() +
-  annotation_logticks(side="l")+
-  ggtitle("Population Simulation: 50 Subjects with Residual Variability")
-
 ```
 
-Now you see realistic variability across subjects!
-
-## Part 3: Preparing Data for Estimation
-
-For parameter estimation, we need data in NONMEM-style format:
+The `eta` terms are zero-mean normal random effects whose variances are specified in the `omega` matrix; the coefficient of variation is approximately $\sqrt{\text{variance}}$. The residual error term `prop.err` is drawn from `sigma`, a separate variance matrix. Both are expressed as variances, not standard deviations.
 
 ```{r}
-#| eval: false
-# Convert simulation to dataset
-pk_data <- as.data.frame(sim_pop) %>%
-  filter(time > 0) %>%  # Remove time 0
-  select(id = sim.id, time = time, dv = cpobs) %>%
-  mutate(
-    evid = 0,                    # Observation record
-    cmt = 2,                     # Central compartment
-    amt = 0,                     # No dose in observation records
-    mdv = 0                      # DV is not missing
-  )
-
-# Add dosing records
-dose_data <- data.frame(
-  id = rep(1:50, each = 7),
-  time = rep(seq(0, 144, by = 24), 50),
-  evid = 1,                      # Dosing event
-  cmt = 1,                       # Depot compartment
-  amt = 100,                     # Dose amount
-  dv = NA,                       # No observation
-  mdv = 1                        # DV is missing
+#| label: fig-pop-sim
+#| fig-cap: "Population simulation of 30 subjects. Transparent lines show individual profiles. The concentration axis is on a log scale. Left panel: true individual concentrations without residual noise. Right panel: observed concentrations with 20% proportional residual error added."
+#| fig-width: 9
+#| fig-height: 4
+#| eval: true
+set.seed(42)
+sim_pop <- as.data.frame(
+  rxSolve(model_with_var, ev_dense, nSub = 30, omega = omega, sigma = sigma)
 )
 
-# Combine and sort
-full_data <- bind_rows(dose_data, pk_data) %>%
-  arrange(id, time, -evid) %>%
-  select(id, time, evid, cmt, amt, dv, mdv)
+p_true <- ggplot(sim_pop, aes(x = time, y = cp, group = sim.id)) +
+  geom_line(alpha = 0.35, linewidth = 0.5) +
+  scale_y_log10() +
+  annotation_logticks(side = "l") +
+  labs(x = "Time (hours)", y = "Concentration (ng/mL)",
+       subtitle = "True individual concentrations") +
+  theme_bw()
 
-head(full_data, 10)
+p_obs <- ggplot(sim_pop, aes(x = time, y = cpobs, group = sim.id)) +
+  geom_line(alpha = 0.35, linewidth = 0.5) +
+  scale_y_log10() +
+  annotation_logticks(side = "l") +
+  labs(x = "Time (hours)", y = "Observed Concentration (ng/mL)",
+       subtitle = "With 20% proportional residual error") +
+  theme_bw()
+
+# Print side by side using patchwork
+patchwork::wrap_plots(p_true, p_obs, ncol = 2)
 ```
 
-::: callout-note
-## NONMEM Compatibility
+Adding residual error introduces the ragged, noisy appearance of real clinical data. Much of what looks like variability in observed data is actually measurement and model error layered on top of true inter-individual differences.
 
-`nlmixr2` uses NONMEM-style data format:
+## Preparing Data for Estimation
 
--   `id`: Subject identifier
--   `time`: Time since first dose
--   `evid`: Event ID (1 = dose, 0 = observation)
--   `cmt`: Compartment
--   `amt`: Dose amount
--   `dv`: Dependent variable (concentration)
--   `mdv`: Missing DV flag
-:::
+Population PK estimation requires data in NONMEM-style format, where dosing events and observations are interleaved in a single data frame. NONMEM has been the gold-standard commercial platform for nonlinear mixed-effects modelling in pharmacometrics since the late 1970s [@bauer_nonmem_2019-1; @bauer_nonmem_2019], and its data format has become a lingua franca that `nlmixr2` and most pharmacometric tools understand. The key columns are:
 
-## Part 4: Fitting a Population Model
+-   `id`: subject identifier
+-   `time`: time since first dose
+-   `evid`: event type — 1 for dose, 0 for observation
+-   `cmt`: compartment number (1 = depot, 2 = central for this model)
+-   `amt`: dose amount (0 for observation records)
+-   `dv`: dependent variable — the measured concentration
+-   `mdv`: missing DV flag (1 means the DV should be ignored)
+
+We simulate a sparse dataset that resembles real clinical PK sampling, using 13 time points per subject rather than the dense grid used for visualisation.
+
+```{r}
+#| label: ch03-prep-data
+#| eval: true
+obs_times <- c(0.5, 1, 2, 4, 8, 12, 24, 48, 72, 96, 120, 144, 168)
+ev_est    <- et(amt = 100, ii = 24, addl = 6) %>% et(obs_times)
+
+set.seed(42)
+sim_est <- as.data.frame(
+  rxSolve(model_with_var, ev_est, nSub = 30, omega = omega, sigma = sigma)
+)
+
+# Build observation records
+pk_obs <- data.frame(
+  id   = sim_est$sim.id,
+  time = sim_est$time,
+  evid = 0L,
+  cmt  = 2L,
+  amt  = 0,
+  dv   = sim_est$cpobs,
+  mdv  = 0L
+)
+
+# Build dosing records (7 doses per subject)
+dose_times <- seq(0, 144, by = 24)
+n_subj     <- 30L
+pk_dose <- data.frame(
+  id   = rep(seq_len(n_subj), each = length(dose_times)),
+  time = rep(dose_times, n_subj),
+  evid = 1L,
+  cmt  = 1L,
+  amt  = 100,
+  dv   = NA,
+  mdv  = 1L
+)
+
+# Combine and sort: doses before observations at the same time point
+full_data <- rbind(pk_dose, pk_obs)
+full_data <- full_data[order(full_data$id, full_data$time, -full_data$evid), ]
+row.names(full_data) <- NULL
+
+head(full_data, 12)
+```
+
+The `order()` call sorts by subject, then time, then `evid` descending — this ensures that at times when a dose and an observation coincide, the dose record comes first, which is required for correct PK calculations.
+
+## Fitting a Population Model
 
 ### Define an `nlmixr2` Model
 
-`nlmixr2` models have three components:
-
-1.  `ini{}`: Initial parameter estimates and variability
-2.  `model{}`: ODEs and error model
-3.  Control settings (specified when calling `nlmixr()`)
+An `nlmixr2` model is a standard R function with two blocks: `ini{}` for initial parameter estimates and `model{}` for the differential equations and error specification. The `ini` block serves double duty — it sets starting values for the optimiser and declares the structure of the random-effects model.
 
 ```{r}
-#| eval: false
+#| label: ch03-pk-model-def
+#| eval: true
 pk_model <- function() {
   ini({
-    # Theta: typical values (log-scale)
-    tka <- log(1.0)
-    tCL <- log(10)
-    tV  <- log(80)
+    # Fixed effects (theta): log-scale initial estimates
+    tka <- log(1.0)   # Absorption rate constant (h^-1)
+    tCL <- log(10)    # Clearance (L/h)
+    tV  <- log(80)    # Volume of distribution (L)
 
-    # Omega: between-subject variability
+    # Random effects (omega): between-subject variance
     eta.ka ~ 0.09
     eta.CL ~ 0.04
     eta.V  ~ 0.0225
 
-    # Sigma: residual variability
+    # Residual error standard deviation
     prop.sd <- 0.2
   })
 
   model({
-    # Individual parameters
     ka <- exp(tka + eta.ka)
     CL <- exp(tCL + eta.CL)
-    V  <- exp(tV + eta.V)
+    V  <- exp(tV  + eta.V)
 
-    # ODEs
     ke <- CL / V
     d/dt(depot)   = -ka * depot
-    d/dt(central) = ka * depot - ke * central
+    d/dt(central) =  ka * depot - ke * central
 
-    # Predicted concentration
     cp <- central / V
-
-    # Observations with proportional error
     cp ~ prop(prop.sd)
   })
 }
 ```
 
-::: callout-tip
-## Error Model Specification
-
-`nlmixr2` supports multiple error models:
-
--   `prop(sd)`: Proportional error
--   `add(sd)`: Additive error
--   `combined(add.sd, prop.sd)`: Combined additive + proportional
--   Custom error models possible
-:::
+The `~` operator in the model block declares the residual error model. `prop(prop.sd)` specifies proportional error: the observation variance scales with the predicted concentration. The alternatives are `add(sd)` for additive error and `combined(add.sd, prop.sd)` for a combined additive-plus-proportional model — the right choice depends on the data and the biological plausibility of each error structure. For most plasma concentration data, proportional error is a reasonable starting point.
 
 ### Fit with SAEM
 
-SAEM (Stochastic Approximation Expectation-Maximization) is fast and robust:
+SAEM (Stochastic Approximation Expectation-Maximization) is the default estimation method in nlmixr2. It handles complex models and high-dimensional random effects reliably, and is generally fast because its burn-in phase explores parameter space stochastically before converging.
 
 ```{r}
-#| eval: false
-# Fit the model
+#| label: ch03-fit-saem
+#| eval: true
 fit_saem <- nlmixr(
   pk_model,
-  data = full_data,
-  est = "saem",
-  control = saemControl(
-    nBurn = 200,      # Burn-in iterations
-    nEm = 300,        # EM iterations
-    print = 50        # Print every 50 iterations
-  )
+  data    = full_data,
+  est     = "saem",
+  control = saemControl(nBurn = 200, nEm = 300, print = 0)
 )
 
-# View results
 print(fit_saem)
 ```
 
-You'll see parameter estimates, standard errors, and convergence diagnostics.
+The output table shows fixed effect estimates (`THETA`) with standard errors and relative standard errors, followed by the random effect variances (`ETA`) and the residual error estimate. Compare the estimates to the true values we used to simulate the data: `ka` ≈ 1.0, `CL` ≈ 10, `V` ≈ 80, omega values ≈ 0.09/0.04/0.0225, and `prop.sd` ≈ 0.2. With 30 subjects and sparse sampling, some bias is expected, but the estimates should be in the right ballpark.
 
 ### Fit with FOCEi
 
-FOCEi (First-Order Conditional Estimation with Interaction) provides an alternative gradient-based approach. It is the industry standard, but is often a lot slower than SAEM in `nlmixr2` since it is not parallelized at the time of writing. The results for a simpüle PK example like this one should, however, be very similar to one another.
+FOCEi (First-Order Conditional Estimation with Interaction) is a gradient-based method that is the industry standard in commercial software such as NONMEM. It uses a Laplacian approximation of the marginal likelihood and tends to produce slightly different estimates from SAEM because it uses a deterministic rather than stochastic algorithm. FOCEi can be slower than SAEM for complex models, but it is well-validated and familiar to regulators.
 
 ```{r}
-#| eval: false
-# Use SAEM estimates as initial values
+#| label: ch03-fit-focei
+#| eval: true
 fit_focei <- nlmixr(
   pk_model,
-  data = full_data,
-  est = "focei",
-  control = foceiControl(
-    print = 5,
-    outerOpt = "bobyqa"
-  )
+  data    = full_data,
+  est     = "focei",
+  control = foceiControl(print = 0, outerOpt = "bobyqa")
 )
 
 print(fit_focei)
 ```
 
-## Part 5: Model Diagnostics
+## Model Diagnostics
 
-### Basic Plots
+Fitting a model is only the beginning. Before drawing any conclusions, we need to verify that the model describes the data adequately. The most important diagnostics for a population PK model are goodness-of-fit plots, residual plots, and a visual predictive check.
 
-`nlmixr2` includes its own built-in diagnostic plots. We'll use this together with the FOCEi fit in this example. There are a lot of them!
+### Goodness-of-Fit Plots
+
+`nlmixr2` provides a comprehensive set of diagnostic plots via its `plot()` method. These include observed versus population-predicted and individual-predicted plots, and conditional weighted residuals (CWRES) versus time and predictions.
 
 ```{r}
-#| eval: false
-# Goodness-of-fit plots
-plot(fit_focei)
+#| label: fig-gof
+#| fig-cap: "Standard goodness-of-fit plots for the FOCEi fit. Points should scatter symmetrically around the diagonal (observed vs. predicted panels) or around zero (residual panels). Systematic trends in these plots indicate model misspecification."
+#| eval: true
+
+ctr <- pmx_nlmixr(fit_focei) # load FOCEi fit into ggPMX
+
+pmx_plot_dv_pred(ctr, is.draft=F, title="DV vs IPRED") +
+  pmx_plot_dv_ipred(ctr, is.draft=F)+ 
+  pmx_plot_cwres_time(ctr, is.draft=F) + 
+  pmx_plot_cwres_pred(ctr, is.draft=F) 
+
 ```
 
-nlmixr2 also features built-in, and very fast, visual predictive checks (VPCs).
+### Visual Predictive Check
+
+A visual predictive check (VPC) [@Bergstrand2011; @jonsson_quantitative_2022] is one of the most informative model evaluation tools in pharmacometrics. It compares the distribution of observed concentrations against the distribution expected under the fitted model — if the model is adequate, the observed quantiles should fall within the simulated confidence bands.
 
 ```{r}
-#| eval: false
-# VPC (Visual Predictive Check)
-vpc_fit <- vpcPlot(fit_focei, n = 50, bins = 40)
+#| label: fig-vpc
+#| fig-cap: "Visual predictive check for the FOCEi fit. The shaded bands show the 90% simulated prediction interval and the median predicted concentration. The observed 5th, 50th, and 95th percentiles are shown as solid lines. Good agreement between the observed percentiles and the shaded bands indicates adequate model fit."
+#| eval: true
+vpc_fit <- vpcPlot(fit_focei, n = 200, bins = 20)
 print(vpc_fit)
 ```
 
-### Extract Key Results
+### Extracting Results
 
-`nlmixr2` output objects are enhanced tibbles with information that can be extracted easily.
+The fit object is also a data frame, which makes it straightforward to access any quantity needed for reporting.
 
 ```{r}
-#| eval: false
-# Parameter estimates
-coef(fit_focei)
+#| label: ch03-extract-results
+#| eval: true
+# Fixed effect estimates with confidence intervals
+fit_focei$parFixed
 
-# Omega matrix (BSV)
+# Between-subject variance–covariance matrix
 fit_focei$omega
 
-# Correlation matrix
-cov2cor(fit_focei$omega)
-
-# Individual parameter estimates
-head(fit_focei$parFixed)
-
-# Predictions and residuals
-as_tibble(fit_focei)
+# First few rows of the combined data frame (predictions, residuals, etc.)
+head(as.data.frame(fit_focei))
 ```
 
-### Compare Models
+### Comparing Methods
 
-Comparing the models suggests that, in this example, SAEM has produced a marginally better fit of the model to the data (OFV, AIC and BIC are all lower).
+The two estimation methods produce similar but not identical results. The objective function value (OFV, a measure of model fit analogous to minus twice the log-likelihood), AIC, and BIC can be used to compare them when both are applied to the same data and model.
 
 ```{r}
-#| eval: false
-# Compare SAEM vs FOCEi
+#| label: ch03-compare-methods
+#| eval: true
 data.frame(
   Method = c("SAEM", "FOCEi"),
-  OFV = c(fit_saem$objf, fit_focei$objf),
-  AIC = c(AIC(fit_saem), AIC(fit_focei)),
-  BIC = c(BIC(fit_saem), BIC(fit_focei))
+  OFV    = c(fit_saem$objf, fit_focei$objf),
+  AIC    = c(AIC(fit_saem),  AIC(fit_focei)),
+  BIC    = c(BIC(fit_saem),  BIC(fit_focei))
 )
 ```
 
-## Part 6: Simulation from Fitted Model
+Neither method is universally superior. SAEM is more robust for complex models with high-dimensional random effects; FOCEi is often preferred because of its long track record in NONMEM. For the simple one-compartment model here, both should give very similar answers. The differences you see reflect the different approximations each algorithm makes, not a fundamental difference in the biological model being described — a known axiom in pharmacometrics is that no two modellers (or estimation methods) applied to the same data will ever produce precisely the same model.
 
-Finally, we can use our fitted model to simulate new scenarios with `rxode2`.
+## Simulation from a Fitted Model
+
+One of the key uses of a fitted population model is forward simulation: using the estimated parameters to predict how concentrations will behave under a dosing regimen that was not studied. Here we simulate an alternative regimen of 150 mg twice daily (Q12h) for seven days and compute the population distribution of predicted concentrations.
 
 ```{r}
-#| eval: false
-# Simulate alternative dosing: 150 mg Q12h
-alt_dosing <- et(amt = 150, ii = 12, addl = 13, cmt = "depot") %>%
-  et(seq(0, 168, by = 1))
+#| label: fig-alt-dosing
+#| fig-cap: "Predicted concentration–time profile for 150 mg Q12h over 7 days, simulated from the FOCEi parameter estimates. The solid line shows the median across 100 simulated subjects; the shaded ribbon shows the 90% prediction interval."
+#| eval: true
+alt_dosing <- et(amt = 150, ii = 12, addl = 13) %>% et(seq(0, 168, by = 1))
+sim_alt    <- as.data.frame(rxSolve(fit_focei, alt_dosing, nSub = 100))
 
-# Simulate 100 subjects
-sim_alt <- rxSolve(fit_focei, alt_dosing, nSub = 100)
-
-# Compare regimens
-ggplot(as.data.frame(sim_alt), aes(x = time, y = cp)) +
-  stat_summary(geom = "ribbon",
-               fun.min = function(x) quantile(x, 0.05),
-               fun.max = function(x) quantile(x, 0.95),
-               alpha = 0.3, fill = "blue") +
-  stat_summary(geom = "line", fun = median, color = "blue", linewidth = 1) +
+ggplot(sim_alt, aes(x = time, y = cp)) +
+  stat_summary(
+    geom = "ribbon",
+    fun.min = function(x) quantile(x, 0.05),
+    fun.max = function(x) quantile(x, 0.95),
+    alpha = 0.25, fill = "steelblue"
+  ) +
+  stat_summary(geom = "line", fun = median, colour = "steelblue", linewidth = 1) +
   scale_y_log10() +
-  labs(x = "Time (hours)",
-       y = "Concentration (ng/mL)",
-       title = "Alternative Regimen: 150 mg Q12h",
-       subtitle = "Median and 90% prediction interval") +
-  theme_minimal()
+  annotation_logticks(side = "l") +
+  labs(x = "Time (hours)", y = "Concentration (ng/mL)") +
+  theme_bw()
 ```
 
-## Summary: What We've Covered
+`rxSolve` accepts a fitted `nlmixr2` object directly and uses its estimated thetas, omega, and sigma to set up the simulation — no manual extraction of parameters is needed. This tight coupling between estimation and simulation is one of the key advantages of working within the `nlmixr2` ecosystem.
 
-In this quickstart, you've applied core `nlmixr2` functionality to:
+## Summary
 
--   **Define ODE models** in `rxode2` syntax
--   **Create dosing schedules** with event tables
--   **Simulate PK profiles** with variability
--   **Prepare NONMEM-format data**
--   **Fit population models** with SAEM and FOCEi
--   **Generate diagnostic plots**
--   **Simulate from fitted models**
-
-This is the core of pharmacometric modeling in `nlmixr2`.
-
-## Complete Working Example
-
-Here's everything all in one script (with some minor adjustments):
-
-```{r}
-#| eval: false
-#| code-fold: true
-#| code-summary: "Show complete example"
-library(nlmixr2)
-library(ggplot2)
-library(dplyr)
-
-# 1. Define model
-model <- rxode2({
-  tka = 1.0; tCL = 10; tV = 80
-  ka = tka * exp(eta.ka)
-  CL = tCL * exp(eta.CL)
-  V  = tV  * exp(eta.V)
-  ke = CL / V
-  d/dt(depot)   = -ka * depot
-  d/dt(central) = ka * depot - ke * central
-  cp = central / V
-  cpobs = cp * (1 + prop.err)
-})
-
-# 2. Simulate data
-events <- et(amt = 100, ii = 24, addl = 6) %>% et(0:168)
-omega <- lotri({eta.ka ~ 0.09; eta.CL ~ 0.04; eta.V ~ 0.0225})
-sigma <- lotri({prop.err ~ 0.04})
-
-sim <- rxSolve(model, events, nSub = 50, omega = omega, sigma = sigma,
-                 theta = c(tka = 1.0, tCL = 10, tV  = 80
-  ))
-
-# 3. Prepare data
-data <- as.data.frame(sim) %>%
-  filter(time > 0) %>%
-  transmute(id = sim.id, time, evid = 0, cmt = 2, amt = 0, dv = cpobs, mdv = 0) %>%
-  bind_rows(
-    data.frame(id = rep(1:50, each = 7),
-               time = rep(seq(0, 144, 24), 50),
-               evid = 1, cmt = 1, amt = 100, dv = NA, mdv = 1)
-  ) %>%
-  arrange(id, time, -evid)
-
-# 4. Define nlmixr2 model
-pk_model <- function() {
-  ini({
-    tka <- log(1.0); tCL <- log(10); tV <- log(80)
-    eta.ka ~ 0.09; eta.CL ~ 0.04; eta.V ~ 0.0225
-    prop.sd <- 0.2
-  })
-  model({
-    ka <- exp(tka + eta.ka)
-    CL <- exp(tCL + eta.CL)
-    V  <- exp(tV + eta.V)
-    ke <- CL / V
-    d/dt(depot)   = -ka * depot
-    d/dt(central) = ka * depot - ke * central
-    cp <- central / V
-    cp ~ prop(prop.sd)
-  })
-}
-
-# 5. Fit model
-fit <- nlmixr(pk_model, data, est = "focei")
-
-# 6. Diagnostics
-print(fit)
-plot(fit)
-
-# 7. Simulate from fit
-sim_new <- rxSolve(fit, et(amt = 150, ii = 12, addl = 13) %>% et(0:168), nSub = 100)
-plot(sim_new)
-```
+This chapter demonstrated a full pharmacometric analysis in nlmixr2: model definition in `rxode2` syntax, event table construction for dosing and observation schedules, population simulation with between-subject and residual variability, NONMEM-format data preparation, parameter estimation with both SAEM and FOCEi, standard diagnostic evaluation, and post-fit simulation for a new dosing scenario. Each of these steps is covered in much greater depth in later chapters — the goal here was to show how the pieces fit together before diving into any single component in detail.
 
 ## Next Steps
 
-Now that you've seen the complete workflow, the following chapters dive deep into each component:
+The following chapters explore each part of the workflow in depth. Chapters 5 through 12 cover `rxode2` simulation in detail, from event table construction and complex ODE systems through performance optimisation. Chapters 13 through 21 cover `nlmixr2` estimation — model specification, estimation algorithms, covariate modelling, and diagnostics. Chapters 22 through 26 address advanced modelling topics, and Chapters 27 through 32 cover the broader ecosystem of tools for reporting, translation, and workflow management. Before any of that, Chapter 4 provides an overview of the full `nlmixr2` ecosystem and how the individual packages relate to one another — a useful map to have in hand before going further.
 
--   **Chapters 5-12**: Master `rxode2` simulation capabilities
--   **Chapters 13-20**: Learn `nlmixr2` estimation in detail
--   **Chapters 21-26**: Advanced techniques and optimization
--   **Chapters 27-32**: Leverage ecosystem tools
-
-::: callout-tip
-## Practice Makes Perfect
-
-The best way to learn is by doing. Try modifying:
-
--   Dosing regimens (different amounts, intervals, routes)
--   PK parameters (clearance, volume, absorption)
--   Variability levels
--   Error models
-
-Experiment and observe how results change!
-:::
+As you work through later chapters, experiment freely: change dosing regimens, adjust variability levels, try different error models, and observe how each change propagates through the simulation and estimation outputs. The best way to build intuition for population PK/PD modelling is through repeated hands-on exploration.

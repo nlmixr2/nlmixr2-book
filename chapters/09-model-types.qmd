@@ -1,17 +1,40 @@
 # Model Types and Structures {#sec-model-types}
 
-rxode2 can simulate virtually any pharmacometric model. This chapter covers the major model types used in drug development: compartmental PK models, TMDD, indirect response models, transit compartments, and complex PK/PD systems.
+A pharmacometric model is a mathematical description of how a drug moves through the body and produces its effect. This chapter covers the full spectrum of model structures used in drug development: from a one-compartment IV model to full target-mediated disposition and disease-progression systems.
+
+The chapter is organised from simple to complex and from PK to PD. It begins with compartmental models of drug distribution, moves through absorption and elimination variants, and then covers pharmacodynamic structures — indirect response models, effect compartments, TMDD, tolerance, and beyond. A model selection guide near the end summarises how to choose among these structures for a given problem.
+
+Every model here is expressed in `rxode2` code that can be dropped directly into `rxSolve()`. The code shows the structural skeleton; adding between-subject variability and covariates is covered in @sec-variability and @sec-covariates, respectively.
+
+These are, of course, also useful in `nlmixr2`, which we'll get to later on in this book.
 
 ## Compartmental PK Models
 
+Compartmental models treat the body as one or more discrete, well-mixed spaces between which drug moves. The number of compartments is a modelling decision, not a biological fact: use as many as the data support, and no more. Each additional compartment adds differential equations and parameters, so the simplest defensible model is always preferred.
+
+The same disposition structure — one, two, or three compartments — can be combined with any absorption or elimination variant described later in the chapter.
+
 ### One-Compartment Models
 
-The simplest PK model assumes the body is a single, homogeneous compartment.
+A single compartment assumes drug distributes instantaneously and uniformly throughout the body. It is appropriate when no distribution phase is apparent in the data — common for orally administered small molecules with moderate lipophilicity.
 
 #### IV Bolus
 
+```{mermaid}
+%%| fig-cap: "One-compartment IV bolus: drug enters the central compartment directly and is eliminated by first-order kinetics."
+flowchart LR
+    D[ ] --> C["Central (V)"]
+    C -->|"ke = CL/V"| E[ ]
+    style D fill:none,stroke:none
+    style E fill:none,stroke:none
+```
+
 ```{r}
-#| eval: false
+#| eval: true
+
+library(rxode2)
+library(tidyverse)
+
 # One-compartment IV bolus
 mod_1cmt_iv <- rxode2({
   # Parameters
@@ -36,21 +59,44 @@ ev <- et(amt = 1000, cmt = "central") %>%
       et(seq(0, 24, by = 0.5))
 
 sim <- rxSolve(mod_1cmt_iv, ev)
-plot(sim, cp ~ time)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#2196F3") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "One-Compartment IV Bolus") +
+  theme_minimal()
 ```
 
 **Key equations**:
 
-$$C_p(t) = \frac{Dose}{V} \cdot e^{-k_e \cdot t}$$
+$$
+C_p(t) = \frac{Dose}{V} \cdot e^{-k_e \cdot t}
+$$
 
-$$k_e = \frac{CL}{V}$$
+$$
+k_e = \frac{CL}{V}
+$$
 
-$$t_{1/2} = \frac{\ln(2)}{k_e} = \frac{0.693 \cdot V}{CL}$$
+$$
+t_{1/2} = \frac{\ln(2)}{k_e} = \frac{0.693 \cdot V}{CL}
+$$
 
 #### Oral (First-Order Absorption)
 
+Adding an absorption depot compartment and a first-order rate constant `ka` extends the IV model to extravascular dosing. The `f(depot)` call sets bioavailability; omit it (or set it to 1) for 100% absorption.
+
+```{mermaid}
+%%| fig-cap: "One-compartment oral model: dose enters a depot compartment, is absorbed into central at rate ka (scaled by bioavailability F), and eliminated at rate ke."
+flowchart LR
+    D[ ] -->|"F"| Dp["Depot"]
+    Dp -->|"ka"| C["Central (V)"]
+    C -->|"ke = CL/V"| E[ ]
+    style D fill:none,stroke:none
+    style E fill:none,stroke:none
+```
+
 ```{r}
-#| eval: false
+#| eval: true
 # One-compartment oral
 mod_1cmt_oral <- rxode2({
   # Parameters
@@ -65,7 +111,10 @@ mod_1cmt_oral <- rxode2({
   # ODEs
   d/dt(depot) = -ka * depot
   d/dt(central) = ka * depot - ke * central
-
+  
+  # Bioavailability
+  f(depot) = F
+  
   # Output
   cp = central / V
 })
@@ -75,44 +124,82 @@ ev <- et(amt = 1000, cmt = "depot") %>%
       et(seq(0, 24, by = 0.5))
 
 # Apply bioavailability
-sim <- rxSolve(mod_1cmt_oral, ev, params = c(ka = 1, CL = 10, V = 80, F = 0.8))
+sim <- rxSolve(mod_1cmt_oral, ev)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#4CAF50") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "One-Compartment Oral (First-Order Absorption)") +
+  theme_minimal()
 ```
 
 **Analytical solution**:
 
-$$C_p(t) = \frac{F \cdot Dose \cdot k_a}{V(k_a - k_e)} \left(e^{-k_e \cdot t} - e^{-k_a \cdot t}\right)$$
+$$
+C_p(t) = \frac{F \cdot Dose \cdot k_a}{V(k_a - k_e)} \left(e^{-k_e \cdot t} - e^{-k_a \cdot t}\right)
+$$
 
 #### With Lag Time
 
+Some formulations — enteric-coated tablets, osmotic pumps — show a delay before absorption begins. The `alag()` function specifies this lag time directly inside the model block; rxode2 shifts the absorption clock accordingly.
+
+```{mermaid}
+%%| fig-cap: "Oral model with absorption lag time: absorption is delayed by tlag before the depot begins transferring drug to the central compartment."
+flowchart LR
+    D[ ] -->|"tlag"| Dp["Depot"]
+    Dp -->|"ka"| C["Central (V)"]
+    C -->|"ke = CL/V"| E[ ]
+    style D fill:none,stroke:none
+    style E fill:none,stroke:none
+```
+
 ```{r}
-#| eval: false
+#| eval: true
 # One-compartment with absorption lag
 mod_1cmt_lag <- rxode2({
-  ka = 1.0
-  CL = 10
-  V = 80
-  tlag = 0.5  # 0.5 hour lag
+  ka   = 1.0
+  CL   = 10
+  V    = 80
+  tlag = 0.5   # hours before absorption begins
 
-  # Lag time implementation
-  ka_eff = ifelse(time >= tlag, ka, 0)
+  alag(depot) = tlag   # rxode2 handles the delay
 
   ke = CL / V
-
-  d/dt(depot) = -ka_eff * depot
-  d/dt(central) = ka_eff * depot - ke * central
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - ke * central
 
   cp = central / V
 })
+
+ev_lag <- et(amt = 1000, cmt = "depot") %>%
+          et(seq(0, 24, by = 0.5))
+
+sim <- rxSolve(mod_1cmt_lag, ev_lag)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#FF5722") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "One-Compartment Oral with Absorption Lag Time") +
+  theme_minimal()
 ```
 
 ### Two-Compartment Models
 
-Two-compartment models account for tissue distribution.
+A two-compartment model is appropriate when the concentration-time profile shows a biexponential decline: a faster distribution phase followed by a slower terminal elimination phase. This is common for lipophilic drugs, large-volume-of-distribution compounds, and many biologics administered intravenously. The peripheral compartment represents tissues that equilibrate more slowly with plasma.
+
+```{mermaid}
+%%| fig-cap: "Two-compartment model: drug distributes between a central compartment and a peripheral compartment via intercompartmental clearance Q, with elimination from the central compartment."
+flowchart LR
+    C["Central (V1)"] -->|"Q/V1"| P["Peripheral (V2)"]
+    P -->|"Q/V2"| C
+    C -->|"ke = CL/V1"| E[ ]
+    style E fill:none,stroke:none
+```
 
 #### IV Bolus
 
 ```{r}
-#| eval: false
+#| eval: true
 # Two-compartment IV model
 mod_2cmt_iv <- rxode2({
   # Parameters
@@ -135,42 +222,67 @@ mod_2cmt_iv <- rxode2({
   ct = peripheral / V2        # Tissue concentration
 
   # Derived PK parameters
-  Vss = V1 + V2              # Volume at steady state
+  Vss   = V1 + V2
+  alpha = 0.5 * ((k10 + k12 + k21) + sqrt((k10 + k12 + k21)^2 - 4 * k10 * k21))
+  beta  = 0.5 * ((k10 + k12 + k21) - sqrt((k10 + k12 + k21)^2 - 4 * k10 * k21))
   thalf_alpha = log(2) / alpha
-  thalf_beta = log(2) / beta
+  thalf_beta  = log(2) / beta
 })
+
+ev_2iv <- et(amt = 1000, cmt = "central") %>%
+          et(seq(0, 48, by = 0.5))
+
+sim <- rxSolve(mod_2cmt_iv, ev_2iv)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#2196F3") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Two-Compartment IV Bolus") +
+  theme_minimal()
 ```
 
 **Alternative parameterization (macro-constants)**:
 
 ```{r}
-#| eval: false
+#| eval: true
 # Two-compartment with macro-constants (alpha, beta, A, B)
 mod_2cmt_macro <- rxode2({
   # Macro-constants
-  A = 15     # Intercept fast phase
-  B = 5      # Intercept slow phase
-  alpha = 2  # Fast phase rate
-  beta = 0.1 # Slow phase rate
+  A     = 15    # Intercept fast phase (mg/L)
+  B     = 5     # Intercept slow phase (mg/L)
+  alpha = 2     # Fast phase rate (1/h)
+  beta  = 0.1   # Slow phase rate (1/h)
+  Dose  = 1000  # Dose (mg); used to compute V1
 
-  # Calculate micro-constants
-  V1 = Dose / (A + B)
+  # Derived micro-constants
+  V1  = Dose / (A + B)
   k10 = (alpha * beta) / (A * beta + B * alpha) * (A + B)
   k12 = (A * beta + B * alpha) / (A + B) - k10
   k21 = alpha * beta / k10
 
   # ODEs
-  d/dt(central) = -k10 * central - k12 * central + k21 * peripheral
-  d/dt(peripheral) = k12 * central - k21 * peripheral
+  d/dt(central)    = -k10 * central - k12 * central + k21 * peripheral
+  d/dt(peripheral) =  k12 * central - k21 * peripheral
 
   cp = central / V1
 })
+
+ev_2macro <- et(amt = 1000, cmt = "central") %>%
+             et(seq(0, 48, by = 0.5))
+
+sim <- rxSolve(mod_2cmt_macro, ev_2macro)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#9C27B0") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Two-Compartment IV (Macro-Constant Parameterization)") +
+  theme_minimal()
 ```
 
 #### Oral with Distribution
 
 ```{r}
-#| eval: false
+#| eval: true
 # Two-compartment oral
 mod_2cmt_oral <- rxode2({
   # Absorption
@@ -194,14 +306,36 @@ mod_2cmt_oral <- rxode2({
 
   cp = central / V1
 })
+
+ev_2oral <- et(amt = 1000, cmt = "depot") %>%
+            et(seq(0, 48, by = 0.5))
+
+sim <- rxSolve(mod_2cmt_oral, ev_2oral)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#FF9800") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Two-Compartment Oral") +
+  theme_minimal()
 ```
 
 ### Three-Compartment Models
 
-For drugs with extensive tissue distribution:
+Three-compartment models add a second peripheral compartment to capture drugs with two distinct distribution phases — for example, monoclonal antibodies or certain chemotherapy agents that redistribute from a deep tissue pool long after the central distribution phase has ended. The additional compartment comes at the cost of two extra parameters (Q3, V3) and increased numerical complexity.
+
+```{mermaid}
+%%| fig-cap: "Three-compartment model: central compartment exchanges with a fast peripheral compartment (Q2) and a slow deep peripheral compartment (Q3), with elimination from the central compartment."
+flowchart LR
+    C["Central (V1)"] -->|"Q2/V1"| P2["Fast periph. (V2)"]
+    P2 -->|"Q2/V2"| C
+    C -->|"Q3/V1"| P3["Slow periph. (V3)"]
+    P3 -->|"Q3/V3"| C
+    C -->|"ke = CL/V1"| E[ ]
+    style E fill:none,stroke:none
+```
 
 ```{r}
-#| eval: false
+#| eval: true
 # Three-compartment model
 mod_3cmt <- rxode2({
   # Parameters
@@ -229,32 +363,38 @@ mod_3cmt <- rxode2({
   cp = central / V1
   Vss = V1 + V2 + V3
 })
+
+ev_3cmt <- et(amt = 1000, cmt = "central") %>%
+           et(seq(0, 72, by = 0.5))
+
+sim <- rxSolve(mod_3cmt, ev_3cmt)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#00BCD4") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Three-Compartment IV Bolus") +
+  theme_minimal()
 ```
 
 ## Absorption Models
 
+All absorption models described here plug into the same disposition structures from the previous section: choose a compartmental skeleton (one-, two-, or three-compartment) and then select the absorption variant that matches the formulation and the shape of the observed concentration-time data.
+
 ### Zero-Order Absorption
 
-Constant rate absorption (e.g., sustained release, transdermal):
+Zero-order absorption delivers drug at a constant rate, independent of the amount remaining in the formulation — characteristic of sustained-release tablets, transdermal patches, and controlled-release implants. In rxode2 it is implemented through the event table rather than additional ODEs: setting a `rate` on the dose event produces zero-order input directly into the central compartment.
 
 ```{r}
-#| eval: false
+#| eval: true
 # Zero-order absorption
 mod_zero_order <- rxode2({
-  dur = 4    # Duration of absorption (hours)
   CL = 10
   V = 80
-
-  # Zero-order rate
-  k0 = amt / dur
-
-  # Switch off after duration
-  input = ifelse(time <= dur, k0, 0)
 
   ke = CL / V
 
   # ODE
-  d/dt(central) = input - ke * central
+  d/dt(central) = - ke * central
 
   cp = central / V
 })
@@ -262,37 +402,78 @@ mod_zero_order <- rxode2({
 # Dose with duration
 ev <- et(amt = 1000, rate = 1000/4) %>%  # 4 hour infusion
       et(seq(0, 24, by = 0.5))
+
+sim <- rxSolve(mod_zero_order, events = ev)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#607D8B") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Zero-Order (Constant Rate) Absorption") +
+  theme_minimal()
 ```
 
 ### Mixed Zero and First-Order
 
+Sometimes, drug absorption doesn't behave entirely in the way one would expect, and more complex models are needed. One common approach is to mix zero- and first-order processes - one could imagine a drug slowly being released from its formulation into the gut lumen, from whence it is absorbed via a first-order process.
+
+```{mermaid}
+%%| fig-cap: "Mixed zero/first-order absorption: drug is released into the depot at a constant (zero-order) rate, then absorbed into the central compartment by a first-order process (ka)."
+flowchart LR
+    D[ ] -->|"rate = const."| Dp["Depot"]
+    Dp -->|"ka"| C["Central (V)"]
+    C -->|"ke = CL/V"| E[ ]
+    style D fill:none,stroke:none
+    style E fill:none,stroke:none
+```
+
 ```{r}
-#| eval: false
-# Mixed absorption (flip-flop kinetics)
+#| eval: true
+# Mixed absorption 
 mod_mixed_abs <- rxode2({
-  dur = 2     # Zero-order duration
   ka = 0.5    # First-order rate after zero-order
   CL = 10
   V = 80
 
-  # Zero-order input
-  k0 = ifelse(time <= dur, amt / dur, 0)
-
   ke = CL / V
 
-  d/dt(depot) = k0 - ka * depot
+  d/dt(depot) = - ka * depot
   d/dt(central) = ka * depot - ke * central
 
   cp = central / V
 })
+
+# Zero-order release into depot, then first-order absorption to central
+ev_mixed <- et(amt = 1000, cmt = "depot", rate = 1000 / 4) %>%  # 4 h zero-order release
+            et(seq(0, 24, by = 0.5))
+
+sim <- rxSolve(mod_mixed_abs, events = ev_mixed)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#795548") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Mixed Zero/First-Order Absorption") +
+  theme_minimal()
 ```
 
 ### Transit Compartment Model
 
-Models delayed and/or prolonged absorption:
+Transit compartment models are extremely flexible and can be used to deal with many kinds of complex absorption, especially delayed or prolonged absorption.
+
+```{mermaid}
+%%| fig-cap: "Transit compartment absorption model with 3 fixed transit compartments: dose enters the first transit compartment and passes through the chain at rate ktr = (n+1)/MTT before reaching the absorption depot, from which it is absorbed into the central compartment at rate ka."
+flowchart LR
+    D[ ] --> T1["Transit 1"]
+    T1 -->|"ktr"| T2["Transit 2"]
+    T2 -->|"ktr"| T3["Transit 3"]
+    T3 -->|"ktr"| Dp["Depot"]
+    Dp -->|"ka"| C["Central (V)"]
+    C -->|"ke = CL/V"| E[ ]
+    style D fill:none,stroke:none
+    style E fill:none,stroke:none
+```
 
 ```{r}
-#| eval: false
+#| eval: true
 # Transit compartment absorption
 mod_transit <- rxode2({
   # Transit parameters
@@ -316,46 +497,98 @@ mod_transit <- rxode2({
   cp = central / V
 })
 
-# Dose to first transit compartment
-ev <- et(amt = 1000, cmt = "transit1")
+ev_transit <- et(amt = 1000, cmt = "transit1") %>%
+              et(seq(0, 24, by = 0.5))
+
+sim <- rxSolve(mod_transit, ev_transit)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#E91E63") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Transit Compartment Absorption") +
+  theme_minimal()
 ```
 
-**Alternative: Erlang distribution**:
+Transit models can also be defined in terms of mean transit time (MTT) and number of transit compartments (n), per Savic and colleagues [@Savic2007].
 
 ```{r}
-#| eval: false
-# Erlang absorption (mathematically equivalent)
-mod_erlang <- rxode2({
-  mtt = 2
-  n = 3
-  ktr = (n + 1) / mtt
+mod <- function() {
+  model({
+    cl = 15 # (L/hr)
+    vc = 40 # L
+    ka = 1.5 # 1/hr
+    mtt = 1.75 # hr
+    bio=1
+    n = 3
+    k = cl/vc
+    ktr = (n+1)/mtt
+    ## note that lgammafn is the same as lgamma in R.
+    d/dt(depot) = exp(log(bio*podo(depot))+log(ktr)+n*log(ktr*tad(depot))-
+                        ktr*tad(depot)-lgammafn(n+1))-ka*depot
+    d/dt(cen) = ka*depot-k*cen
+    
+    cp = cen / vc
+  })
+}
 
-  # Use built-in transit functionality
-  bioav(depot) = 1
-  alag(depot) = 0
+et <- et(0, 12, length.out=200) |>
+  et(amt=20, time=0, evid=7)
 
-  CL = 10
-  V = 80
-  ka = ktr
-  ke = CL / V
+transit <- rxSolve(mod, et)
 
-  d/dt(depot) = -ka * depot
-  d/dt(central) = ka * depot - ke * central
+ggplot(as.data.frame(transit), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#3F51B5") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Savic Transit Model (the hard way)") +
+  theme_minimal()
 
-  cp = central / V
-})
+```
+
+As we discussed in Chapter 6, `rxode2` has built-in functionality for Savic-type transit models! You don't need to type out all that complex code, you can just use the `transit()` function. Just remember to use `evid=7` when you define the dose, so that it goes into the special phantom transit depot compartment.
+
+```{r}
+#| eval: true
+mod <- function() {
+  ini({
+    cl = 15 # (L/hr)
+    vc = 40 # L
+    ka = 1.5 # 1/hr
+    mtt = 1.75 # hr
+    bio=1
+    n = 3
+  })
+  model({
+    k           <- cl/vc
+    ktr         <- (n+1)/mtt
+    d/dt(depot) <- transit(n,mtt,bio)-ka*depot
+    d/dt(cen)   <- ka*depot-k*cen
+    
+    cp = cen / vc
+  })
+}
+
+et <- et(0, 12, length.out=200) |>
+  et(amt=20, evid=7)  # put the dose into the phantom "transit" depot compartment
+
+transit <- rxSolve(mod, et)
+
+ggplot(as.data.frame(transit), aes(x = time, y = cp)) +
+  geom_line(linewidth = 0.8, colour = "#3F51B5") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)",
+       title = "Savic Transit Model (the easier way)") +
+  theme_minimal()
 ```
 
 ### Saturable Absorption
 
-Michaelis-Menten absorption:
+Sometimes, actively-transported drugs exhibit saturable absorption, in which rate reaches a maximum as all receptors are occupied. We can model this using a Michaelis-Menten approach.
 
 ```{r}
-#| eval: false
+#| eval: true
 # Saturable absorption
 mod_sat_abs <- rxode2({
   Vmax = 500  # Maximum absorption rate (mg/h)
-  Km = 100    # Michaelis constant (mg)
+  Km = 50    # Michaelis constant (mg)
   CL = 10
   V = 80
 
@@ -369,13 +602,38 @@ mod_sat_abs <- rxode2({
 
   cp = central / V
 })
+
+ev_sat <- et(id = 1:3, amt = c(25, 150, 1000), cmt = "depot") %>%
+          et(seq(0, 24, by = 0.1))
+
+sim    <- rxSolve(mod_sat_abs, ev_sat)
+sim_df <- as.data.frame(sim)
+sim_df$dose   <- c(25, 150, 1000)[sim_df$id]
+sim_df$cp_norm <- sim_df$cp / sim_df$dose * 25  # rescale to a 25 mg reference dose
+
+ggplot(sim_df, aes(x = time, y = cp_norm, colour = factor(id))) +
+  geom_line(linewidth = 0.8) +
+  scale_colour_manual(
+    values = c("#4CAF50", "#FF9800", "#F44336"),
+    labels = c("25 mg (0.5 \u00d7 Km)", "150 mg (3 \u00d7 Km)", "1000 mg (20 \u00d7 Km)"),
+    name   = "Dose"
+  ) +
+  labs(
+    x        = "Time (h)",
+    y        = "Dose-normalised concentration (mg/L per 25 mg dose)",
+    title    = "Saturable Absorption: Dose-Normalised Profiles",
+    subtitle = "With linear absorption the curves would overlap;\nsaturation delays and broadens the peak at higher doses"
+  ) +
+  theme_minimal()
 ```
 
 ## Elimination Models
 
+Elimination models describe how drug is removed from the central compartment. They are independent of the absorption model and can be mixed and matched with any disposition structure. Linear elimination is by far the most common, but saturable pathways become important when doses approach or exceed the capacity of the clearing organ.
+
 ### Linear Elimination
 
-Standard first-order:
+First-order (linear) elimination is the default assumption: the rate of elimination is proportional to concentration, so the half-life is constant across doses. It is governed by a single rate constant `ke = CL / V`.
 
 ```{r}
 #| eval: false
@@ -385,13 +643,24 @@ d/dt(central) = -ke * central
 
 ### Michaelis-Menten (Nonlinear) Elimination
 
+Sometimes, as with absorption, elimination pathways can become saturated.
+
+```{mermaid}
+%%| fig-cap: "Michaelis-Menten (nonlinear) elimination: the elimination rate is concentration-dependent, approaching Vmax as concentration greatly exceeds Km."
+flowchart LR
+    D[ ] --> C["Central (V)"]
+    C -->|"Vmax·cp / (Km + cp)"| E[ ]
+    style D fill:none,stroke:none
+    style E fill:none,stroke:none
+```
+
 ```{r}
-#| eval: false
+#| eval: true
 # Michaelis-Menten elimination
 mod_mm <- rxode2({
   Vmax = 50   # Maximum elimination rate (mg/h)
-  Km = 10     # Michaelis constant (mg/L)
-  V = 80      # Volume (L)
+  Km   = 5    # Michaelis constant (mg/L); central amount at saturation = Km * V = 400 mg
+  V    = 80   # Volume (L)
 
   # Concentration
   cp = central / V
@@ -400,44 +669,116 @@ mod_mm <- rxode2({
   d/dt(central) = -Vmax * cp / (Km + cp)
 })
 
-# Example: High dose shows nonlinearity
-ev <- et(amt = c(100, 500, 2000), cmt = "central") %>%
-      et(seq(0, 48, by = 1))
+# Doses chosen to span below, near, and well above Km (= 5 mg/L × 80 L = 400 mg)
+ev_mm <- et(id=1:3, amt = c(100, 500, 2000), cmt = "central") %>%
+         et(seq(0, 96, by = 1))
+
+sim <- rxSolve(mod_mm, events = ev_mm)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp, colour = factor(id))) +
+  geom_line(linewidth = 0.8) +
+  scale_y_log10() +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("100 mg (0.25\u00d7Km)", "500 mg (1.25\u00d7Km)", "2000 mg (5\u00d7Km)"),
+    name   = "Dose"
+  ) +
+  labs(x = "Time (h)", y = "Concentration (mg/L, log scale)",
+       title = "Michaelis-Menten Elimination: Dose-Dependent Kinetics",
+       subtitle = "Straight line on log scale = linear kinetics; concave curve = saturation") +
+  theme_minimal()
 ```
 
 ### Parallel Linear and Nonlinear Elimination
 
+Combined linear and nonlinear elimination is also quite common.
+
+```{mermaid}
+%%| fig-cap: "Parallel linear and nonlinear elimination: drug is removed from the central compartment simultaneously by a first-order (linear) pathway and a saturable Michaelis-Menten pathway."
+flowchart LR
+    D[ ] --> C["Central (V)"]
+    C -->|"CL"| E1[ ]
+    C -->|"Vmax·cp / (Km + cp)"| E2[ ]
+    style D  fill:none,stroke:none
+    style E1 fill:none,stroke:none
+    style E2 fill:none,stroke:none
+```
+
 ```{r}
-#| eval: false
+#| eval: true
 # Combined linear + nonlinear
 mod_mixed_elim <- rxode2({
   # Linear pathway
-  CL_linear = 5
+  CL_linear = 2    # L/h
 
   # Nonlinear pathway
-  Vmax = 30
-  Km = 10
+  Vmax = 40        # mg/h
+  Km   = 5         # mg/L; amount at Km = Km * V = 200 mg
 
-  V = 80
+  V  = 40          # L
   cp = central / V
 
   # Combined elimination
-  elim_linear = CL_linear * cp
+  elim_linear    = CL_linear * cp
   elim_nonlinear = Vmax * cp / (Km + cp)
 
-  d/dt(central) = -(elim_linear + elim_nonlinear) * V
+  d/dt(central) = -(elim_linear + elim_nonlinear)
 
   # Track pathways
   fraction_linear = elim_linear / (elim_linear + elim_nonlinear)
 })
+
+# Doses span below, at, and above Km (= 5 mg/L x 40 L = 200 mg)
+# Terminal t1/2 (cp << Km): 0.693 * V / (CL_linear + Vmax/Km) = 0.693 * 40 / 10 = 2.8 h
+# Apparent t1/2 (cp >> Km): 0.693 * V / CL_linear = 0.693 * 40 / 2 = 13.9 h
+ev_melim <- et(id = 1:3, amt = c(40, 200, 1000), cmt = "central") %>%
+            et(seq(0, 48, by = 0.5))
+
+sim <- rxSolve(mod_mixed_elim, ev_melim)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp, colour = factor(id))) +
+  geom_line(linewidth = 0.8) +
+  scale_y_log10() +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("40 mg (0.2\u00d7Km)", "200 mg (1\u00d7Km)", "1000 mg (5\u00d7Km)"),
+    name   = "Dose"
+  ) +
+  labs(x = "Time (h)", y = "Concentration (mg/L, log scale)",
+       title = "Parallel Linear + Nonlinear Elimination",
+       subtitle = "All curves converge to the same terminal slope (MM unsaturated);\nhigh doses show a slower initial decline while the MM pathway is saturated") +
+  theme_minimal()
 ```
 
 ## Target-Mediated Drug Disposition (TMDD)
 
+Target-mediated drug disposition (TMDD) is a pharmacokinetic (PK) phenomenon in which high-affinity binding of a drug to its target significantly influences the drug's distribution, metabolism, and elimination. It causes nonlinear, dose-dependent, and often rapid clearance at lower concentrations, commonly seen with biologics and some small molecules [@mager_target-mediated_2006; @Gibiansky2012a; @Dua2015].
+
 ### Full TMDD Model
 
+Full TMDD systems are quite challenging to estimate, but simulating them is perfectly achievable. Here is one way.
+
+```{mermaid}
+%%| fig-cap: "Full TMDD model: free drug binds target with second-order rate kon (and dissociates at koff) to form a drug-target complex, which is eliminated by internalization (kint). Free drug is also cleared linearly (CL/V). Target is synthesised at ksyn and degraded at kdeg."
+flowchart LR
+    D[ ]  -->|"dose"| Dr["Drug"]
+    Dr    -->|"CL/V"| E1[ ]
+    Dr    -->|"kon"| Cx["Complex"]
+    Cx    -->|"koff"| Dr
+    S[ ]  -->|"ksyn"| Tg["Target"]
+    Tg    -->|"kdeg"| E3[ ]
+    Tg    -->|"kon"| Cx
+    Cx    -->|"koff"| Tg
+    Cx    -->|"kint"| E2[ ]
+    style D  fill:none,stroke:none
+    style S  fill:none,stroke:none
+    style E1 fill:none,stroke:none
+    style E2 fill:none,stroke:none
+    style E3 fill:none,stroke:none
+```
+
 ```{r}
-#| eval: false
+#| eval: true
 # Full TMDD model
 mod_tmdd_full <- rxode2({
   # PK parameters
@@ -465,6 +806,10 @@ mod_tmdd_full <- rxode2({
 })
 
 # Initial conditions
+# These can also be specified within the model itself, e.g.
+#   drug(0)    = 0
+#   target(0)  = 100
+#   complex(0) = 0
 inits <- c(drug = 0, target = 100, complex = 0)
 params <- c(CL = 0.5, V = 5, kon = 100, koff = 10, kdeg = 0.1,
             R0 = 100, kint = 0.05)
@@ -472,81 +817,424 @@ params <- c(CL = 0.5, V = 5, kon = 100, koff = 10, kdeg = 0.1,
 ev <- et(amt = 500, cmt = "drug") %>%
       et(seq(0, 168, by = 1))
 
-sim <- rxSolve(mod_tmdd_full, ev, params = params, inits = inits,
-               atol = 1e-10, rtol = 1e-8)
+sim    <- rxSolve(mod_tmdd_full, ev, params = params, inits = inits,
+                  atol = 1e-10, rtol = 1e-8)
+sim_df <- as.data.frame(sim)
+
+ggplot(sim_df) +
+  geom_ribbon(aes(x = time, ymin = drug_free, ymax = drug_total),
+              fill = "#F44336", alpha = 0.15) +
+  geom_line(aes(x = time, y = drug_total, colour = "Total drug"), linewidth = 0.8) +
+  geom_line(aes(x = time, y = drug_free,  colour = "Free drug"),  linewidth = 0.8) +
+  scale_colour_manual(values = c("Total drug" = "#2196F3", "Free drug" = "#9C27B0"),
+                      name = NULL) +
+  labs(x = "Time (h)", y = "Drug (nM)",
+       title = "Full TMDD: Free vs Total Drug Concentration",
+       subtitle = "Shaded area = drug bound to target (complex)") +
+  theme_minimal()
 ```
 
 ### Quasi-Equilibrium (QE) TMDD
 
-Assumes fast binding (kon and koff large):
+TMDD models have many parameters, and as mentioned, estimating parameters for them can be challenging. Simpler models based on approximations have been developed to help make fitting TMDD models more feasible. The first of these was the quasi-equilibrium (QE) model (also known as the rapid binding model) [@Mager2005].
+
+```{mermaid}
+%%| fig-cap: "QE-TMDD model: only total drug and total receptor are tracked as ODEs. Free drug, free receptor, and complex are computed algebraically at each time point assuming rapid binding equilibrium (dotted arrows, governed by Kd = koff/kon). Linear clearance acts on free drug; internalization and degradation remove complex and free receptor respectively."
+flowchart LR
+    D[ ]  --> At["Total drug"]
+    At    -->|"CL/V · free_c"| E1[ ]
+    S[ ]  -->|"rsyn"| Rt["Total receptor"]
+    Rt    -->|"kdeg · free_r"| E3[ ]
+    At    -. "Kd" .-> Cx["Complex (RC)"]
+    Rt    -. "Kd" .-> Cx
+    Cx    -->|"kint"| E2[ ]
+    style D  fill:none,stroke:none
+    style S  fill:none,stroke:none
+    style E1 fill:none,stroke:none
+    style E2 fill:none,stroke:none
+    style E3 fill:none,stroke:none
+```
 
 ```{r}
-#| eval: false
+#| eval: true
 # QE-TMDD (simplified)
 mod_tmdd_qe <- rxode2({
-  CL = 0.5
-  V = 5
-  KD = 10      # Equilibrium dissociation constant (koff/kon)
-  kdeg = 0.1
-  ksyn = kdeg * R0
+  CL   = 0.1
+  V    = 3
+  kd   = 0.1      # Equilibrium dissociation constant (koff/kon)
+  kdeg = 0.01
+  rsyn = 0.05
   kint = 0.05
 
-  # Algebraic equations for quasi-equilibrium
-  drug_total = central / V
-  target_total = target + complex
+  r0   = rsyn/kdeg  # Baseline Receptor (Total = Free at t=0)
 
-  # Solve quadratic for free drug
-  a = 1
-  b = KD + target_total - drug_total
-  c = -drug_total * KD
-  drug_free = (-b + sqrt(b^2 - 4*a*c)) / (2*a)
-
-  complex = drug_total - drug_free
-  target = target_total - complex
-
+  atot = total_drug/V
+  rtot = total_receptor/V
+  
+  a_quad = 1
+  b_quad = kd + rtot - atot
+  c_quad = -kd * atot
+ 
+  free_c = 0.5 * (sqrt(b_quad^2 - 4*a_quad*c_quad)-b_quad)
+ 
+  # --- Solve for Complex (RC) and Free Receptor (R) ---
+  rc     = (rtot * free_c) / (kd + free_c)
+  free_r = rtot - rc
+    
   # ODEs
-  d/dt(central) = -CL * drug_free - kint * complex * V
-  d/dt(target_total) = ksyn - kdeg * target - kint * complex
+  d/dt(total_drug)     = -(CL/V)*free_c - kint*rc*V
+  d/dt(total_receptor) = rsyn*V - kdeg*free_r*V - kint*rc*V
 
-  cp = drug_free
+  cp = free_c
 })
+
+ev <- et(id=1:10, amt = seq(100,1000,by=100), cmt = "total_drug") %>%
+      et(seq(0, 168, by = 1))
+
+# total_receptor baseline = (rsyn/kdeg) * V = (0.05/0.01) * 3 = 15
+sim <- rxSolve(mod_tmdd_qe, ev,
+               inits = c(total_drug = 0, total_receptor = 15),
+               atol = 1e-10, rtol = 1e-8)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp, colour = factor(id))) +
+  geom_line(linewidth = 0.7) +
+  scale_y_log10() +
+  scale_colour_viridis_d(name = "Dose",
+                         labels = paste0(seq(100, 1000, by = 100), " units")) +
+  labs(x = "Time (h)", y = "Free drug concentration (log scale)",
+       title = "QE-TMDD: Dose-Dependent Pharmacokinetics",
+       subtitle = "Low doses: rapid target-mediated clearance; high doses: target saturates") +
+  theme_minimal()
 ```
+
+::: callout-note
+## Initial conditions in `rxode2` blocks
+
+Throughout this chapter, initial conditions are passed via the `inits` argument of `rxSolve()`, with any expression-based values pre-computed outside the model. The `cmt(0) = value` syntax is, however, fully valid `rxode2` code as well, and works correctly when used as part of the model specification. It's often more convenient that pre-computing starting values.
+:::
 
 ### Quasi-Steady-State (QSS) TMDD
 
-Assumes target production/degradation slow:
+The QSS model is similar, but it assumes that the binding rate is balanced by the sum of the dissociation and internalization rates [@Gibiansky2008].
+
+```{mermaid}
+%%| fig-cap: "QSS-TMDD model: identical ODE structure to the QE model, but the quasi-steady-state constant Kss = (koff + kint)/kon replaces Kd. This accounts for the loss of complex through internalization when computing the algebraic equilibrium."
+flowchart LR
+    D[ ]  --> At["Total drug"]
+    At    -->|"CL/V · free_c"| E1[ ]
+    S[ ]  -->|"rsyn"| Rt["Total receptor"]
+    Rt    -->|"kdeg · free_r"| E3[ ]
+    At    -. "Kss" .-> Cx["Complex (RC)"]
+    Rt    -. "Kss" .-> Cx
+    Cx    -->|"kint"| E2[ ]
+    style D  fill:none,stroke:none
+    style S  fill:none,stroke:none
+    style E1 fill:none,stroke:none
+    style E2 fill:none,stroke:none
+    style E3 fill:none,stroke:none
+```
 
 ```{r}
-#| eval: false
+#| eval: true
 # QSS-TMDD
 mod_tmdd_qss <- rxode2({
-  CL = 0.5
-  V = 5
-  KSS = 10     # Steady-state constant
-  kint = 0.05
-  Rtot = 100   # Total target (constant)
+  CL   = 0.1
+  V    = 3
+  kss  = 0.05
+  r0   = 5            # Baseline receptor concentration (nM); rsyn/kdeg at steady state
+  kdeg = 0.01
+  kint = 0.03
 
-  # QSS approximation
-  drug_total = central / V
-  complex = (Rtot * drug_total) / (KSS + drug_total)
-  drug_free = drug_total - complex
+  rsyn = r0 * kdeg
 
-  # ODE
-  d/dt(central) = -CL * drug_free - kint * complex * V
+  atot = total_drug/V
+  rtot = total_receptor/V
 
-  cp = drug_free
-  occupancy = 100 * complex / Rtot
+  b_quad = kss + rtot - atot
+ 
+  free_c = 0.5 * (sqrt(b_quad^2 + 4*kss * atot) - b_quad)
+ 
+  rc     = (rtot * free_c) / (kss + free_c)
+  free_r = rtot - rc
+    
+  # ODEs
+  d/dt(total_drug)     = -(CL/V) * free_c - kint*rc*V
+  d/dt(total_receptor) = rsyn*V - kdeg*free_r*V - kint*rc*V
+
+  cp = free_c
 })
+
+ev <- et(id=1:10, amt = seq(100,1000,by=100), 
+         cmt = "total_drug") %>%
+      et(seq(0, 168, by = 1))
+
+# total_receptor baseline = r0 * V = 5 * 3 = 15
+sim <- rxSolve(mod_tmdd_qss, ev,
+               inits = c(total_drug = 0, total_receptor = 15),
+               atol = 1e-10, rtol = 1e-8)
+
+ggplot(as.data.frame(sim), aes(x = time, y = cp, colour = factor(id))) +
+  geom_line(linewidth = 0.7) +
+  scale_y_log10() +
+  scale_colour_viridis_d(name = "Dose",
+                         labels = paste0(seq(100, 1000, by = 100), " units")) +
+  labs(x = "Time (h)", y = "Free drug concentration (log scale)",
+       title = "QSS-TMDD: Dose-Dependent Pharmacokinetics",
+       subtitle = "Quasi-steady-state: binding rate balances dissociation plus internalization") +
+  theme_minimal()
+```
+
+## Physiologically Based Pharmacokinetic (PBPK) Models
+
+Physiologically based pharmacokinetic (PBPK) models replace the abstract compartments of classical PK with anatomically meaningful spaces — organs, tissues, and blood pools connected by measured blood flows. In contrast with the PK models we have considered so far, they have an explicitly mechanistic basis: volumes and flows are derived from physiology, scaled allometrically to body weight rather than fitted to data. Concentrations in any modelled organ are directly available, enabling target-site rather than plasma-surrogate reasoning, and in particular, adjusting physiological parameters for a special population (paediatric, renally impaired, obese) does not require re-estimating the model. This particularly helpful with paediatric scaling.
+
+The trade-off is complexity: a typical whole-body PBPK model tracks fifteen or more compartments and requires tissue:blood partition coefficients for each organ.
+
+The example below implements a published PBPK model for mavoglurant (an mGluR5 antagonist) [@Wendling2016]. Six tissue:blood partition coefficients and the intrinsic hepatic clearance are estimated parameters; all remaining partition coefficients, blood flows, and organ volumes are fixed physiological quantities.
+
+```{r}
+#| eval: true
+# PBPK model for mavoglurant (Wendling et al.)
+# Estimated parameters: KbBR, KbMU, KbAD, CLint, KbBO, KbRB (initial estimates used)
+# All other partition coefficients, flows, and volumes are fixed physiological quantities
+mod_pbpk <- rxode2({
+  # Estimated partition coefficients (tissue:blood) and intrinsic clearance
+  KbBR  = exp(1.1)    # Brain
+  KbMU  = exp(0.3)    # Muscle
+  KbAD  = exp(2.0)    # Adipose
+  CLint = exp(7.6)    # Intrinsic hepatic clearance (mL/h)
+  KbBO  = exp(0.03)   # Bone
+  KbRB  = exp(0.3)    # Rest of body
+
+  # Fixed tissue:blood partition coefficients
+  KbLU = exp( 0.8334)
+  KbHT = exp( 1.1205)
+  KbSK = exp(-0.5238)
+  KbSP = exp( 0.3224)
+  KbPA = exp( 0.3224)
+  KbLI = exp( 1.7604)
+  KbST = exp( 0.3224)
+  KbGU = exp( 1.2026)
+  KbKI = exp( 1.3171)
+
+  # Protein binding
+  BP  = 0.61     # Blood:plasma concentration ratio
+  fup = 0.028    # Unbound fraction in plasma
+  fub = fup / BP
+
+  # Cardiac output and regional blood flows (L/h), allometrically scaled to WT (kg)
+  CO  = (187.00 * WT^0.81) * 60 / 1000
+  QHT = 4.0  * CO / 100
+  QBR = 12.0 * CO / 100
+  QMU = 17.0 * CO / 100
+  QAD = 5.0  * CO / 100
+  QSK = 5.0  * CO / 100
+  QSP = 3.0  * CO / 100
+  QPA = 1.0  * CO / 100
+  QLI = 25.5 * CO / 100
+  QST = 1.0  * CO / 100
+  QGU = 14.0 * CO / 100
+  QHA = QLI - (QSP + QPA + QST + QGU)
+  QBO = 5.0  * CO / 100
+  QKI = 19.0 * CO / 100
+  QRB = CO - (QHT + QBR + QMU + QAD + QSK + QLI + QBO + QKI)
+  QLU = QHT + QBR + QMU + QAD + QSK + QLI + QBO + QKI + QRB
+
+  # Organ volumes (L), allometrically scaled to WT (kg)
+  VLU = (0.76  * WT / 100) / 1.051
+  VHT = (0.47  * WT / 100) / 1.030
+  VBR = (2.00  * WT / 100) / 1.036
+  VMU = (40.00 * WT / 100) / 1.041
+  VAD = (21.42 * WT / 100) / 0.916
+  VSK = (3.71  * WT / 100) / 1.116
+  VSP = (0.26  * WT / 100) / 1.054
+  VPA = (0.14  * WT / 100) / 1.045
+  VLI = (2.57  * WT / 100) / 1.040
+  VST = (0.21  * WT / 100) / 1.050
+  VGU = (1.44  * WT / 100) / 1.043
+  VBO = (14.29 * WT / 100) / 1.990
+  VKI = (0.44  * WT / 100) / 1.050
+  VAB = (2.81  * WT / 100) / 1.040
+  VVB = (5.62  * WT / 100) / 1.040
+  VRB = (3.86  * WT / 100) / 1.040
+
+  # Venous blood concentration (observed endpoint)
+  C15 = Venous_Blood / (VVB * BP / 1000)
+
+  # ODEs: each tissue follows flow-limited distribution
+  d/dt(Lungs)   = QLU * (Venous_Blood/VVB - Lungs/KbLU/VLU)
+  d/dt(Heart)   = QHT * (Arterial_Blood/VAB - Heart/KbHT/VHT)
+  d/dt(Brain)   = QBR * (Arterial_Blood/VAB - Brain/KbBR/VBR)
+  d/dt(Muscles) = QMU * (Arterial_Blood/VAB - Muscles/KbMU/VMU)
+  d/dt(Adipose) = QAD * (Arterial_Blood/VAB - Adipose/KbAD/VAD)
+  d/dt(Skin)    = QSK * (Arterial_Blood/VAB - Skin/KbSK/VSK)
+  d/dt(Spleen)  = QSP * (Arterial_Blood/VAB - Spleen/KbSP/VSP)
+  d/dt(Pancreas)= QPA * (Arterial_Blood/VAB - Pancreas/KbPA/VPA)
+  d/dt(Liver)   = QHA * Arterial_Blood/VAB        +
+                  QSP * Spleen/KbSP/VSP            +
+                  QPA * Pancreas/KbPA/VPA          +
+                  QST * Stomach/KbST/VST           +
+                  QGU * Gut/KbGU/VGU               -
+                  CLint * fub * Liver/KbLI/VLI     -
+                  QLI * Liver/KbLI/VLI
+  d/dt(Stomach) = QST * (Arterial_Blood/VAB - Stomach/KbST/VST)
+  d/dt(Gut)     = QGU * (Arterial_Blood/VAB - Gut/KbGU/VGU)
+  d/dt(Bones)   = QBO * (Arterial_Blood/VAB - Bones/KbBO/VBO)
+  d/dt(Kidneys) = QKI * (Arterial_Blood/VAB - Kidneys/KbKI/VKI)
+  d/dt(Arterial_Blood) = QLU * (Lungs/KbLU/VLU - Arterial_Blood/VAB)
+  d/dt(Venous_Blood)   = QHT * Heart/KbHT/VHT       +
+                         QBR * Brain/KbBR/VBR        +
+                         QMU * Muscles/KbMU/VMU      +
+                         QAD * Adipose/KbAD/VAD      +
+                         QSK * Skin/KbSK/VSK         +
+                         QLI * Liver/KbLI/VLI        +
+                         QBO * Bones/KbBO/VBO        +
+                         QKI * Kidneys/KbKI/VKI      +
+                         QRB * Rest_of_Body/KbRB/VRB -
+                         QLU * Venous_Blood/VVB
+  d/dt(Rest_of_Body) = QRB * (Arterial_Blood/VAB - Rest_of_Body/KbRB/VRB)
+})
+```
+
+```{r}
+#| eval: true
+#| fig-height: 4
+# 25 mg infused at 75 mg/h (20-min infusion) into venous blood; 70-kg subject
+ev_pbpk  <- et(amt = 25, cmt = "Venous_Blood", rate = 75) %>%
+            et(seq(0, 12, by = 0.05))
+
+sim_pbpk <- as.data.frame(rxSolve(mod_pbpk, c(WT = 70), ev_pbpk))
+
+ggplot(sim_pbpk, aes(x = time, y = C15)) +
+  geom_vline(xintercept = 25 / 75, linetype = "dotted", colour = "grey50") +
+  geom_line(linewidth = 0.9, colour = "#1565C0") +
+  scale_y_log10() +
+  labs(x = "Time (h)", y = "Venous blood concentration (log scale)",
+       title = "Mavoglurant PBPK: 25 mg IV infusion at 75 mg/h",
+       subtitle = "Dotted line: end of infusion (t = 0.33 h)  |  70-kg subject  |  initial parameter estimates") +
+  theme_minimal()
 ```
 
 ## Indirect Response Models
 
-Four types based on where drug affects response:
+Many drug effects are mediated indirectly: the drug does not act on the response variable itself but modifies the rate at which the response is produced or removed. Dayneka et al. [-@Dayneka1993] formalised four canonical indirect response (IDR) models built around a turnover equation:
+
+$$\frac{dR}{dt} = k_{in} - k_{out} \cdot R$$
+
+At baseline ($dR/dt = 0$), the response $R_0 = k_{in}/k_{out}$. The drug perturbs either $k_{in}$ or $k_{out}$ through an inhibitory or stimulatory function. All four types therefore share the same structure and parameters — only the position of the drug effect term changes.
+
+| Type | Effect on | Drug action |
+|------|-----------|-------------|
+| I    | $k_{in}$  | Inhibition  |
+| II   | $k_{out}$ | Inhibition  |
+| III  | $k_{in}$  | Stimulation |
+| IV   | $k_{out}$ | Stimulation |
+
+IDR models produce delayed, sustained responses — the hallmark of most anti-inflammatory, haematological, and endocrine endpoints. They are also the building block for the more complex turnover and precursor-pool models that follow.
 
 ### Type I: Inhibition of Production
 
+A drug that inhibits the production of the response (e.g., a drug that suppresses inflammatory cytokine synthesis). At high concentrations the response falls; it recovers when drug is cleared.
+
 ```{r}
-#| eval: false
+#| echo: false
+#| include: false
+# Dayneka-style IDR diagram:
+#   - filled dots as source/sink
+#   - kin / kout as labelled arrows (no boxes)
+#   - R as a central box
+#   - inhibition shown with a T-bar; stimulation with a filled arrowhead
+draw_idr_diagram <- function(target = c("production", "loss"),
+                              effect = c("inhibit", "stimulate")) {
+  target <- match.arg(target)
+  effect <- match.arg(effect)
+
+  # x positions
+  src_x    <- 0.5    # source dot
+  kin_mid  <- 1.75   # midpoint of kin arrow
+  resp_l   <- 2.8    # response box left edge
+  resp_r   <- 5.2    # response box right edge
+  resp_x   <- 4.0    # response box centre
+  kout_mid <- 6.25   # midpoint of kout arrow
+  snk_x    <- 7.5    # sink dot
+
+  y_main  <- 1.0     # main axis
+  bh      <- 0.35    # response box half-height
+  y_drug  <- -0.25   # drug label y
+  y_start <- y_drug + 0.14   # bottom of dashed line
+  y_tip   <- y_main          # top of dashed line (on the arrow)
+
+  target_x <- if (target == "production") kin_mid else kout_mid
+  eff_col  <- if (effect == "inhibit") "#C62828" else "#2E7D32"
+
+  p <- ggplot() +
+    # source / sink dots
+    #annotate("point", x = src_x, y = y_main, size = 4, colour = "grey30") +
+    #annotate("point", x = snk_x, y = y_main, size = 4, colour = "grey30") +
+    # kin arrow (source → response box)
+    annotate("segment",
+             x = src_x, xend = resp_l, y = y_main, yend = y_main,
+             arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+             linewidth = 0.8) +
+    # kout arrow (response box → sink)
+    annotate("segment",
+             x = resp_r, xend = snk_x, y = y_main, yend = y_main,
+             arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+             linewidth = 0.8) +
+    # response box
+    annotate("rect",
+             xmin = resp_l, xmax = resp_r,
+             ymin = y_main - bh, ymax = y_main + bh,
+             fill = "#E8EAF6", colour = "#3949AB", linewidth = 0.9) +
+    # rate labels (above arrows)
+    annotate("text", x = kin_mid,  y = y_main + 0.2,
+             label = "kin",  size = 3.8, fontface = "italic") +
+    annotate("text", x = kout_mid, y = y_main + 0.2,
+             label = "kout", size = 3.8, fontface = "italic") +
+    # R label inside response box
+    annotate("text", x = resp_x, y = y_main,
+             label = "R", size = 5.5, fontface = "bold", colour = "#3949AB") +
+    # drug label
+    annotate("text", x = target_x, y = y_drug,
+             label = "Drug (cp)", size = 3.3, colour = eff_col,
+             fontface = "italic") +
+    # dashed line from drug to arrow
+    annotate("segment",
+             x = target_x, xend = target_x,
+             y = y_start, yend = y_tip,
+             linetype = "dashed", colour = eff_col, linewidth = 0.7)
+
+  # tip: T-bar for inhibition, filled arrowhead for stimulation
+  if (effect == "inhibit") {
+    p <- p +
+      annotate("segment",
+               x    = target_x - 0.2, xend = target_x + 0.2,
+               y    = y_tip,          yend = y_tip,
+               colour = eff_col, linewidth = 1.6)
+  } else {
+    p <- p +
+      annotate("segment",
+               x = target_x, xend = target_x,
+               y = y_start,  yend = y_tip,
+               linetype = "dashed", colour = eff_col, linewidth = 0.7,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"))
+  }
+
+  p +
+    theme_void() +
+    coord_cartesian(xlim = c(0, 8), ylim = c(-0.65, 1.6))
+}
+```
+
+```{r}
+#| echo: false
+#| fig-height: 2.2
+#| fig-cap: "IDR Type I: drug inhibits the production rate kin. The response falls below baseline during treatment and recovers as drug is cleared."
+draw_idr_diagram(target = "production", effect = "inhibit")
+```
+
+```{r}
+#| eval: true
 # IDR Type I: Inhibition of kin
 mod_idr1 <- rxode2({
   # PK
@@ -560,8 +1248,8 @@ mod_idr1 <- rxode2({
   cp = central / V
 
   # PD
-  kin = 10      # Production rate (units/h)
-  kout = 0.1    # Loss rate (1/h)
+  kin = 0.1       # Production rate (units/h)
+  kout = kin    # Loss rate (1/h)
   IC50 = 5      # Concentration for 50% inhibition (mg/L)
   Imax = 1      # Maximum inhibition (0-1)
 
@@ -575,14 +1263,49 @@ mod_idr1 <- rxode2({
   R0 = kin / kout
 })
 
-# Start at baseline
-inits <- c(depot = 0, central = 0, response = 100)
+ev_idr1 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+           et(seq(0, 72, by = 0.5))
+
+sim_idr1 <- rxSolve(mod_idr1, ev_idr1, inits = c(response = 1))
+
+sim_df  <- as.data.frame(sim_idr1)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Response (units)", value = sim_df$response)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = factor(id))) +
+  geom_hline(
+    data = data.frame(panel = "Response (units)", yint = 1),
+    aes(yintercept = yint), linetype = "dashed", colour = "grey50"
+  ) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("200 mg", "500 mg", "1000 mg"), name = "Dose"
+  ) +
+  labs(x = "Time (h)", y = NULL,
+       title = "IDR Type I: Inhibition of Production",
+       subtitle = "Drug suppresses kin; response falls below baseline then recovers as drug clears") +
+  theme_minimal()
 ```
 
 ### Type II: Inhibition of Loss
 
+A drug that inhibits the removal of the response — for example, a drug that blocks the breakdown of an endogenous mediator. The response rises above baseline and plateaus, then returns to baseline as drug is eliminated.
+
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-height: 2.2
+#| fig-cap: "IDR Type II: drug inhibits the loss rate kout. The response accumulates above baseline and returns to baseline once drug is eliminated."
+draw_idr_diagram(target = "loss", effect = "inhibit")
+```
+
+```{r}
+#| eval: true
 # IDR Type II: Inhibition of kout
 mod_idr2 <- rxode2({
   # PK (same as above)
@@ -596,8 +1319,8 @@ mod_idr2 <- rxode2({
   cp = central / V
 
   # PD
-  kin = 10
-  kout = 0.1
+  kin  = 0.1
+  kout = kin
   IC50 = 5
   Imax = 1
 
@@ -609,12 +1332,50 @@ mod_idr2 <- rxode2({
 
   R0 = kin / kout
 })
+
+ev_idr2 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+           et(seq(0, 72, by = 0.5))
+
+sim_idr2 <- rxSolve(mod_idr2, ev_idr2, inits = c(response = 1))
+
+sim_df  <- as.data.frame(sim_idr2)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Response (units)", value = sim_df$response)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = factor(id))) +
+  geom_hline(
+    data = data.frame(panel = "Response (units)", yint = 1),
+    aes(yintercept = yint), linetype = "dashed", colour = "grey50"
+  ) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("200 mg", "500 mg", "1000 mg"), name = "Dose"
+  ) +
+  labs(x = "Time (h)", y = NULL,
+       title = "IDR Type II: Inhibition of Loss",
+       subtitle = "Drug slows kout; response rises above baseline then recovers as drug clears") +
+  theme_minimal()
 ```
 
 ### Type III: Stimulation of Production
 
+A drug that stimulates production of the response — for example, erythropoietin stimulating red blood cell production. The response rises and reaches a new steady state proportional to the degree of stimulation, then returns to baseline once drug is cleared.
+
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-height: 2.2
+#| fig-cap: "IDR Type III: drug stimulates the production rate kin. The response rises above baseline and returns to baseline once drug is eliminated."
+draw_idr_diagram(target = "production", effect = "stimulate")
+```
+
+```{r}
+#| eval: true
 # IDR Type III: Stimulation of kin
 mod_idr3 <- rxode2({
   # PK
@@ -628,8 +1389,8 @@ mod_idr3 <- rxode2({
   cp = central / V
 
   # PD
-  kin = 10
-  kout = 0.1
+  kin  = 0.1
+  kout = kin
   EC50 = 5      # Concentration for 50% stimulation
   Emax = 2      # Maximum stimulation (fold increase)
 
@@ -641,12 +1402,50 @@ mod_idr3 <- rxode2({
 
   R0 = kin / kout
 })
+
+ev_idr3 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+           et(seq(0, 72, by = 0.5))
+
+sim_idr3 <- rxSolve(mod_idr3, ev_idr3, inits = c(response = 1))
+
+sim_df  <- as.data.frame(sim_idr3)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Response (units)", value = sim_df$response)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = factor(id))) +
+  geom_hline(
+    data = data.frame(panel = "Response (units)", yint = 1),
+    aes(yintercept = yint), linetype = "dashed", colour = "grey50"
+  ) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("200 mg", "500 mg", "1000 mg"), name = "Dose"
+  ) +
+  labs(x = "Time (h)", y = NULL,
+       title = "IDR Type III: Stimulation of Production",
+       subtitle = "Drug enhances kin; response rises above baseline then recovers as drug clears") +
+  theme_minimal()
 ```
 
 ### Type IV: Stimulation of Loss
 
+A drug that accelerates the removal of the response — for example, a drug that enhances metabolic clearance of a disease biomarker. The response falls below baseline and then recovers.
+
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-height: 2.2
+#| fig-cap: "IDR Type IV: drug stimulates the loss rate kout. The response falls below baseline and recovers as drug is cleared."
+draw_idr_diagram(target = "loss", effect = "stimulate")
+```
+
+```{r}
+#| eval: true
 # IDR Type IV: Stimulation of kout
 mod_idr4 <- rxode2({
   # PK
@@ -660,8 +1459,8 @@ mod_idr4 <- rxode2({
   cp = central / V
 
   # PD
-  kin = 10
-  kout = 0.1
+  kin  = 0.1
+  kout = kin
   EC50 = 5
   Emax = 2
 
@@ -674,16 +1473,115 @@ mod_idr4 <- rxode2({
   R0 = kin / kout
 })
 
-# All IDR models start at baseline
-inits <- c(depot = 0, central = 0, response = 100)
+ev_idr4 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+           et(seq(0, 72, by = 0.5))
+
+sim_idr4 <- rxSolve(mod_idr4, ev_idr4, inits = c(response = 1))
+
+sim_df  <- as.data.frame(sim_idr4)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "Response (units)", value = sim_df$response)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = factor(id))) +
+  geom_hline(
+    data = data.frame(panel = "Response (units)", yint = 1),
+    aes(yintercept = yint), linetype = "dashed", colour = "grey50"
+  ) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("200 mg", "500 mg", "1000 mg"), name = "Dose"
+  ) +
+  labs(x = "Time (h)", y = NULL,
+       title = "IDR Type IV: Stimulation of Loss",
+       subtitle = "Drug accelerates kout; response falls below baseline then recovers as drug clears") +
+  theme_minimal()
 ```
 
 ## Effect Compartment Models
 
-Link PK to delayed PD:
+When PD response lags behind plasma concentration — the peak effect arrives after the peak plasma level — a direct link model will be misspecified. The effect compartment (or "link" compartment) solves this by adding a hypothetical space that equilibrates with plasma at rate `keo`. The effect site concentration, rather than the plasma concentration, drives the PD response. No drug mass actually transfers: the equation is a one-way forcing function. The equilibration half-life is $t_{1/2,eo} = \ln(2)/k_{eo}$.
+
+Although effect compartment models and IDR models both produce PD responses that lag plasma concentration, the mechanism — and therefore the shape of the response — is fundamentally different. In an IDR model the delay reflects the *biological inertia* of the response variable: the response changes slowly because it has its own turnover kinetics ($k_{in}$, $k_{out}$), and the response can persist long after drug has been cleared because recovery is governed by $k_{out}$. In an effect compartment model the delay reflects *distribution*: once drug arrives at the effect site it acts immediately via a direct concentration–effect relationship, and the effect dissipates as soon as plasma — and therefore effect-site — concentration falls.
+
+| Feature | IDR model | Effect compartment |
+|-------------------|--------------------|---------------------------------|
+| Source of delay | Biological turnover ($k_{out}$) | Distribution to effect site ($k_{eo}$) |
+| Recovery after drug clearance | Slow — governed by $k_{out}$ | Rapid — follows effect-site concentration |
+| Response outlasts drug exposure? | Often, especially when $k_{out}$ is small | Rarely |
+| PD mechanism | Drug modifies $k_{in}$ or $k_{out}$ | Direct Emax/Hill at effect site |
 
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-height: 2.8
+#| fig-cap: "Effect compartment model: plasma concentration (Cp) forces the effect site concentration (Ce) via keo. Ce is also eliminated at rate keo, so the effect site equilibrates with plasma rather than accumulating. The PD response E is driven directly by Ce via an Emax relationship."
+local({
+  c_cx <- 1.5;  ec_cx <- 5.2;  resp_cx <- 5.2
+  y_main <- 1.0; y_resp <- -0.45
+  bh <- 0.35;   bw_c <- 1.2;   bw_ec <- 1.3;  bw_r <- 1.1
+
+  arr_mid_x <- (c_cx + bw_c + ec_cx - bw_ec) / 2
+  arr_mid_y <- (y_main - bh + y_resp + bh) / 2
+
+  ggplot() +
+    # Central (PK) box
+    annotate("rect",
+             xmin = c_cx - bw_c,  xmax = c_cx + bw_c,
+             ymin = y_main - bh,  ymax = y_main + bh,
+             fill = "#E8EAF6", colour = "#3949AB", linewidth = 0.9) +
+    # Effect site box
+    annotate("rect",
+             xmin = ec_cx - bw_ec, xmax = ec_cx + bw_ec,
+             ymin = y_main - bh,   ymax = y_main + bh,
+             fill = "#E8F5E9", colour = "#2E7D32", linewidth = 0.9) +
+    # Response box
+    annotate("rect",
+             xmin = resp_cx - bw_r, xmax = resp_cx + bw_r,
+             ymin = y_resp - bh,    ymax = y_resp + bh,
+             fill = "#FFF9C4", colour = "#F57F17", linewidth = 0.8) +
+    # Box labels
+    annotate("text", x = c_cx,    y = y_main, label = "Central\n(Cp)",
+             size = 3.8, lineheight = 0.9, colour = "#3949AB", fontface = "bold") +
+    annotate("text", x = ec_cx,   y = y_main, label = "Effect site\n(Ce)",
+             size = 3.8, lineheight = 0.9, colour = "#2E7D32", fontface = "bold") +
+    annotate("text", x = resp_cx, y = y_resp,  label = "Effect (E)",
+             size = 3.5, colour = "#F57F17", fontface = "bold") +
+    # Arrow: Central → Effect site (keo, forcing function)
+    annotate("segment",
+             x = c_cx + bw_c, xend = ec_cx - bw_ec,
+             y = y_main,       yend = y_main,
+             arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+             linewidth = 0.8) +
+    annotate("text", x = arr_mid_x, y = y_main + 0.2,
+             label = "keo", size = 3.8, fontface = "italic") +
+    # Arrow: Effect site → out (keo elimination)
+    annotate("segment",
+             x    = ec_cx + bw_ec, xend = ec_cx + bw_ec + 0.85,
+             y    = y_main,         yend = y_main,
+             arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+             linewidth = 0.8) +
+    annotate("text", x = ec_cx + bw_ec + 0.43, y = y_main + 0.2,
+             label = "keo", size = 3.8, fontface = "italic") +
+    # Arrow: Effect site → Response (Emax)
+    annotate("segment",
+             x = resp_cx, xend = resp_cx,
+             y = y_main - bh, yend = y_resp + bh,
+             arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+             linewidth = 0.8) +
+    annotate("text", x = resp_cx + 0.15, y = arr_mid_y,
+             label = "Emax model", size = 3.0, angle = 90, hjust = 0.5) +
+    theme_void() +
+    coord_cartesian(xlim = c(0, 8), ylim = c(-0.95, 1.6))
+})
+```
+
+```{r}
+#| eval: true
 # Effect compartment (PD delay)
 mod_effect_cmt <- rxode2({
   # PK
@@ -704,14 +1602,134 @@ mod_effect_cmt <- rxode2({
   E = Emax * effect / (EC50 + effect)
 })
 
-# Initial conditions
-inits <- c(central = 0, effect = 0)
+inits_effect <- c(central = 0, effect = 0)
+
+# Doses chosen relative to EC50 (= 10 mg/L x 80 L = 800 mg)
+# IV bolus: cp(0) = dose/V; effect-site peaks ~6 h later (tmax = ln(keo/ke)/(keo-ke))
+ev_effect <- et(id = 1:3, amt = c(200, 800, 2000), cmt = "central") %>%
+             et(seq(0, 48, by = 0.5))
+
+sim_effect <- rxSolve(mod_effect_cmt, ev_effect, inits_effect)
+
+sim_df  <- as.data.frame(sim_effect)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "1. Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "2. Effect-site concentration (mg/L)", value = sim_df$effect),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "3. PD effect (units)", value = sim_df$E)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = factor(id))) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("200 mg (0.25\u00d7EC50)", "800 mg (1\u00d7EC50)", "2000 mg (2.5\u00d7EC50)"),
+    name = "Dose"
+  ) +
+  labs(x = "Time (h)", y = NULL,
+       title = "Effect Compartment Model: Distribution Delay",
+       subtitle = "Plasma peaks at t = 0 (IV bolus); effect site and PD response peak ~6 h later\nUnlike IDR models, effect dissipates rapidly once plasma concentration falls") +
+  theme_minimal()
 ```
 
 ## Turnover Models with Precursor Pool
 
+Some responses are produced through a multi-step process: a precursor is synthesised, matures into the active response, and is then eliminated. Bone marrow models (where stem cells mature into circulating blood cells) are the canonical example. A two-pool turnover model adds a precursor compartment upstream of the response. Drug acts on the precursor pool; the effect propagates through to the response with an additional delay governed by the maturation time.
+
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-cap: "Precursor pool turnover model. Drug (Cp) inhibits precursor production (kin). Precursor matures into the response pool at rate kmat; the response is eliminated at rate kout."
+local({
+  y  <- 1.0
+  bh <- 0.35
+
+  src_x  <- 0.4
+  prec_l <- 1.6; prec_r <- 3.8; prec_cx <- (prec_l + prec_r) / 2
+  resp_l <- 5.4; resp_r <- 7.6; resp_cx <- (resp_l + resp_r) / 2
+  snk_x  <- 9.0
+
+  kin_mid  <- (src_x + prec_l) / 2
+  kmat_mid <- (prec_r + resp_l) / 2
+  kout_mid <- (resp_r + snk_x) / 2
+
+  y_drug  <- -0.30
+  eff_col <- "#C62828"
+
+  print(
+    ggplot() +
+      # Source and sink dots
+      annotate("point", x = src_x, y = y, size = 4, colour = "grey30") +
+      annotate("point", x = snk_x, y = y, size = 4, colour = "grey30") +
+
+      # Precursor box (blue)
+      annotate("rect",
+               xmin = prec_l, xmax = prec_r, ymin = y - bh, ymax = y + bh,
+               fill = "#E3F2FD", colour = "#1565C0", linewidth = 0.8) +
+      annotate("text", x = prec_cx, y = y, label = "Precursor",
+               size = 3.5, colour = "#1565C0") +
+
+      # Response box (orange)
+      annotate("rect",
+               xmin = resp_l, xmax = resp_r, ymin = y - bh, ymax = y + bh,
+               fill = "#FFF8E1", colour = "#E65100", linewidth = 0.8) +
+      annotate("text", x = resp_cx, y = y, label = "Response",
+               size = 3.5, colour = "#E65100") +
+
+      # kin arrow: source dot -> left edge of Precursor
+      annotate("segment",
+               x = src_x + 0.09, xend = prec_l - 0.05, y = y, yend = y,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = kin_mid, y = y + 0.30,
+               label = 'k["in"] * " " * I(C[p])', parse = TRUE,
+               size = 2.8, colour = "grey30") +
+
+      # kmat arrow: right edge of Precursor -> left edge of Response
+      annotate("segment",
+               x = prec_r + 0.05, xend = resp_l - 0.05, y = y, yend = y,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = kmat_mid, y = y + 0.30,
+               label = "k[mat]", parse = TRUE,
+               size = 2.8, colour = "grey30") +
+
+      # kout arrow: right edge of Response -> sink dot
+      annotate("segment",
+               x = resp_r + 0.05, xend = snk_x - 0.09, y = y, yend = y,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = kout_mid, y = y + 0.30,
+               label = "k[out]", parse = TRUE,
+               size = 2.8, colour = "grey30") +
+
+      # Drug Cp label below kin arrow midpoint
+      annotate("text", x = kin_mid, y = y_drug,
+               label = "C[p]", parse = TRUE,
+               size = 3.5, colour = eff_col, fontface = "bold") +
+
+      # Dashed vertical line from drug label up to arrow level
+      annotate("segment",
+               x = kin_mid, xend = kin_mid,
+               y = y_drug + 0.20, yend = y,
+               linetype = "dashed", colour = eff_col, linewidth = 0.7) +
+
+      # T-bar (inhibition symbol) at the kin arrow
+      annotate("segment",
+               x = kin_mid - 0.24, xend = kin_mid + 0.24,
+               y = y, yend = y,
+               colour = eff_col, linewidth = 1.8) +
+
+      theme_void() +
+      coord_cartesian(xlim = c(0, 9.5), ylim = c(-0.70, 1.6))
+  )
+})
+```
+
+```{r}
+#| eval: true
 # Precursor-dependent indirect response
 mod_precursor <- rxode2({
   # PK
@@ -740,151 +1758,898 @@ mod_precursor <- rxode2({
 
   # Response dependent on precursor
   d/dt(response) = kout_precursor * precursor - kout_response * response
+
 })
 
-# Baselines
-R_precursor = 10 / 0.5
-R_response = (0.5 * R_precursor) / 0.1
-inits <- c(depot = 0, central = 0, precursor = R_precursor, response = R_response)
+# Baseline: precursor = kin/kout_precursor = 10/0.5 = 20
+#           response  = kin/kout_response  = 10/0.1 = 100
+inits_precursor <- c(depot = 0, central = 0, precursor = 20, response = 100)
+
+ev_precursor <- et(id = 1:3, amt = c(200, 500, 1500), cmt = "depot") %>%
+                et(seq(0, 72, by = 0.5))
+
+sim_precursor <- rxSolve(mod_precursor, ev_precursor, inits_precursor)
+
+sim_df  <- as.data.frame(sim_precursor)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "1. Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "2. Precursor pool (units)", value = sim_df$precursor),
+  data.frame(time = sim_df$time, id = sim_df$id,
+             panel = "3. Response (units)", value = sim_df$response)
+)
+
+baseline_df <- data.frame(
+  panel = c("2. Precursor pool (units)", "3. Response (units)"),
+  yint  = c(10 / 0.5, 10 / 0.1)   # kin/kout_precursor, kin/kout_response
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = factor(id))) +
+  geom_hline(data = baseline_df, aes(yintercept = yint),
+             linetype = "dashed", colour = "grey50") +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c("#2196F3", "#FF9800", "#F44336"),
+    labels = c("200 mg", "500 mg", "1500 mg"),
+    name = "Dose"
+  ) +
+  labs(x = "Time (h)", y = NULL,
+       title = "Precursor Pool Model: Cascaded Delay",
+       subtitle = "Drug suppresses precursor production (panel 2, fast t\u00bd = 1.4 h);\nthe depleted precursor drives a slower, deeper response fall (panel 3, t\u00bd = 6.9 h)") +
+  theme_minimal()
 ```
 
 ## Tolerance and Sensitization
 
-### Tolerance (Tachyphylaxis)
+Repeated drug exposure can cause the response to diminish over time (tolerance, or tachyphylaxis) or to increase (sensitization). Both phenomena are captured by an additional state variable that modifies the apparent potency or efficacy of the drug. Tolerance and sensitization models are especially relevant for analgesics, opioids, sedatives, and some antibiotics.
+
+### Tolerance
+
+The drug effect diminishes with sustained exposure. A tolerance state variable accumulates in proportion to the current effect and decays when drug is removed. The accumulated tolerance reduces the net effect — mechanistically analogous to receptor down-regulation or desensitization.
 
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-height: 3.0
+#| fig-cap: "Tolerance model: drug occupancy (Cp/(EC50+Cp)) drives build-up of a tolerance state variable T at rate kin_T. T dissipates at rate kout_T and acts by shifting the apparent EC50 upward, reducing the Emax effect at any given concentration."
+local({
+  c_cx <- 1.5;  eff_cx <- 6.5;  tol_cx <- 4.0
+  y_hi <- 1.0;  y_lo   <- -0.4
+  bh   <- 0.33; bw_c   <- 1.2;  bw_e <- 1.0;  bw_t <- 1.2
+
+  c_right <- c_cx + bw_c    # 2.7
+  c_bot   <- y_hi - bh      # 0.67
+  e_left  <- eff_cx - bw_e  # 5.5
+  e_bot   <- y_hi - bh      # 0.67
+  t_top   <- y_lo + bh      # -0.07
+  t_right <- tol_cx + bw_t  # 5.2
+
+  ggplot() +
+    # Boxes
+    annotate("rect",
+             xmin = c_cx - bw_c,   xmax = c_cx + bw_c,
+             ymin = y_hi - bh,     ymax = y_hi + bh,
+             fill = "#E8EAF6", colour = "#3949AB", linewidth = 0.9) +
+    annotate("rect",
+             xmin = eff_cx - bw_e, xmax = eff_cx + bw_e,
+             ymin = y_hi - bh,     ymax = y_hi + bh,
+             fill = "#FFF9C4", colour = "#F57F17", linewidth = 0.8) +
+    annotate("rect",
+             xmin = tol_cx - bw_t, xmax = tol_cx + bw_t,
+             ymin = y_lo - bh,     ymax = y_lo + bh,
+             fill = "#FCE4EC", colour = "#C62828", linewidth = 0.8) +
+    # Labels
+    annotate("text", x = c_cx,   y = y_hi,
+             label = "Central\n(Cp)", size = 3.8, lineheight = 0.9,
+             colour = "#3949AB", fontface = "bold") +
+    annotate("text", x = eff_cx, y = y_hi,
+             label = "Effect\n(E)", size = 3.8, lineheight = 0.9,
+             colour = "#F57F17", fontface = "bold") +
+    annotate("text", x = tol_cx, y = y_lo,
+             label = "Tolerance\n(T)", size = 3.5, lineheight = 0.9,
+             colour = "#C62828", fontface = "bold") +
+    # Arrow 1: Central → Effect (Emax model)
+    annotate("segment",
+             x = c_right, xend = e_left, y = y_hi, yend = y_hi,
+             arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+             linewidth = 0.8) +
+    annotate("text", x = (c_right + e_left) / 2, y = y_hi + 0.22,
+             label = "Emax model", size = 3.2) +
+    # Arrow 2: Central → Tolerance (kin_T · occupancy)
+    annotate("segment",
+             x = c_cx, xend = tol_cx, y = c_bot, yend = t_top,
+             arrow = arrow(length = unit(0.18, "cm"), type = "closed"),
+             linewidth = 0.7) +
+    annotate("text",
+             x = (c_cx + tol_cx) / 2 - 0.55, y = (c_bot + t_top) / 2 + 0.13,
+             label = "kin_T \u00b7 occ", size = 2.8) +
+    # Arrow 3: Tolerance → out (kout_T)
+    annotate("segment",
+             x = t_right, xend = t_right + 0.8, y = y_lo, yend = y_lo,
+             arrow = arrow(length = unit(0.18, "cm"), type = "closed"),
+             linewidth = 0.7) +
+    annotate("text", x = t_right + 0.4, y = y_lo + 0.2,
+             label = "kout_T", size = 2.8) +
+    # Arrow 4: Tolerance → Effect (inhibitory, T-bar = EC50 shift)
+    annotate("segment",
+             x = t_right, xend = eff_cx, y = t_top, yend = e_bot,
+             linetype = "dashed", colour = "#C62828", linewidth = 0.7) +
+    annotate("segment",
+             x = eff_cx - 0.22, xend = eff_cx + 0.22,
+             y = e_bot,          yend = e_bot,
+             colour = "#C62828", linewidth = 1.6) +
+    annotate("text",
+             x = (t_right + eff_cx) / 2 + 0.25, y = (t_top + e_bot) / 2,
+             label = "\u22a3 EC50\u2191", size = 2.8,
+             colour = "#C62828", hjust = 0) +
+    theme_void() +
+    coord_cartesian(xlim = c(0.1, 8.1), ylim = c(-0.85, 1.5))
+})
+```
+
+```{r}
+#| eval: true
 # Tolerance model
 mod_tolerance <- rxode2({
-  # PK
+  # PK (IV bolus)
   CL = 10
-  V = 80
+  V  = 80
   ke = CL / V
 
   d/dt(central) = -ke * central
   cp = central / V
 
-  # PD with tolerance
-  Emax = 100
-  EC50 = 10
-  ktol = 0.05   # Tolerance development rate
-  kdis = 0.01   # Tolerance dissipation rate
+  # PD with tolerance (EC50-shift / receptor desensitisation)
+  Emax   = 100
+  EC50   = 10
+  kin_T  = 0.1    # Tolerance build rate (driven by fractional occupancy)
+  kout_T = 0.005  # Tolerance dissipation rate (1/h); t1/2 ~ 138 h
 
-  # Tolerance factor
-  d/dt(tolerance) = ktol * effect - kdis * tolerance
+  # Fractional occupancy drives tolerance development
+  occupancy = cp / (EC50 + cp)
+  d/dt(T)   = kin_T * occupancy - kout_T * T
 
-  # Effect reduced by tolerance
-  effect_potential = Emax * cp / (EC50 + cp)
-  effect = effect_potential * exp(-tolerance)
+  # Tolerance shifts apparent EC50 upward (receptor desensitisation)
+  EC50_adj = EC50 * (1 + T)
+  effect   = Emax * cp / (EC50_adj + cp)
+
 })
+
+# Five daily IV bolus doses (800 mg = EC50 * V)
+ev_tol <- et(amt = 800, cmt = "central", ii = 24, addl = 4) %>%
+          et(seq(0, 120, by = 0.5))
+
+sim_tol <- rxSolve(mod_tolerance, ev_tol, inits = c(T = 0))
+
+sim_df  <- as.data.frame(sim_tol)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, panel = "1. Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, panel = "2. Tolerance state (T)",         value = sim_df$T),
+  data.frame(time = sim_df$time, panel = "3. PD effect (units)",            value = sim_df$effect)
+)
+
+ggplot(plot_df, aes(x = time, y = value)) +
+  geom_line(linewidth = 0.8, colour = "#2196F3") +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  labs(x = "Time (h)", y = NULL,
+       title = "Tolerance: Diminishing Effect with Repeated Dosing",
+       subtitle = "Identical plasma peaks (panel 1) produce progressively smaller effects (panel 3)\nas T accumulates (panel 2) and shifts the apparent EC50 upward") +
+  theme_minimal()
 ```
 
 ### Sensitization
 
+The response increases with repeated exposure — seen with some immunomodulators and in chronic pain models. A sensitization state variable accumulates with drug exposure and shifts the dose-response curve leftward (reduced EC50), reflecting receptor up-regulation or pathway potentiation.
+
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-height: 3.0
+#| fig-cap: "Sensitization model: drug occupancy (Cp/(EC50+Cp)) drives build-up of a sensitization state variable S at rate kin_S. S dissipates at rate kout_S and acts by shifting the apparent EC50 downward, amplifying the Emax effect at any given concentration."
+local({
+  c_cx <- 1.5;  eff_cx <- 6.5;  sen_cx <- 4.0
+  y_hi <- 1.0;  y_lo   <- -0.4
+  bh   <- 0.33; bw_c   <- 1.2;  bw_e <- 1.0;  bw_s <- 1.2
+
+  c_right <- c_cx + bw_c    # 2.7
+  c_bot   <- y_hi - bh      # 0.67
+  e_left  <- eff_cx - bw_e  # 5.5
+  e_bot   <- y_hi - bh      # 0.67
+  s_top   <- y_lo + bh      # -0.07
+  s_right <- sen_cx + bw_s  # 5.2
+
+  ggplot() +
+    # Boxes
+    annotate("rect",
+             xmin = c_cx - bw_c,   xmax = c_cx + bw_c,
+             ymin = y_hi - bh,     ymax = y_hi + bh,
+             fill = "#E8EAF6", colour = "#3949AB", linewidth = 0.9) +
+    annotate("rect",
+             xmin = eff_cx - bw_e, xmax = eff_cx + bw_e,
+             ymin = y_hi - bh,     ymax = y_hi + bh,
+             fill = "#FFF9C4", colour = "#F57F17", linewidth = 0.8) +
+    annotate("rect",
+             xmin = sen_cx - bw_s, xmax = sen_cx + bw_s,
+             ymin = y_lo - bh,     ymax = y_lo + bh,
+             fill = "#E8F5E9", colour = "#2E7D32", linewidth = 0.8) +
+    # Labels
+    annotate("text", x = c_cx,   y = y_hi,
+             label = "Central\n(Cp)", size = 3.8, lineheight = 0.9,
+             colour = "#3949AB", fontface = "bold") +
+    annotate("text", x = eff_cx, y = y_hi,
+             label = "Effect\n(E)", size = 3.8, lineheight = 0.9,
+             colour = "#F57F17", fontface = "bold") +
+    annotate("text", x = sen_cx, y = y_lo,
+             label = "Sensitization\n(S)", size = 3.5, lineheight = 0.9,
+             colour = "#2E7D32", fontface = "bold") +
+    # Arrow 1: Central -> Effect (Emax model)
+    annotate("segment",
+             x = c_right, xend = e_left, y = y_hi, yend = y_hi,
+             arrow = arrow(length = unit(0.2, "cm"), type = "closed"),
+             linewidth = 0.8) +
+    annotate("text", x = (c_right + e_left) / 2, y = y_hi + 0.22,
+             label = "Emax model", size = 3.2) +
+    # Arrow 2: Central -> Sensitization (kin_S * occupancy)
+    annotate("segment",
+             x = c_cx, xend = sen_cx, y = c_bot, yend = s_top,
+             arrow = arrow(length = unit(0.18, "cm"), type = "closed"),
+             linewidth = 0.7) +
+    annotate("text",
+             x = (c_cx + sen_cx) / 2 - 0.55, y = (c_bot + s_top) / 2 + 0.13,
+             label = "kin_S \u00b7 occ", size = 2.8) +
+    # Arrow 3: Sensitization -> out (kout_S)
+    annotate("segment",
+             x = s_right, xend = s_right + 0.8, y = y_lo, yend = y_lo,
+             arrow = arrow(length = unit(0.18, "cm"), type = "closed"),
+             linewidth = 0.7) +
+    annotate("text", x = s_right + 0.4, y = y_lo + 0.2,
+             label = "kout_S", size = 2.8) +
+    # Arrow 4: Sensitization -> Effect (stimulatory, filled arrow = EC50 shift downward)
+    annotate("segment",
+             x = s_right, xend = eff_cx, y = s_top, yend = e_bot,
+             linetype = "dashed", colour = "#2E7D32", linewidth = 0.7,
+             arrow = arrow(length = unit(0.18, "cm"), type = "closed")) +
+    annotate("text",
+             x = (s_right + eff_cx) / 2 + 0.25, y = (s_top + e_bot) / 2,
+             label = "\u2192 EC50\u2193", size = 2.8,
+             colour = "#2E7D32", hjust = 0) +
+    theme_void() +
+    coord_cartesian(xlim = c(0.1, 8.1), ylim = c(-0.85, 1.5))
+})
+```
+
+```{r}
+#| eval: true
 # Sensitization model
 mod_sensitization <- rxode2({
-  # PK
+  # PK (IV bolus)
   CL = 10
-  V = 80
+  V  = 80
   ke = CL / V
 
   d/dt(central) = -ke * central
   cp = central / V
 
-  # PD with sensitization
-  Emax = 100
-  EC50 = 10
-  ksen = 0.1    # Sensitization development
-  kdis = 0.05   # Sensitization dissipation
+  # PD with sensitization (EC50-shift / receptor up-regulation)
+  Emax   = 100
+  EC50   = 10
+  kin_S  = 0.1    # Sensitization build rate (driven by fractional occupancy)
+  kout_S = 0.005  # Sensitization dissipation rate (1/h); t1/2 ~ 138 h
 
-  # Sensitization factor
-  d/dt(sensitization) = ksen * cp - kdis * sensitization
+  # Fractional occupancy drives sensitization development
+  occupancy = cp / (EC50 + cp)
+  d/dt(S)   = kin_S * occupancy - kout_S * S
 
-  # Effect potentiated by sensitization
-  EC50_adj = EC50 / (1 + sensitization)
-  effect = Emax * cp / (EC50_adj + cp)
+  # Sensitization shifts apparent EC50 downward (receptor up-regulation)
+  EC50_adj = EC50 / (1 + S)
+  effect   = Emax * cp / (EC50_adj + cp)
+
 })
+
+# Five daily IV bolus doses — identical dosing to the tolerance example
+ev_sen <- et(amt = 800, cmt = "central", ii = 24, addl = 4) %>%
+          et(seq(0, 120, by = 0.5))
+
+sim_sen <- rxSolve(mod_sensitization, ev_sen, inits = c(S = 0))
+
+sim_df  <- as.data.frame(sim_sen)
+plot_df <- rbind(
+  data.frame(time = sim_df$time, panel = "1. Plasma concentration (mg/L)", value = sim_df$cp),
+  data.frame(time = sim_df$time, panel = "2. Sensitization state (S)",     value = sim_df$S),
+  data.frame(time = sim_df$time, panel = "3. PD effect (units)",            value = sim_df$effect)
+)
+
+ggplot(plot_df, aes(x = time, y = value)) +
+  geom_line(linewidth = 0.8, colour = "#E91E63") +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  labs(x = "Time (h)", y = NULL,
+       title = "Sensitization: Increasing Effect with Repeated Dosing",
+       subtitle = "Identical plasma peaks (panel 1) produce progressively larger effects (panel 3)\nas S accumulates (panel 2) and shifts the apparent EC50 downward") +
+  theme_minimal()
 ```
 
 ## Disease Progression Models
 
+Disease progression models describe how an underlying disease state evolves over time and how a drug slows, halts, or reverses that progression. They are common in oncology (tumour growth), neurodegenerative diseases (cognitive decline), and chronic infections. The disease state typically grows or worsens in the absence of treatment; the drug effect is modelled as a reduction in the progression rate. The example below illustrates tumour growth with a drug-mediated inhibition term and a hazard-based survival output.
+
 ```{r}
-#| eval: false
-# Disease progression with drug effect
-mod_disease <- rxode2({
-  # PK
+#| echo: false
+#| fig-height: 3.5
+#| fig-cap: "Tumour growth inhibition (TGI) with joint survival model. Tumour grows at rate kg·Tumour and is killed at rate ks·E(Cp)·Tumour, where E(Cp) is an Emax function of drug concentration. The cumulative hazard H accumulates at rate gamma·Tumour; survival probability S(t) = exp(-H) falls as tumour burden rises."
+local({
+  y_hi <- 1.0
+  y_lo <- -0.55
+  bh   <- 0.33
+
+  src_x    <- 0.5
+  tum_l    <- 1.5;  tum_r  <- 3.8;  tum_cx <- (tum_l + tum_r) / 2   # 2.65
+  snk_x    <- 5.8
+  kill_mid <- (tum_r + snk_x) / 2                                     # 4.8
+
+  chaz_cx  <- tum_cx
+  chaz_l   <- tum_l;  chaz_r <- tum_r
+
+  cp_y     <- y_hi - 0.68   # Cp label below kill arrow
+  surv_x   <- 6.6
+
+  stim_col <- "#1565C0"
+
+  print(
+    ggplot() +
+      # Tumour box (green)
+      annotate("rect",
+               xmin = tum_l, xmax = tum_r, ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#E8F5E9", colour = "#2E7D32", linewidth = 0.85) +
+      annotate("text", x = tum_cx, y = y_hi, label = "Tumour",
+               size = 3.8, colour = "#2E7D32", fontface = "bold") +
+
+      # Cumulative Hazard box (grey)
+      annotate("rect",
+               xmin = chaz_l, xmax = chaz_r, ymin = y_lo - bh, ymax = y_lo + bh,
+               fill = "#F5F5F5", colour = "#616161", linewidth = 0.8) +
+      annotate("text", x = chaz_cx, y = y_lo,
+               label = "Cumulative\nHazard", size = 3.2, lineheight = 0.9,
+               colour = "#616161", fontface = "bold") +
+
+      # Source dot + growth arrow
+      annotate("point", x = src_x, y = y_hi, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = src_x + 0.09, xend = tum_l - 0.05, y = y_hi, yend = y_hi,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = (src_x + tum_l) / 2, y = y_hi + 0.28,
+               label = "k[g] * Tumour", parse = TRUE,
+               size = 2.8, colour = "grey30") +
+
+      # Sink dot + kill arrow
+      annotate("point", x = snk_x, y = y_hi, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = tum_r + 0.05, xend = snk_x - 0.09, y = y_hi, yend = y_hi,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = kill_mid, y = y_hi + 0.28,
+               label = "k[s] * E(C[p])", parse = TRUE,
+               size = 2.8, colour = "grey30") +
+
+      # Cp label below kill arrow midpoint (stimulates kill)
+      annotate("text", x = kill_mid, y = cp_y,
+               label = "C[p]", parse = TRUE,
+               size = 3.5, colour = stim_col, fontface = "bold") +
+
+      # Dashed stimulatory arrow from Cp up to kill arrow
+      annotate("segment",
+               x = kill_mid, xend = kill_mid,
+               y = cp_y + 0.19, yend = y_hi - 0.04,
+               linetype = "dashed", colour = stim_col, linewidth = 0.7,
+               arrow = arrow(length = unit(0.18, "cm"), type = "closed")) +
+      annotate("text", x = kill_mid + 0.22, y = (cp_y + y_hi) / 2,
+               label = "Emax", size = 2.7, colour = stim_col, hjust = 0) +
+
+      # Vertical arrow: Tumour -> Cumulative Hazard
+      annotate("segment",
+               x = tum_cx, xend = chaz_cx,
+               y = y_hi - bh - 0.05, yend = y_lo + bh + 0.05,
+               arrow = arrow(length = unit(0.20, "cm"), type = "closed"),
+               colour = "grey40", linewidth = 0.7) +
+      annotate("text", x = tum_cx + 0.22, y = (y_hi - bh + y_lo + bh) / 2,
+               label = "gamma * Tumour", parse = TRUE,
+               size = 2.6, colour = "grey40", hjust = 0) +
+
+      # Dashed arrow: Cumulative Hazard -> Survival text
+      annotate("segment",
+               x = chaz_r + 0.05, xend = surv_x - 0.72,
+               y = y_lo, yend = y_lo,
+               linetype = "dashed",
+               arrow = arrow(length = unit(0.18, "cm"), type = "closed"),
+               colour = "#6A1B9A", linewidth = 0.7) +
+      annotate("text", x = surv_x, y = y_lo,
+               label = "S(t) == exp(-H)", parse = TRUE,
+               size = 3.0, colour = "#6A1B9A") +
+
+      theme_void() +
+      coord_cartesian(xlim = c(0.1, 7.8), ylim = c(-1.05, 1.55))
+  )
+})
+```
+
+```{r}
+#| eval: true
+#| fig-height: 9
+
+# Tumour growth inhibition with joint survival model
+mod_joint <- rxode2({
+  # PK (oral, first-order absorption)
   ka = 1.0
   CL = 10
-  V = 80
+  V  = 80
   ke = CL / V
 
-  d/dt(depot) = -ka * depot
+  d/dt(depot)   = -ka * depot
   d/dt(central) = ka * depot - ke * central
   cp = central / V
 
-  # Disease progression
-  kprog = 0.01      # Disease progression rate
-  kdeath = 0.005    # Disease-related death
+  # Tumour growth inhibition
+  # Net tumour rate = growth - drug-driven kill
+  kg   = 0.003   # Baseline growth rate (1/h)
+  ks   = 0.012   # Drug kill rate constant (1/h)
+  Emax = 1.0
+  EC50 = 5       # mg/L
 
-  # Drug effect
-  Emax = 0.9        # Maximum disease reduction
+  drug_effect = Emax * cp / (EC50 + cp)
+
+  d/dt(tumour) = kg * tumour - ks * drug_effect * tumour
+
+  # Cumulative hazard proportional to tumour burden
+  # => survival probability falls faster as tumour grows
+  gamma = 0.00002
+  d/dt(cumhaz) = gamma * tumour
+  surv = exp(-cumhaz)
+})
+
+inits_tumor <- c(depot = 0, central = 0, tumour = 90, cumhaz = 0)
+obs_times   <- seq(0, 500, by = 1)
+
+# Arm 1: No treatment — pure exponential growth
+ev_unt  <- et(obs_times)
+sim_unt <- as.data.frame(rxSolve(mod_joint, events = ev_unt, inits = inits_tumor))
+sim_unt$arm <- "No treatment"
+
+# Arm 2: Low dose — tumour initially shrinks then rebounds after treatment ends
+# cp_avg ~ 150/(6*10) ~ 2.5 mg/L < EC50; net rate ~ -0.001/h during treatment
+# Treatment ends at t = 234 h (40 doses, q6h); tumour then regrows
+ev_low <- et(amt = 150, cmt = "depot", ii = 6, addl = 39) %>%
+          et(obs_times)
+sim_low <- as.data.frame(rxSolve(mod_joint, ev_low, inits = inits_tumor))
+sim_low$arm <- "Low dose (150 mg q6h)"
+
+# Arm 3: High dose — sustained tumour growth inhibition throughout
+# cp_avg ~ 600/(6*10) = 10 mg/L > EC50; net rate ~ -0.005/h during treatment
+# Tumour rebounds after treatment but remains well below untreated
+ev_high <- et(amt = 600, cmt = "depot", ii = 6, addl = 39) %>%
+           et(obs_times)
+sim_high <- as.data.frame(rxSolve(mod_joint, ev_high, inits = inits_tumor))
+sim_high$arm <- "High dose (600 mg q6h)"
+
+sim_all <- rbind(sim_unt, sim_low, sim_high)
+
+plot_df <- rbind(
+  data.frame(time = sim_all$time, arm = sim_all$arm,
+             panel = "1. Concentration (mg/L)", value = sim_all$cp),
+  data.frame(time = sim_all$time, arm = sim_all$arm,
+             panel = "2. Tumour size", value = sim_all$tumour),
+  data.frame(time = sim_all$time, arm = sim_all$arm,
+             panel = "3. Survival probability", value = sim_all$surv)
+)
+
+tx_end <- 6 * 39   # last dose at t = 234 h (addl = 39, ii = 6)
+
+ggplot(plot_df, aes(x = time, y = value, colour = arm)) +
+  geom_vline(xintercept = c(0, tx_end),
+             linetype = "dotted", colour = "grey50", linewidth = 0.5) +
+  geom_hline(
+    data = data.frame(panel = "2. Tumour size", yint = 90),
+    aes(yintercept = yint), linetype = "dashed", colour = "grey50", linewidth = 0.5,
+    inherit.aes = FALSE
+  ) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  ggh4x::facetted_pos_scales(
+    y = list(
+      scale_y_continuous(),                 # 1. Concentration
+      scale_y_log10(),                      # 2. Tumour size (log)
+      scale_y_continuous(limits = c(0, 1))  # 3. Survival probability
+    )
+  ) +
+  scale_colour_manual(
+    values = c("No treatment"           = "#F44336",
+               "Low dose (150 mg q6h)"  = "#FF9800",
+               "High dose (600 mg q6h)" = "#2196F3"),
+    name = NULL
+  ) +
+  labs(x = "Time (h)", y = NULL,
+       title = "Tumour Growth Inhibition with Joint Survival Model",
+       subtitle = "Dotted lines: treatment start/end (t = 0 and 234 h); dashed line: baseline tumour size") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## Multi-State Disease Models
+
+The continuous disease progression model above tracks a single burden variable. A complementary approach models patients as occupying discrete health states — Healthy, Mild Disease, Severe Disease — and describes movement between states as transition rates. These Markov-type models are widely used in health economics and in oncology endpoints such as progression-free and overall survival.
+
+In `rxode2`, each state is a compartment whose value represents the probability (or proportion of patients) in that state. Transition rates can depend on drug concentration, making it straightforward to simulate how treatment alters the natural history of the disease.
+
+```{r}
+#| echo: false
+#| fig-height: 2.8
+#| fig-cap: "Three-state Markov disease model. Forward transitions (Healthy → Mild at r12, Mild → Severe at r23) are slowed by drug via an Emax inhibition on the rate. Recovery transitions (r21, r32) are unaffected by drug."
+local({
+  y_hi  <- 1.0
+  bh    <- 0.33
+  bw    <- 1.1
+
+  cx1 <- 1.5;  cx2 <- 4.5;  cx3 <- 7.5
+
+  y_fwd <- y_hi + 0.18
+  y_bwd <- y_hi - 0.18
+
+  mid_12 <- (cx1 + bw + cx2 - bw) / 2   # 3.0
+  mid_23 <- (cx2 + bw + cx3 - bw) / 2   # 6.0
+
+  cp_x    <- (cx1 + cx3) / 2             # 4.5
+  cp_y    <- y_hi + 1.10
+  eff_col <- "#C62828"
+  gap     <- 0.05
+
+  print(
+    ggplot() +
+      # Healthy box (green)
+      annotate("rect",
+               xmin = cx1 - bw, xmax = cx1 + bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#E8F5E9", colour = "#2E7D32", linewidth = 0.85) +
+      annotate("text", x = cx1, y = y_hi, label = "Healthy",
+               size = 3.8, colour = "#2E7D32", fontface = "bold") +
+
+      # Mild box (amber)
+      annotate("rect",
+               xmin = cx2 - bw, xmax = cx2 + bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#FFF8E1", colour = "#F57F17", linewidth = 0.85) +
+      annotate("text", x = cx2, y = y_hi, label = "Mild",
+               size = 3.8, colour = "#F57F17", fontface = "bold") +
+
+      # Severe box (red)
+      annotate("rect",
+               xmin = cx3 - bw, xmax = cx3 + bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#FFEBEE", colour = "#B71C1C", linewidth = 0.85) +
+      annotate("text", x = cx3, y = y_hi, label = "Severe",
+               size = 3.8, colour = "#B71C1C", fontface = "bold") +
+
+      # Forward arrow: Healthy -> Mild
+      annotate("segment",
+               x = cx1 + bw + gap, xend = cx2 - bw - gap,
+               y = y_fwd, yend = y_fwd,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = mid_12, y = y_fwd + 0.27,
+               label = "r[12]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Forward arrow: Mild -> Severe
+      annotate("segment",
+               x = cx2 + bw + gap, xend = cx3 - bw - gap,
+               y = y_fwd, yend = y_fwd,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = mid_23, y = y_fwd + 0.27,
+               label = "r[23]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Backward arrow: Mild -> Healthy
+      annotate("segment",
+               x = cx2 - bw - gap, xend = cx1 + bw + gap,
+               y = y_bwd, yend = y_bwd,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = mid_12, y = y_bwd - 0.23,
+               label = "r[21]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Backward arrow: Severe -> Mild
+      annotate("segment",
+               x = cx3 - bw - gap, xend = cx2 + bw + gap,
+               y = y_bwd, yend = y_bwd,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = mid_23, y = y_bwd - 0.23,
+               label = "r[32]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Drug Cp label centred above forward arrows
+      annotate("text", x = cp_x, y = cp_y,
+               label = "C[p]", parse = TRUE,
+               size = 3.8, colour = eff_col, fontface = "bold") +
+
+      # Dashed line Cp -> T-bar on H->M
+      annotate("segment",
+               x = cp_x, xend = mid_12,
+               y = cp_y - 0.19, yend = y_fwd + 0.06,
+               linetype = "dashed", colour = eff_col, linewidth = 0.65) +
+      annotate("segment",
+               x = mid_12 - 0.22, xend = mid_12 + 0.22,
+               y = y_fwd, yend = y_fwd,
+               colour = eff_col, linewidth = 1.8) +
+
+      # Dashed line Cp -> T-bar on M->S
+      annotate("segment",
+               x = cp_x, xend = mid_23,
+               y = cp_y - 0.19, yend = y_fwd + 0.06,
+               linetype = "dashed", colour = eff_col, linewidth = 0.65) +
+      annotate("segment",
+               x = mid_23 - 0.22, xend = mid_23 + 0.22,
+               y = y_fwd, yend = y_fwd,
+               colour = eff_col, linewidth = 1.8) +
+
+      theme_void() +
+      coord_cartesian(xlim = c(0.2, 8.8), ylim = c(0.38, 2.35))
+  )
+})
+```
+
+```{r}
+#| eval: true
+# Three-state disease model (Healthy → Mild → Severe)
+# with drug slowing disease progression
+mod_multistate <- rxode2({
+  # Drug PK (IV bolus → first-order elimination)
+  CL = 10
+  V  = 80
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+
+  # Drug effect: reduces forward transition rates
+  Emax = 0.8
   EC50 = 10
   drug_effect = Emax * cp / (EC50 + cp)
 
-  # Tumor/disease burden
-  d/dt(disease) = kprog * disease * (1 - disease / 100) * (1 - drug_effect) -
-                  kdeath * disease
+  # Transition rates (drug slows worsening, does not affect recovery)
+  rate_12 = 0.10 * (1 - drug_effect)   # Healthy → Mild
+  rate_23 = 0.05 * (1 - drug_effect)   # Mild → Severe
+  rate_21 = 0.20                         # Mild → Healthy (recovery)
+  rate_32 = 0.10                         # Severe → Mild  (partial recovery)
 
-  # Patient survival
-  hazard = 0.001 + 0.01 * disease / 100
-  d/dt(survival) = -hazard
+  # State probabilities; state1 = 1 at baseline (all patients start healthy)
+  d/dt(state1) = -rate_12 * state1 + rate_21 * state2
+  d/dt(state2) =  rate_12 * state1 - rate_21 * state2 -
+                  rate_23 * state2 + rate_32 * state3
+  d/dt(state3) =  rate_23 * state2 - rate_32 * state3
+
 })
 
-# Initial disease burden
-inits <- c(depot = 0, central = 0, disease = 10, survival = 0)
+obs_times <- seq(0, 168, by = 1)
+
+# Arm 1: No treatment (cp = 0 throughout; natural disease progression)
+ev_unt  <- et(obs_times)
+sim_unt <- as.data.frame(rxSolve(mod_multistate, ev_unt,
+                                  inits = c(state1 = 1, state2 = 0, state3 = 0)))
+sim_unt$arm <- "No treatment"
+
+# Arm 2: Treated — 500 mg IV every 12 h
+ev_trt  <- et(amt = 500, cmt = "central", ii = 12, addl = 13) %>%
+            et(obs_times)
+sim_trt <- as.data.frame(rxSolve(mod_multistate, ev_trt,
+                                  inits = c(state1 = 1, state2 = 0, state3 = 0)))
+sim_trt$arm <- "Treated (500 mg q12h)"
+
+sim_all <- rbind(sim_unt, sim_trt)
+
+# Sanity check: state probabilities must sum to ~1 at every time point
+# (tiny deviations are ODE solver numerical tolerance, not conservation errors)
+max(abs(sim_all$state1 + sim_all$state2 + sim_all$state3 - 1))
+
+# Long format for plotting
+plot_df <- rbind(
+  data.frame(time = sim_all$time, arm = sim_all$arm,
+             panel = "1. Healthy (State 1)",        value = sim_all$state1),
+  data.frame(time = sim_all$time, arm = sim_all$arm,
+             panel = "2. Mild Disease (State 2)",   value = sim_all$state2),
+  data.frame(time = sim_all$time, arm = sim_all$arm,
+             panel = "3. Severe Disease (State 3)", value = sim_all$state3)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = arm)) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c("No treatment"          = "#F44336",
+               "Treated (500 mg q12h)" = "#2196F3"),
+    name = NULL
+  ) +
+  labs(
+    x = "Time (h)", y = "Proportion of patients",
+    title = "Multi-State Disease Model: Treatment Effect on Health-State Probabilities",
+    subtitle = "Drug slows forward transitions (Healthy\u2192Mild, Mild\u2192Severe)\nMore patients remain healthy; fewer progress to severe disease"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
 ```
+
+The `max(abs(...))` sanity check confirms that state probabilities sum to 1 at every time point; without treatment, the system drifts to its natural equilibrium (\~57% healthy, \~29% mild, \~14% severe) whereas repeated dosing keeps the majority of the cohort in State 1.
 
 ## Multiple Routes of Administration
 
-```{r}
-#| eval: false
-# Multiple routes model
-mod_multi_route <- rxode2({
-  # Oral absorption
-  ka_oral = 1.0
-  F_oral = 0.7
+Some drugs are given by more than one route, either in a single study (e.g., oral and IV arms for bioavailability estimation) or as a combination regimen (oral maintenance with IV loading). Each route needs its own depot compartment and absorption parameters; they all feed into the same central disposition compartment. The `cmt` argument in the event table selects which depot receives each dose.
 
-  # SC absorption
-  ka_sc = 0.2
-  F_sc = 0.9
+```{r}
+#| eval: true
+mod_multi_route <- rxode2({
+  # Bioavailability (scales the absorbed dose at each depot)
+  f(depot_oral) = 0.7    # 70% oral bioavailability
+  f(depot_sc)   = 0.9    # 90% SC bioavailability
+
+  # Absorption rate constants
+  ka_oral = 1.0           # h^-1 — fast oral absorption
+  ka_sc   = 0.2           # h^-1 — slower SC absorption
 
   # Disposition
-  CL = 10
-  V = 80
+  CL = 10                 # L/h
+  V  = 80                 # L
   ke = CL / V
 
-  # ODEs
+  # ODEs — bioavailability is handled by f(), not inside the ODE
   d/dt(depot_oral) = -ka_oral * depot_oral
-  d/dt(depot_sc) = -ka_sc * depot_sc
-  d/dt(central) = ka_oral * depot_oral * F_oral +
-                  ka_sc * depot_sc * F_sc -
-                  ke * central
+  d/dt(depot_sc)   = -ka_sc   * depot_sc
+  d/dt(central)    = ka_oral  * depot_oral +
+                     ka_sc    * depot_sc   -
+                     ke       * central
 
   cp = central / V
 })
 
-# Dosing example: oral + SC
-ev <- et(amt = 100, cmt = "depot_oral") %>%
-      et(amt = 50, cmt = "depot_sc", time = 12) %>%
-      et(seq(0, 48, by = 0.5))
+obs_times <- seq(0, 48, by = 0.5)
+
+# Arm 1: Oral only — 100 mg at t = 0
+ev_oral  <- et(amt = 100, cmt = "depot_oral") %>% et(obs_times)
+sim_oral <- as.data.frame(rxSolve(mod_multi_route, ev_oral))
+sim_oral$arm <- "Oral (100 mg)"
+
+# Arm 2: SC only — 50 mg at t = 0
+ev_sc  <- et(amt = 50, cmt = "depot_sc") %>% et(obs_times)
+sim_sc <- as.data.frame(rxSolve(mod_multi_route, ev_sc))
+sim_sc$arm <- "SC (50 mg)"
+
+# Arm 3: Combined — 100 mg oral at t = 0, then 50 mg SC at t = 12 h
+ev_comb  <- et(amt = 100, cmt = "depot_oral") %>%
+            et(amt = 50,  cmt = "depot_sc", time = 12) %>%
+            et(obs_times)
+sim_comb <- as.data.frame(rxSolve(mod_multi_route, ev_comb))
+sim_comb$arm <- "Combined (oral + SC)"
+
+sim_all <- rbind(sim_oral, sim_sc, sim_comb)
+
+ggplot(sim_all, aes(x = time, y = cp, colour = arm)) +
+  geom_line(linewidth = 0.8) +
+  scale_colour_manual(
+    values = c(
+      "Oral (100 mg)"        = "#F44336",
+      "SC (50 mg)"           = "#4CAF50",
+      "Combined (oral + SC)" = "#2196F3"
+    ),
+    name = NULL
+  ) +
+  labs(
+    x     = "Time (h)",
+    y     = "Plasma concentration (mg/L)",
+    title = "Multiple Routes of Administration",
+    subtitle = paste0(
+      "Oral: fast absorption, lower bioavailability (F = 0.70); ",
+      "SC: slow absorption, higher bioavailability (F = 0.90)\n",
+      "Combined regimen produces an early oral peak followed by ",
+      "sustained SC-driven concentrations"
+    )
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
 ```
 
 ## Parent-Metabolite Models
 
+When a drug is converted to an active (or toxic) metabolite, modelling only the parent compound misses an important contributor to the observed response or adverse events. Parent-metabolite models track both species explicitly. The fraction metabolised (`fm`) determines how much of the parent's elimination forms the metabolite; the metabolite then has its own disposition compartment and clearance. If both species are pharmacologically active, their combined activity can be expressed as a concentration-equivalent sum.
+
 ```{r}
-#| eval: false
+#| echo: false
+#| fig-height: 3.0
+#| fig-cap: "Parent-metabolite model structure. The parent drug is absorbed from the depot via ka. A fraction fm of its total elimination forms the metabolite; the remaining (1-fm) fraction is directly eliminated. The metabolite has independent volume and clearance (ke_met)."
+local({
+  y_hi <- 1.0
+  y_lo <- -0.55
+  bh   <- 0.33
+  gap  <- 0.05
+
+  dep_cx <- 1.1;  dep_bw <- 0.85
+  par_cx <- 4.2;  par_bw <- 1.2
+  met_cx <- 4.2;  met_bw <- 1.2
+  snk_x  <- 7.2
+
+  ka_mid   <- (dep_cx + dep_bw + par_cx - par_bw) / 2
+  pkel_mid <- (par_cx + par_bw + snk_x) / 2
+  mkel_mid <- (met_cx + met_bw + snk_x) / 2
+  form_y   <- (y_hi - bh + y_lo + bh) / 2
+
+  print(
+    ggplot() +
+      # Depot box (indigo)
+      annotate("rect",
+               xmin = dep_cx - dep_bw, xmax = dep_cx + dep_bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#E8EAF6", colour = "#3949AB", linewidth = 0.85) +
+      annotate("text", x = dep_cx, y = y_hi, label = "Depot",
+               size = 3.8, colour = "#3949AB", fontface = "bold") +
+
+      # Parent box (blue)
+      annotate("rect",
+               xmin = par_cx - par_bw, xmax = par_cx + par_bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#E3F2FD", colour = "#1565C0", linewidth = 0.85) +
+      annotate("text", x = par_cx, y = y_hi,
+               label = "Parent\n(Cp)", size = 3.5, lineheight = 0.9,
+               colour = "#1565C0", fontface = "bold") +
+
+      # Metabolite box (green)
+      annotate("rect",
+               xmin = met_cx - met_bw, xmax = met_cx + met_bw,
+               ymin = y_lo - bh, ymax = y_lo + bh,
+               fill = "#E8F5E9", colour = "#2E7D32", linewidth = 0.85) +
+      annotate("text", x = met_cx, y = y_lo,
+               label = "Metabolite\n(Cm)", size = 3.5, lineheight = 0.9,
+               colour = "#2E7D32", fontface = "bold") +
+
+      # ka arrow: Depot -> Parent
+      annotate("segment",
+               x = dep_cx + dep_bw + gap, xend = par_cx - par_bw - gap,
+               y = y_hi, yend = y_hi,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = ka_mid, y = y_hi + 0.28,
+               label = "k[a]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Parent elimination: -> sink dot
+      #annotate("point", x = snk_x, y = y_hi, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = par_cx + par_bw + gap, xend = snk_x - 0.09,
+               y = y_hi, yend = y_hi,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = pkel_mid, y = y_hi + 0.28,
+               label = "(1-fm) * k[e]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Formation arrow: Parent -> Metabolite (vertical, blue)
+      annotate("segment",
+               x = par_cx, xend = met_cx,
+               y = y_hi - bh - gap, yend = y_lo + bh + gap,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "#1565C0", linewidth = 0.75) +
+      annotate("text", x = par_cx + 0.22, y = form_y,
+               label = "fm * k[e]", parse = TRUE, size = 2.8,
+               colour = "#1565C0", hjust = 0) +
+
+      # Metabolite elimination: -> sink dot
+      #annotate("point", x = snk_x, y = y_lo, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = met_cx + met_bw + gap, xend = snk_x - 0.09,
+               y = y_lo, yend = y_lo,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = mkel_mid, y = y_lo + 0.28,
+               label = "k[met]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      theme_void() +
+      coord_cartesian(xlim = c(0.2, 7.8), ylim = c(-1.0, 1.55))
+  )
+})
+```
+
+```{r}
+#| eval: true
 # Parent drug with active metabolite
 mod_metabolite <- rxode2({
   # Parent PK
@@ -916,201 +2681,652 @@ mod_metabolite <- rxode2({
 })
 ```
 
+```{r}
+#| eval: true
+#| fig-height: 7
+ev_met <- et(amt = 500, cmt = "depot_parent") %>%
+          et(seq(0, 32, by = 0.25))
+
+sim_met <- as.data.frame(rxSolve(mod_metabolite, ev_met))
+
+plot_df_met <- rbind(
+  data.frame(time = sim_met$time,
+             panel = "1. Parent (mg/L)",      value = sim_met$cp_parent),
+  data.frame(time = sim_met$time,
+             panel = "2. Metabolite (mg/L)",  value = sim_met$cp_met)
+)
+
+ggplot(plot_df_met, aes(x = time, y = value)) +
+  geom_line(linewidth = 0.9, colour = "grey20") +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  labs(x = "Time (h)", y = NULL,
+       title = "Parent-Metabolite PK: Single 500 mg Oral Dose",
+       subtitle = "fm = 0.6; metabolite CL = 5 L/h, V = 60 L") +
+  theme_minimal()
+```
+
 ## Drug-Drug Interaction Models
+
+Drug-drug interactions (DDI) arise when one drug alters the PK or PD of another. The two most common mechanisms are inhibition and induction of metabolic enzymes (typically CYP enzymes). Both are routinely simulated in drug development to predict interaction magnitude, set victim-drug dose adjustments, and design DDI studies.
+
+In `rxode2`, both drugs are modelled in the same system of ODEs so that the perpetrator's concentration directly modifies the victim's clearance in real time.
 
 ### Competitive Inhibition
 
+Drug A (the perpetrator) inhibits the enzyme responsible for Drug B's (the victim's) clearance. The victim's clearance is reduced by a factor of $1/(1 + C_A/K_i)$, where $K_i$ is the inhibition constant. The interaction is greatest when the perpetrator concentration is highest and wanes as the perpetrator is eliminated.
+
 ```{r}
-#| eval: false
-# DDI: Drug A inhibits Drug B clearance
+#| echo: false
+#| fig-height: 3.0
+#| fig-cap: "Competitive inhibition DDI model. Drug A (perpetrator, blue) and Drug B (victim, amber) each have independent oral absorption and elimination. Drug A's central concentration inhibits Drug B's clearance by a factor 1/(1 + C_A/K_i); the T-bar on Drug B's elimination arrow shows this inhibitory link."
+local({
+  y_hi <- 1.0
+  y_lo <- -0.55
+  bh   <- 0.33
+  gap  <- 0.05
+
+  dep_cx <- 1.1;  dep_bw <- 0.75
+  cen_cx <- 4.0;  cen_bw <- 1.1
+  snk_x  <- 7.0
+
+  ka_mid <- (dep_cx + dep_bw + cen_cx - cen_bw) / 2
+  ke_mid <- (cen_cx + cen_bw + snk_x) / 2
+
+  eff_col <- "#C62828"
+
+  print(
+    ggplot() +
+      # Drug A: Depot box
+      annotate("rect",
+               xmin = dep_cx - dep_bw, xmax = dep_cx + dep_bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#E3F2FD", colour = "#1565C0", linewidth = 0.85) +
+      annotate("text", x = dep_cx, y = y_hi,
+               label = "Depot\n(A)", size = 3.5, lineheight = 0.9,
+               colour = "#1565C0", fontface = "bold") +
+
+      # Drug A: Central box
+      annotate("rect",
+               xmin = cen_cx - cen_bw, xmax = cen_cx + cen_bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#E3F2FD", colour = "#1565C0", linewidth = 0.85) +
+      annotate("text", x = cen_cx, y = y_hi,
+               label = "Central\n(A)", size = 3.5, lineheight = 0.9,
+               colour = "#1565C0", fontface = "bold") +
+
+      # Drug A: ka_A arrow
+      annotate("segment",
+               x = dep_cx + dep_bw + gap, xend = cen_cx - cen_bw - gap,
+               y = y_hi, yend = y_hi,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = ka_mid, y = y_hi + 0.27,
+               label = "k[aA]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Drug A: ke_A arrow -> sink
+      #annotate("point", x = snk_x, y = y_hi, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = cen_cx + cen_bw + gap, xend = snk_x - 0.09,
+               y = y_hi, yend = y_hi,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = ke_mid, y = y_hi + 0.27,
+               label = "k[eA]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Drug B: Depot box
+      annotate("rect",
+               xmin = dep_cx - dep_bw, xmax = dep_cx + dep_bw,
+               ymin = y_lo - bh, ymax = y_lo + bh,
+               fill = "#FFF8E1", colour = "#F57F17", linewidth = 0.85) +
+      annotate("text", x = dep_cx, y = y_lo,
+               label = "Depot\n(B)", size = 3.5, lineheight = 0.9,
+               colour = "#F57F17", fontface = "bold") +
+
+      # Drug B: Central box
+      annotate("rect",
+               xmin = cen_cx - cen_bw, xmax = cen_cx + cen_bw,
+               ymin = y_lo - bh, ymax = y_lo + bh,
+               fill = "#FFF8E1", colour = "#F57F17", linewidth = 0.85) +
+      annotate("text", x = cen_cx, y = y_lo,
+               label = "Central\n(B)", size = 3.5, lineheight = 0.9,
+               colour = "#F57F17", fontface = "bold") +
+
+      # Drug B: ka_B arrow
+      annotate("segment",
+               x = dep_cx + dep_bw + gap, xend = cen_cx - cen_bw - gap,
+               y = y_lo, yend = y_lo,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = ka_mid, y = y_lo - 0.27,
+               label = "k[aB]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Drug B: ke_B arrow -> sink (inhibited by Drug A)
+      #annotate("point", x = snk_x, y = y_lo, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = cen_cx + cen_bw + gap, xend = snk_x - 0.09,
+               y = y_lo, yend = y_lo,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = ke_mid, y = y_lo - 0.27,
+               label = "k[eB]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Inhibition: dashed diagonal from Central A -> T-bar on ke_B arrow
+      annotate("segment",
+               x = cen_cx + 0.3, xend = ke_mid,
+               y = y_hi - bh - gap, yend = y_lo + 0.05,
+               linetype = "dashed", colour = eff_col, linewidth = 0.7) +
+      annotate("text",
+               x = (cen_cx + 0.3 + ke_mid) / 2 + 0.35,
+               y = (y_hi - bh + y_lo) / 2 + 0.10,
+               label = "K[i]", parse = TRUE,
+               size = 2.8, colour = eff_col) +
+      annotate("segment",
+               x = ke_mid - 0.22, xend = ke_mid + 0.22,
+               y = y_lo, yend = y_lo,
+               colour = eff_col, linewidth = 1.8) +
+
+      theme_void() +
+      coord_cartesian(xlim = c(0.2, 7.6), ylim = c(-1.05, 1.55))
+  )
+})
+```
+
+```{r}
+#| eval: true
+library(rxode2)
+library(ggplot2)
+
 mod_ddi_inhibition <- rxode2({
   # Drug A (inhibitor) PK
   ka_A = 1.0
   CL_A = 15
-  V_A = 100
+  V_A  = 100
   ke_A = CL_A / V_A
 
-  d/dt(depot_A) = -ka_A * depot_A
-  d/dt(central_A) = ka_A * depot_A - ke_A * central_A
+  d/dt(depot_A)   = -ka_A * depot_A
+  d/dt(central_A) =  ka_A * depot_A - ke_A * central_A
   cp_A = central_A / V_A
 
-  # Drug B (victim) PK
-  ka_B = 1.2
+  # Drug B (victim) PK — clearance reduced by inhibitor
+  ka_B          = 1.2
   CL_B_baseline = 10
-  V_B = 80
+  V_B           = 80
+  Ki            = 0.5          # inhibition constant (mg/L)
 
-  # Inhibition of Drug B clearance
-  Ki = 5           # Inhibition constant
   inhibition = 1 / (1 + cp_A / Ki)
   CL_B = CL_B_baseline * inhibition
   ke_B = CL_B / V_B
 
-  d/dt(depot_B) = -ka_B * depot_B
-  d/dt(central_B) = ka_B * depot_B - ke_B * central_B
+  d/dt(depot_B)   = -ka_B * depot_B
+  d/dt(central_B) =  ka_B * depot_B - ke_B * central_B
   cp_B = central_B / V_B
 })
 
-# Dosing: Drug A then Drug B
-ev <- et(amt = 200, cmt = "depot_A") %>%
-      et(amt = 100, cmt = "depot_B", time = 2) %>%
-      et(seq(0, 48, by = 0.5))
+obs_times <- seq(0, 48, by = 0.5)
+
+# Arm 1: Drug B alone (no inhibitor)
+ev_alone  <- et(amt = 100, cmt = "depot_B", time = 0) %>% et(obs_times)
+sim_alone <- as.data.frame(rxSolve(mod_ddi_inhibition, ev_alone))
+sim_alone$arm <- "Drug B alone"
+
+# Arm 2: Drug A (inhibitor) dosed at t = 2, Drug B at t = 0 h
+ev_ddi  <- et(amt = 500, cmt = "depot_A", time = 2) %>%
+           et(amt = 100, cmt = "depot_B", time = 0) %>%
+           et(obs_times)
+sim_ddi <- as.data.frame(rxSolve(mod_ddi_inhibition, ev_ddi))
+sim_ddi$arm <- "Drug B + Drug A (inhibitor)"
+
+sim_alone$cp_A <- NA
+
+sim_all <- rbind(sim_alone, sim_ddi)
+
+# Long format: panel 1 shows inhibitor PK, panel 2 shows victim PK
+plot_df <- rbind(
+  data.frame(time  = sim_all$time, arm = sim_all$arm,
+             panel = "Drug A: Inhibitor", value = sim_all$cp_A),
+  data.frame(time  = sim_all$time, arm = sim_all$arm,
+             panel = "Drug B: Victim",    value = sim_all$cp_B)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = panel, linetype=arm)) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c(
+      "Drug A: Inhibitor"                = "#4CAF50",
+      "Drug B: Victim" = "#F44336"
+    ),
+    name = NULL
+  ) +
+  scale_linetype_manual(values=c(1,2), name=NULL) +
+  labs(
+    x     = "Time (h)",
+    y     = "Plasma concentration (mg/L)",
+    title = "Competitive Inhibition: Drug-Drug Interaction",
+    subtitle = paste0(
+      "Drug A reduces Drug B clearance via competitive enzyme inhibition (Ki = 0.5 mg/L)\n",
+      "Co-administration increases Drug B AUC and prolongs its half-life"
+    )
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
 ```
 
 ### Enzyme Induction
 
+Enzyme induction increases the metabolic capacity for the victim drug, reducing its exposure. The inducer stimulates enzyme synthesis; the enzyme level increases with a turnover half-life (typically days) and returns to baseline after the inducer is withdrawn. Because the effect takes time to develop, induction interactions have a characteristically slow onset and offset compared with inhibition.
+
 ```{r}
-#| eval: false
-# DDI: Drug A induces Drug B metabolism
+#| echo: false
+#| fig-height: 4.0
+#| fig-cap: "Enzyme induction DDI model. Drug A (inducer, blue) stimulates enzyme synthesis via an Emax model, increasing the Enzyme level (E, purple) above its baseline E0. The elevated enzyme in turn accelerates Drug B's (victim, amber) clearance in proportion to E/E0, reducing Drug B's exposure."
+local({
+  y_hi  <- 1.2
+  y_mid <- 0.0
+  y_lo  <- -1.2
+  bh    <- 0.30
+  gap   <- 0.05
+
+  cenA_cx <- 2.5;  cenA_bw <- 1.0
+  snkA_x  <- 6.0
+  keA_mid <- (cenA_cx + cenA_bw + gap + snkA_x) / 2
+
+  src_enz_x <- 1.0
+  enz_cx    <- 5.2;  enz_bw <- 1.1
+  snk_enz_x <- 7.5
+  kin_mid   <- (src_enz_x + gap + enz_cx - enz_bw - gap) / 2
+  kout_mid  <- (enz_cx + enz_bw + gap + snk_enz_x) / 2
+
+  cenB_cx <- 2.5;  cenB_bw <- 1.0
+  snkB_x  <- 7.5
+  keB_mid <- (cenB_cx + cenB_bw + gap + snkB_x) / 2
+
+  stim_col <- "#2E7D32"
+
+  print(
+    ggplot() +
+      # Drug A: Central box (blue)
+      annotate("rect",
+               xmin = cenA_cx - cenA_bw, xmax = cenA_cx + cenA_bw,
+               ymin = y_hi - bh, ymax = y_hi + bh,
+               fill = "#E3F2FD", colour = "#1565C0", linewidth = 0.85) +
+      annotate("text", x = cenA_cx, y = y_hi,
+               label = "Central\n(A)", size = 3.5, lineheight = 0.9,
+               colour = "#1565C0", fontface = "bold") +
+      #annotate("point", x = snkA_x, y = y_hi, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = cenA_cx + cenA_bw + gap, xend = snkA_x - 0.09,
+               y = y_hi, yend = y_hi,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = keA_mid, y = y_hi + 0.25,
+               label = "k[eA]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Enzyme: source, box, kin and kout arrows (purple)
+      #annotate("point", x = src_enz_x, y = y_mid, size = 4, colour = "grey30") +
+      annotate("rect",
+               xmin = enz_cx - enz_bw, xmax = enz_cx + enz_bw,
+               ymin = y_mid - bh, ymax = y_mid + bh,
+               fill = "#F3E5F5", colour = "#6A1B9A", linewidth = 0.85) +
+      annotate("text", x = enz_cx, y = y_mid,
+               label = "Enzyme\n(E)", size = 3.5, lineheight = 0.9,
+               colour = "#6A1B9A", fontface = "bold") +
+      annotate("segment",
+               x = src_enz_x + gap, xend = enz_cx - enz_bw - gap,
+               y = y_mid, yend = y_mid,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = kin_mid, y = y_mid + 0.25,
+               label = 'k["in"] * ind(C[A])', parse = TRUE,
+               size = 2.8, colour = "grey30") +
+      #annotate("point", x = snk_enz_x, y = y_mid, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = enz_cx + enz_bw + gap, xend = snk_enz_x - 0.09,
+               y = y_mid, yend = y_mid,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = kout_mid, y = y_mid + 0.25,
+               label = "k[out*enz]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Drug B: Central box (amber)
+      annotate("rect",
+               xmin = cenB_cx - cenB_bw, xmax = cenB_cx + cenB_bw,
+               ymin = y_lo - bh, ymax = y_lo + bh,
+               fill = "#FFF8E1", colour = "#F57F17", linewidth = 0.85) +
+      annotate("text", x = cenB_cx, y = y_lo,
+               label = "Central\n(B)", size = 3.5, lineheight = 0.9,
+               colour = "#F57F17", fontface = "bold") +
+      #annotate("point", x = snkB_x, y = y_lo, size = 4, colour = "grey30") +
+      annotate("segment",
+               x = cenB_cx + cenB_bw + gap, xend = snkB_x - 0.09,
+               y = y_lo, yend = y_lo,
+               arrow = arrow(length = unit(0.22, "cm"), type = "closed"),
+               colour = "grey30", linewidth = 0.75) +
+      annotate("text", x = keB_mid, y = y_lo - 0.25,
+               label = "k[eB]", parse = TRUE, size = 2.8, colour = "grey30") +
+
+      # Stimulatory: Drug A -> enzyme kin (nearly vertical, green)
+      annotate("segment",
+               x = cenA_cx, xend = kin_mid,
+               y = y_hi - bh - gap, yend = y_mid + 0.05,
+               linetype = "dashed", colour = stim_col, linewidth = 0.7,
+               arrow = arrow(length = unit(0.18, "cm"), type = "closed")) +
+      annotate("text",
+               x = cenA_cx - 0.35, y = (y_hi - bh + y_mid) / 2 + 0.05,
+               label = "Emax\nmodel", size = 2.7, colour = stim_col,
+               lineheight = 0.9, hjust = 1) +
+
+      # Stimulatory: Enzyme -> Drug B ke_B (green)
+      annotate("segment",
+               x = enz_cx, xend = keB_mid,
+               y = y_mid - bh - gap, yend = y_lo + 0.05,
+               linetype = "dashed", colour = stim_col, linewidth = 0.7,
+               arrow = arrow(length = unit(0.18, "cm"), type = "closed")) +
+      annotate("text",
+               x = (enz_cx + keB_mid) / 2 + 0.4,
+               y = (y_mid - bh + y_lo) / 2 + 0.10,
+               label = "E/E\u2080", size = 2.7, colour = stim_col, hjust = 0) +
+
+      theme_void() +
+      coord_cartesian(xlim = c(0.5, 8.1), ylim = c(-1.65, 1.70))
+  )
+})
+```
+
+```{r}
+#| eval: true
+library(rxode2)
+library(ggplot2)
+
 mod_ddi_induction <- rxode2({
-  # Drug A PK (inducer)
+  # Drug A PK (inducer, IV bolus)
   CL_A = 10
-  V_A = 80
+  V_A  = 80
   ke_A = CL_A / V_A
 
   d/dt(central_A) = -ke_A * central_A
   cp_A = central_A / V_A
 
-  # Enzyme induction turnover
-  Emax_ind = 3     # Maximum fold-induction
-  EC50_ind = 10    # Concentration for 50% max induction
-  kin_enz = 1      # Enzyme production
-  kout_enz = 0.1   # Enzyme degradation
+  # Enzyme turnover — Drug A stimulates synthesis
+  Emax_ind = 5     # maximum fold-induction
+  EC50_ind = 10    # concentration for 50% max induction (mg/L)
+  kin_enz  = 1     # baseline enzyme production rate
+  kout_enz = 0.1   # enzyme degradation rate (t½ ≈ 7 h)
 
-  # Induction effect
   induction = 1 + Emax_ind * cp_A / (EC50_ind + cp_A)
-  d/dt(enzyme) = kin_enz * induction - kout_enz * enzyme
+  d/dt(enz) = kin_enz * induction - kout_enz * enz
 
-  # Drug B PK (victim)
-  CL_B_baseline = 10
-  V_B = 80
+  # Drug B PK (victim) — clearance scales with induced enzyme
+  CL_B_baseline   = 10
+  V_B             = 80
+  enzyme_baseline = 10
 
-  # Clearance proportional to enzyme level
-  enzyme_baseline = kin_enz / kout_enz
-  CL_B = CL_B_baseline * (enzyme / enzyme_baseline)
+  CL_B = CL_B_baseline * (enz / enzyme_baseline)
   ke_B = CL_B / V_B
 
   d/dt(central_B) = -ke_B * central_B
   cp_B = central_B / V_B
 })
 
-# Start at enzyme baseline
-inits <- c(central_A = 0, enzyme = 10, central_B = 0)
+obs_times <- seq(0, 120, by = 0.5)
+
+# Arm 1: Drug B alone — 400 mg IV at t = 48 h, no inducer
+ev_alone  <- et(amt = 400, cmt = "central_B", time = 48) %>% et(obs_times)
+sim_alone <- as.data.frame(rxSolve(mod_ddi_induction, ev_alone,
+                                   inits = c(enz = 10)))
+sim_alone$arm <- "Drug B alone"
+
+# Arm 2: Drug A 1000 mg IV q12 h × 5 doses (t = 0, 12, 24, 36, 48 h)
+#         to fully induce enzyme, then Drug B 400 mg IV at t = 48 h
+ev_ddi  <- et(amt = 1000, cmt = "central_A", ii = 12, addl = 4) %>%
+           et(amt = 400,  cmt = "central_B", time = 48) %>%
+           et(obs_times)
+sim_ddi <- as.data.frame(rxSolve(mod_ddi_induction, ev_ddi,
+                                 inits = c(enz = 10)))
+sim_ddi$arm <- "Drug B + Drug A (inducer)"
+
+sim_all <- rbind(sim_alone, sim_ddi)
+
+# Normalise enzyme to fold of baseline for plotting
+sim_all$enzyme_fold <- sim_all$enz / 10
+
+plot_df <- rbind(
+  data.frame(time  = sim_all$time, arm = sim_all$arm,
+             panel = "1. Drug A: Inducer",            value = sim_all$cp_A),
+  data.frame(time  = sim_all$time, arm = sim_all$arm,
+             panel = "2. Enzyme Level (fold of baseline)", value = sim_all$enzyme_fold),
+  data.frame(time  = sim_all$time, arm = sim_all$arm,
+             panel = "3. Drug B: Victim",             value = sim_all$cp_B)
+)
+
+ggplot(plot_df, aes(x = time, y = value, colour = arm)) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_colour_manual(
+    values = c(
+      "Drug B alone"              = "#4CAF50",
+      "Drug B + Drug A (inducer)" = "#F44336"
+    ),
+    name = NULL
+  ) +
+  labs(
+    x     = "Time (h)",
+    y     = "Value",
+    title = "Enzyme Induction: Drug\u2013Drug Interaction",
+    subtitle = paste0(
+      "Drug A (1000 mg IV q12h \u00d7 5) induces enzyme synthesis ",
+      "(Emax = 5-fold, EC50 = 10 mg/L, enzyme t\u00bd \u2248 7 h)\n",
+      "Drug B given at t = 48 h when enzyme is fully induced; ",
+      "AUC is substantially reduced"
+    )
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
 ```
 
-## Model Selection Guide
+<!-- ## Model Selection Guide -->
 
-::: {.callout-tip}
-## Choosing the Right Model
+<!-- Selecting the right model structure requires balancing biological plausibility, data quality, and parsimony. The guidance below applies whether you are building a simulation model from prior literature or selecting a structural model for estimation. -->
 
-**Start Simple**:
-1. One-compartment for most oral drugs with simple PK
-2. Two-compartment for IV drugs with distribution phase
-3. Three-compartment only if clear need (biphasic terminal phase)
+<!-- ::: callout-tip -->
 
-**Add Complexity Only If Needed**:
-- Transit compartments → delayed/prolonged absorption
-- TMDD → nonlinear clearance at low doses, target engagement
-- Indirect response → delayed PD, tolerance/sensitization
-- Multiple compartments → clear distribution phases in data
+<!-- ## Choosing the Right Model -->
 
-**Test Systematically**:
-1. Fit simplest model
-2. Check diagnostics
-3. Add complexity if misspecification evident
-4. Compare with AIC/BIC
-5. Stop when diagnostics adequate
-:::
+<!-- **Start with the simplest defensible structure:** -->
+
+<!-- 1.  One-compartment for most oral small molecules with unremarkable PK -->
+
+<!-- 2.  Two-compartment for IV drugs where a biexponential decline is visible -->
+
+<!-- 3.  Three-compartment only if a second distribution phase is clearly present -->
+
+<!-- **Add complexity only when the simpler model fails diagnostics:** -->
+
+<!-- | Observation in data                       | Consider adding              | -->
+
+<!-- |-------------------------------------------|------------------------------| -->
+
+<!-- | Delayed or prolonged absorption           | Transit compartment model    | -->
+
+<!-- | Nonlinear clearance at low concentrations | TMDD                         | -->
+
+<!-- | Dose-dependent half-life                  | Michaelis-Menten elimination | -->
+
+<!-- | PD peaks after plasma peak                | Effect compartment           | -->
+
+<!-- | PD onset/offset much slower than PK       | Indirect response model      | -->
+
+<!-- | Response diminishes with repeated dosing  | Tolerance                    | -->
+
+<!-- **Test systematically:** fit the simplest model, check diagnostics, add one element at a time, and compare with an objective criterion (AIC/BIC or likelihood ratio test). Stop when diagnostics are adequate. -->
+
+<!-- ::: -->
 
 ## Common Model Extensions
+
+Between-subject variability and covariate effects can be added to any model in this chapter using the syntax described in @sec-variability and @sec-covariates. The two examples below show the general pattern.
 
 ### Adding Between-Subject Variability
 
 ```{r}
-#| eval: false
-# Any model can have BSV
+#| eval: true
+library(rxode2)
+library(ggplot2)
+set.seed(42)
+
 mod_with_bsv <- rxode2({
   # Typical values
   tka = 1.0
   tCL = 10
-  tV = 80
-
-  # Individual parameters
+  tV  = 80
+  
+  # Individual parameters (log-normal BSV)
   ka = tka * exp(eta.ka)
   CL = tCL * exp(eta.CL)
-  V = tV * exp(eta.V)
+  V  = tV  * exp(eta.V)
 
-  # ODEs (same as before)
+  # ODEs
   ke = CL / V
-  d/dt(depot) = -ka * depot
-  d/dt(central) = ka * depot - ke * central
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - ke * central
   cp = central / V
 })
 
-# Omega matrix
+# Omega matrix — diagonal (uncorrelated etas)
+# CV%: ka ≈ 30%, CL ≈ 20%, V ≈ 15%
 omega <- lotri({
   eta.ka ~ 0.09
   eta.CL ~ 0.04
-  eta.V ~ 0.0225
+  eta.V  ~ 0.0225
 })
+
+ev <- et(amt = 100) %>% et(seq(0, 24, by = 0.25))
+
+# Population simulation: 200 subjects drawn from omega
+sim_pop <- as.data.frame(
+  rxSolve(mod_with_bsv, events = ev, nSub=200, omega=omega)
+)
+
+# Typical-value profile (all etas = 0)
+sim_typ <- as.data.frame(rxSolve(mod_with_bsv,
+                                  c(eta.ka = 0, eta.CL = 0, eta.V = 0), ev))
+
+ggplot() +
+  geom_line(
+    data    = sim_pop,
+    mapping = aes(x = time, y = cp, group = sim.id),
+    colour  = "#2196F3", alpha = 0.2, linewidth = 0.35
+  ) +
+  geom_line(
+    data    = sim_typ,
+    mapping = aes(x = time, y = cp),
+    colour  = "#F44336", linewidth = 1.2
+  ) +
+  labs(
+    x     = "Time (h)",
+    y     = "Plasma concentration (mg/L)",
+    title = "Between-Subject Variability: 200-Subject Population Simulation",
+    subtitle = paste0(
+      "\u03c9\u00b2: ka = 0.09 (CV \u2248 30%), CL = 0.04 (CV \u2248 20%), V = 0.0225 (CV \u2248 15%)\n",
+      "Blue: individual profiles   Red: typical-value profile (\u03b7 = 0)"
+    )
+  ) +
+  theme_minimal()
 ```
 
 ### Adding Covariates
 
 ```{r}
-#| eval: false
-# Model with covariate effects
+#| eval: true
+library(rxode2)
+library(ggplot2)
+
 mod_with_cov <- rxode2({
-  # Covariate effects on typical values
+  # Allometric weight scaling, renal function effect, sex effect on CL
   tCL = 10 * (wt / 70)^0.75 * (crcl / 100)^0.6 * ifelse(sex == 1, 1, 0.8)
-  tV = 80 * (wt / 70)
+  tV  = 80 * (wt / 70)
 
-  # Individual parameters
-  CL = tCL * exp(eta.CL)
-  V = tV * exp(eta.V)
+  CL = tCL
+  V  = tV
 
-  # ODEs
+  # ODEs (IV bolus)
   ke = CL / V
   d/dt(central) = -ke * central
   cp = central / V
 })
+
+ev <- et(amt = 100, cmt = "central") %>% et(seq(0, 24, by = 0.25))
+
+# Three representative covariate combinations (eta = 0 → typical profile per subgroup)
+cov_data <- data.frame(
+  id   = 1:3,
+  wt   = c( 50,  70, 100),
+  crcl = c( 60, 100, 120),
+  sex  = c(  0,   1,   1)   # 0 = female, 1 = male
+)
+
+sim_typ <- as.data.frame(rxSolve(mod_with_cov, cov_data, ev))
+
+labels <- c(
+  "1" = "Female, 50 kg, CRCL 60 mL/min",
+  "2" = "Male, 70 kg, CRCL 100 mL/min (reference)",
+  "3" = "Male, 100 kg, CRCL 120 mL/min"
+)
+sim_typ$group <- labels[as.character(sim_typ$sim.id)]
+
+ggplot(sim_typ, aes(x = time, y = cp, colour = group)) +
+  geom_line(linewidth = 0.9) +
+  scale_colour_manual(
+    values = c(
+      "Female, 50 kg, CRCL 60 mL/min"              = "#9C27B0",
+      "Male, 70 kg, CRCL 100 mL/min (reference)"   = "#F44336",
+      "Male, 100 kg, CRCL 120 mL/min"              = "#2196F3"
+    ),
+    name = NULL
+  ) +
+  labs(
+    x     = "Time (h)",
+    y     = "Plasma concentration (mg/L)",
+    title = "Covariate Effects on PK: Weight, Renal Function, and Sex",
+    subtitle = paste0(
+      "CL = 10 \u00d7 (WT/70)^0.75 \u00d7 (CRCL/100)^0.6 \u00d7 sex factor (male = 1.0, female = 0.8)\n",
+      "V = 80 \u00d7 (WT/70)   |   All \u03b7 = 0; differences driven by covariates alone"
+    )
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
 ```
 
 ## Summary
 
-This chapter covered major pharmacometric model types:
+Compartmental models form the structural backbone of pharmacometric simulation. One- and two-compartment models cover the vast majority of small-molecule drugs; TMDD and more complex structures are warranted only when the data or the biology demands them. Absorption, elimination, and PD structures are mix-and-match: any absorption variant can be combined with any disposition skeleton and any PD model.
 
-✓ **Compartmental models**: 1-, 2-, 3-compartment
-✓ **Absorption**: Zero-order, first-order, transit, saturable
-✓ **Elimination**: Linear, Michaelis-Menten, mixed
-✓ **TMDD**: Full, QE, QSS models
-✓ **Indirect response**: All four types
-✓ **Effect compartment**: PD delay models
-✓ **Special models**: Tolerance, disease progression, DDI
-✓ **Extensions**: BSV, covariates, multiple routes
+The models in this chapter are all expressed using the same rxode2 ODE syntax. Once you can write a model block, you can simulate any of them; the differences lie only in which compartments and parameters appear in the equations. The next chapter builds on these structures by adding variability — between-subject, between-occasion, and residual — to turn a structural model into a realistic population simulation.
 
 ## Exercises
 
-1. **Basic**: Implement a two-compartment oral model and compare with one-compartment for the same data.
+1.  **Basic**: Implement a two-compartment oral model and compare with one-compartment for the same data.
 
-2. **Intermediate**: Create an indirect response Type II model and explore how IC50 affects the time course.
+2.  **Intermediate**: Create an indirect response Type II model and explore how IC50 affects the time course.
 
-3. **Advanced**: Build a parent-metabolite model where the metabolite shows nonlinear elimination.
+3.  **Advanced**: Build a parent-metabolite model where the metabolite shows nonlinear elimination.
 
-4. **Challenge**: Implement a full TMDD model with time-varying target expression.
+4.  **Challenge**: Implement a full TMDD model with time-varying target expression.
 
 ## Next Steps
 
 Chapter 10 covers **variability** in detail: implementing between-subject, between-occasion, and residual variability, understanding correlation structures, and simulating realistic population data.
 
-::: {.callout-note}
+::: callout-note
 ## Model Library
 
 The `nlmixr2lib` package provides pre-built implementations of many models covered here. Use them as templates or starting points:
 
-```r
+``` r
 library(nlmixr2lib)
-addIdr1()    # IDR Type I model
-addTmdd()    # TMDD model
-# And many more!
+modellib()                                   # list all available models
+modellib("PK_1cmt")                          # one-compartment PK
+modellib("indirect_1cpt_inhi_kin")           # IDR: inhibition of kin
+modellib("oncology_xenograft_simeoni_2004")  # tumour growth inhibition
 ```
 :::

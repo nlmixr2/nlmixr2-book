@@ -1,38 +1,81 @@
 # Introduction to nlmixr2 {#sec-nlmixr2-intro}
 
-You've mastered rxode2 for simulation. Now it's time to learn **nlmixr2** for parameter estimation - taking models and data to estimate population parameters, between-subject variability, and quantify uncertainty.
-
 ## From Simulation to Estimation
 
-### The Fundamental Difference
+Chapters 5–12 covered `rxode2`: how to write pharmacometric models, build event tables, simulate populations, and interpret the output. Throughout, parameters were supplied by the modeller (clearance, volume, absorption rate, variability, anything that fits into a system of ODEs) and `rxode2` computed the resulting trajectories.
 
-**rxode2**: Given model + parameters → predict observations
+Part III asks the reverse question: given observed concentration-time data from real patients, what are the parameters? This is population pharmacokinetic/pharmacodynamic modelling, and `nlmixr2` is the tool that answers it.
+
+### Same Model, Different Task
+
+The structural model - the ODEs describing what the body does to the drug, or what the drug does to the body - is identical in both contexts. What changes is the direction of inference.
+
+With `rxode2` you simulate forward: supply the parameters, receive the predictions.
 
 ```{r}
 #| eval: false
-# rxode2: Forward prediction
-mod <- rxode2({...})
-sim <- rxSolve(mod, events, params = c(CL = 10, V = 80))
-# We provide parameters, get predictions
+# rxode2: parameters known, trajectories computed
+mod <- rxode2({
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+sim <- rxSolve(mod, ev, params = c(CL = 10, V = 80))
 ```
 
-**nlmixr2**: Given model + observations → estimate parameters
+With `nlmixr2` you estimate backward: supply the data, receive the parameters.
 
 ```{r}
 #| eval: false
-# nlmixr2: Inverse problem
-model <- function() {
-  ini({tCL <- 1; tV <- 3; ...})  # Initial guesses
-  model({...})
+# nlmixr2: data known, parameters estimated
+mod_est <- function() {
+  ini({
+    tCL <- 10          # initial estimate for population clearance (L/h)
+    tV  <- 80          # initial estimate for population volume (L)
+    eta.CL ~ 0.09      # between-subject variance on CL
+    eta.V  ~ 0.04      # between-subject variance on V
+    add.err <- 1       # additive residual error (mg/L)
+  })
+  model({
+    CL = tCL * exp(eta.CL)
+    V  = tV  * exp(eta.V)
+    ke = CL / V
+    d/dt(central) = -ke * central
+    cp = central / V
+    cp ~ add(add.err)  # observation model
+  })
 }
-fit <- nlmixr(model, data, est = "focei")
-# We provide data, get parameter estimates
+
+fit <- nlmixr(mod_est, data, est = "focei")
 ```
+
+The `model({...})` block is the same ODE system. The additions are entirely in the `ini({...})` block and the observation line (`cp ~ add(add.err)`):
+
+| Addition | What it does |
+|------------------------------------|------------------------------------|
+| `tCL <- 10` | Provides a starting value for the optimiser; the result will be the estimated population mean |
+| `eta.CL ~ 0.09` | Declares between-subject variability on CL; the result will be the estimated variance |
+| `add.err <- 1` | Starting value for the residual error magnitude |
+| `cp ~ add(add.err)` | Specifies the observation model — how predictions relate to noisy measurements |
+
+### What Estimation Adds
+
+Fitting a model to data produces everything simulation requires as input, plus a measure of uncertainty around each estimate:
+
+-   **Fixed effects** (θ): population typical values for CL, V, ka, and any other structural parameters
+-   **Random effects** (Ω): the variance-covariance matrix describing how parameters vary across individuals
+-   **Residual error** (Σ): unexplained variability not captured by the structural or statistical model
+-   **Standard errors** and confidence intervals on all of the above
+-   **Individual estimates** (empirical Bayes estimates, EBEs) for each subject
+-   **Objective function value** for model comparison
+
+Once estimated, the fitted model can be handed back to rxode2 for simulation — closing the loop between estimation and prediction that is the core workflow of pharmacometrics.
 
 ::: callout-note
-## The Inverse Problem
+## rxode2 is the engine inside nlmixr2
 
-Parameter estimation is an **inverse problem**: we observe outcomes and work backward to infer the underlying parameters that generated them. This is fundamentally harder than forward simulation.
+nlmixr2 uses rxode2 internally to evaluate the model at each step of the optimisation. Every feature of rxode2 syntax — differential equations, algebraic variables, `f()`, `alag()`, user-defined functions, conditional logic — works identically inside an nlmixr2 model function. You have already learned the model language; the rest of this part covers the estimation layer built on top of it.
 :::
 
 ## What is nlmixr2?
@@ -316,8 +359,12 @@ nlmixr2 supports multiple algorithms:
 | **SAEM** | Stochastic | Fast | Good | Initial estimates, complex models |
 | **FOCEI** | Linearization | Slow | Best | Final estimates, standard errors |
 | **FOCEi** | Linearization | Moderate | Very good | Compromise speed/precision |
+| **Laplace** | Gradient-based | Moderate | Higher than FOCEI | Accuracy-critical fits, normal distributions |
+| **AGQ** | Quadrature | Slow | Highest | Non-normal distributions, few ETAs, no ODE |
 | **nlme** | Linearization | Very fast | Good | Simple models, quick checks |
 | **nlminb** | Optimization | Fast | Variable | Simpler models |
+
+**Laplace** and **AGQ** (Adaptive Gaussian Quadrature) are higher-accuracy alternatives to FOCEI for situations where the standard first-order approximation is insufficient. They are covered in detail in @sec-laplace-agq.
 
 ### Typical Workflow
 

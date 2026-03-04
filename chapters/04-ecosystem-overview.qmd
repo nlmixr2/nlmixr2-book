@@ -1,10 +1,10 @@
 # The nlmixr2 Ecosystem {#sec-ecosystem}
 
-The `nlmixr2` project is more than just two packages. It's a comprehensive ecosystem of tools that work together to provide a complete pharmacometric workflow. This chapter provides a map of the ecosystem to help you understand what tools are available and when to use them.
+The `nlmixr2` project is more than a pair of useful packages. It is a coordinated collection of tools covering everything from low-level ODE solvers through population estimation, diagnostics, reporting, and workflow management. This chapter maps the ecosystem so you know what is available and when to reach for it.
 
 ## Core Architecture
 
-The ecosystem has a layered architecture:
+The ecosystem is organized into layers, each building on the one below it. User-facing tools such as `nlmixr2` and `shinyMixR` sit at the top and delegate to the estimation engine (`nlmixr2est`), which in turn relies on `rxode2` for ODE solving, which itself rests on a set of foundation packages handling parsing, random number generation, and likelihood calculations.
 
 ```{mermaid}
 graph TD
@@ -27,501 +27,207 @@ graph TD
 
 ### Foundation Packages
 
-These packages provide low-level functionality:
+The foundation layer provides the infrastructure that `rxode2` and `nlmixr2` are built on. You will rarely interact with these packages directly; they are loaded automatically and work behind the scenes.
 
 | Package | Purpose | When You'll Use It |
-|------------------|------------------|------------------------------------|
+|------------------------|------------------------|------------------------|
 | **rxode2parse** | Model parsing and symbolic math | Automatically (internal) |
 | **rxode2random** | Parallel random number generation | Automatically (internal) |
 | **rxode2ll** | Log-likelihood calculations | Automatically (internal) |
 | **lotri** | Low-triangular matrix specification | Defining omega/sigma matrices |
 
-::: callout-note
-## Internal Dependencies
-
-You typically don't load these packages directly. They're used internally by `rxode2` and `nlmixr2`.
-:::
+The one foundation package you will directly reference is `lotri`, which provides a concise syntax for specifying variance–covariance matrices. You have already seen it in Chapter 3: `lotri({eta.CL ~ 0.04; eta.V ~ 0.0225})` declares a diagonal omega matrix far more readably than constructing the equivalent `matrix()` call.
 
 ### Simulation Packages
 
-For simulating PK/PD systems:
+`rxode2` is the simulation engine at the heart of the ecosystem. It translates ODE model specifications into compiled C code, solves them efficiently, and handles the bookkeeping for dosing events, observation schedules, and random effects sampling. The companion package `rxode2et` manages event tables and is loaded automatically with `rxode2`.
 
 | Package      | Purpose                          | Key Functions                |
-|--------------------|--------------------|--------------------------------|
+|------------------------|------------------------|------------------------|
 | **rxode2**   | ODE solver and simulation engine | `rxode2()`, `rxSolve()`      |
 | **rxode2et** | Event table management           | `et()`, `etSeq()`, `etRep()` |
 
-Primary use cases for the functionality in these packages includes clinical trial simulations, generation of exposure metrics using empirical Bayes estimates (EBEs - Bayesian feedback), dose optimization studies, "what-if" scenarios and power analyses. 
+Typical uses include clinical trial simulations, exposure metric calculation from empirical Bayes estimates, dose optimization studies, and power analyses. Chapters 5 through 12 cover `rxode2` in detail.
 
 ### Estimation Packages
 
-For population modeling:
+Population parameter estimation is handled by a small cluster of packages that together implement the full fitting workflow.
 
 | Package | Purpose | Key Features |
-|---------------------|---------------------|-------------------------------|
-| **nlmixr2est** | Parameter estimation core | FOCEI, SAEM, FOCEi, nlme, nlminb |
+|------------------------|------------------------|------------------------|
 | **nlmixr2** | User interface and orchestration | `nlmixr()`, model specification |
-| **nlmixr2extra** | Extended functionality | Bootstrap, covariate selection, SSE |
-| **nlmixr2plot** | Plotting utilities | Diagnostic plots, VPCs |
+| **nlmixr2est** | Parameter estimation core | FOCEi, SAEM, nlme, nlminb |
+| **nlmixr2extra** | Extended post-estimation tools | Bootstrap, covariate selection, SSE |
+| **nlmixr2plot** | Built-in plotting utilities | Simple diagnostic plots, VPCs |
 
-These packages are what we need to do population PK/PD modeling.
+`nlmixr2est` contains the numerical algorithms; `nlmixr2` is the package you load and interact with, which coordinates the model specification, data handling, and calls to `nlmixr2est` under the hood. `nlmixr2extra` adds capabilities that are computationally expensive or conceptually separate from the core fit: bootstrapped confidence intervals, stepwise covariate model building, and stochastic simulation and estimation (SSE) for study design evaluation.
 
-### Data & Model Library
+### Data and Model Library
 
-Pre-built resources:
+`nlmixr2data` ships a curated set of well-known pharmacokinetic datasets including theophylline, warfarin, phenobarbital, and others that are used as examples throughout this book and in the package vignettes. `nlmixr2lib` provides an ever-growing library of pre-specified structural models — one-compartment, two-compartment, Michaelis-Menten elimination, PK/PD link models, and many more — that you can use as a starting point rather than writing every model from scratch.
 
 | Package         | Purpose          | Contents                                 |
-|-----------------------|-----------------------|--------------------------|
+|------------------------|------------------------|------------------------|
 | **nlmixr2data** | Example datasets | Theophylline, warfarin, phenobarb, etc.  |
 | **nlmixr2lib**  | Model library    | Pre-defined PK models, model composition |
 
-**Example usage:**
-
 ```{r}
 #| eval: false
-library(nlmixr2data)
-
 # Load classic datasets
-data(theo_sd)     # Theophylline single dose
-data(warfarin)    # Warfarin PK/PD
-data(pheno_sd)    # Phenobarbital
+data(theo_sd, package = "nlmixr2data")   # Theophylline single dose
+data(warfarin, package = "nlmixr2data")  # Warfarin PK/PD
 
-# Use pre-built models
-library(nlmixr2lib)
-
-# One-compartment with first-order absorption
+# Start from a pre-built structural model
 model <- nlmixr2lib::modellib(name = "PK_1cmt")
 ```
 
-### Translation & Integration
+The reason the ecosystem is split across so many packages rather than consolidated into one or two is largely practical: CRAN imposes limits on package size and compilation time that a monolithic `nlmixr2` would exceed. Splitting the codebase keeps each package within those limits while preserving logical coherence at the user level.
 
-Bridge to other tools:
+### Translation and Integration
 
-| Package        | Purpose                | Capabilities                     |
-|----------------|------------------------|----------------------------------|
-| **babelmixr2** | Multi-tool integration | NONMEM, Monolix, `PKNCA` |
-| **nonmem2rx**  | NONMEM converter       | Import NONMEM models to `nlmixr2`  |
-| **monolix2rx** | Monolix converter      | Import Monolix models to `nlmixr2` |
+While `nlmixr2` aims to be a self-contained pharmacometric platform, real-world workflows often require interoperability with other tools. The translation packages handle the boundaries between ecosystems.
 
-These supplementary packages are used for comparing `nlmixr2` fits with NONMEM/Monolix, migrating existing models to `nlmixr2`, running the same model across platforms, and integrating NCA with population modeling.
+| Package        | Purpose                | Capabilities                      |
+|------------------------|------------------------|------------------------|
+| **babelmixr2** | Multi-tool integration | NONMEM, Monolix, `PKNCA`, `PopED`            |
+| **nonmem2rx**  | NONMEM converter       | Import NONMEM models to `rxode2`  |
+| **monolix2rx** | Monolix converter      | Import Monolix models to `rxode2` |
 
-::: callout-tip
-## babelmixr2: The Universal Translator
+`babelmixr2` is the most versatile of these. It acts as a bridge that allows the same model specification written in `nlmixr2` to be submitted for estimation in NONMEM or Monolix, making it straightforward to compare results across platforms, validate `nlmixr2` against a tool already trusted by your organization, or migrate gradually from a legacy codebase without abandoning existing models entirely. `nonmem2rx` and `monolix2rx` work in the other direction: given an existing control file or Monolix project, they parse the structural model and convert it to `rxode2` syntax with parameter names and units preserved where possible.
 
-`babelmixr2` is incredibly powerful for: 
+### Visualization and Diagnostics
 
-- Testing estimation methods across platforms 
-  - Validating `nlmixr2` against established tools 
-- Leveraging the strengths of each platform 
-- Facilitating collaboration across different software preferences
-:::
+Two packages provide publication-quality diagnostic plots for fitted models: `ggPMX` and `xpose.nlmixr2`. Both build on `ggplot2` but take different approaches.
 
-### Visualization & Diagnostics
+| Package | Style | Strengths |
+|------------------------|------------------------|------------------------|
+| **ggPMX** | `ggplot2`-based | Designed specifically for `nlmixr2`; follows PMX guidance conventions |
+| **xpose.nlmixr2** | `xpose` style | Multi-platform support; comprehensive and highly configurable |
 
-Creating publication-quality graphics:
-
-| Package           | Purpose           | Style         | Features                  |
-|------------------|------------------|-----------------|--------------------|
-| **ggPMX**         | Diagnostic plots  | `ggplot2`-based | GOF, ETAs, VPC, etc.      |
-| **xpose.nlmixr2** | xpose integration | `xpose` style   | Comprehensive diagnostics |
-
-**ggPMX Example:**
+`ggPMX` is the more direct option for `nlmixr2` users: you pass a fit object to `pmx_nlmixr()` to create a controller, then call named plot functions for each diagnostic type.
 
 ```{r}
 #| eval: false
-library(ggPMX)
+ctr <- pmx_nlmixr(fit)
 
-# Create diagnostic object
-pmx <- pmx_nlmixr(fit)
-
-# Generate plots
-pmx_plot_dv_pred(pmx)           # Observed vs predicted
-pmx_plot_iwres_time(pmx)        # IWRES vs time
-pmx_plot_eta_box(pmx)           # ETA distributions
-pmx_plot_npde_time(pmx)         # NPDE over time
+pmx_plot_dv_pred(ctr)      # Observed vs population predicted
+pmx_plot_dv_ipred(ctr)     # Observed vs individual predicted
+pmx_plot_iwres_time(ctr)   # IWRES over time
+pmx_plot_eta_box(ctr)      # ETA distributions
+pmx_plot_npde_time(ctr)    # NPDE over time
 ```
 
-**xpose.nlmixr2 Example:**
+`xpose.nlmixr2` converts the fit to an `xpose` database object first, which gives you access to the full range of `xpose` functions — a workflow that will be familiar to users coming from NONMEM.
 
 ```{r}
 #| eval: false
-library(xpose.nlmixr2)
-
-# Convert nlmixr2 fit to xpose object
 xpdb <- xpose_data_nlmixr(fit)
 
-# Use xpose functions
 dv_vs_pred(xpdb)
 dv_vs_ipred(xpdb)
 res_vs_idv(xpdb, res = "IWRES")
 eta_distrib(xpdb)
 ```
 
-::: callout-note
-## ggPMX vs xpose
-
--   **ggPMX**: Designed specifically for `nlmixr2`, follows PMX guidance
--   **xpose**: Broader tool supporting multiple platforms, extensive features
--   Both excellent - choose based on personal preference or specific needs
-:::
+The choice between them is largely a matter of preference and prior experience. `ggPMX` tends to require less setup for a standard `nlmixr2` workflow; `xpose.nlmixr2` is the better choice if you want to leverage existing `xpose` knowledge or need its broader range of diagnostic options.
 
 ### Interactive Applications
 
-Web-based interfaces:
-
-| Package          | Purpose                 | Interface       | Target Users |
-|------------------|-------------------------|-----------------|--------------|
-| **shinyMixR**    | Model building GUI      | Shiny app       | All levels   |
-| **nlmixr2shiny** | Interactive exploration | Shiny dashboard | All levels   |
-
-**shinyMixR Features:** - Point-and-click model building - Interactive parameter adjustment - Visual covariate selection - Real-time diagnostic updates - Code generation for reproducibility
-
-**Launch shinyMixR:**
+`shinyMixR` provides a browser-based graphical interface for building, fitting, and evaluating models without writing R code directly. It supports point-and-click model construction, interactive parameter adjustment, visual covariate exploration, and real-time diagnostic updates. Models developed in `shinyMixR` can be exported as R scripts, making it straightforward to transition from interactive exploration to a scripted, reproducible analysis.
 
 ```{r}
 #| eval: false
-library(shinyMixR)
-
-# Start the app
 run_shinymixr()
-
-# Or with a specific project
-run_shinymixr(project = "my_analysis")
 ```
 
-::: callout-tip
-## Learning Tool
+`shinyMixR` is particularly useful for teaching, for rapid prototyping at the start of a project, and for communicating preliminary results to stakeholders who are not R users. Chapter 28 covers `shinyMixR` in depth.
 
-`shinyMixR` is excellent for: 
+### Reporting and Documentation
 
-- Learning `nlmixr2` interactively 
-- Teaching pharmacometrics 
-- Rapid prototyping 
-- Stakeholder communication
-
-Advanced users can develop models in `shinyMixR`, then export to scripts for production workflows.
-:::
-
-### Reporting & Documentation
-
-Automated report generation:
-
-| Package        | Purpose             | Output Formats   |
-|----------------|---------------------|------------------|
-| **nlmixr2rpt** | Automated reporting | Word, PowerPoint |
-
-**Generate Reports:**
+`nlmixr2rpt` automates the generation of standardized Word and PowerPoint reports from a fitted model object. It uses the `onbrand` package for template management, which means reports can be formatted to match corporate or regulatory templates with minimal additional effort.
 
 ```{r}
 #| eval: false
-library(nlmixr2rpt)
-library(onbrand)
+obnd_docx <- read_template(
+  template = system.file(package = "nlmixr2rpt", "templates",
+                         "nlmixr_obnd_template.docx"),
+  mapping  = system.file(package = "nlmixr2rpt", "templates",
+                         "nlmixr_obnd_template.yaml")
+)
 
-obnd_pptx = read_template(
-  template = system.file(package="nlmixr2rpt", "templates","nlmixr_obnd_template.pptx"),
-  mapping  = system.file(package="nlmixr2rpt", "templates","nlmixr_obnd_template.yaml"))
-
-obnd_docx = read_template(
-  template = system.file(package="nlmixr2rpt", "templates","nlmixr_obnd_template.docx"),
-  mapping  = system.file(package="nlmixr2rpt", "templates","nlmixr_obnd_template.yaml"))
-
-# Create Word report
-obnd_docx = report_fit(
-  fit     = fit, 
-  obnd    = obnd_docx)
+obnd_docx <- report_fit(fit = fit, obnd = obnd_docx)
 save_report(obnd_docx, "report.docx")
-
-# Create PowerPoint presentation
-obnd_pptx = report_fit(
-  fit     = fit, 
-  obnd    = obnd_pptx)
-save_report(obnd_pptx, "report.pptx")
-
 ```
 
-The templates included in `nlmixr2rpt` are basic, but can be fully customized.
+The built-in templates are intentionally minimal and are intended as starting points that you customize to your organization's house style.
 
 ### Workflow Management
 
-Integration with modern R workflows:
-
-| Package            | Purpose             | Framework       |
-|--------------------|---------------------|-----------------|
-| **nlmixr2targets** | Pipeline management | targets package |
-
-**Reproducible Pipelines:**
+`nlmixr2targets` integrates the estimation workflow with the `targets` pipeline manager. In a `targets` pipeline, each step — data cleaning, model fitting, diagnostics — is represented as a target, and `targets` automatically tracks which steps are up to date and which need to be re-run when inputs change. This makes analyses reproducible, auditable, and efficient: a small change to a data cleaning step only triggers re-execution of the downstream steps that depend on it.
 
 ```{r}
 #| eval: false
 library(targets)
 
-targets::tar_script({
+tar_script({
   library(nlmixr2targets)
+
   pheno <- function() {
     ini({
-      tcl <- log(0.008) # typical value of clearance
-      tv <-  log(0.6)   # typical value of volume
-      ## var(eta.cl)
-      eta.cl + eta.v ~ c(1,
-                         0.01, 1) ## cov(eta.cl, eta.v), var(eta.v)
-      # interindividual variability on clearance and volume
-      add.err <- 0.1    # residual variability
+      tcl     <- log(0.008)
+      tv      <- log(0.6)
+      eta.cl + eta.v ~ c(1, 0.01, 1)
+      add.err <- 0.1
     })
     model({
-      cl <- exp(tcl + eta.cl) # individual value of clearance
-      v <- exp(tv + eta.v)    # individual value of volume
-      ke <- cl / v            # elimination rate constant
-      d/dt(A1) = - ke * A1    # model differential equation
-      cp = A1 / v             # concentration in plasma
-      cp ~ add(add.err)       # define error model
+      cl <- exp(tcl + eta.cl)
+      v  <- exp(tv  + eta.v)
+      ke <- cl / v
+      d/dt(A1) = -ke * A1
+      cp = A1 / v
+      cp ~ add(add.err)
     })
   }
+
   list(
-    tar_nlmixr(name=pheno_model, object=pheno, data=nlmixr2data::pheno_sd, est="saem")
+    tar_nlmixr(name = pheno_model, object = pheno,
+               data = nlmixr2data::pheno_sd, est = "saem")
   )
 })
-targets::tar_make()
 
+targets::tar_make()
 ```
 
-`nlmixr2targets` provides automatic dependency tracking, allowing unchanged steps to be skipped, supporting parallel execution and reproducible workflows, and facilitates easy scaling.
+`nlmixr2targets` provides automatic dependency tracking, supports parallel execution of independent pipeline branches, and produces a machine-readable record of every analysis step. Chapter 32 covers reproducible workflow management in detail.
 
 ## Complementary R Packages
 
-`nlmixr2` integrates seamlessly with the R ecosystem:
+`nlmixr2` is designed to work within the broader R ecosystem rather than replace it. For data preparation, the tidyverse packages (`dplyr`, `tidyr`, `lubridate`) work seamlessly alongside `nlmixr2`, though base R is equally capable for most tasks. For visualization beyond diagnostic plots, `ggplot2` with `patchwork` for multi-panel figures covers the vast majority of needs; `gganimate` can produce animated plots that are effective for presentations.
 
-### Data Manipulation
+For non-compartmental analysis, `PKNCA` is the standard R package and integrates directly with `babelmixr2` for workflows that combine NCA and population modelling. Users who need to interface with `mrgsolve` — another compiled ODE simulation package widely used in industry — can do so via `babelmixr2`, which supports bidirectional model translation.
 
-```{r}
-#| eval: false
-library(dplyr)      # Data wrangling
-library(tidyr)      # Data reshaping
-library(stringr)    # String manipulation
-library(lubridate)  # Date/time handling
-```
+## Getting Help
 
-### Visualization
+Each package in the ecosystem has its own documentation accessible via the standard R help system. The `browseVignettes()` function opens a list of available tutorials for a given package, which is often the fastest way to find a working example for a specific task.
 
 ```{r}
 #| eval: false
-library(ggplot2)    # Graphics
-library(patchwork)  # Combining plots
-library(ggforce)    # Extended ggplot2
-library(gganimate)  # Animated plots
-```
-
-### Modeling Extensions
-
-```{r}
-#| eval: false
-library(PKNCA)      # Non-compartmental analysis
-library(PKPDsim)    # Additional simulation tools
-library(mrgsolve)   # Alternative ODE solver (can integrate via babelmixr2)
-```
-
-### Statistical Analysis
-
-```{r}
-#| eval: false
-library(broom)      # Tidy model outputs
-library(emmeans)    # Estimated marginal means
-library(car)        # Regression diagnostics
-```
-
-## Choosing the Right Tools
-
-### For Beginners
-
-Start with these core packages:
-
-```{r}
-#| eval: false
-install.packages(c(
-  "nlmixr2",          # Core functionality
-  "nlmixr2data",      # Practice datasets
-  "ggplot2",          # Visualization
-  "dplyr"             # Data manipulation
-))
-```
-
-Optional but helpful:
-
-```{r}
-#| eval: false
-install.packages(c(
-  "shinyMixR",        # Interactive learning
-  "ggPMX"             # Diagnostic plots
-))
-```
-
-### For Intermediate Users
-
-Add these for enhanced workflows:
-
-```{r}
-#| eval: false
-install.packages(c(
-  "nlmixr2extra",     # Bootstrap, covariate selection
-  "nlmixr2lib",       # Model library
-  "xpose.nlmixr2",    # Advanced diagnostics
-  "nlmixr2rpt"        # Reporting
-))
-```
-
-### For Advanced Users
-
-Complete toolkit:
-
-```{r}
-#| eval: false
-install.packages(c(
-  "babelmixr2",       # Multi-platform integration
-  "nlmixr2targets",   # Workflow management
-  "nonmem2rx",        # NONMEM translation
-  "monolix2rx"        # Monolix translation
-))
-```
-
-### For NONMEM Users Transitioning
-
-Essential packages for migration:
-
-```{r}
-#| eval: false
-install.packages(c(
-  "nlmixr2",
-  "babelmixr2",       # Run models in both platforms
-  "nonmem2rx",        # Convert existing models
-  "ggPMX"             # Familiar diagnostic plots
-))
-```
-
-## Installation Strategies
-
-### Minimal Installation
-
-```{r}
-#| eval: false
-# Just what you need to get started
-install.packages("nlmixr2")
-```
-
-This automatically installs `rxode2` and other core dependencies.
-
-### Recommended Installation
-
-```{r}
-#| eval: false
-# Comprehensive but not overwhelming
-install.packages(c(
-  "nlmixr2",
-  "ggPMX",
-  "nlmixr2extra",
-  "nlmixr2data"
-))
-```
-
-### Complete Installation
-
-```{r}
-#| eval: false
-# Everything in the ecosystem
-pkgs <- c(
-  "nlmixr2", "rxode2",
-  "nlmixr2extra", "nlmixr2plot", "nlmixr2data", "nlmixr2lib",
-  "ggPMX", "xpose.nlmixr2",
-  "babelmixr2", "nonmem2rx", "monolix2rx",
-  "shinyMixR", "nlmixr2rpt", "nlmixr2targets"
-)
-
-install.packages(pkgs)
-```
-
-::: callout-tip
-## r-universe for Latest Versions
-
-Get the newest features using r-universe:
-
-```{r}
-#| eval: false
-install.packages("nlmixr2",
-                 repos = c("https://nlmixr2.r-universe.dev",
-                           "https://cloud.r-project.org"))
-```
-:::
-
-## Version Compatibility
-
-The ecosystem packages are versioned together for compatibility:
-
-| Release     | nlmixr2 | rxode2 | nlmixr2est | Status          |
-|-------------|---------|--------|------------|-----------------|
-| Current     | 4.0.x   | 4.1.x  | 4.2.x      | Stable          |
-| Development | 4.1.x   | 4.2.x  | 4.3.x      | Latest features |
-
-::: callout-warning
-## Mixing Versions
-
-Avoid mixing development and stable versions. Update all packages together:
-
-```{r}
-#| eval: false
-update.packages(repos = "https://nlmixr2.r-universe.dev")
-```
-:::
-
-## Getting Help Within the Ecosystem
-
-Each package has comprehensive documentation:
-
-```{r}
-#| eval: false
-# Package documentation
-?nlmixr2
-?rxode2
-?ggPMX
-
-# Vignettes (tutorials)
+# Browse tutorials
 browseVignettes("nlmixr2")
 browseVignettes("rxode2")
 
-# Function help
+# Function-level help
 ?nlmixr
 ?rxSolve
 ?pmx_plot_dv_pred
 ```
 
-## Community Resources
-
--   **Website**: [nlmixr2.org](https://nlmixr2.org)
--   **GitHub Organization**: [github.com/nlmixr2](https://github.com/nlmixr2)
--   **Discussions**: [github.com/nlmixr2/nlmixr2/discussions](https://github.com/nlmixr2/nlmixr2/discussions)
--   **Blog**: [blog.nlmixr2.org](https://blog.nlmixr2.org)
-
-## Ecosystem Roadmap
-
-The `nlmixr2` project continues to evolve:
-
-**Current Focus Areas:** 
-
-- Performance optimization 
-- Additional estimation methods 
-- Enhanced diagnostic tools 
-- Expanded model library 
-- Improved documentation
-
-**Future Directions:** 
-
-- Bayesian methods 
-- Optimal design tools 
-- Machine learning integration 
-- Explicit cloud computing support 
-- Regulatory documentation
+Beyond the package documentation, the `nlmixr2` project maintains an active community. The GitHub Discussions page at [github.com/nlmixr2/nlmixr2/discussions](https://github.com/nlmixr2/nlmixr2/discussions) is the best place to ask questions, report unexpected behavior, or propose new features. The project blog at [blog.nlmixr2.org](https://blog.nlmixr2.org) publishes worked examples and announcements of new features. The main project website at [nlmixr2.org](https://nlmixr2.org) links to all of these resources and to the full package documentation.
 
 ## Summary
 
-The `nlmixr2` ecosystem provides the opportunity for a complete workflow, from data to report, and tools to support interoperability with commercial tools like NONMEM and Monolix. Publication-quality plots are supported via `ggPMX` and `xpose.nlmixr2`, and modern, automated workflows are supported with `nlmixr2targets` and `rmarkdown`, via tools like Quarto. `nlmixr2` continues to be actively developed and enjoys rich community support. It aims to be an all-in-one solution for pharmaocmetrics, and is getting close to achieving that goal.
+The `nlmixr2` ecosystem covers the full pharmacometric workflow: ODE-based simulation in `rxode2`, population parameter estimation in `nlmixr2est` and `nlmixr2`, post-estimation tools in `nlmixr2extra`, diagnostics in `ggPMX` and `xpose.nlmixr2`, automated reporting in `nlmixr2rpt`, reproducible pipeline management in `nlmixr2targets`, and interoperability with NONMEM and Monolix via `babelmixr2`. The project is actively developed, regularly updated on both CRAN and r-universe, and supported by an engaged community. It aims to be a comprehensive solution for pharmacometrics in R, and it comes closer to that goal with each release.
 
 ## Next Steps
 
-Now that you understand the ecosystem, let's dive deep into the simulation engine. Chapter 5 introduces `rxode2` in detail, teaching you how to build and simulate complex PK/PD models.
+With the ecosystem mapped out, the book turns to the simulation engine. Chapter 5 introduces `rxode2` in detail, covering model definition, event tables, and the full range of simulation capabilities from single-subject deterministic runs through large-scale population simulations with variability.
