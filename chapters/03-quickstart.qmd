@@ -268,7 +268,7 @@ pk_model <- function() {
 }
 ```
 
-The `~` operator in the model block declares the residual error model. `prop(prop.sd)` specifies proportional error: the observation variance scales with the predicted concentration. The alternatives are `add(sd)` for additive error and `combined(add.sd, prop.sd)` for a combined additive-plus-proportional model — the right choice depends on the data and the biological plausibility of each error structure. For most plasma concentration data, proportional error is a reasonable starting point.
+The `~` operator in the model block declares the residual error model. `prop(prop.sd)` specifies proportional error: the observation variance scales with the predicted concentration. The alternatives are `add(sd)` for additive error, `add(add.sd) + prop(prop.sd)` for a combined additive-plus-proportional model, and `lnorm(lnorm.sd)` for a lognormally distributed model — the right choice depends on the data and the biological plausibility of each error structure. For most plasma concentration data, proportional error or lognormal error is a reasonable starting point.
 
 ### Fit with SAEM
 
@@ -284,7 +284,12 @@ fit_saem <- nlmixr(
   control = saemControl(nBurn = 200, nEm = 300, print = 0)
 )
 
+# To get likelihood you can use the focei (linerized) likelhood
+# This is performed by adding CWRES
+fit_saem <- addCwres(fit_saem)
+
 print(fit_saem)
+
 ```
 
 The output table shows fixed effect estimates (`THETA`) with standard errors and relative standard errors, followed by the random effect variances (`ETA`) and the residual error estimate. Compare the estimates to the true values we used to simulate the data: `ka` ≈ 1.0, `CL` ≈ 10, `V` ≈ 80, omega values ≈ 0.09/0.04/0.0225, and `prop.sd` ≈ 0.2. With 30 subjects and sparse sampling, some bias is expected, but the estimates should be in the right ballpark.
@@ -321,11 +326,14 @@ Fitting a model is only the beginning. Before drawing any conclusions, we need t
 
 ctr <- pmx_nlmixr(fit_focei) # load FOCEi fit into ggPMX
 
-pmx_plot_dv_pred(ctr, is.draft=F, title="DV vs IPRED") +
-  pmx_plot_dv_ipred(ctr, is.draft=F)+ 
-  pmx_plot_cwres_time(ctr, is.draft=F) + 
-  pmx_plot_cwres_pred(ctr, is.draft=F) 
-
+library(patchwork)
+(
+  pmx_plot_dv_pred(ctr, is.draft=FALSE, title="DV vs IPRED") *
+  pmx_plot_dv_ipred(ctr, is.draft=FALSE)
+) / (
+  pmx_plot_cwres_time(ctr, is.draft=FALSE) *
+  pmx_plot_cwres_pred(ctr, is.draft=FALSE)
+)
 ```
 
 ### Visual Predictive Check
@@ -399,11 +407,11 @@ ggplot(sim_alt, aes(x = time, y = cp)) +
   theme_bw()
 ```
 
-`rxSolve` accepts a fitted `nlmixr2` object directly and uses its estimated thetas, omega, and sigma to set up the simulation — no manual extraction of parameters is needed. This tight coupling between estimation and simulation is one of the key advantages of working within the `nlmixr2` ecosystem.
+`rxSolve` accepts a fitted `nlmixr2` object directly and uses its estimated thetas, omega, and sigma to set up the simulation — no manual extraction of parameters is needed. In fact, you can use a unfitted `nlmixr2` model to simulate. This tight coupling between estimation and simulation is one of the key advantages of working within the `nlmixr2` ecosystem.
 
 ## Summary
 
-This chapter demonstrated a full pharmacometric analysis in nlmixr2: model definition in `rxode2` syntax, event table construction for dosing and observation schedules, population simulation with between-subject and residual variability, NONMEM-format data preparation, parameter estimation with both SAEM and FOCEi, standard diagnostic evaluation, and post-fit simulation for a new dosing scenario. Each of these steps is covered in much greater depth in later chapters — the goal here was to show how the pieces fit together before diving into any single component in detail.
+This chapter demonstrated a full pharmacometric analysis in `nlmixr2`: model definition in `rxode2` syntax, event table construction for dosing and observation schedules, population simulation with between-subject and residual variability, NONMEM-format data preparation, parameter estimation with both SAEM and FOCEi, standard diagnostic evaluation, and post-fit simulation for a new dosing scenario. Each of these steps is covered in much greater depth in later chapters — the goal here was to show how the pieces fit together before diving into any single component in detail.
 
 ## Next Steps
 
