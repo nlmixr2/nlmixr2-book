@@ -1,0 +1,1078 @@
+# Model Diagnostics {#sec-model-diagnostics}
+
+A converged model is not necessarily a good model. The optimiser finds the best parameter values given the structural and statistical assumptions specified — but if those assumptions are wrong, the estimates are wrong too. Diagnostic tools exist to detect these failures: plots and metrics that reveal whether the model's predictions are consistent with the data in ways that parameter estimation alone cannot assess.
+
+The framework used throughout this chapter follows the seminal tutorial by Nguyen et al [@Nguyen2017]. That paper is focused on diagnostics for models based on continuous data, and while models for categorical data are important, this is where we will spend the bulk of our time. The tutorial distinguishes between **population-based** metrics, which evaluate the average prediction against the data, and **individual-based** metrics, which use empirical Bayes estimates (EBEs) of random effects. A central conclusion is that individual-based metrics become unreliable when ETA shrinkage is high — generally above 30% — because the EBEs converge toward the population mean rather than reflecting true individual behaviour. This matters for how we interpret both the individual fit plots and the between-subject random-effects diagnostics.
+
+The chapter draws on four packages: `xpose.nlmixr2` and `ggPMX` (diagnostic plots), `npde` (simulation-based normalised errors), and the built-in diagnostic functions of `nlmixr2plot`. Custom plot assembly uses `patchwork` for combining ggplot2 objects and `tidyverse` tools for data manipulation. These packages are assumed to be loaded globally.
+
+## Diagnostic Output from a Fitted Model {#sec-fit-outputs}
+
+After fitting, the nlmixr2 fit object exposes all the quantities needed for diagnostics:
+
+``` r
+fit <- nlmixr(my_model, data, est = "focei",
+              control = foceiControl(print = 0))
+
+# Fit data frame — one row per observation
+fit_df <- as.data.frame(fit)
+# Columns (uppercase): ID, TIME, DV, PRED, IPRED, CWRES, WRES, IWRES, IRES, RES, ...
+
+# Fixed effects (numeric) and variance parameters
+fit$parFixedDf    # data frame with Estimate, SE, %RSE, Back-transformed columns
+fit$omega         # omega variance-covariance matrix
+fit$objf          # objective function value (−2 log-likelihood)
+
+# Individual random effects (EBEs), one row per subject
+eta_df <- as.data.frame(fit$eta)
+```
+
+All diagnostic column names in the fit data frame are uppercase. The `as.data.frame()` call returns only observation rows (dosing events are excluded). For FOCEI fits, CWRES are computed automatically. For SAEM fits, CWRES are computed via the FOCE linearisation of the final estimates and remain valid diagnostics; simulation-based metrics such as NPDE (Section @sec-npde) are also appropriate and require no linearisation.
+
+## Predictions and Residuals {#sec-residuals}
+
+The fit data frame returned by `as.data.frame(fit)` contains a set of predictions and residuals, each answering a different diagnostic question. Understanding how each quantity is computed is a prerequisite for interpreting the plots correctly.
+
+### Population and Individual Predictions
+
+**PRED** is the population prediction: the model output for a typical individual, evaluated with all random effects set to zero ($\eta = 0$) and with the individual's covariate values. It reflects what the model expects in the absence of any individual deviation from the population mean. A systematic gap between DV and PRED across all subjects indicates population-level structural bias.
+
+**IPRED** is the individual prediction: the model output evaluated at each individual's empirical Bayes estimates (EBEs, $\hat\eta_i$). It represents how well the model can describe each subject once the individual random effects are optimised. IPRED is generally much closer to the observed data than PRED, and the gap between them measures how much the random effects are doing — which is related to the degree of ETA shrinkage.
+
+**EPRED** (expected population prediction) is the true marginal expectation of the observation under the model, obtained by integrating out the random effects over their distribution:
+
+$$\text{EPRED}_{ij} = \mathbb{E}_\eta[f_{ij}(\eta)] = \int f_{ij}(\eta) \, p(\eta \mid \theta) \, d\eta$$
+
+In practice this integral is evaluated by simulation: EPRED is the mean of the model predictions across K simulated $\eta$ draws. For linear models, $\mathbb{E}[f(\eta)] = f(\mathbb{E}[\eta]) = f(0)$, so EPRED equals PRED exactly. For nonlinear models the two differ, and the discrepancy grows with the degree of nonlinearity and the magnitude of between-subject variability. EPRED is a more honest population-level prediction than PRED for nonlinear models, but requires simulation to compute. It is added to the fit object by `addNpde()`.
+
+**CPRED** (conditional population prediction) appears in some diagnostic quantities and software outputs but is less frequently plotted directly. It is computed from the FOCE linearisation of the model around $\hat\eta_i$, then evaluated back at $\eta = 0$:
+
+$$\text{CPRED}_i = f_i(\hat\eta_i) - \left.\frac{\partial f_i}{\partial \eta}\right|_{\hat\eta_i} \hat\eta_i$$
+
+This is different from PRED ($= f_i(0)$) when the model is nonlinear in $\eta$. CPRED is used internally in the computation of CWRES and is rarely needed for direct inspection.
+
+### Raw Residuals
+
+**RES** (raw residual) is simply DV $-$ PRED. It has the same units as the observation and is not scaled by any error model. While easy to interpret, RES is not useful for model evaluation because its expected variance depends on the magnitude of PRED (for proportional error models) and differs across subjects. Two observations with the same RES but different PRED values represent very different amounts of misfit. Raw residuals are best used as a sanity check rather than a primary diagnostic.
+
+**IRES** (individual residual) is DV $-$ IPRED. It captures the component of the observation not explained by the individual prediction and reflects the residual unexplained by both the structural model and the individual random effects. Under a correctly specified model, IRES should be symmetrically distributed around zero with no pattern versus IPRED or time. Like RES, IRES is not variance-standardised, so its spread depends on the error model.
+
+**ERES** (expected residual) is DV $-$ EPRED. Like RES, it is a raw unscaled residual, but it is centred on the simulation-derived marginal expectation rather than the linearisation-based PRED. For nonlinear models, ERES is a more accurate measure of the population-level misfit than RES. When plotted versus time or covariates, systematic patterns in ERES reveal population-level structural bias that PRED-based residuals may partially mask due to Jensen's inequality bias in the linearisation. ERES is added to the fit object by `addNpde()`.
+
+### Weighted Residuals
+
+**IWRES** (individual weighted residual) scales IRES by the individual-level residual standard deviation predicted by the error model:
+
+$$\text{IWRES}_{ij} = \frac{y_{ij} - f_{ij}(\hat\eta_i)}{\sigma_{ij}(\hat\eta_i)}$$
+
+where $\sigma_{ij}(\hat\eta_i)$ is the standard deviation predicted by the residual error model (additive, proportional, or combined) evaluated at IPRED with the individual's parameter values. Under a correctly specified model, IWRES should follow N(0, 1). IWRES are especially useful for diagnosing residual error misspecification: a fan shape in IWRES versus IPRED that is still present after standardisation by the error model indicates the functional form of the error model is wrong. The standard deviation of all IWRES across the dataset is directly related to **epsilon shrinkage**: $\text{EPS shrinkage} = 1 - \text{SD(IWRES)}$. Perfect predictions give IWRES = 0 and SD(IWRES) = 0, so epsilon shrinkage of 1 means the model explains all residual variability — a sure sign of overfitting.
+
+**WRES** (weighted residual) is the pre-CWRES metric, computed from the first-order (FO) approximation — that is, using the Taylor expansion of the model around $\eta = 0$ rather than around each individual's conditional mode. Under this approximation, the expected marginal variance is:
+
+$$\text{Var}(y_i)_\text{FO} = \left.\frac{\partial f_i}{\partial\eta}\right|_{\eta=0} \Omega \left.\frac{\partial f_i}{\partial\eta}\right|_{\eta=0}^T + R_i(0)$$
+
+WRES = $(y_i - \text{PRED}_i) \cdot \text{Var}(y_i)_\text{FO}^{-1/2}$. Because the FO expansion is centred at $\eta = 0$ rather than the conditional mode, WRES is a coarser approximation than CWRES and may be biased when between-subject variability is large. WRES is kept for backward compatibility and comparison with older NONMEM output; in most analyses it should be replaced by CWRES.
+
+### Conditional Weighted Residuals (CWRES)
+
+**CWRES** (conditional weighted residual) is the primary residual metric for FOCEI-family models and the default for most diagnostic plots. It improves on WRES by centring the Taylor expansion at each individual's conditional mode $\hat\eta_i$ rather than at zero:
+
+$$\text{CWRES}_{ij} = \left[\text{Cov}(y_i)_\text{FOCE}\right]^{-1/2}_{j} \cdot (y_{ij} - \text{CPRED}_{ij})$$
+
+where $\text{Cov}(y_i)_\text{FOCE} = G_i \Omega G_i^T + R_i(\hat\eta_i)$, with $G_i = \partial f_i / \partial\eta \big|_{\hat\eta_i}$ (the gradient of the individual prediction with respect to $\eta$ evaluated at the EBEs). Under a correctly specified model, CWRES \~ N(0, 1). This property makes CWRES directly interpretable: roughly 68% of values should fall within ±1, 95% within ±2, and values beyond ±3 are potential outliers.
+
+CWRES are computed for all FOCEI-family estimation methods (FOCEI, Laplace, AGQ, FO, FOi). For SAEM fits, nlmixr2 computes CWRES using the FOCE linearisation at the final SAEM parameter estimates — the same step that produces the OFV — so they remain valid for SAEM output as well.
+
+**CRES** (conditional residual) is the unscaled numerator of CWRES: DV $-$ CPRED. It is occasionally useful for examining raw deviations from the linearised population prediction but is not variance-standardised.
+
+### Simulation-Based Metrics: NPD and NPDE {#sec-npd-npde}
+
+CWRES and WRES both rely on a first-order Taylor approximation. When the model is highly nonlinear in $\eta$, or when non-normal random effects or non-Gaussian observation distributions are used, this approximation can be poor and the CWRES distribution may not be approximately normal even under the correct model. Simulation-based metrics avoid this problem entirely.
+
+**NPDE** (normalised prediction distribution error) is computed by comparing each observation against its full predictive distribution under the model, obtained by simulation [@Mentre2006; @brendel_metrics_2006]. For observation $y_{ij}$, K replicate datasets are simulated from the fitted model, yielding simulated values $\tilde y_{ij}^{(1)}, \ldots, \tilde y_{ij}^{(K)}$. The percentile of $y_{ij}$ within this distribution is computed as:
+
+$$p_{ij} = \frac{1}{K} \sum_{k=1}^K \mathbf{1}[\tilde y_{ij}^{(k)} \leq y_{ij}]$$
+
+The NPDE is then $\Phi^{-1}(p_{ij})$, where $\Phi^{-1}$ is the standard normal quantile function. Under the correct model, NPDE \~ N(0, 1).
+
+The "normalised" part refers to the within-subject decorrelation step applied before the normal quantile transform: the empirical within-subject covariance of the $p_{ij}$ values is estimated from the simulations and used to decorrelate the observations. This step ensures that even if observations within a subject are correlated (as they almost always are in PK/PD data), the NPDE values are marginally N(0, 1).
+
+**NPD** (normalised prediction discrepancy) is computed identically except that the within-subject decorrelation step is omitted. Each $p_{ij}$ is transformed independently to $\Phi^{-1}(p_{ij})$. NPD values retain the within-subject correlation structure of the original data.
+
+The decorrelation step is theoretically attractive but practically problematic: the empirical within-subject covariance estimated from K simulations can be noisy, and its application can redistribute deviations across the time axis in ways that obscure genuine trends. Nguyen et al therefore recommend using NPD for all graphical diagnostics and reserving NPDE for formal statistical testing (the Wilcoxon and correlation tests against the N(0,1) distribution).
+
+Neither metric requires any likelihood approximation: they are non-parametric in the sense that they compare the data directly against the model's generative distribution. This makes them valid for any estimation method, including SAEM, and for any observation distribution — count data, binary outcomes, censored measurements. The computational cost is the simulation itself, which scales with K (typically 500–1000 replicates).
+
+The underlying untransformed percentiles also have names. **PD** (prediction discrepancy) is the raw per-observation percentile $p_{ij}$ before the normal quantile transform — a value between 0 and 1 that directly expresses where each observation falls in its simulated predictive distribution. Under a correctly specified model, PD should follow a Uniform(0, 1) distribution across all observations. **PDE** (prediction distribution error) is the within-subject decorrelated version of PD, analogously to how NPDE is the decorrelated version of NPD. PD and PDE are intermediate quantities that are less commonly plotted directly, but they are useful for constructing custom diagnostics — for example, a histogram of PD against a flat uniform reference is a straightforward graphical test of overall calibration.
+
+### Adding Simulation-Based Columns with `addNpde()`
+
+The four simulation-based quantities — EPRED, ERES, NPD, and NPDE (and their untransformed counterparts PD and PDE) — are not computed by default during model fitting because they require simulation. nlmixr2 provides `addNpde()` to compute and attach them directly to the fit object:
+
+``` r
+fit <- addNpde(fit)
+```
+
+After this call, `as.data.frame(fit)` includes EPRED, ERES, NPD, NPDE, PD, and PDE columns alongside the existing residuals. This is more convenient than the external `npde` package workflow when you simply want to incorporate simulation-based residuals into an xpose or ggPMX diagnostic session:
+
+``` r
+fit  <- addNpde(fit)
+xpdb <- xpose_data_nlmixr2(fit)
+
+# Now NPDE and NPD are available as residual choices
+res_vs_idv(xpdb, res = "NPD")
+res_vs_pred(xpdb, res = "NPD")
+res_qq(xpdb, res = "NPDE")
+```
+
+The `npdeCalcType` argument controls whether simulations use the population parameters only (`"marginal"`, default) or also condition on the observed data structure (`"conditional"`). The conditional approach is generally preferred for complex designs. The number of simulations is controlled via the `nsim` argument (default 300; increase to 1000 for publication-quality results).
+
+### Quick Reference
+
+The table below summarises all the quantities, their column names in the nlmixr2 fit data frame, and their primary diagnostic use.
+
+| Column | Full name | How computed | Variance-scaled | Primary use |
+|---------------|---------------|---------------|---------------|---------------|
+| `PRED` | Population prediction | $f(\theta, \eta{=}0)$ | — | Plot vs DV for population-level bias |
+| `EPRED` | Expected population prediction | Simulation mean | — | Population bias (nonlinear models); via `addNpde()` |
+| `IPRED` | Individual prediction | $f(\theta, \hat\eta_i)$ | — | Plot vs DV for individual-level fit |
+| `CPRED` | Conditional population prediction | FOCE linearisation at $\hat\eta_i$ | — | Intermediate in CWRES computation |
+| `RES` | Raw residual (DV − PRED) | Analytical | No | Rough sanity check only |
+| `ERES` | Expected residual (DV − EPRED) | Simulation | No | Population bias (nonlinear models); via `addNpde()` |
+| `IRES` | Individual residual (DV − IPRED) | Analytical | No | Error model checks (unscaled) |
+| `WRES` | Weighted residual | FO ($\eta = 0$) | Yes (FO variance) | Legacy; prefer CWRES |
+| `IWRES` | Individual weighted residual | Analytical | Yes (individual $\sigma$) | Error model checks; epsilon shrinkage |
+| `CWRES` | Conditional weighted residual | FOCE ($\hat\eta_i$) | Yes (FOCE variance) | Primary residual diagnostic |
+| `CRES` | Conditional residual (DV − CPRED) | FOCE linearisation | No | Unscaled CWRES numerator |
+| `PD` | Prediction discrepancy | Simulation percentile | — (uniform) | Calibration histogram; via `addNpde()` |
+| `PDE` | Prediction distribution error | Decorrelated simulation percentile | — (uniform) | Intermediate for NPDE; via `addNpde()` |
+| `NPD` | Normalised prediction discrepancy | $\Phi^{-1}(\text{PD})$ | Yes (simulated) | Graphical diagnostics (SAEM, non-normal) |
+| `NPDE` | Normalised prediction distribution error | $\Phi^{-1}(\text{PDE})$ | Yes (simulated) | Statistical tests (SAEM, non-normal) |
+
+Columns marked "via `addNpde()`" are not present after fitting; call `addNpde(fit)` to compute and attach them. NPD, NPDE, PD, and PDE can also be computed externally using the `npde` package as described in @sec-npde.
+
+## Built-in nlmixr2 Diagnostics {#sec-builtin}
+
+The simplest entry point for diagnostics is the `plot()` method, which is provided by the `nlmixr2plot` package and is called on any nlmixr2 fit object:
+
+``` r
+plot(fit)
+```
+
+This produces a list of ggplot2 objects covering DV vs IPRED, DV vs PRED, CWRES vs time, CWRES vs PRED, individual fit overlays, and ETA histograms. The output is designed for rapid review without any additional package setup, but aren't really suitable for generating publication-quality output.
+
+### Visual Predictive Checks with `vpcPlot()`
+
+The most useful built-in function beyond `plot()` is `vpcPlot()`, which performs the simulation and VPC construction in a single call:
+
+``` r
+# Standard VPC — 500 simulations, automatic binning
+vpcPlot(fit, n = 500)
+
+# Prediction-corrected VPC (preferred for heterogeneous designs)
+vpcPlot(fit, n = 500, pred_corr = TRUE)
+
+# VPC on log scale (useful for concentration data)
+vpcPlot(fit, n = 500, log_y = TRUE)
+
+# VPC by time-after-dose (for multiple-dosing studies)
+vpcPlotTad(fit, n = 500)
+
+# Stratified VPC (up to two stratification variables)
+vpcPlot(fit, n = 500, stratify = "DOSE")
+
+# Censored/BLOQ VPC
+vpcCens(fit, n = 500, lloq = 0.1)
+```
+
+The `n` argument controls the number of replicate simulations used to construct the prediction intervals. The default binning strategy is `"jenks"` (Jenks natural breaks), which adapts to the time-point distribution in the data. The result is a ggplot2 object that can be further customised or saved directly.
+
+The `vpcdb = TRUE` argument returns the underlying computed VPC data structure instead of the plot, which is useful when the VPC needs to be combined with other plots using `patchwork`.
+
+### SAEM Convergence Plots
+
+For models fitted with SAEM, convergence can be inspected with `traceplot()`:
+
+``` r
+traceplot(fit)
+```
+
+This plots each fixed-effect parameter against the SAEM iteration number, separately for the burn-in and EM phases. Flat, stable traces in the EM phase confirm that the chain has converged. Drifting or oscillating traces in the EM phase indicate that more iterations are probably needed, or that the data do not support estimating that parameter unambiguously.
+
+### Smooth Individual Fit Curves with `augPred()` {#sec-augpred}
+
+The individual fit plots produced by `plot(fit)` and, later, `ind_plots()` from xpose connect predictions only at the actual observation times present in the data. When sampling is sparse — three to six samples per subject is common in population PK studies — these plots appear as a series of connected dots rather than smooth curves, making it difficult to see how well the model tracks each subject's time course or whether the absorption phase is well described.
+
+`augPred()` solves this by evaluating the model on a fine, evenly spaced grid of time points for every subject. It computes both the population prediction (ETAs set to zero) and the individual prediction (using the subject's EBEs) at each grid point, returning a data frame that combines these smooth curves with the observed data. The function is inherited from the `nlme` package and extended by nlmixr2 to work with its fit objects.
+
+``` r
+# Compute augmented predictions — 51 time points per subject by default
+ap <- augPred(fit)
+```
+
+The key arguments are:
+
+| Argument | Default | Description |
+|---|---|---|
+| `length.out` | 51 | Number of grid points per subject |
+| `minimum` | min of primary | Lower bound of the time grid |
+| `maximum` | max of primary | Upper bound of the time grid |
+
+The returned object has class `augPred` and is a data frame with four columns: a `Subject` column (the grouping variable), the independent variable (usually time), the dependent variable values, and an `ind` factor that distinguishes `"Population"` predictions, `"Individual"` predictions, and `"Observed"` data points.
+
+The built-in `plot()` method displays a lattice trellis panel per subject:
+
+``` r
+plot(ap)   # lattice-based individual panels
+```
+
+For a ggplot2-compatible display, convert to a plain data frame and split on the `ind` column:
+
+``` r
+ap_df  <- as.data.frame(ap)
+ap_obs  <- subset(ap_df, ind == "Observed")
+ap_pred <- subset(ap_df, ind != "Observed")
+
+# Column names: check with names(ap_df) — typically Subject, time, <dv>, ind
+dv_col   <- setdiff(names(ap_df), c("Subject", "time", "ind"))[1]
+time_col <- "time"
+
+ggplot() +
+  geom_line(data     = ap_pred,
+            mapping  = aes(x = .data[[time_col]], y = .data[[dv_col]],
+                           colour = ind, linetype = ind),
+            linewidth = 0.6) +
+  geom_point(data    = ap_obs,
+             mapping = aes(x = .data[[time_col]], y = .data[[dv_col]]),
+             size    = 1.5) +
+  facet_wrap(~Subject, ncol = 4) +
+  scale_colour_manual(values = c(Individual = "steelblue", Population = "firebrick"),
+                      name   = NULL) +
+  scale_linetype_manual(values = c(Individual = "solid", Population = "dashed"),
+                        name   = NULL) +
+  labs(x = "Time (h)", y = "Concentration") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+The following example applies this to the theophylline fit, using 100 grid points per subject for smoother curves:
+
+```{r}
+#| label: theo-augpred
+#| dependson: "theo-diagnostics"
+#| fig-width: 9
+#| fig-height: 7
+
+ap     <- augPred(fit_theo, length.out = 100)
+ap_df  <- as.data.frame(ap)
+
+dv_col   <- setdiff(names(ap_df), c("Subject", "time", "ind"))[1]
+ap_obs   <- ap_df[ap_df$ind == "Observed",  ]
+ap_pred  <- ap_df[ap_df$ind != "Observed",  ]
+
+ggplot() +
+  geom_line(data     = ap_pred,
+            mapping  = aes(x = time, y = .data[[dv_col]],
+                           colour = ind, linetype = ind),
+            linewidth = 0.6) +
+  geom_point(data    = ap_obs,
+             mapping = aes(x = time, y = .data[[dv_col]]),
+             size    = 1.5) +
+  facet_wrap(~Subject, ncol = 4) +
+  scale_colour_manual(values = c(Individual = "steelblue", Population = "firebrick"),
+                      name   = NULL) +
+  scale_linetype_manual(values = c(Individual = "solid", Population = "dashed"),
+                        name   = NULL) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+Each panel shows the full smooth IPRED curve (blue solid) and PRED curve (red dashed) overlaid on the subject's observed data. The smooth curves make it immediately apparent whether each subject's absorption phase and elimination are well described — information that a connected-dot plot at sparse sampling times would obscure.
+
+`augPred()` correctly handles multiple-dose designs because it rebuilds the event table for each subject on the fine time grid, preserving all dose events. For complex ODE systems with many subjects, the repeated model solves can be slow; in that case use `length.out = 51` (the default) or restrict the time window with `minimum` and `maximum`.
+
+#### `augPred()` vs `ind_plots()`
+
+Both tools display individual observed data alongside population and individual predictions, but they serve slightly different purposes:
+
+- **`ind_plots()` (xpose) / `pmx_plot_individual()` (ggPMX):** predict only at the observation times present in the data. Appropriate for dense or regularly-sampled designs and for quick review during model development.
+- **`augPred()`:** evaluates the model on a fine grid, producing smooth curves. More informative for sparse designs, for visualising absorption and distributional phases that have no observations, or for zooming into a specific time window with `minimum`/`maximum`.
+
+The trade-off is computational: `augPred()` re-solves the model for every subject on the dense grid, whereas `ind_plots()` uses already-computed residual columns.
+
+## xpose.nlmixr2 {#sec-xpose}
+
+`xpose.nlmixr2` converts an nlmixr2 fit into an xpose database object (`xpdb`), making available the full library of xpose diagnostic plot functions. The conversion is a single step:
+
+``` r
+xpdb <- xpose_data_nlmixr2(fit)
+```
+
+Every xpose plot function takes the xpose database object (here `xpdb`) as its first argument and returns a ggplot2 object. The `type` argument shared by almost all functions accepts letter codes that can be combined: `"p"` (points), `"l"` (connected lines), `"s"` (loess smoother), `"t"` (text labels), and `"h"/"d"/"r"` for histogram, density, and rug in distribution plots.
+
+### Goodness-of-Fit Plots
+
+``` r
+dv_vs_ipred(xpdb)              # DV vs individual predictions
+dv_vs_pred(xpdb)               # DV vs population predictions
+dv_vs_ipred(xpdb, log = "xy")  # log–log scale for concentration data
+dv_vs_pred(xpdb,  log = "xy")
+```
+
+Both plots overlay a unity line (slope 1, intercept 0) and a loess smoother. Points clustered symmetrically around the line with the smoother tracking it confirm adequate prediction. A smoother that curves away from the unity line indicates systematic population-level bias (`dv_vs_pred`) or individual-level misfit (`dv_vs_ipred`). A fan shape (spread increasing with prediction level) suggests a proportional residual error component that the model has not captured. The `dv_vs_ipred` subtitle reports epsilon shrinkage; high shrinkage makes this plot unreliable.
+
+### Time-Course (Spaghetti) Plots
+
+``` r
+dv_vs_idv(xpdb)         # Observed DV vs time, all subjects overlaid
+ipred_vs_idv(xpdb)      # Individual predictions vs time
+pred_vs_idv(xpdb)       # Population predictions vs time
+dv_preds_vs_idv(xpdb)   # DV, IPRED, and PRED vs time, faceted by variable
+```
+
+`dv_vs_idv()` provides a global view of the data structure — the number of occasions, the dosing schedule, and the overall data density. `dv_preds_vs_idv()` overlays all three in a faceted panel and is useful for comparing population and individual prediction quality simultaneously. All four accept `group = "ID"` (the default) to draw lines connecting each subject's observations and predictions, and `facets` to stratify by dose, study, or covariate.
+
+### Residual Scatter Plots
+
+``` r
+res_vs_pred(xpdb, res = "CWRES")          # CWRES vs population predictions
+res_vs_idv(xpdb,  res = "CWRES")          # CWRES vs time
+absval_res_vs_pred(xpdb, res = "CWRES")   # |CWRES| vs PRED
+absval_res_vs_idv(xpdb,  res = "CWRES")   # |CWRES| vs time
+```
+
+The `res` argument accepts any column present in the data: `"CWRES"`, `"IWRES"`, `"WRES"`, `"NPD"`, `"NPDE"`, or others. Passing a vector plots multiple residuals in facets simultaneously:
+
+``` r
+res_vs_idv(xpdb, res = c("CWRES", "NPDE"))  # side-by-side comparison
+```
+
+Residuals vs PRED (or CPRED) diagnose error-model misspecification. Residuals vs time diagnose structural misspecification. Absolute-value variants reveal non-constant variance (heteroscedasticity) more clearly than signed variants, since the trend in spread is not masked by symmetry around zero.
+
+### Distribution Plots
+
+``` r
+eta_distrib(xpdb)             # EBE distributions, one panel per ETA
+prm_distrib(xpdb)             # Distribution of individual-level parameter values
+res_distrib(xpdb, res = "CWRES")   # Residual distributions
+cov_distrib(xpdb)             # Continuous covariate distributions
+```
+
+All four use `type = "hr"` by default (histogram + rug). Change to `"d"` for a smooth density overlay, `"dr"` for density with rug, or `"hd"` for both. The `guide = TRUE` argument adds a N(0,1) reference curve for ETA and residual distributions, making it easy to see whether the tails are heavier or lighter than expected. `eta_distrib()` places the shrinkage value for each ETA in the subtitle; when shrinkage is high, non-normality visible in these plots may be an artefact rather than a genuine feature of the population distribution.
+
+### Q-Q Plots
+
+``` r
+eta_qq(xpdb)               # ETA vs normal quantiles, one panel per ETA
+res_qq(xpdb, res = "CWRES")  # CWRES vs normal quantiles
+prm_qq(xpdb)               # Individual parameter values vs normal quantiles
+cov_qq(xpdb)               # Continuous covariates vs normal quantiles
+```
+
+In a Q-Q plot, points following the diagonal reference line confirm that the variable is approximately normally distributed. Heavy tails (S-shaped deviation) indicate kurtosis; a systematic offset at the ends indicates skewness. For ETA and CWRES, both are expected to be N(0,1) under a correctly specified model. For parameter values, Q-Q plots are used to detect bimodality, which may suggest an unidentified subpopulation or a covariate effect.
+
+### Individual Fit Plots
+
+``` r
+ind_plots(xpdb, nrow = 3, ncol = 4)          # 12 subjects per page
+ind_plots(xpdb, nrow = 3, ncol = 4, page = 1) # specific page only
+```
+
+Each panel shows one subject: observed data (dots), individual prediction IPRED (solid line), and population prediction PRED (dashed line). The gap between IPRED and PRED for each subject is determined by the EBE — subjects with large EBEs have large gaps. When this gap is large uniformly across all subjects, the model may have insufficient structural flexibility. When a handful of subjects have unusually large gaps, they may be influential outliers. These plots should only be interpreted when ETA shrinkage is below about 30%.
+
+### Stratification and Faceting
+
+All xpose plots accept a `facets` argument for stratification. A character string uses `facet_wrap_paginate` from `ggforce`; a formula uses `facet_grid_paginate`:
+
+``` r
+dv_vs_ipred(xpdb, facets = "SEX")           # one panel per sex
+res_vs_idv(xpdb,  facets = c("SEX","RENAL")) # panels for each combination
+dv_vs_ipred(xpdb, facets = DOSE ~ SEX)       # grid layout
+eta_distrib(xpdb, nrow = 2, ncol = 3, page = 1)  # paginate large ETA sets
+```
+
+Stratified residual plots are particularly valuable: a clean-looking unstratified plot may conceal a systematic trend in one subgroup that only becomes apparent when the data are split.
+
+### Layer Aesthetics and Per-Variable Colouring
+
+The `mapping` argument passes layer-specific aesthetics to xpose's internal aesthetic system:
+
+``` r
+# Colour points and connecting lines by sex
+dv_vs_ipred(xpdb, mapping = aes(point_colour = SEX, line_colour = SEX))
+
+# Colour residual points by dose group
+res_vs_idv(xpdb, res = "CWRES",
+           mapping = aes(point_colour = DOSE, point_shape = DOSE))
+```
+
+Available per-layer aesthetics follow the pattern `{layer}_{aesthetic}`, where layers include `point`, `line`, `smooth`, `guide`, `text`, `area`, `density`, `histogram`, and `rug`.
+
+### Themes and Geom Styling
+
+xpose uses a two-layer theming system. The ggplot2 theme (applied with `+ theme_bw()`, `+ theme_classic()` etc.) controls the plot background, grid, and axis styling. The xp_theme controls the geom properties (colours, sizes, linetypes, smoothing method). Two xp_themes are built in:
+
+``` r
+# Default xpose theme (grey points, blue smoother)
+xpdb %>% update_themes(xp_theme = theme_xp_default()) %>% dv_vs_ipred()
+
+# xpose4-style theme (red/green colour scheme)
+xpdb %>% update_themes(xp_theme = theme_xp_xpose4()) %>% dv_vs_ipred()
+```
+
+Individual geom properties can also be overridden directly on the call:
+
+``` r
+dv_vs_ipred(xpdb,
+            point_colour = "steelblue", point_size = 1.5,
+            smooth_colour = "firebrick",  smooth_se = TRUE)
+```
+
+The full list of controllable properties in `theme_xp_default()` includes `point_colour`, `point_shape`, `point_size`, `point_alpha`, `line_colour`, `line_linetype`, `line_linewidth`, `line_alpha`, `smooth_colour`, `smooth_fill`, `smooth_method`, `smooth_se`, `smooth_alpha`, `guide_colour`, `guide_linetype`, `guide_linewidth`, `histogram_bins`, and `density_linewidth` among others. Apply `+ theme_bw()` at the end for publication-quality backgrounds.
+
+### Template Titles
+
+xpose uses `@`-prefixed placeholder strings in titles, subtitles, and captions that are resolved when the plot is printed:
+
+| Placeholder          | Expands to                               |
+|----------------------|------------------------------------------|
+| `@run`               | Model run name                           |
+| `@ofv`               | Objective function value                 |
+| `@nind`              | Number of individuals                    |
+| `@nobs`              | Number of observations                   |
+| `@etashk`            | ETA shrinkage                            |
+| `@epsshk`            | Epsilon shrinkage                        |
+| `@condn`             | Condition number                         |
+| `@method`            | Estimation method                        |
+| `@runtime`           | Estimation runtime                       |
+| `@dir`               | Model directory                          |
+| `@x`, `@y`           | Name of the x/y ggplot2 mapping variable |
+| `@page`, `@lastpage` | Page number when faceting across pages   |
+
+These placeholders are resolved inside xpose's own `print.xpose_plot` method. When plots are assembled with patchwork, patchwork takes over printing and the placeholders are never resolved — they appear literally (e.g. `@y vs @x | @run`). The fix is to override the title with an explicit string before combining:
+
+``` r
+p1 <- dv_vs_ipred(xpdb) + labs(title = "DV vs IPRED", subtitle = NULL)
+p2 <- res_vs_idv(xpdb, res = "CWRES") + labs(title = "CWRES vs Time", subtitle = NULL)
+p1 | p2
+```
+
+### Data Manipulation
+
+The xpdb object supports dplyr-style data manipulation that propagates through to the plot:
+
+``` r
+# Remove an outlier before plotting
+xpdb %>% filter(ID != 105) %>% dv_vs_ipred()
+
+# Add a derived variable and plot it
+xpdb %>% mutate(TADBL = TIME - TLAG) %>% res_vs_idv(res = "CWRES")
+
+# Keep only a subset of subjects
+xpdb %>% slice(1:500) %>% eta_distrib()
+```
+
+### Saving xpose Plots
+
+`xpose_save()` wraps `ggplot2::ggsave()` with support for `@`-placeholder filenames:
+
+``` r
+p <- dv_vs_ipred(xpdb)
+xpose_save(p, file = "@run_@plotfun.pdf", dir = "outputs/")
+```
+
+The `@run` and `@plotfun` placeholders in the filename are resolved to the model name and function name, making it straightforward to save a consistent set of plots across multiple model runs.
+
+## ggPMX {#sec-ggpmx}
+
+`ggPMX` takes a controller-based approach: a single `pmx_nlmixr()` call creates a controller object that pre-computes all diagnostic datasets. Individual plots are then generated by calling named `pmx_plot_*` functions on the controller. The design is optimised for structured reporting workflows.
+
+``` r
+# Basic controller — no covariates
+ctr <- pmx_nlmixr(fit)
+
+# With covariates — enables ETA-covariate plots automatically
+ctr <- pmx_nlmixr(fit,
+                  conts = c("WT", "AGE"),
+                  cats  = c("SEX", "RENAL"))
+```
+
+### Goodness-of-Fit Plots
+
+``` r
+pmx_plot_dv_pred(ctr)    # DV vs PRED with identity line and smoother
+pmx_plot_dv_ipred(ctr)   # DV vs IPRED with identity line and smoother
+```
+
+As with their xpose equivalents, a smoother that curves away from the identity line signals structural bias. The `is.identity_line = TRUE` argument (default) draws the diagonal; `is.smooth = TRUE` (default) overlays the loess. Both can be suppressed individually.
+
+### IWRES Scatter Plots
+
+``` r
+pmx_plot_iwres_ipred(ctr)       # IWRES vs IPRED
+pmx_plot_abs_iwres_ipred(ctr)   # |IWRES| vs IPRED
+pmx_plot_iwres_time(ctr)        # IWRES vs TIME
+pmx_plot_abs_iwres_time(ctr)    # |IWRES| vs TIME
+pmx_plot_iwres_dens(ctr)        # IWRES density vs N(0,1) overlay
+```
+
+IWRES vs IPRED diagnoses residual error model misspecification: a fan shape that persists after standardisation by the error model means the functional form is wrong. The absolute-value versions show the spread more directly and are useful when the dataset is large and signed plots become hard to read. The density plot overlays the IWRES distribution against a theoretical N(0,1) reference; a heavy-tailed distribution indicates the error model is underdispersed relative to the data.
+
+### CWRES Plots
+
+``` r
+pmx_plot_cwres_time(ctr)    # CWRES vs TIME
+pmx_plot_cwres_cpred(ctr)   # CWRES vs CPRED (conditional population prediction)
+pmx_plot_cwres_pred(ctr)    # CWRES vs PRED
+```
+
+CWRES vs PRED and CWRES vs CPRED both detect residual error misspecification (fan shape), but against different reference predictions. CWRES vs time detects time-varying structural bias. All three should show points symmetrically scattered around zero with no trend.
+
+### NPDE and NPD Plots
+
+``` r
+pmx_plot_npde_time(ctr)    # NPDE vs TIME
+pmx_plot_npde_pred(ctr)    # NPDE vs PRED
+pmx_plot_npd_time(ctr)     # NPD vs TIME
+pmx_plot_npd_pred(ctr)     # NPD vs PRED
+pmx_plot_npd_epred(ctr)    # NPD vs EPRED (simulation-based population prediction)
+```
+
+These require `addNpde(fit)` to have been called before building the controller (or NPDE to have been specified in the table argument to the original fit). NPDE and NPD vs time and vs predicted values should show no trend and scatter symmetrically around zero. `pmx_plot_npd_epred()` plots NPD against the simulation-derived population mean EPRED rather than the linearisation-based PRED, which is preferable for highly nonlinear models.
+
+### ETA Distribution Plots
+
+``` r
+pmx_plot_eta_box(ctr)    # Boxplots of EBE distributions, one per ETA
+pmx_plot_eta_hist(ctr)   # Histograms of EBE distributions, one per ETA
+pmx_plot_eta_matrix(ctr) # Pairwise ETA scatter/correlation matrix
+```
+
+`pmx_plot_eta_box()` and `pmx_plot_eta_hist()` accept `is.shrink = TRUE` to overlay shrinkage values on the plot. `pmx_plot_eta_matrix()` shows pairwise scatter plots in the lower triangle and Pearson correlation coefficients in the upper triangle, and is the most efficient way to screen for unexpected off-diagonal correlations between random effects. Correlations in this plot should be interpreted with care when shrinkage is high, as EBE correlations are biased toward the omega off-diagonal values under shrinkage.
+
+### ETA-Covariate Plots
+
+``` r
+pmx_plot_eta_cats(ctr)    # ETA vs categorical covariates (boxplots by group)
+pmx_plot_eta_conts(ctr)   # ETA vs continuous covariates (scatter + smoother)
+```
+
+These plots require `cats` and `conts` to have been declared in `pmx_nlmixr()`. A systematic difference in ETA distributions across covariate groups (`eta_cats`) or a linear trend in the scatter plot (`eta_conts`) indicates that the covariate explains part of the between-subject variability in that parameter. Both plots are only reliable when ETA shrinkage is below 30%.
+
+### Q-Q Plots
+
+``` r
+pmx_plot_iwres_qq(ctr)    # IWRES vs normal quantiles
+pmx_plot_eta_qq(ctr)      # ETA vs normal quantiles, one panel per ETA
+pmx_plot_cwres_qq(ctr)    # CWRES vs normal quantiles
+pmx_plot_npde_qq(ctr)     # NPDE vs normal quantiles
+pmx_plot_npd_qq(ctr)      # NPD vs normal quantiles
+```
+
+Points following the diagonal reference line confirm approximate normality. The NPDE and NPD Q-Q plots are the simulation-based equivalents of the CWRES Q-Q plot and are valid for any estimation method.
+
+### Individual Fit Plots
+
+``` r
+pmx_plot_individual(ctr, npage = 1)   # first page of individual overlays
+pmx_plot_individual(ctr, npage = 2)   # second page, etc.
+```
+
+Each panel shows one subject's observed data and individual and population predictions against time, with the same interpretation as xpose's `ind_plots()`. The `npage` argument selects the page when there are many subjects.
+
+### SAEM Convergence
+
+``` r
+pmx_plot_saem_convergence(ctr)
+```
+
+This plots each estimated parameter against the SAEM iteration, with the burn-in and EM phases distinguished. Flat, stable traces in the EM phase confirm convergence. Drifting traces indicate the chain has not settled, and the number of iterations in `saemControl(nBurn=, nEm=)` should be increased.
+
+### Stratification and Filtering
+
+All `pmx_plot_*` functions accept stratification arguments:
+
+``` r
+# Stratify by facetting — one panel per level
+pmx_plot_cwres_time(ctr, strat.facet = ~SEX)
+pmx_plot_cwres_time(ctr, strat.facet = ~SEX + RENAL)
+
+# Stratify by colour — all levels in one panel
+pmx_plot_dv_ipred(ctr, strat.color = "DOSE")
+
+# Filter before plotting
+pmx_plot_cwres_time(ctr, filter = TIME > 0)
+```
+
+`strat.facet` takes a one-sided formula naming one or more variables; `strat.color` takes a character column name. Both can be combined: facet by one variable and colour by another. The `filter` argument accepts an R expression evaluated on the diagnostic dataset inside the controller.
+
+### Customising Individual Plots
+
+ggPMX uses named argument lists for graphical customisation:
+
+``` r
+# Suppress the smoother and widen the reference band
+pmx_plot_cwres_time(ctr,
+                    is.smooth = FALSE,
+                    is.band   = TRUE,
+                    band      = list(ymin = -2, ymax = 2))
+
+# Restrict axis ranges
+pmx_plot_dv_ipred(ctr,
+                  ranges = list(x = c(0, 100), y = c(0, 100)))
+
+# Use log scales
+pmx_plot_dv_ipred(ctr, scale_x_log10 = TRUE, scale_y_log10 = TRUE)
+
+# Customise axis labels
+pmx_plot_cwres_time(ctr,
+                    labels = list(title    = "CWRES vs Time",
+                                  subtitle = NULL,
+                                  x        = "Time (h)",
+                                  y        = "CWRES"))
+
+# Remove the DRAFT watermark for final models
+pmx_plot_dv_ipred(ctr, is.draft = FALSE)
+```
+
+### Automated Diagnostic Reports
+
+The most distinctive feature of ggPMX is `pmx_report()`, which generates a complete diagnostic document from the controller in a single call:
+
+``` r
+pmx_report(contr    = ctr,
+           name     = "run001",
+           save_dir = "outputs/",
+           format   = "html",    # "word", "pdf", "html", or "all"
+           output   = "all")     # "all", "plots", or "report"
+```
+
+`output = "all"` saves both individual plot files and the assembled report document. `output = "plots"` saves only the plot files; `output = "report"` generates only the document. The report uses a pre-defined rmarkdown template that covers the full standard set of diagnostic plots in a regulatory-submission-compatible layout. Custom templates can be registered via `pmxOptions(template_dir = "path/to/templates/")`.
+
+## NPDE: Normalized Prediction Distribution Errors {#sec-npde}
+
+NPDE and its non-decorrelated variant NPD are simulation-based metrics that evaluate each observation against its full predictive distribution under the model. Unlike CWRES, they do not depend on the FOCE linearisation and are valid for any estimation method, including SAEM.
+
+Nguyen et al recommend using NPD for graphical diagnostics rather than full NPDE. The decorrelation step used to produce NPDE can introduce artefacts that obscure trends in datasets with complex observation structures. Full NPDE remains useful for formal statistical testing.
+
+The `npde` package provides the `autonpde()` function, which computes both metrics from observed and simulated data:
+
+``` r
+# Prepare observed and simulated data frames
+obs_df <- fit_df |>
+  select(ID, TIME, DV)
+
+# Simulate multiple replicates from the fitted model
+sim_list <- lapply(seq_len(500), function(i) {
+  s     <- rxSolve(fit, data, addDosing = TRUE)
+  s$rep <- i
+  as.data.frame(s) |> select(rep, ID, time, cp)
+})
+sim_df <- bind_rows(sim_list)
+
+# Compute NPDE and npd
+npde_obj <- autonpde(
+  namobs   = obs_df,
+  namsim   = sim_df,
+  iid      = "ID",
+  ix       = "TIME",
+  iy       = "DV",
+  iidsim   = "rep",
+  boolsave = FALSE,
+  calc.npde = TRUE,
+  calc.npd  = TRUE
+)
+
+plot(npde_obj)
+```
+
+The `plot()` method produces a standard panel of npd diagnostics: histogram with normal overlay, Q-Q plot, npd versus time, and npd versus predicted values. These mirror the structure of the CWRES plots but with the advantage of being simulation-based and free from linearisation assumptions.
+
+## Shrinkage {#sec-shrinkage}
+
+### Concept and Definition
+
+Shrinkage describes the phenomenon where individual empirical Bayes estimates (EBEs) are pulled toward the population mean relative to what the data alone would suggest. It arises from the Bayesian nature of the EBE computation: when the individual data are sparse or uninformative, the posterior distribution is dominated by the prior (the population distribution), and the resulting EBE collapses toward zero. When data are rich and highly informative, the posterior is driven by the likelihood and the EBE reflects the data; when data are sparse, the EBE simply reflects the prior mean.
+
+Savic & Karlsson (2009) formalised the consequences of this phenomenon for model diagnostics and covariate analysis [@Savic2009] in pharmacometrics. Two forms of shrinkage are routinely reported:
+
+**η-shrinkage** measures the collapse of the EBE distribution relative to the population variance:
+
+$$\text{shrinkage}_\eta = 1 - \frac{\text{SD}(\hat\eta_i)}{\omega}$$
+
+where $\hat\eta_i$ is the EBE for subject $i$ and $\omega$ is the estimated population standard deviation for that random effect. A value of 0 indicates no shrinkage (EBEs spread exactly as predicted by the population model); a value of 1 indicates complete shrinkage (all EBEs equal zero).
+
+**ε-shrinkage** measures an analogous collapse in the residual dimension:
+
+$$\text{shrinkage}_\varepsilon = 1 - \text{SD}(\text{IWRES})$$
+
+Because IWRES should have unit variance in a well-specified model, its standard deviation departing from 1 toward 0 reflects shrinkage of individual residuals.
+
+### SD-Derived vs Variance-Derived Shrinkage
+
+Shrinkage can be computed on either the standard-deviation scale or the variance scale:
+
+$$\text{shrinkage}_{\text{sd}} = 1 - \frac{\text{SD}(\hat\eta_i)}{\omega}$$
+
+$$\text{shrinkage}_{\text{var}} = 1 - \frac{\text{Var}(\hat\eta_i)}{\omega^2}$$
+
+These are related by:
+
+$$\text{shrinkage}_{\text{var}} = 1 - (1 - \text{shrinkage}_{\text{sd}})^2$$
+
+The difference is numerically substantial once shrinkage is moderate. At 20% SD shrinkage the variance shrinkage is 36%; at 30% SD shrinkage the variance shrinkage is 51%. Variance shrinkage therefore amplifies the apparent severity and can give a misleading impression of how badly compromised a diagnostic is.
+
+The widely cited threshold of 20–30% from Savic & Karlsson (2009) is expressed on the SD scale. When reading variance shrinkage values, converting back to the SD scale before applying these thresholds avoids over-interpretation:
+
+$$\text{shrinkage}_{\text{sd}} = 1 - \sqrt{1 - \text{shrinkage}_{\text{var}}}$$
+
+nlmixr2 reports both in the rows `"sd shrinkage (%)"` and `"var shrinkage (%)"` of `fit$shrink`, with ETAs and IWRES as columns:
+
+``` r
+fit$shrink["sd shrinkage (%)", ]    # SD-scale shrinkage for each ETA and IWRES
+fit$shrink["var shrinkage (%)", ]   # variance-scale shrinkage
+```
+
+### Consequences of High η-Shrinkage
+
+When η-shrinkage is high for a given random effect, the EBEs for that effect carry limited individual information. Several diagnostic artefacts can result:
+
+**Non-normal EBE distributions.** Even when the true population distribution is normal, high shrinkage compresses the EBEs toward zero, producing an artificially narrow, potentially bimodal distribution. Normality tests and histograms of EBEs will therefore appear to confirm a normal distribution regardless of reality.
+
+**Biased ETABAR.** In a correctly specified model, the mean of the EBEs (ETABAR) should be zero. nlmixr2 reports ETABAR for each random effect in the `"mean"` row of `fit$shrink`, together with a t-statistic and p-value in the `"t statistic"` and `"p-value"` rows that test whether the mean differs significantly from zero:
+
+``` r
+fit$shrink["mean", ]          # ETABAR: mean of EBEs for each random effect
+fit$shrink["t statistic", ]   # t-test statistic for H0: ETABAR = 0
+fit$shrink["p-value", ]       # corresponding p-value
+```
+
+Shrinkage biases ETABAR toward zero, so a non-significant p-value or a near-zero mean cannot be taken as confirmation of a well-specified random effects distribution when shrinkage is high — the test has no power to detect a non-zero mean when the EBEs have all collapsed to the prior mean regardless of the true value.
+
+**Spurious EBE correlations.** Off-diagonal correlations between EBEs tend to be inflated toward the true off-diagonal elements of the omega matrix, regardless of the true individual correlation structure. This can create apparent correlations that do not exist.
+
+**Attenuated covariate relationships.** EBE-covariate scatter plots are the standard tool for identifying which covariates to include in a model. Shrinkage compresses the EBEs, attenuating observed relationships and reducing the power to detect true covariate effects. Conversely, for a covariate already included in the model, high shrinkage can mask residual covariate relationships that remain.
+
+As a practical rule, individual-based diagnostics (ETA distributions, EBE-covariate plots, individual fit plots) should be interpreted with caution when SD shrinkage exceeds 20–30%, and treated as largely uninformative above 50%.
+
+### Consequences of High ε-Shrinkage
+
+ε-shrinkage reduces the utility of individual predicted value (IPRED) and individual weighted residual (IWRES) diagnostics. When ε-shrinkage is high, the model's individual predictions closely track the observed data regardless of model quality, because the EBE adjustment is absorbing much of the residual. DV versus IPRED plots will appear well-behaved and IWRES will cluster near zero even for a misspecified model. The CWRES and NPDE, which are computed from population predictions, are not affected in the same way and remain informative.
+
+### Negative Shrinkage
+
+Shrinkage values can be negative. This occurs when the standard deviation of the EBEs exceeds the population omega, indicating that the model underestimates the true between-subject variability. Negative shrinkage is a potential signal of model misspecification: the population model may be too constrained, structural misspecification may be inflating apparent variability, or influential outliers may be driving extreme EBEs.
+
+### Practical Guidance
+
+When shrinkage is high, the diagnostic strategy should shift from individual-based to population-based tools. The following remain informative regardless of shrinkage level: DV versus PRED, CWRES-based plots, NPDE/NPD, and the VPC. xpose.nlmixr2 and ggPMX report shrinkage values automatically in the subtitles of ETA plots, allowing the analyst to judge the reliability of each plot in context.
+
+``` r
+# Access shrinkage for all ETAs and IWRES
+fit$shrink
+
+# Check SD shrinkage for a specific effect
+fit$shrink["sd shrinkage (%)", "eta.cl"]
+
+# Identify random effects with high shrinkage
+high_shrink <- fit$shrink["sd shrinkage (%)", ] > 30
+names(which(high_shrink))
+```
+
+## Quantitative Diagnostics {#sec-quantitative-diagnostics}
+
+### Objective Function Value and Likelihood Ratio Test
+
+The OFV (−2 log-likelihood) is the primary quantitative criterion for comparing nested models. The difference in OFV between two nested models follows a chi-square distribution with degrees of freedom equal to the difference in the number of estimated parameters:
+
+``` r
+delta_ofv    <- fit_base$objf - fit_extended$objf
+delta_params <- nrow(fit_extended$parFixedDf) - nrow(fit_base$parFixedDf)
+p_value      <- pchisq(delta_ofv, df = delta_params, lower.tail = FALSE)
+```
+
+Common thresholds in pharmacometrics: a decrease of 3.84 OFV units for one additional parameter corresponds to α = 0.05; 6.63 units corresponds to α = 0.01. Covariate model building often uses forward-selection threshold of 3.84 and a stricter backward-elimination threshold of 10.83.
+
+For non-nested models, AIC and BIC are appropriate:
+
+``` r
+AIC(fit)
+BIC(fit)
+```
+
+### Condition Number
+
+The condition number of the parameter covariance matrix measures how well-determined the parameters are:
+
+``` r
+if (!is.null(fit$cov)) {
+  ev               <- eigen(fit$cov)$values
+  condition_number <- max(ev) / min(ev)
+}
+```
+
+A condition number below 1000 is generally acceptable. Values above 10000 suggest near-collinearity and possible overparameterisation.
+
+## Visual Predictive Checks {#sec-vpc}
+
+A Visual Predictive Check (VPC) is a simulation-based diagnostic that evaluates whether the model can reproduce the observed distribution of the data — including both central tendency and variability — without relying on individual random-effect estimates. Unlike residual-based diagnostics, a VPC makes no assumptions about the approximation used during estimation and is therefore valid for any estimation method.
+
+### Principle and Construction
+
+The VPC procedure is:
+
+1.  Simulate $K$ replicate datasets from the fitted model, each using the same study design (dosing times, subject covariates, and observation schedule) as the original data.
+2.  Bin observations and simulations along the independent variable (usually time).
+3.  Within each bin, compute the $p_\text{low}$th, 50th, and $p_\text{high}$th percentiles of the observed data and the same percentiles across all simulated replicates.
+4.  Plot the observed percentile lines against the simulated confidence bands: if the model is correctly specified, the observed lines should fall within the simulated bands.
+
+The default is the 5th–95th (90% prediction interval), though 10th–90th is also common and is less sensitive to extreme observations. The **median** diagnoses the structural model: if the observed median consistently falls outside the simulated median band, the structural model is biased. The **outer percentiles** diagnose variability: if the observed 5th percentile falls below the simulated 5th percentile band, the model underestimates variability at the low end.
+
+Two types of interval appear in a VPC:
+
+-   **Prediction interval** (PI): the expected spread of individual observations, determined by the model's between-subject variability and residual error. Its width reflects how far apart the 5th and 95th percentiles are expected to be; it is determined by the data variability and the number of subjects, not the number of simulations.
+-   **Confidence interval** (CI) on the PI limits: shaded bands around each percentile line, reflecting uncertainty in where those percentile lines sit. CI width shrinks as the number of subjects and the number of simulated datasets increase.
+
+Jonsson and Nyberg (2022) [@Jonsson2022] provide exact guidance on CI precision. The relative standard error (RSE) of a CI limit on the $p$th percentile with $N_\text{subj}$ subjects and $K$ simulated datasets is approximately:
+
+$$\text{RSE}_\text{CI} \approx \frac{\sqrt{p_\text{CI}(1-p_\text{CI}) / (K \times N_\text{subj})}}{p_\text{CI}}$$
+
+where $p_\text{CI}$ is the CI probability (e.g., 0.05 for the lower bound of a 90% CI). For typical phase II/III studies ($N_\text{subj} \geq 50$), fewer than 200 simulated datasets achieves an RSE below 20% on all CI limits — sufficient for visual assessment. For stratified VPCs, the relevant sample size is that of the smallest stratum.
+
+### Standard VPC and Its Limitations
+
+Standard VPCs work well when the study design is homogeneous — when all observations within a time bin have similar expected concentrations. They fail in three common situations [@Bergstrand2011]:
+
+**Wide dose range.** In a single ascending dose study spanning a 10000-fold dose range, each time bin mixes observations from vastly different dose levels. The spread in the observed data reflects dose heterogeneity, not model misspecification. A standard VPC cannot distinguish between these explanations.
+
+**Adaptive dosing (TDM).** When doses are adjusted during the study in response to observed concentrations, observations show reduced variability at later time points because all subjects are steered toward a target. Simulations with the realised (fixed) doses do not reproduce this dose-concentration correlation, making the simulated variability appear far larger than observed — even for a correctly specified model.
+
+**Influential covariates varying within bins.** When body weight, renal function, or other model covariates vary substantially across subjects in the same time bin, prediction heterogeneity within bins is large and confounds interpretation.
+
+In these situations, either stratification by the influential variable or prediction correction is required.
+
+### Prediction-Corrected VPC {#sec-pcvpc}
+
+The prediction-corrected VPC (pcVPC) was introduced to generalise the VPC to heterogeneous designs [@Bergstrand2011]. Each observation and each simulated value is rescaled to a common reference — the median population prediction for the bin — by:
+
+$$\text{pcY}_{ij} = \frac{Y_{ij}}{\text{PRED}_{ij}} \times \widetilde{\text{PRED}}_\text{bin}$$
+
+where $Y_{ij}$ is the observed or simulated value for individual $i$ at time $j$, $\text{PRED}_{ij}$ is the typical population prediction (with all random effects at zero), and $\widetilde{\text{PRED}}_\text{bin}$ is the median $\text{PRED}$ across all observations in the bin. When the lower bound of the dependent variable is non-zero (e.g., relative change from baseline), the general form is:
+
+$$\text{pcY}_{ij} = \frac{Y_{ij} - lb_{ij}}{\text{PRED}_{ij} - lb_{ij}} \times \widetilde{\text{PRED}}_\text{bin} + lb_{ij}$$
+
+For log-transformed outcomes, correction becomes subtraction on the log scale:
+
+$$\text{pc}(\ln Y_{ij}) = \ln Y_{ij} - \ln \text{PRED}_{ij} + \ln \widetilde{\text{PRED}}_\text{bin}$$
+
+The correction removes between-subject and between-dose variability that arises from differences in $\text{PRED}$ within the bin, leaving only the random variability the model is being asked to reproduce. This is equivalent to dose-normalisation in linear PK, generalised to any nonlinear model and any independent variable.
+
+In simulation studies, Bergstrand and colleagues found that standard VPCs were unable to distinguish a correctly specified model from one with missing allometric scaling across a 10000-fold dose range, whereas the pcVPC clearly identified the misspecified model. For adaptive dosing studies, the standard VPC was systematically misleading while the pcVPC correctly indicated no model misspecification. Prediction correction also removes the need for stratification in most practical situations, and enables informative VPCs plotted against time-after-dose, predicted concentration, or covariate values — axes on which a standard VPC would be uninterpretable.
+
+Prediction correction requires reliable population predictions: if the structural model is severely misspecified, large $\text{PRED}_{ij}$ errors will distort the correction. A pcVPC is most diagnostic after an initial standard VPC has confirmed the structural model is broadly plausible.
+
+### Censored Data
+
+When the dataset contains observations below the limit of quantification (BLOQ), the standard approach is to omit censored observations consistently from both the observed and simulated datasets before computing VPC statistics. A prerequisite is that the model correctly predicts the fraction of censored observations across time — this should be verified with a censoring VPC (`vpcCens()`) before interpreting the continuous-data VPC. The censoring VPC plots the observed and model-predicted fraction of BLOQ observations over time; if the model agrees, the continuous-data VPC can proceed with censored observations excluded. If the model mispredicts the censoring fraction, the structural model or the error model needs revision before the continuous VPC is interpretable.
+
+### Binning
+
+Percentile estimation within each bin requires a reasonable number of observations: too few observations per bin yield noisy percentile estimates; too many bins lose temporal resolution. Common strategies:
+
+-   **Jenks natural breaks** (`bins = "jenks"`, the default): minimises within-bin variance in the independent variable; generally performs well for irregular real-world sampling times.
+-   **Quantile** (`bins = "quantile"`): equal-count bins; useful when sampling is heavily clustered at a few time points.
+-   **Equal width** (`bins = "equal"`): uniform bin widths; most interpretable for regular designs.
+-   **Fixed protocol design**: when all subjects are measured at the same nominal times, set `n_bins` to the number of unique times so that each time becomes its own bin.
+
+Aim for at least 20–30 observations per bin to obtain stable percentile estimates. The `n_bins = "auto"` default selects the number of bins automatically; override with an integer when the automatic selection gives unacceptably uneven bins.
+
+### VPC Functions in nlmixr2
+
+All VPC functionality is provided through four related functions in `nlmixr2plot`, all wrappers around `vpcPlot()`:
+
+``` r
+# Standard VPC — time on x-axis, 500 simulations
+vpcPlot(fit, n = 500)
+
+# Prediction-corrected VPC
+vpcPlot(fit, n = 500, pred_corr = TRUE)
+
+# Log scale (common for concentration data spanning orders of magnitude)
+vpcPlot(fit, n = 500, log_y = TRUE)
+
+# Time-after-dose on x-axis (for multiple-dosing studies)
+vpcPlotTad(fit, n = 500)
+
+# Stratified by a categorical covariate
+vpcPlot(fit, n = 500, stratify = "DOSE")
+
+# Censoring VPC (fraction BLOQ vs. time)
+vpcCens(fit, n = 500)
+
+# Censoring VPC by time-after-dose
+vpcCensTad(fit, n = 500)
+```
+
+Key arguments for `vpcPlot()`:
+
+| Argument | Default | Description |
+|------------------------|------------------------|------------------------|
+| `n` | 300 | Number of simulated replicate datasets |
+| `pred_corr` | `FALSE` | Prediction-corrected VPC (`TRUE` for pcVPC) |
+| `pi` | `c(0.05, 0.95)` | Prediction interval quantiles |
+| `ci` | `c(0.05, 0.95)` | Confidence level for CI bands on percentile lines |
+| `bins` | `"jenks"` | Binning algorithm; also `"equal"`, `"quantile"`, `"kmeans"` |
+| `n_bins` | `"auto"` | Number of bins (integer or `"auto"`) |
+| `stratify` | `NULL` | Column name(s) for panel stratification (up to two) |
+| `log_y` | `FALSE` | Log-transform the y-axis |
+| `lloq` / `uloq` | From fit | BLOQ / upper limit of quantification |
+| `vpcdb` | `FALSE` | Return data structure instead of a plot |
+| `seed` | 1009 | Random seed for reproducibility |
+
+Use `n = 500` or higher for publication-quality VPCs. For routine checking during model development `n = 200–300` is usually sufficient [@Jonsson2022].
+
+### VPC Data Object and Downstream Use
+
+Setting `vpcdb = TRUE` returns the computed VPC data structure rather than a ggplot. This allows the same simulations to be re-plotted with different graphical options without repeating the simulation step, and enables integration with the xpose theming system:
+
+``` r
+# Run simulations once, save result
+vpc_db <- vpcPlot(fit, n = 500, vpcdb = TRUE)
+
+# Re-plot with different axis limits — no re-simulation
+vpc::vpc_vpc(vpc_db)
+
+# Plot through xpose for consistent theming with other diagnostic plots
+vpc(vpc_db)                      # xpose.nlmixr2::vpc()
+```
+
+For ggPMX, VPC integration requires `vpc = TRUE` in the controller:
+
+``` r
+ctr <- pmx_nlmixr(fit, conts = c("WT", "AGE"), vpc = TRUE)
+pmx_plot_vpc(ctr)
+```
+
+### Interpreting the VPC
+
+A well-specified model produces a VPC in which:
+
+-   The observed median falls within the simulated median confidence band throughout the time course.
+-   The observed 5th and 95th percentiles (or whichever ones you've chosen) fall within their respective CI bands.
+-   No systematic trends are visible in how the observed lines track relative to the simulated bands.
+
+Common failure patterns and their diagnostic implications:
+
+| Observation | Likely cause |
+|------------------------------------|------------------------------------|
+| Observed median above simulated median band at late times | Overprediction of elimination; possibly missing autoinduction |
+| Observed median below simulated median band at early times | Underprediction of absorption peak; absorption rate too fast or too slow |
+| Observed percentiles narrower than simulated bands | Model overestimates variability; consider reducing IIV or simplifying error model |
+| Observed percentiles wider than simulated bands | Model underestimates variability; add IIV or revise error model |
+| Converging observed percentiles at later times (standard VPC only) | Likely adaptive dosing artefact — switch to pcVPC |
+| No improvement with pcVPC vs standard VPC | Heterogeneous design is not the explanation; investigate structural model |
+
+## Theophylline Diagnostics {#sec-theo-diagnostics}
+
+The following fits the theophylline one-compartment model and demonstrates the xpose.nlmixr2 workflow. The four-panel GOF layout is assembled with patchwork.
+
+```{r}
+#| label: theo-diagnostics
+#| cache: true
+#| fig-width: 9
+#| fig-height: 8
+
+one_compartment <- function() {
+  ini({
+    tka <- 0.45; label("Ka")
+    tcl <- 1;    label("Cl")
+    tv  <- 3.45; label("V")
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v  ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv  + eta.v)
+    d/dt(depot)  = -ka * depot
+    d/dt(center) =  ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
+  })
+}
+
+fit_theo <- nlmixr(one_compartment, theo_sd, est = "focei",
+                   control = foceiControl(print = 0))
+
+xpdb <- xpose_data_nlmixr2(fit_theo)
+
+p1 <- dv_vs_ipred(xpdb, type = "ps", guide = TRUE) +
+  labs(title = "DV vs IPRED", subtitle = NULL)
+p2 <- dv_vs_pred(xpdb,  type = "ps", guide = TRUE) +
+  labs(title = "DV vs PRED", subtitle = NULL)
+p3 <- res_vs_idv(xpdb,  res  = "CWRES", type = "ps") +
+  labs(title = "CWRES vs Time", subtitle = NULL)
+p4 <- res_vs_pred(xpdb, res  = "CWRES", type = "ps") +
+  labs(title = "CWRES vs PRED", subtitle = NULL)
+
+(p1 | p2) / (p3 | p4)
+```
+
+xpose resolves `@`-placeholder labels (e.g. `@y vs @x | @run`) inside its own `print` method. When patchwork assembles plots it bypasses that method, leaving the placeholders unresolved. Overriding each plot with explicit `labs()` calls before combining avoids this.
+
+All four panels show well-behaved diagnostics: points scattered symmetrically around the identity line or around zero, smoothers closely tracking the reference lines, and no systematic pattern in the CWRES.
+
+### ETA Diagnostics for the Theophylline Fit
+
+```{r}
+#| label: theo-eta
+#| cache: true
+#| fig-width: 8
+#| fig-height: 4
+
+eta_distrib(xpdb) + labs(subtitle = NULL)
+```
+
+Low shrinkage (below 30%) confirms that the individual data are informative enough to estimate the random effects reliably, validating interpretation of the ETA distributions. Per-ETA shrinkage values are available from `fit_theo$shrink["sd shrinkage (%)", ]`.
+
+### VPC for the Theophylline Fit
+
+```{r}
+#| label: theo-vpc
+#| cache: true
+#| fig-width: 7
+#| fig-height: 5
+
+vpcPlot(fit_theo, n = 500, log_y = FALSE)
+```
+
+The observed 5th, 50th, and 95th percentiles fall within the simulated prediction intervals, confirming that the model reproduces both the central tendency and variability of the theophylline concentration data.
+
+## Common Diagnostic Patterns {#sec-diagnostic-patterns}
+
+Certain diagnostic patterns are indicative of specific model failures.
+
+**Fan-shaped CWRES vs PRED.** Residual spread increases with the prediction level. This is the characteristic signature of a misspecified residual error model — most commonly a purely additive error on data whose true error is proportional. The fix is to switch to a proportional or combined error specification.
+
+**Trend in CWRES vs time.** The smoother deviates consistently from zero over a portion of the time range. This indicates that the structural model is missing a time-dependent process — for example, auto-induction, target-mediated drug disposition, absorption lag, or a distributional phase. Solutions include adding transit compartments, a Michaelis-Menten elimination term, or a time-varying covariate.
+
+**Curvature in DV vs PRED.** The smoother bends away from the identity line, indicating systematic population-level bias. The most common causes are wrong number of compartments, missing nonlinearity, or an incorrect absorption model.
+
+**ETA trending with a covariate.** A clear linear relationship between an EBE and a continuous covariate (visible in `pmx_plot_eta_conts(ctr)` or `pmx_plot_eta_cats(ctr)`) indicates the covariate explains part of the inter-individual variability in that parameter. These plots can also be constructed manually from `fit$eta` merged with the covariate data using ggplot2. Only interpret this diagnostic when ETA shrinkage is below 30%. Covariate model building is discussed systematically in @sec-covariate-modeling.
+
+**Non-normal ETA distributions.** Skewed or bimodal ETA histograms suggest an unaccounted subpopulation, a missing influential covariate, or structural misspecification that forces EBEs toward implausible values. Always check the individual fit plots for subjects at the tails of the ETA distribution before concluding the model needs revision.
+
+**VPC tails outside prediction intervals.** If the observed 5th and 95th percentiles fall consistently outside the simulated intervals, the model underestimates or overestimates variability. If the observed median deviates from the simulated median confidence interval, the structural model is biased on a population level.
+
+## Summary
+
+Diagnostics evaluate whether the model's assumptions are consistent with the data. The most efficient starting point is `plot(fit)` for a rapid overview, and `vpcPlot(fit)` for a simulation-based check of the model's generative ability — both available without any additional packages. For a full diagnostic workflow, `xpose.nlmixr2` provides individual plot functions that integrate naturally with patchwork for custom layouts. `ggPMX` is often the best choice when a structured diagnostic report is needed, particularly for regulatory submissions, since `pmx_report()` produces a complete document in a single call. Simulation-based normalised metrics like NPDE are very useful when CWRES assumptions do not hold, such as after SAEM estimation or for non-normal data.
+
+Examinination of the full set of diagnostics should be performed routinely: population-based metrics are informative regardless of shrinkage, while individual-based metrics are complementary when data are sufficiently rich per subject. A model is adequate when all diagnostics are acceptable — not merely when convergence is reached. VPCs are particularly informative.
+
+We have largely focused on diagnostics for continuous data models in this chapter. As we shall see, the game changes somewhat when categorical, count or survival data enter the discussion. We'll cover this later on.
+
+In the next chapter (@sec-covariate-modeling), we use the ETA-covariate diagnostic as the starting point for systematic covariate model building.

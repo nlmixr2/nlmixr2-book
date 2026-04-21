@@ -1,0 +1,611 @@
+# Reproducible Workflows with targets and nlmixr2targets {#sec-nlmixr2targets}
+
+Population modelling projects are pipelines even when they are written as ordinary scripts. Data are read, cleaned, filtered, and summarized. Models are defined and fitted. Diagnostics are generated. Simulation scenarios are expanded and solved. Reports are rendered. When the project grows, the modeller has to remember which steps depend on which files, which models need to be rerun after a data correction, and which expensive results can safely be reused.
+
+The `targets` package makes those dependencies explicit. A target is a named step of computation: it runs R code, returns an R object, and stores that object in a persistent `_targets/` data store. Downstream targets refer to upstream targets by name, so `targets` can infer the dependency graph. When code, data, or upstream results change, `targets` reruns only the affected downstream targets and skips the rest. That is the essential value for pharmacometrics: model fits, bootstraps, VPCs, and simulation studies can be expensive, and a good workflow should not repeat them just because one unrelated plot changed [@Landau2021targets].
+
+`nlmixr2targets` is a small target factory package for this ecosystem. It does not replace `targets`; it writes `targets` definitions that understand nlmixr2 model objects and datasets. Its two central helpers are `tar_nlmixr()` for one model and one dataset, and `tar_nlmixr_multimodel()` for multiple nlmixr2 models fitted to the same dataset. For rxode2 simulation, data cleaning, summaries, and reports, ordinary `tar_target()` definitions remain the right tool.
+
+```{r}
+#| label: setup-targets
+#| include: false
+#| message: false
+#| warning: false
+
+suppressPackageStartupMessages({
+  # targets orchestrates the pipeline.
+  library(targets)
+  # nlmixr2targets supplies target factories for nlmixr2 fits.
+  library(nlmixr2targets)
+  # nlmixr2 and rxode2 provide the modelling and simulation engines.
+  library(nlmixr2)
+  library(rxode2)
+  # knitr::kable() is used to print compact tables in the chapter.
+  library(knitr)
+})
+```
+
+## The Shape of a targets Project
+
+A typical `targets` project has a small `_targets.R` file at the project root and a set of ordinary R scripts under `R/`. The scripts contain functions; `_targets.R` wires those functions together. This function-oriented style is important. The pipeline should say what needs to happen, while the details live in testable functions.
+
+The smallest pipeline is just a list of target definitions. The example below is not a full modelling pipeline yet; it is a deliberately tiny pipeline that reads a dose table, computes summary values, and constructs a reporting table. It demonstrates the core mechanism without asking the reader to wait for an estimation run.
+
+```{r}
+#| label: targets-small-pipeline
+
+small_pipeline <- list(
+  # First target: create an example dosing dataset.
+  tar_target(
+    dose_records,
+    data.frame(
+      ID = rep(1:3, each = 2),
+      TIME = rep(c(0, 12), times = 3),
+      AMT = c(100, 100, 150, 150, 200, 200)
+    )
+  ),
+  # Second target: aggregate the dose records by subject.
+  # Because this command mentions dose_records, targets knows the dependency.
+  tar_target(
+    dose_by_subject,
+    aggregate(AMT ~ ID, data = dose_records, FUN = sum)
+  ),
+  # Third target: summarize both upstream targets into one reporting table.
+  tar_target(
+    dose_summary,
+    data.frame(
+      n_subjects = length(unique(dose_records$ID)),
+      mean_total_dose = mean(dose_by_subject$AMT)
+    )
+  )
+)
+
+target_table <- function(targets) {
+  # Convert target definition objects into a small table for display.
+  # This is a lightweight substitute for tar_manifest() inside the chapter.
+  do.call(
+    rbind,
+    lapply(targets, function(target) {
+      data.frame(
+        name = target$name,
+        # Deparse the stored expression so readers can see the command.
+        command = paste(deparse(target$command$expr), collapse = " "),
+        row.names = NULL
+      )
+    })
+  )
+}
+
+kable(target_table(small_pipeline))
+```
+
+The manifest is the pipeline before it runs. It lets the modeller inspect the target names and commands. In an interactive project, `tar_visnetwork()` gives a graph, `tar_make()` runs the pipeline, `tar_outdated()` says what needs to run, `tar_read()` retrieves a completed target, and `tar_load()` loads one or more completed targets into the session.
+
+```{r}
+#| label: targets-function-reference
+
+data.frame(
+  # A compact reference table for the functions readers will use most often.
+  function_name = c(
+    "tar_target()",
+    "tar_manifest()",
+    "tar_visnetwork()",
+    "tar_make()",
+    "tar_outdated()",
+    "tar_read()",
+    "tar_meta()",
+    "tar_destroy()"
+  ),
+  role = c(
+    "define one pipeline step",
+    "show the planned targets and commands",
+    "draw the dependency graph",
+    "run the pipeline",
+    "show targets that would rerun",
+    "read a completed target",
+    "inspect metadata such as runtime and errors",
+    "remove pipeline metadata and/or cached objects"
+  )
+) |>
+  kable()
+```
+
+The most important mental shift is that dependencies are determined from symbols in target commands. If a target command refers to `clean_data`, then it depends on the target named `clean_data`. If the function used inside the command changes, `targets` notices that too. This is why workflow code should avoid hidden global state and should prefer explicit function arguments.
+
+## Running a Pipeline Inside an Example
+
+The chunk below creates a temporary targets project, writes a small `_targets.R` file with `tar_script()`, runs it, reads the output, and then cleans up the temporary store. The same functions are used in a real project, but in reality you wouldn't use a temporary directory, of course.
+
+```{r}
+#| label: targets-run-temporary-pipeline
+
+old_dir <- getwd()
+
+# Use a temporary directory so this example does not modify the book project.
+tmp_targets <- tempfile("targets-demo-")
+dir.create(tmp_targets)
+setwd(tmp_targets)
+
+# Write a temporary _targets.R file. In a real project, this file would live
+# at the project root and would be edited directly.
+tar_script({
+  library(targets)
+  list(
+    # A tiny concentration-time dataset.
+    tar_target(
+      observations,
+      data.frame(time = c(0, 1, 2, 4, 8), conc = c(0, 5.1, 7.4, 4.2, 1.3))
+    ),
+    # The next two targets depend on observations.
+    tar_target(
+      cmax,
+      max(observations$conc)
+    ),
+    tar_target(
+      tmax,
+      observations$time[which.max(observations$conc)]
+    ),
+    # Combine scalar outputs into a table that downstream reports could use.
+    tar_target(
+      pk_summary,
+      data.frame(cmax = cmax, tmax = tmax)
+    )
+  )
+})
+
+# Run the pipeline in the current R process for a lightweight book example.
+tar_make(callr_function = NULL, reporter = "silent")
+
+# Read the completed target from the _targets store.
+temporary_result <- tar_read(pk_summary)
+
+# Clean up the temporary targets store and return to the book directory.
+tar_destroy(destroy = "all", ask = FALSE, verbose = FALSE)
+setwd(old_dir)
+unlink(tmp_targets, recursive = TRUE, force = TRUE)
+
+kable(temporary_result)
+```
+
+The line `callr_function = NULL` is mainly for examples and debugging. In normal use, `targets` runs targets in separate R processes by default, which is better isolation for serious pipelines. If a target fails and you want to debug it in the current R session, `callr_function = NULL` can make the failure easier to inspect.
+
+## Why This Matters for nlmixr2 and rxode2
+
+The value of `targets` increases with runtime and branching. A simple EDA script may not need a pipeline. A population analysis often does. Common long-running or easy-to-forget steps include:
+
+1.  importing source datasets and applying analysis flags,
+2.  generating derived dosing and covariate records,
+3.  fitting several structural and residual-error models,
+4.  fitting a selected model with a final estimation method,
+5.  running `runBootstrap()` or VPC simulations,
+6.  simulating alternative dosing regimens with rxode2,
+7.  rendering reports from already-computed targets.
+
+Without a pipeline, changing one covariate derivation can force a modeller to rerun everything manually or trust memory about what changed. With `targets`, the dependency graph records that relationship. If the data-cleaning function changes, the cleaned dataset and all dependent fits become outdated. If only a reporting function changes, the expensive model fits stay up to date and the report reruns from cached fit objects.
+
+## Fitting One nlmixr2 Model
+
+`nlmixr2targets::tar_nlmixr()` creates the target definitions needed to fit one nlmixr2 model to one dataset. Internally it creates four targets:
+
+1.  a simplified model object,
+2.  a simplified dataset,
+3.  a fitted model using the simplified inputs,
+4.  the final fit object with the original data restored.
+
+The simplification steps are there to improve reproducibility. Model objects can carry source references and other session-specific details that are not part of the model intent. `nlmixr2targets` strips those details before hashing and fitting.
+
+```{r}
+#| label: nlmixr2targets-pheno-model
+
+pheno_model <- function() {
+  ini({
+    # Fixed effects are on the log scale.
+    lcl <- log(0.008)
+    lvc <- log(0.6)
+    # A 2 x 2 omega block: variances on the diagonal and covariance below.
+    etalcl + etalvc ~ c(1, 0.01, 1)
+    # Additive residual error standard deviation.
+    cpaddSd <- 0.1
+  })
+  model({
+    # Individual clearance and volume include ETA terms.
+    cl <- exp(lcl + etalcl)
+    vc <- exp(lvc + etalvc)
+    kel <- cl / vc
+    # One-compartment IV bolus model.
+    d/dt(central) <- -kel * central
+    cp <- central / vc
+    # Observation model for plasma concentration.
+    cp ~ add(cpaddSd)
+  })
+}
+```
+
+The next chunk creates the target definitions. A target factory builds the plan; `tar_make()` executes it. `tar_nlmixr()` returns a small bundle of target definitions, and those definitions can be inspected before the workflow is launched.
+
+```{r}
+#| label: nlmixr2targets-single-plan
+
+single_model_targets <- tar_nlmixr(
+  # pheno_fit is the user-facing target that will hold the final fit.
+  name = pheno_fit,
+  # object is the nlmixr2 model function.
+  object = pheno_model,
+  # data is any expression that evaluates to the modelling dataset.
+  data = nlmixr2data::pheno_sd,
+  est = "saem",
+  # Tiny SAEM settings keep the book example fast.
+  control = saemControl(nBurn = 2, nEm = 2, print = 0)
+)
+
+data.frame(
+  # tar_nlmixr() expands into multiple target definitions.
+  component = names(single_model_targets),
+  target_name = vapply(single_model_targets, function(x) x$name, character(1)),
+  row.names = NULL
+) |>
+  kable()
+```
+
+A real `_targets.R` file for that model would look like this:
+
+```{r}
+#| label: nlmixr2targets-single-script
+#| eval: true
+
+single_model_script <- c(
+  "# Load workflow and modelling packages.",
+  "library(targets)",
+  "library(nlmixr2targets)",
+  "library(nlmixr2)",
+  "# Packages listed here are loaded automatically when targets run.",
+  "tar_option_set(packages = c('nlmixr2', 'nlmixr2targets', 'nlmixr2data'))",
+  "list(",
+  "  # Fit one nlmixr2 model and cache the result as pheno_fit.",
+  "  tar_nlmixr(",
+  "    name = pheno_fit,",
+  "    object = pheno_model,",
+  "    data = nlmixr2data::pheno_sd,",
+  "    est = 'saem',",
+  "    control = saemControl(nBurn = 200, nEm = 300, print = 0)",
+  "  )",
+  ")"
+)
+
+cat(paste(single_model_script, collapse = "\n"))
+```
+
+In practice, `pheno_model()` would usually live in `R/models.R`, and `_targets.R` would call `tar_source()` or `source("R/models.R")` before defining the pipeline. The model definition should be version controlled along with `_targets.R`.
+
+The next chunk runs the same small model in a temporary targets project. The SAEM settings are intentionally tiny so that the example renders quickly; they demonstrate the mechanics of a real `targets` run, not a production estimation strategy.
+
+```{r}
+#| label: nlmixr2targets-run-saem
+
+old_dir <- getwd()
+
+# Build and run the example in a disposable project directory.
+tmp_nlmixr_targets <- tempfile("nlmixr2targets-demo-")
+dir.create(tmp_nlmixr_targets)
+setwd(tmp_nlmixr_targets)
+
+# This writes the _targets.R file that tar_make() will execute.
+tar_script({
+  library(targets)
+  library(nlmixr2targets)
+  library(nlmixr2)
+
+  pheno_model <- function() {
+    ini({
+      # Use the same simple one-compartment model as above.
+      lcl <- log(0.008)
+      lvc <- log(0.6)
+      etalcl + etalvc ~ c(1, 0.01, 1)
+      cpaddSd <- 0.1
+    })
+    model({
+      cl <- exp(lcl + etalcl)
+      vc <- exp(lvc + etalvc)
+      kel <- cl / vc
+      d/dt(central) <- -kel * central
+      cp <- central / vc
+      cp ~ add(cpaddSd)
+    })
+  }
+
+  list(
+    # tar_nlmixr() contributes all targets required to run the model.
+    tar_nlmixr(
+      name = pheno_fit,
+      object = pheno_model,
+      data = nlmixr2data::pheno_sd,
+      est = "saem",
+      control = saemControl(nBurn = 2, nEm = 2, print = 0)
+    )
+  )
+})
+
+# Actually run the SAEM fit target.
+tar_make(callr_function = NULL, reporter = "silent")
+
+# Retrieve the final user-facing fit object.
+pheno_fit_result <- tar_read(pheno_fit)
+
+# Remove temporary targets artifacts before returning to the book project.
+tar_destroy(destroy = "all", ask = FALSE, verbose = FALSE)
+setwd(old_dir)
+unlink(tmp_nlmixr_targets, recursive = TRUE, force = TRUE)
+
+# parFixed can be list-like depending on the fit object, so unlist first.
+fixed_effects <- unlist(pheno_fit_result$parFixed, use.names = TRUE)
+data.frame(
+  parameter = names(fixed_effects),
+  estimate = round(as.numeric(fixed_effects), 4),
+  row.names = NULL
+) |>
+  kable()
+```
+
+## Fitting Multiple Models
+
+Model development usually compares alternatives. `tar_nlmixr_multimodel()` creates targets for several models fitted to the same dataset and returns a final target that collects the fits into a named list. This is useful when comparing residual-error structures, initial structural models, or small model-piping changes.
+
+```{r}
+#| label: nlmixr2targets-multimodel-plan
+
+pheno_high_add <- pheno_model() |>
+  # Model piping changes only the residual error initial value.
+  ini(cpaddSd = 3)
+
+target_names <- function(x) {
+  # tar_nlmixr_multimodel() returns nested lists of target definitions.
+  # This helper recursively extracts the target names for display.
+  if (inherits(x, "tar_target")) {
+    return(x$name)
+  }
+  unlist(lapply(x, target_names), use.names = FALSE)
+}
+
+multi_model_targets <- tar_nlmixr_multimodel(
+  # pheno_fits will be the final named list of model fits.
+  name = pheno_fits,
+  data = nlmixr2data::pheno_sd,
+  est = "saem",
+  control = saemControl(nBurn = 2, nEm = 2, print = 0),
+  "additive error 0.1" = pheno_model,
+  "additive error 3" = pheno_high_add
+)
+
+data.frame(
+  order = seq_along(target_names(multi_model_targets)),
+  target_name = target_names(multi_model_targets)
+) |>
+  kable()
+```
+
+The hashed target names are intentional. They let `nlmixr2targets` create separate model-specific targets while preserving a final user-facing target, here `pheno_fits`, that downstream targets can consume. A downstream comparison target could compute `AIC()` across the list:
+
+```{r}
+#| label: nlmixr2targets-model-comparison-target
+
+comparison_target <- tar_target(
+  pheno_aic,
+  # This command would run after pheno_fits exists in the targets store.
+  data.frame(
+    model = names(pheno_fits),
+    aic = vapply(pheno_fits, AIC, numeric(1))
+  )
+)
+
+data.frame(
+  target_name = comparison_target$name,
+  command = paste(deparse(comparison_target$command$expr), collapse = " ")
+) |>
+  kable()
+```
+
+The target above is not run in the chapter because it depends on fitted models. It is still executable R: it creates the target definition that belongs in the real workflow. This is a useful pattern in teaching `targets`: separate construction of the workflow from execution of expensive targets.
+
+## rxode2 Simulation Targets
+
+`nlmixr2targets` focuses on nlmixr2 estimation. For rxode2 simulations, plain `tar_target()` is usually clear and sufficient. The following pipeline pieces define a model, an event table, a solved simulation, and a summary. This is the same kind of structure used for dose-scenario simulations after a final model has been selected.
+
+```{r}
+#| label: rxode2-target-definitions
+
+rxode2_sim_targets <- list(
+  # Compile the rxode2 model as its own target.
+  tar_target(
+    sim_model,
+    rxode2({
+      cl <- 5
+      v <- 50
+      # A one-compartment first-order elimination model.
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+    })
+  ),
+  # Define the future regimen and sampling times separately.
+  tar_target(
+    sim_regimen,
+    et(time = seq(0, 72, by = 6)) |>
+      et(amt = 100, ii = 12, addl = 4)
+  ),
+  # Solve the model under the regimen.
+  tar_target(
+    sim_output,
+    rxSolve(sim_model, sim_regimen) |>
+      as.data.frame()
+  ),
+  # Reduce the simulated profile to decision-ready summaries.
+  tar_target(
+    sim_summary,
+    data.frame(
+      cmax = max(sim_output$cp),
+      t_above_1 = sum(sim_output$cp > 1) * 6
+    )
+  )
+)
+
+target_table(rxode2_sim_targets) |>
+  kable()
+```
+
+The same model and event table can be solved directly:
+
+```{r}
+#| label: rxode2-direct-simulation
+
+direct_model <- rxode2({
+  cl <- 5
+  v <- 50
+  # The same one-compartment model, solved directly for comparison.
+  d/dt(central) <- -cl / v * central
+  cp <- central / v
+})
+
+# Observation times are declared first; dosing events are added second.
+direct_regimen <- et(time = seq(0, 72, by = 6)) |>
+  et(amt = 100, ii = 12, addl = 4)
+
+# rxSolve() returns an rxode2 object; as.data.frame() makes summarizing easy.
+direct_sim <- rxSolve(direct_model, direct_regimen) |>
+  as.data.frame()
+
+data.frame(
+  cmax = round(max(direct_sim$cp), 3),
+  final_concentration = round(tail(direct_sim$cp, 1), 3)
+) |>
+  kable()
+```
+
+For larger dose exploration, branch over a scenario table. Dynamic branching with `pattern = map(scenario)` is the standard `targets` idiom, but even without running branches in this chapter, the shape is simple: one target creates scenarios, one target simulates each scenario, and one target summarizes or ranks the results. For very large simulations, group scenarios into batches so that each branch does enough work to justify worker overhead.
+
+## Reports and External Files
+
+Reports should usually be downstream of model fits and simulation summaries. If a Quarto report reads targets with `tar_read()`, rendering the report can be another target. The report target should produce a file and use `format = "file"` so that `targets` tracks the output path.
+
+```{r}
+#| label: report-file-target
+
+report_target <- tar_target(
+  analysis_report,
+  {
+    # A report target should return the file path it creates.
+    output <- "reports/analysis.html"
+    # In a real project this line would render the report.
+    # quarto::quarto_render("reports/analysis.qmd", output_file = output)
+    output
+  },
+  format = "file"
+)
+
+data.frame(
+  target_name = report_target$name,
+  storage_format = report_target$settings$format
+) |>
+  kable()
+```
+
+The render call is commented in this illustrative target because this book chapter should not create a separate report while rendering. In a real project, the target would call `quarto::quarto_render()` or another report-rendering function and return the produced file path.
+
+## Parallel Execution
+
+`targets` can distribute work across local workers or clusters. Current `targets` documentation emphasizes the `crew` package for distributed computing. The workflow itself does not need to be rewritten when parallelism is introduced; independent targets can run concurrently once a controller is configured. For nlmixr2 work, useful parallel regions include independent model variants, independent bootstrap branches, independent VPC simulations, and independent dose-scenario simulations.
+
+The important design point is to avoid nested parallel overload. If `targets` is running several model fits at once, each fit should usually use a modest number of rxode2 threads. Likewise, if a single `runBootstrap()` call uses its own parallel backend, it may be better to keep that bootstrap as one target rather than also branching each bootstrap replicate across `targets`.
+
+```{r}
+#| label: parallel-options-example
+
+parallel_guidance <- data.frame(
+  # These are design choices, not package requirements.
+  situation = c(
+    "several independent model fits",
+    "one large rxode2 simulation grid",
+    "runBootstrap() or runSCM()",
+    "Quarto report rendering"
+  ),
+  target_strategy = c(
+    "separate targets or branches",
+    "branch over batches of scenarios",
+    "one target unless replicates are explicitly managed outside the function",
+    "downstream file target"
+  )
+)
+
+kable(parallel_guidance)
+```
+
+## Debugging and Maintenance
+
+The most useful debugging functions are the ones that make the pipeline visible. `tar_manifest()` shows what will run. `tar_visnetwork()` draws the graph. `tar_outdated()` reports what needs to rerun. `tar_meta()` records runtime, warnings, errors, and hashes. `tar_read()` retrieves one target without loading everything. When debugging a failing target locally, `tar_make(callr_function = NULL)` keeps execution in the current R process, which can make interactive debugging easier.
+
+For nlmixr2 projects, it is worth adding a few habits:
+
+1.  Put model definitions in functions, one model per function or one clear model factory per family.
+2.  Keep estimation controls explicit in the target command.
+3.  Save source datasets outside `_targets/` and track them as file targets when they are inputs.
+4.  Keep large generated objects inside `_targets/`, not scattered through ad hoc folders.
+5.  Make comparison tables and plots downstream targets rather than manual post-processing.
+6.  Treat `_targets/` as a cache, not the only archive of important results.
+
+## A Practical nlmixr2 Pipeline Skeleton
+
+The following skeleton shows how the pieces fit together in a real project. It is intentionally compact. The model and helper functions would live in `R/`, and `_targets.R` would focus on orchestration.
+
+```{r}
+#| label: practical-targets-skeleton
+
+pipeline_skeleton <- c(
+  "# Load targets and nlmixr2-specific target factories.",
+  "library(targets)",
+  "library(nlmixr2targets)",
+  "# Source all functions from the R/ directory.",
+  "tar_source()",
+  "tar_option_set(",
+  "  # Packages listed here are loaded in target worker sessions.",
+  "  packages = c('nlmixr2', 'nlmixr2targets', 'rxode2'),",
+  "  format = 'rds',",
+  "  garbage_collection = TRUE",
+  ")",
+  "",
+  "list(",
+  "  # Track the source data file itself.",
+  "  tar_target(source_data_file, 'data/analysis.csv', format = 'file'),",
+  "  # Read and prepare analysis data.",
+  "  tar_target(raw_data, read.csv(source_data_file)),",
+  "  tar_target(analysis_data, prepare_pk_data(raw_data)),",
+  "  # Fit the base nlmixr2 model.",
+  "  tar_nlmixr(",
+  "    name = base_fit,",
+  "    object = base_pk_model,",
+  "    data = analysis_data,",
+  "    est = 'saem',",
+  "    control = saemControl(print = 0)",
+  "  ),",
+  "  # Model diagnostics and evaluation depend on the fitted model.",
+  "  tar_target(base_diagnostics, summarize_fit(base_fit)),",
+  "  tar_target(vpc_summary, run_vpc_summary(base_fit)),",
+  "  # Simulation targets can use ordinary tar_target() calls.",
+  "  tar_target(dose_scenarios, define_dose_scenarios()),",
+  "  tar_target(dose_results, simulate_dose_scenarios(base_fit, dose_scenarios)),",
+  "  # Return a file path from report targets and use format = 'file'.",
+  "  tar_target(model_report, render_model_report(base_fit, vpc_summary), format = 'file')",
+  ")"
+)
+
+cat(paste(pipeline_skeleton, collapse = "\n"))
+```
+
+This skeleton is the right level for most nlmixr2 projects: it lets specialized packages do specialized work, while `targets` handles orchestration, invalidation, storage, and reproducible reruns.
+
+## Summary
+
+`targets` is a Make-like workflow system for R. Its basic unit is a target: a named command that returns an R object and can be skipped when it is up to date. That idea is especially valuable in nlmixr2/rxode2 projects because expensive model fits and simulations sit downstream of data and model code that change over time. `nlmixr2targets` adds target factories for nlmixr2 model estimation, especially `tar_nlmixr()` and `tar_nlmixr_multimodel()`. The rest of the workflow, including rxode2 simulation, diagnostic summaries, dose-scenario evaluation, and report rendering, should be written with ordinary `tar_target()` calls.
+
+The best pipelines are boring in the best way: model functions are explicit, dependencies are visible, expensive computations are cached, and reports are downstream of the exact fitted models and simulations they describe.
+
+## Further Reading
+
+The `targets` website and user manual provide the conceptual and operational background for pipeline construction, debugging, storage formats, branching, and distributed execution. The `nlmixr2targets` site documents the nlmixr2-specific target factories and includes examples for single-model and multi-model estimation workflows.

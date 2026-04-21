@@ -2,13 +2,13 @@
 
 ## From Simulation to Estimation
 
-Chapters 5–12 covered `rxode2`: how to write pharmacometric models, build event tables, simulate populations, and interpret the output. Throughout, parameters were supplied by the modeller (clearance, volume, absorption rate, variability, anything that fits into a system of ODEs) and `rxode2` computed the resulting trajectories.
+Chapters 5–12 covered `rxode2`: how to write pharmacometric models, build event tables, simulate populations, and interpret the output. Throughout, parameters were supplied by the modeller — clearance, volume, absorption rate, variability — and `rxode2` computed the resulting trajectories.
 
 Part III asks the reverse question: given observed concentration-time data from real patients, what are the parameters? This is population pharmacokinetic/pharmacodynamic modelling, and `nlmixr2` is the tool that answers it.
 
 ### Same Model, Different Task
 
-The structural model - the ODEs describing what the body does to the drug, or what the drug does to the body - is identical in both contexts. What changes is the direction of inference.
+The structural model — the ODEs describing what the body does to the drug, or what the drug does to the body — is identical in both contexts. What changes is the direction of inference.
 
 With `rxode2` you simulate forward: supply the parameters, receive the predictions.
 
@@ -20,6 +20,8 @@ mod <- rxode2({
   d/dt(central) = -ke * central
   cp = central / V
 })
+
+ev <- et(amt = 100) %>% et(seq(0, 24, 0.5))
 
 sim <- rxSolve(mod, ev, params = c(CL = 10, V = 80))
 ```
@@ -59,107 +61,112 @@ The `model({...})` block is the same ODE system. The additions are entirely in t
 | `add.err <- 1` | Starting value for the residual error magnitude |
 | `cp ~ add(add.err)` | Specifies the observation model — how predictions relate to noisy measurements |
 
-### What Estimation Adds
+### Estimating Parameters
 
-Fitting a model to data produces everything simulation requires as input, plus a measure of uncertainty around each estimate:
+Fitting a model to data produces everything simulation requires as input, plus a measure of uncertainty around each estimate. The fixed effects (θ) give population typical values for CL, V, ka, and any other structural parameters. The random effects (Ω) provide the variance-covariance matrix describing how parameters vary across individuals, while the residual error (Σ) captures unexplained variability not accounted for by the structural or statistical model. Standard errors and confidence intervals accompany all of these. The fit also yields individual empirical Bayes estimates (EBEs) for each subject and an objective function value for model comparison.
 
--   **Fixed effects** (θ): population typical values for CL, V, ka, and any other structural parameters
--   **Random effects** (Ω): the variance-covariance matrix describing how parameters vary across individuals
--   **Residual error** (Σ): unexplained variability not captured by the structural or statistical model
--   **Standard errors** and confidence intervals on all of the above
--   **Individual estimates** (empirical Bayes estimates, EBEs) for each subject
--   **Objective function value** for model comparison
+Once estimated, the fitted model can be handed back to `rxode2` for simulation, closing the loop between estimation and prediction that is the core workflow of pharmacometrics. `nlmixr2` uses `rxode2` internally to evaluate the model at each step of the optimisation, which means every feature of `rxode2` syntax (differential equations, algebraic variables, `f()`, `alag()`, user-defined functions, conditional logic) works identically inside an `nlmixr2` model function. The model language you learned in Part II carries over unchanged.
 
-Once estimated, the fitted model can be handed back to rxode2 for simulation — closing the loop between estimation and prediction that is the core workflow of pharmacometrics.
+## So what is nlmixr2?
 
-::: callout-note
-## rxode2 is the engine inside nlmixr2
-
-nlmixr2 uses rxode2 internally to evaluate the model at each step of the optimisation. Every feature of rxode2 syntax — differential equations, algebraic variables, `f()`, `alag()`, user-defined functions, conditional logic — works identically inside an nlmixr2 model function. You have already learned the model language; the rest of this part covers the estimation layer built on top of it.
-:::
-
-## What is nlmixr2?
-
-nlmixr2 is an R package for fitting **nonlinear mixed-effects models** (NLME) to pharmacokinetic and pharmacodynamic data.
+`nlmixr2` is an R package for fitting nonlinear mixed-effects models (NLME) to pharmacokinetic and pharmacodynamic data.
 
 ### Key Capabilities
 
-| Feature                 | Description                          |
-|-------------------------|--------------------------------------|
-| **Multiple algorithms** | FOCEI, SAEM, FOCEi, nlme, and more   |
-| **Flexible models**     | Any rxode2 model can be estimated    |
-| **Covariate modeling**  | Built-in tools for covariate effects |
-| **Model comparison**    | AIC, BIC, likelihood ratio tests     |
-| **Diagnostics**         | Integration with ggPMX, xpose        |
-| **Simulation**          | Fitted models used for prediction    |
+| Feature | Description |
+|------------------------------------|------------------------------------|
+| **Multiple algorithms** | SAEM, FOCEi, AGQ, and more |
+| **Flexible models** | Any `rxode2` model can be estimated, given suitable data |
+| **Covariate modeling** | Readily-available techniques and tools for estimating covariate effects |
+| **Model comparison** | Likelihood ratio tests, AIC, BIC, many more |
+| **Diagnostics** | Integration with `ggPMX`, `xpose` |
+| **Simulation** | Fitted models can be used for prediction without any modification |
 
 ### Why "Mixed-Effects"?
 
-Models have two types of effects:
+The term comes from the statistical structure of the model, which contains two distinct classes of parameter [@Pinheiro2000].
 
-1.  **Fixed effects** (θ, theta): Population parameters
-    -   Same for everyone
-    -   e.g., typical clearance = 10 L/h
-2.  **Random effects** (η, eta): Individual deviations
-    -   Different for each person
-    -   e.g., subject 5 has CL = 10 × exp(0.3) = 13.5 L/h
+**Fixed effects** (θ, theta) are population-level constants , which are the same for every subject. A typical clearance of 10 L/h is a fixed effect. So is the exponent relating weight to clearance in an allometric model. Fixed effects describe the average behaviour of a population.
 
-$$CL_i = CL_{typ} \times e^{\eta_{CL,i}}$$
+**Random effects** capture deviations from that average. In a typical population PK/PD model there are three layers:
+
+-   *Between-subject variability* (BSV; η, eta, encoded in the Ω matrix): each individual has their own CL, V, ka, and so on, drawn from a population distribution. Subject 5 might clear drug 35% faster than the typical patient; subject 12 might clear it 20% slower. These inter-individual differences are modelled as random effects.
+-   *Inter-occasion variability* (IOV, also called BOV; encoded in Ω alongside BSV): a subject's parameters may themselves shift from one occasion to the next — a different study visit, a different disease state, a co-medication started between cycles. When data span multiple occasions, ignoring IOV inflates the estimated BSV and distorts individual parameter predictions [@Karlsson1993]. IOV is modelled as an additional random effect (`iov.*`) that is drawn fresh for each individual–occasion combination, so the full parameter becomes $CL_{ij} = CL_{pop} \cdot e^{\eta_{CL,i} + \iota_{CL,ij}}$ for individual $i$ on occasion $j$ (see @sec-syntax-iov for the `rxode2` syntax).
+-   *Residual variability* (ε, epsilon, encoded in the Σ matrix): the remaining variability in observations once individual and occasion-level parameters are accounted for, arising from assay error, model misspecification, and measurement noise, among other possible sources.
+
+A model that contains fixed effects alongside these random effects is called *mixed*. For clearance in a single-occasion model the standard formulation is:
+
+$$CL_i = CL_{pop} \cdot e^{\eta_{CL,i}}, \quad \eta_{CL,i} \sim \mathcal{N}(0,\,\omega^2_{CL})$$
+
+The exponential ensures CL remains positive for any value of η and means that ω² is approximately the squared coefficient of variation at low variability [@bonate_2006]. Additional sources of variability, such as inter-study variability in multi-study analyses, follow the same pattern.
+
+#### The sparse-data problem
+
+The mixed-effects framework was developed specifically to handle the data structure encountered in clinical pharmacokinetics, where each patient contributes only a handful of samples, often two or three concentrations gathered opportunistically during routine care [@sheiner_estimation_1977]. With so few observations per individual, you cannot fit a separate model to each subject; the system is underdetermined.
+
+Three approaches were compared by Sheiner and Beal in their seminal work establishing what would become the field of pharmacometrics [-@sheiner_evaluation_1980; -@sheiner_evaluation_1981]:
+
+1.  **Naive pooled data (NPD)**: treat all subjects as one and ignore between-subject variability entirely. Produces biased estimates of population means and cannot estimate variability.
+2.  **Standard two-stage (STS)**: fit each subject individually, then average the individual estimates. Requires rich, balanced data per subject and overestimates between-subject variability when data are sparse.
+3.  **Nonlinear mixed-effects (NLME)**: estimate fixed effects, Ω, and Σ simultaneously by maximising the marginal likelihood across all subjects. Borrows strength across individuals, handles sparse and unbalanced data, and produces unbiased estimates of all three variance components.
+
+Simulation studies consistently showed NLME to be superior to both alternatives when individual data are sparse, which is commonly the case in population PK/PD work [@sheiner_evaluation_1980; @Mould2012; @Mould2013].
+
+#### Shrinkage and empirical Bayes estimates
+
+A practical consequence of the mixed-effects structure is that individual parameter estimates (EBEs, empirical Bayes estimates) are pulled toward the population mean in proportion to how little information is available for that subject, a phenomenon that has come to be called *η-shrinkage* in pharmacometrics [@Karlsson2007]. A patient with many rich samples will have an EBE close to a subject-specific fit; a patient with a single trough concentration will have an EBE that is largely driven by the population prior. Shrinkage is not a flaw, but is the correct Bayesian behaviour given limited data - although it has important consequences for diagnostics.
+
+Savic and Karlsson [-@Savic2009] showed that high η-shrinkage (conventionally above 20–30%) distorts EBE-based plots. Distributions of individual etas become non-normal and asymmetric even under a correctly specified model, covariate relationships may be masked or artificially induced, and EBE–EBE correlations become unreliable. A companion phenomenon, *ε-shrinkage* (the tendency of individual predictions to collapse toward the observations when data are sparse) similarly reduces the power of common diagnostic plots to detect structural or residual error misspecification [@Savic2009]. Reporting η- and ε-shrinkage values alongside diagnostic plots is now standard practice, and both quantities are printed automatically in the `nlmixr2` fit summary.
 
 ## Your First nlmixr2 Model
 
-Let's estimate parameters from the built-in theophylline dataset.
+The following five steps illustrate the complete fitting workflow using the built-in theophylline dataset.
+
+```{r}
+#| label: ch13-setup
+#| eval: true
+library(nlmixr2)
+library(ggplot2)
+library(ggPMX)
+library(patchwork)
+```
 
 ### Step 1: Load Data
 
 ```{r}
-#| eval: false
-library(nlmixr2)
-library(ggplot2)
-
-# Load example data
+#| label: ch13-load-data
+#| eval: true
 data(theo_sd)
-
-# Examine structure
 head(theo_sd)
 ```
 
-**Data format** (NONMEM-style):
-
-```         
-  ID TIME  DV EVID AMT  WT
-1  1 0.00  NA    1 320  79.6
-2  1 0.25  2.84  0   0  79.6
-3  1 0.57  6.57  0   0  79.6
-...
-```
-
--   **ID**: Subject identifier
--   **TIME**: Time since first dose
--   **DV**: Dependent variable (concentration)
--   **EVID**: Event ID (1 = dose, 0 = observation)
--   **AMT**: Dose amount
--   **WT**: Weight (covariate)
+The dataset uses NONMEM-style formatting: `ID` identifies the subject, `TIME` is hours since the first dose, `DV` is the observed concentration (NA for dose records), `EVID` distinguishes doses (1) from observations (0), `AMT` records the dose amount, and `WT` carries body weight as a covariate.
 
 ### Step 2: Visualize Raw Data
 
 ```{r}
-#| eval: false
-# Individual profiles
-ggplot(theo_sd, aes(x = TIME, y = DV, group = ID, color = factor(ID))) +
+#| label: fig-theo-profiles
+#| eval: true
+#| fig-cap: "Individual theophylline concentration-time profiles on a log scale."
+#| fig-width: 8
+#| fig-height: 4
+ggplot(theo_sd[theo_sd$EVID == 0, ],
+       aes(x = TIME, y = DV, group = ID, colour = factor(ID))) +
   geom_line() +
   geom_point() +
   scale_y_log10() +
-  labs(x = "Time (hours)", y = "Concentration (mg/L)",
-       title = "Theophylline PK Data",
-       color = "Subject") +
-  theme_minimal()
+  labs(x = "Time (hours)", y = "Concentration (mg/L)", colour = "Subject") +
+  theme_bw() +
+  theme(legend.position = "bottom")
 ```
 
 ### Step 3: Define Model
 
+An `nlmixr2` model is an R function containing two blocks. The `ini{}` block provides initial estimates: fixed-effect starting values (prefixed `t` for "typical"), between-subject variance terms declared with `~`, and residual error parameters. The `model{}` block contains the same ODE equations you would write in `rxode2`, plus an observation line linking the model prediction to the data using the `~` operator.
+
 ```{r}
-#| eval: false
+#| label: ch13-model
+#| eval: true
 # One-compartment model with first-order absorption
 theo_model <- function() {
   ini({
@@ -196,70 +203,57 @@ theo_model <- function() {
 }
 ```
 
-::: callout-tip
-## Model Structure
-
-An nlmixr2 model has three parts:
-
-1.  **`ini{}`**: Initial estimates for parameters
-2.  **`model{}`**: ODE and observation equations
-3.  **Observation operator**: `~` links prediction to data
-:::
-
 ### Step 4: Fit the Model
 
 ```{r}
-#| eval: false
-# Fit using SAEM (fast, robust)
-fit <- nlmixr(theo_model, theo_sd, est = "saem",
-              control = saemControl(print = 100))
-
-# View results
-print(fit)
+#| label: ch13-fit
+#| eval: true
+#| cache: true
+#| output: false
+fit <- nlmixr2(theo_model, theo_sd, est = "saem",
+               control = saemControl(print = 0))
 ```
 
-**Output:**
-
-```         
-Nonlinear mixed-effects model fit by SAEM
-
-SAEM fit completed in 3.5 seconds
-
-Fixed effects:
-     Estimate  SE    %RSE
-tka    0.454  0.196  43.2
-tcl    1.006  0.073   7.3
-tv     3.464  0.075   2.2
-
-Omega:
-         eta.ka eta.cl eta.v
-eta.ka   0.576
-eta.cl   0.000  0.273
-eta.v    0.000  0.000  0.087
-
-Residual:
-         Estimate
-add.sd   0.693
-
--2LL: 123.45
-AIC:  139.45
+```{r}
+#| label: ch13-fit-print
+#| eval: true
+print(fit)
 ```
 
 ### Step 5: Examine Fit
 
+Goodness-of-fit plots compare observed concentrations against both the population prediction (`PRED`, which uses only fixed effects) and the individual prediction (`IPRED`, which also incorporates each subject's estimated random effects). Tighter agreement with `IPRED` than `PRED` indicates that the random effects are explaining meaningful between-subject variability.
+
 ```{r}
-#| eval: false
-# Basic diagnostic plots
-plot(fit)
+#| label: fig-theo-gof
+#| eval: true
+#| fig-cap: "Goodness-of-fit: observed vs population (left) and individual (right) predictions on a log–log scale."
+#| fig-width: 8
+#| fig-height: 4
+ctr <- pmx_nlmixr(fit)
 
-# Individual predictions
-plot(fit, id = 1:12)
+p1 <- pmx_plot_dv_pred(ctr)
+p2 <- pmx_plot_dv_ipred(ctr)
 
-# Goodness-of-fit summary
-summary(fit)
+p1 + p2
 ```
 
-Congratulations! You've fit your first population PK model!
+`augPred()` generates smooth individual predicted profiles by interpolating predictions at a fine grid of time points between doses and observations, rather than only at the observed sample times. This avoids the jagged appearance that results from connecting sparse observations directly, and makes absorption and elimination phases clearly visible.
+
+```{r}
+#| label: fig-theo-ipred
+#| eval: true
+#| fig-cap: "Individual predicted profiles (lines) overlaid on observed data (points) for all 12 subjects."
+ap <- augPred(fit)
+
+ggplot(ap, aes(x = time, y = values, colour = ind)) +
+  geom_line(data = ap[ap$ind != "Observed", ]) +
+  geom_point(data = ap[ap$ind == "Observed", ]) +
+  facet_wrap(~id, ncol = 4) +
+  labs(x = "Time (hours)", y = "Concentration (mg/L)", colour = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
 
 ## Understanding the Results
 
@@ -268,7 +262,7 @@ Congratulations! You've fit your first population PK model!
 Population-typical values:
 
 ```{r}
-#| eval: false
+#| eval: true
 coef(fit)
 #        tka        tcl         tv
 #   0.453816   1.006166   3.463818
@@ -277,10 +271,10 @@ coef(fit)
 Convert to original scale:
 
 ```{r}
-#| eval: false
-typical_ka <- exp(coef(fit)["tka"])  # 1.57 1/h
-typical_cl <- exp(coef(fit)["tcl"])  # 2.74 L/h
-typical_v <- exp(coef(fit)["tv"])    # 31.9 L
+#| eval: true
+typical_ka <- exp(coef(fit)$fixed["tka"])  # 1.59 1/h
+typical_cl <- exp(coef(fit)$fixed["tcl"])  # 2.74 L/h
+typical_v <- exp(coef(fit)$fixed["tv"])    # 31.7 L
 ```
 
 ### Random Effects (η)
@@ -288,25 +282,21 @@ typical_v <- exp(coef(fit)["tv"])    # 31.9 L
 Between-subject variability:
 
 ```{r}
-#| eval: false
+#| eval: true
 fit$omega
-#        eta.ka  eta.cl  eta.v
-# eta.ka 0.576   0.000   0.000
-# eta.cl 0.000   0.273   0.000
-# eta.v  0.000   0.000   0.087
 ```
 
 Convert to CV%:
 
 ```{r}
-#| eval: false
+#| eval: true
 omega_to_cv <- function(omega) {
   100 * sqrt(exp(omega) - 1)
 }
 
-omega_to_cv(0.576)  # ka: 82% CV
-omega_to_cv(0.273)  # CL: 55% CV
-omega_to_cv(0.087)  # V:  30% CV
+omega_to_cv(fit$omega[1,1])  # ka
+omega_to_cv(fit$omega[2,2])  # CL
+omega_to_cv(fit$omega[3,3])  # V
 ```
 
 ### Individual Parameters
@@ -314,163 +304,116 @@ omega_to_cv(0.087)  # V:  30% CV
 Extract subject-specific estimates:
 
 ```{r}
-#| eval: false
+#| eval: true
 # Individual PK parameters
 ind_params <- fit$parFixed
-head(ind_params)
-
-#   ID        ka       cl        v
-# 1  1  1.573421 2.738742 31.92345
-# 2  2  2.105673 3.254123 35.67821
-# 3  3  1.234567 2.123456 28.91234
+ind_params
 ```
 
 ### Predictions
 
-Two types of predictions:
+The fit produces two types of predictions. `PRED` is the population prediction — what we would predict for a typical person using only fixed effects. `IPRED` is the individual prediction — what we predict for a specific subject using their estimated random effects. `RES` is the raw residual (DV − IPRED) and `WRES` is the weighted (standardized) residual.
 
 ```{r}
-#| eval: false
+#| eval: true
 # Extract predictions
-preds <- fit$fitted
-
-# PRED: Population prediction (typical individual)
-# IPRED: Individual prediction (using subject's etas)
+preds <- fit$addCwres
 
 head(preds[, c("ID", "TIME", "DV", "PRED", "IPRED", "RES", "WRES")])
 ```
 
-| ID  | TIME | DV   | PRED | IPRED | RES   | WRES  |
-|-----|------|------|------|-------|-------|-------|
-| 1   | 0.25 | 2.84 | 3.12 | 2.89  | -0.05 | -0.12 |
-| 1   | 0.57 | 6.57 | 5.98 | 6.45  | 0.12  | 0.34  |
-
--   **PRED**: What we'd predict for a typical person
--   **IPRED**: What we predict for this specific person
--   **RES**: Residual (DV - IPRED)
--   **WRES**: Weighted residual (standardized)
-
 ## Estimation Methods in nlmixr2
 
-nlmixr2 supports multiple algorithms:
+`nlmixr2` supports multiple algorithms:
 
 | Method | Type | Speed | Precision | Best For |
 |---------------|---------------|---------------|---------------|---------------|
-| **SAEM** | Stochastic | Fast | Good | Initial estimates, complex models |
-| **FOCEI** | Linearization | Slow | Best | Final estimates, standard errors |
-| **FOCEi** | Linearization | Moderate | Very good | Compromise speed/precision |
-| **Laplace** | Gradient-based | Moderate | Higher than FOCEI | Accuracy-critical fits, normal distributions |
-| **AGQ** | Quadrature | Slow | Highest | Non-normal distributions, few ETAs, no ODE |
-| **nlme** | Linearization | Very fast | Good | Simple models, quick checks |
-| **nlminb** | Optimization | Fast | Variable | Simpler models |
+| **SAEM** | Stochastic EM | Fast | Good | Initial model building; complex models; robust to poor starting values |
+| **FOCEi** | Linearisation | Moderate | Very good | Final estimates and standard errors; standard for regulatory submissions |
+| **Laplace** | Full Laplace | Moderate | Better than FOCEi | Non-normal outcomes; models where first-order linearisation is inadequate |
+| **AGQ** | Gaussian quadrature | Slow | Highest | Maximum accuracy; discrete or non-normal outcomes; no ODEs; few ETAs |
+| **nlme** | Linearisation | Fast | Moderate | Quick exploratory fits; simple models without ODEs |
 
 **Laplace** and **AGQ** (Adaptive Gaussian Quadrature) are higher-accuracy alternatives to FOCEI for situations where the standard first-order approximation is insufficient. They are covered in detail in @sec-laplace-agq.
 
 ### Typical Workflow
 
+In practice, most modellers commit to a single estimation method for a given project and use it throughout the model-building cycle. The choice is made once, up front, based on model complexity and the precision requirements of the analysis.
+
 ```{mermaid}
 graph LR
-    A[SAEM] --> B{Good fit?}
-    B -->|Yes| C[FOCEi]
-    B -->|No| D[Revise model]
-    C --> E[Final results]
-    D --> A
+    A[Define model] --> B[Fit with chosen method]
+    B --> C{Adequate fit?}
+    C -->|Yes| D[Final results]
+    C -->|No| E[Revise model]
+    E --> B
 
     style A fill:#e1f5ff
-    style C fill:#ffe1f5
-    style E fill:#e1ffe1
+    style D fill:#e1ffe1
 ```
 
-**Recommended approach**:
+**SAEM** is the default choice for complex models, datasets with sparse or unbalanced sampling, or whenever convergence with gradient-based methods is unreliable. It is robust to poor initial estimates and scales well to models with many random effects.
 
-1.  **SAEM first**: Fast, robust initial estimates
-2.  **FOCEi second**: Precise final estimates with SEs
-3.  Compare if needed
+**FOCEi** is preferred when the linearisation approximation is adequate and precise standard errors are needed directly from the fit, as is typical for simpler PK models with rich data.
 
 ```{r}
 #| eval: false
-# Step 1: SAEM for initial estimates
-fit_saem <- nlmixr(model, data, est = "saem",
-                   control = saemControl(nBurn = 200, nEm = 300))
+# SAEM — robust, suited to complex models
+fit <- nlmixr2(model, data, est = "saem",
+               control = saemControl(print = 0))
 
-# Step 2: FOCEi for final estimates
-fit_focei <- nlmixr(model, data, est = "focei",
-                    control = foceiControl(print = 5))
-
-# Compare
-cat("SAEM OFV:", fit_saem$objf, "\n")
-cat("FOCEi OFV:", fit_focei$objf, "\n")
+# FOCEi — precise SEs, suited to simpler models with rich data
+fit <- nlmixr2(model, data, est = "focei",
+               control = foceiControl(print = 0))
 ```
 
 ## Key Concepts
 
 ### Objective Function Value (OFV)
 
-The OFV measures how well the model fits the data:
-
--   Based on -2 × log-likelihood (-2LL)
--   **Lower is better**
--   Used for model comparison
+The OFV measures how well the model fits the data. It is computed as −2 × log-likelihood (−2LL) of the model given the data, so lower values indicate a better fit. Nested models, in which one is a special case of the other, can be compared using the likelihood ratio test: ΔOFV = OFV~simple~ − OFV~complex~. If ΔOFV \> 3.84 (the χ² critical value with 1 degree of freedom), the more complex model fits significantly better at p \< 0.05. The AIC and BIC penalize for additional parameters, making them suitable for comparing non-nested models.
 
 ```{r}
-#| eval: false
-fit$objf        # -2LL
+#| eval: true
+fit$objf        # -2LL; for SAEM fits, calculated posthoc using AGQ
 AIC(fit)        # AIC = -2LL + 2*npar
 BIC(fit)        # BIC = -2LL + log(n)*npar
 ```
 
-::: callout-note
-## Likelihood Ratio Test
-
-When models are nested (one is a special case of the other):
-
-$$\Delta OFV = OFV_{simple} - OFV_{complex}$$
-
-If ΔOFV \> 3.84 (χ² with 1 df), complex model significantly better (p \< 0.05)
-:::
-
 ### Standard Errors
 
-Uncertainty in parameter estimates:
+Uncertainty in parameter estimates is reported via `fit$parFixedDf`:
 
 ```{r}
-#| eval: false
+#| eval: true
 # View parameter table with SEs
 fit$parFixedDf
-
-#     Parameter Estimate       SE    %RSE Back-transformed
-# tka       tka    0.454    0.196   43.2%             1.57
-# tcl       tcl    1.006    0.073    7.3%             2.74
-# tv         tv    3.464    0.075    2.2%            31.93
 ```
 
-**%RSE** (Relative Standard Error): - \< 30%: Well estimated - 30-50%: Acceptable but uncertain - \> 50%: Poorly estimated
+The %RSE (Relative Standard Error) summarises precision: below 30% indicates a well-estimated parameter, 30–50% is acceptable but uncertain, and above 50% suggests the parameter is poorly determined by the data. Currently, uncertainty in random effects is not provided.
 
 ### Residuals
 
-Different types serve different purposes:
+Different residual types serve different purposes:
 
 ```{r}
-#| eval: false
-# Extract residuals
-res <- fit$fitted
-
+#| eval: true
 # RES: Basic residual
-res$RES <- res$DV - res$IPRED
+preds$RES <- preds$DV - preds$IPRED
 
 # WRES: Weighted residual (should be N(0,1))
-res$WRES
+preds$WRES
 
 # CWRES: Conditional weighted residual (FOCEI only)
-res$CWRES
+preds$CWRES
 
 # IWRES: Individual weighted residual
-res$IWRES
+preds$IWRES
 ```
 
-## Comparing with rxode2
+## Comparing nlmixr2 syntax with rxode2
 
-Your rxode2 knowledge transfers directly:
+Your `rxode2` knowledge transfers directly:
 
 | Concept              | rxode2            | nlmixr2                        |
 |----------------------|-------------------|--------------------------------|
@@ -480,13 +423,13 @@ Your rxode2 knowledge transfers directly:
 | **Solving**          | `rxSolve()`       | Automatic during fitting       |
 | **Output**           | Simulated data    | Parameter estimates + fits     |
 
-**Key difference**: nlmixr2 needs initial guesses and observation model.
+The key addition `nlmixr2` requires over `rxode2` is initial guesses (in the `ini{}` block) and an observation model linking the ODE prediction to the observed data.
 
 ## Initial Estimates
 
-Good initial estimates help convergence:
+Good initial estimates help convergence. They can come from three sources.
 
-### From Literature
+Literature values for pharmacokinetically similar drugs give a reasonable starting point:
 
 ```{r}
 #| eval: false
@@ -504,7 +447,7 @@ ini({
 })
 ```
 
-### From NCA
+Non-compartmental analysis (NCA) results from the same dataset directly inform the structural parameter estimates.
 
 ```{r}
 #| eval: false
@@ -524,7 +467,7 @@ ini({
 })
 ```
 
-### From Previous Fits
+Previous fits to the same or similar data allow warm-starting a new model.
 
 ```{r}
 #| eval: false
@@ -542,7 +485,7 @@ ini({
 
 ### Minimum Requirements
 
-For reliable parameter estimation:
+For reliable parameter estimation, we need adequate data, which means observations in the right place. For PK models, for example:
 
 | Parameter           | Minimum Info Needed                     |
 |---------------------|-----------------------------------------|
@@ -554,185 +497,76 @@ For reliable parameter estimation:
 
 ### Study Design Considerations
 
-**Rich sampling** (early studies): - Many samples per subject (8-12) - Fewer subjects (12-24) - Good for all parameters
-
-**Sparse sampling** (late studies): - Few samples per subject (2-4) - Many subjects (100+) - Good for typical values, harder for BSV
+Rich sampling designs, typical of early clinical studies, collect many samples per subject (8-12) from fewer individuals (12-24). This provides information on all parameters and is ideal for characterising the full PK profile. Sparse sampling designs, common in late-stage trials, collect only 2-4 samples from many subjects (100+). This supports estimation of typical values but makes between-subject variability harder to characterise precisely.
 
 ### Data Quality
 
+Before fitting, it is worth checking the data for common problems. The following uses base R:
+
 ```{r}
-#| eval: false
+#| eval: true
 # Check data before fitting
-library(dplyr)
+obs <- theo_sd[theo_sd$EVID == 0, ]
 
 # Summary by subject
-data_summary <- theo_sd %>%
-  filter(EVID == 0) %>%
-  group_by(ID) %>%
-  summarise(
-    n_obs = n(),
-    min_time = min(TIME),
-    max_time = max(TIME),
-    min_dv = min(DV, na.rm = TRUE),
-    max_dv = max(DV, na.rm = TRUE),
-    .groups = "drop"
+data_summary <- do.call(rbind, lapply(split(obs, obs$ID), function(d) {
+  data.frame(
+    ID      = d$ID[1],
+    n_obs   = nrow(d),
+    min_time = min(d$TIME),
+    max_time = max(d$TIME),
+    min_dv  = min(d$DV, na.rm = TRUE),
+    max_dv  = max(d$DV, na.rm = TRUE)
   )
+}))
 
 print(data_summary)
 
 # Check for issues
-any(is.na(theo_sd$DV[theo_sd$EVID == 0]))  # Missing DVs?
-any(theo_sd$DV <= 0, na.rm = TRUE)          # Negative/zero?
-any(duplicated(theo_sd[, c("ID", "TIME")]))  # Duplicate times?
+any(is.na(obs$DV))                              # Missing DVs?
+any(obs$DV <= 0, na.rm = TRUE)                  # Negative/zero?
+any(duplicated(theo_sd[, c("ID", "TIME")]))     # Duplicate times?
 ```
 
 ## Common Issues for Beginners
 
-### Issue 1: Model Won't Converge
+### Convergence failure
 
-```{r}
-#| eval: false
-# Error: "Fit did not converge"
+If the fit reports that it did not converge, the most common causes are poor initial estimates, a model that is too complex for the available data, or genuine data quality problems. Start by reviewing the initial estimates - values that are orders of magnitude from the truth will send the optimiser in the wrong direction from the first iteration. NCA-derived estimates (which we'll talk about in detail later) or literature values are almost always better starting points than arbitrary guesses. If initial estimates look reasonable, try removing between-subject variability terms one at a time: a model with five ETAs requires substantially more information than one with two, and overparameterisation is a frequent cause of non-convergence in early development datasets. Switching from FOCEi to SAEM often resolves convergence problems, because SAEM is a stochastic algorithm that is far less sensitive to starting values.
 
-# Solutions:
-# 1. Better initial estimates
-# 2. Simpler model (fewer ETAs)
-# 3. Try SAEM instead of FOCEI
-# 4. Check data quality
-```
+### Parameter at boundary
 
-### Issue 2: Parameter Boundary
+A boundary warning means an estimated parameter has reached its lower or upper bound. With log-scale parameters (the default for structural parameters in `nlmixr2`) true boundaries are rarely hit unless the model is misspecified or the parameter is not identifiable from the data. If a variance term (ω²) hits zero it usually means the data do not support between-subject variability on that parameter - the appropriate response is to remove that ETA from the model or (if you're using a stochastic method) fix it to a small value.
 
-```{r}
-#| eval: false
-# Warning: "Parameter at boundary"
+### High %RSE
 
-# Happens when estimate hits limit
-ini({
-  tka <- c(-3, 0.5, 3)  # Lower, initial, upper bounds
-  # If estimate = -3 or 3, it's at boundary
-})
+A percent relative standard error above roughly 50% indicates that the data carry little information about that parameter. This can reflect insufficient sampling in the relevant phase (such as having no early time points to estimate absorption), correlation with another parameter that prevents joint identification, or genuine model overparameterisation. The remedies are to fix the parameter to a literature value, collapse it with another parameter, or remove it from the model if it cannot be supported by the data at hand.
 
-# Solutions:
-# 1. Widen bounds if justified
-# 2. Different initial estimate
-# 3. Model may be overparameterized
-```
+### Near-zero or implausible variance estimates
 
-### Issue 3: High %RSE
-
-```{r}
-#| eval: false
-# %RSE > 50% indicates poor estimation
-
-# Causes:
-# - Insufficient data for this parameter
-# - Model overparameterized
-# - Correlation with other parameters
-
-# Solutions:
-# - Fix parameter to literature value
-# - Remove BSV on this parameter
-# - Get more data
-```
-
-### Issue 4: Negative Variance
-
-```{r}
-#| eval: false
-# Omega or sigma estimate is negative
-
-# This is impossible! Indicates:
-# - Model misspecification
-# - Insufficient data
-# - Starting value too far from truth
-
-# Solutions:
-# - Simplify model
-# - Better initial estimates
-# - Try different estimation method
-```
+An omega or sigma estimate very close to zero, or a correlation estimate at ±1, points to a random effect that is not needed or not estimable. This is distinct from a boundary warning - the estimate may be technically valid, but is practically meaningless. Simplify the random effects structure and re-fit before drawing conclusions from such a model.
 
 ## Practical Tips
 
-### 1. Start Simple
+### Start simple
 
-```{r}
-#| eval: false
-# Step 1: Fit without BSV
-model_simple <- function() {
-  ini({
-    tka <- 0.45; tcl <- 1; tv <- 3.45
-    add.sd <- 0.7
-  })
-  model({
-    ka <- exp(tka)  # No eta
-    cl <- exp(tcl)
-    v <- exp(tv)
-    # ... rest of model
-  })
-}
+Begin with a fixed-effects-only model (one ETA at most) and confirm that the structural model and initial estimates are reasonable before adding complexity. A model that fails without any random effects will not be salvaged by adding them. Once the structural fit is acceptable, add between-subject variability one parameter at a time, starting with the parameters most likely to vary across individuals (typically clearance and volume). Add off-diagonal omega terms (correlations between ETAs) only once the diagonal structure is stable and only if there is biological or statistical justification.
 
-# Step 2: Add BSV one parameter at a time
-# Step 3: Add correlations if justified
-```
+### Invest in initial estimates
 
-### 2. Use SAEM for Exploration
+The single most effective thing you can do to prevent convergence problems is to provide good starting values. Non-compartmental analysis of the same dataset gives direct empirical estimates of clearance, volume, and half-life that can be log-transformed and used directly in the `ini({})` block. Published population PK models for the same drug or drug class are another reliable source. Avoid round numbers like `tcl <- 1` unless they genuinely reflect your prior knowledge. An initial estimate one log-unit from the truth will slow convergence or cause failure where a well-informed estimate might not.
 
-```{r}
-#| eval: false
-# SAEM is forgiving and fast
-fit_explore <- nlmixr(model, data, est = "saem",
-                      control = saemControl(
-                        nBurn = 200,   # Burn-in
-                        nEm = 300,     # EM iterations
-                        print = 50     # Print every 50 iterations
-                      ))
-```
+### Check diagnostics throughout, not just at the end
 
-### 3. Check Diagnostics Early
+Diagnostic plots are most useful as a guide during model development, not just as a final quality check. Examining goodness-of-fit and residual plots after every fit reveals whether structural misspecification, residual error model problems, or influential subjects are driving the objective function. Waiting until the model is finalised before looking at diagnostics wastes time and can lead to over-fitting a flawed structural model.
 
-```{r}
-#| eval: false
-# Don't wait for perfect fit to check diagnostics
-plot(fit_explore)
+### Save every fit
 
-# Look for:
-# - Systematic bias (curved DV vs PRED)
-# - Heteroscedasticity (fan shape in residuals)
-# - Outliers (very large residuals)
-```
+Write each fitted object to disk with `saveRDS()` immediately after a successful run. Fits can take minutes to hours, and losing a result to a session crash or accidental overwrite is avoidable. A simple naming convention (e.g. `model_1cmt_v1.rds`, `model_1cmt_v2_bsv_cl.rds`) makes it straightforward to compare models or return to an earlier version.
 
-### 4. Save Intermediate Results
+### Keep a modelling log
 
-```{r}
-#| eval: false
-# Save after each successful fit
-saveRDS(fit, "model_v1_saem.rds")
-
-# Easy to restart or compare
-fit_v1 <- readRDS("model_v1_saem.rds")
-```
-
-### 5. Document Your Process
-
-```{r}
-#| eval: false
-# Keep a modeling log
-modeling_log <- list(
-  date = Sys.Date(),
-  model = "1-cmt with BSV on CL, V, ka",
-  data = "theo_sd, n=12",
-  method = "SAEM",
-  ofv = fit$objf,
-  notes = "Initial model, good fit"
-)
-
-# Append to log file
-log_history <- readRDS("modeling_log.rds")
-log_history[[length(log_history) + 1]] <- modeling_log
-saveRDS(log_history, "modeling_log.rds")
-```
+Population PK/PD modelling is an iterative process that can span weeks or months and many dozens or even hundreds of model runs. Consider using something like `shinyMixR`, which we'll cover in detail later on in the book, to track what you're doing and why. Even a simple plain-text or structured log recording what was changed between runs, why, and what the resulting OFV and key diagnostics were is invaluable, both for your own use and for the methods section of any subsequent report or regulatory submission.
 
 ## Complete Example: Step by Step
 
@@ -745,14 +579,13 @@ Here's a complete workflow:
 # ============================================
 library(nlmixr2)
 library(ggplot2)
-library(dplyr)
 
 data(theo_sd)
 
 # Plot
-ggplot(theo_sd, aes(TIME, DV, group = ID, color = factor(ID))) +
+ggplot(theo_sd, aes(TIME, DV, group = ID, colour = factor(ID))) +
   geom_line() + geom_point() +
-  scale_y_log10() + theme_minimal()
+  scale_y_log10() + theme_bw()
 
 # ============================================
 # STEP 2: DEFINE MODEL
@@ -778,16 +611,15 @@ model <- function() {
 # STEP 3: FIT WITH SAEM
 # ============================================
 fit_saem <- nlmixr(model, theo_sd, est = "saem",
-                   control = saemControl(print = 100))
+                   control = saemControl(print = 0))
 
 print(fit_saem)
-plot(fit_saem)
 
 # ============================================
-# STEP 4: REFINE WITH FOCEi
+# or STEP 4: FIT WITH FOCEi
 # ============================================
 fit_focei <- nlmixr(model, theo_sd, est = "focei",
-                    control = foceiControl(print = 5))
+                    control = foceiControl(print = 0))
 
 print(fit_focei)
 
@@ -812,40 +644,20 @@ pmx <- pmx_nlmixr(fit_focei)
 pmx_plot_dv_pred(pmx)
 pmx_plot_eta_box(pmx)
 
+vpcPlot(fit_saem) + vpcPlot(fit_focei)
+
 # ============================================
 # STEP 7: SAVE RESULTS
 # ============================================
 saveRDS(fit_focei, "theo_final_model.rds")
 ```
 
+Rinse, repeat...
+
 ## Summary
 
-Key concepts for nlmixr2:
-
-✓ **Mixed-effects models**: Fixed (θ) + random (η) effects ✓ **Model structure**: `ini{}` + `model{}` + observation model ✓ **Estimation methods**: SAEM (fast) → FOCEi (precise) ✓ **Initial estimates**: Critical for convergence ✓ **OFV**: -2LL, lower is better ✓ **Diagnostics**: Essential for model evaluation ✓ **Workflow**: Start simple, add complexity gradually ✓ **Documentation**: Track your modeling process
-
-## Exercises
-
-1.  **Basic**: Fit the theophylline model with only BSV on clearance (remove eta.ka and eta.v). Compare OFV.
-
-2.  **Intermediate**: Try different initial estimates (half and double the default values). Does the fit converge to the same result?
-
-3.  **Advanced**: Fit with SAEM, FOCEi, and nlme. Compare parameter estimates, OFVs, and computation time.
-
-4.  **Challenge**: Create a function that automatically fits a model with multiple estimation methods and generates a comparison report.
+`nlmixr2` extends `rxode2` with the estimation layer needed for population PK/PD modelling. The model language is identical, applying the same ODE equations and the same algebraic syntax, with two additions: the `ini{}` block providing starting values for the optimiser, and the observation operator (`~`) linking model predictions to the data. The objective function value (−2LL) drives model comparison, and %RSE summarises parameter precision. Start simple, add complexity one step at a time, and check diagnostics and VPCs early and often.
 
 ## Next Steps
 
-Chapter 14 covers **model specification** in depth: the `ini{}` and `model{}` blocks, observation models, multiple endpoints, and complex model structures in nlmixr2.
-
-::: callout-tip
-## nlmixr2 Learning Path
-
-1.  **Understand the basics** (this chapter)
-2.  **Learn model specification** (Chapter 14)
-3.  **Master estimation methods** (Chapter 15)
-4.  **Practice diagnostics** (Chapter 18)
-5.  **Build complexity gradually**
-
-Don't try to learn everything at once!
-:::
+@sec-model-specification covers model specification in depth: the `ini{}` and `model{}` blocks, observation models, multiple endpoints, and complex model structures in `nlmixr2`. @sec-estimation-methods then examines each estimation algorithm in detail, including guidance on choosing between SAEM, FOCEi, Laplace, and AGQ for different modelling scenarios.

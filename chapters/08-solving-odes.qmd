@@ -96,12 +96,11 @@ sim <- rxSolve(mod, ev, params = params, inits = inits)
 ### Available Solvers
 
 | Solver | Description | Best For | Speed |
-|-----------------|---------------------|-----------------|-----------------|
+|------------------|--------------------|------------------|------------------|
 | **liblsoda** | Automatic stiff/non-stiff switching | General use (default) | Fast |
 | **lsoda** | Alternative LSODA implementation | General use | Fast |
 | **dop853** | Explicit Runge-Kutta (8th order) | Non-stiff, smooth problems | Very fast |
 | **indLin** | Inductive linearization | Time-invariant linear systems (experimental) | Fastest |
-| **lsoda_R** | R-based LSODA (debugging) | Debugging only | Slow |
 
 ### Choosing a Solver
 
@@ -127,7 +126,7 @@ sim <- rxSolve(mod, ev, params = params, method = "indLin")
 
 -   You have a smooth, non-stiff problem: Try `dop853` for speed
 -   You have a purely linear, time-invariant system: Use `indLin`
--   You're debugging numerical issues: Use `lsoda_R` for detailed output
+-   You're debugging numerical issues: Use `lsoda` as a cross-check against `liblsoda`
 :::
 
 ### Stiff vs Non-Stiff Systems
@@ -991,7 +990,7 @@ library(ggplot2)
 ggplot(as.data.frame(sim), aes(x = time, y = cp, group = sim.id)) +
   geom_line(alpha = 0.2) +
   scale_y_log10() +
-  theme_minimal()
+  theme_bw()
 ```
 
 ### Example 2: TMDD Model (Stiff)
@@ -1077,8 +1076,190 @@ sim_long <- as.data.frame(sim) %>%
 ggplot(sim_long, aes(x = time, y = value)) +
   geom_line() +
   facet_wrap(~name, scales = "free_y") +
-  theme_minimal()
+  theme_bw()
 ```
+
+## Analytical Solutions with `linCmt()` {#sec-lincmt}
+
+For standard linear pharmacokinetic models — one, two, or three compartments with linear elimination — rxode2 provides an alternative to writing explicit ODEs. The `linCmt()` macro applies closed-form analytical solutions derived from the Laplace transform of the linear compartmental system. These analytical solutions are faster than numerical ODE integration, free from step-size and tolerance concerns, and require substantially less code to specify.
+
+### How linCmt() Infers the Model
+
+`linCmt()` examines the parameter names defined in the model block and infers the compartmental structure automatically. No structural arguments are passed to the function — the presence or absence of specific named parameters is the sole signal:
+
+| Parameters present | Model inferred |
+|---|---|
+| `CL`, `V` | One-compartment, IV input |
+| `CL`, `V`, `ka` | One-compartment, first-order oral absorption |
+| `CL`, `V1`, `Q`, `V2` | Two-compartment, IV input |
+| `CL`, `V1`, `Q`, `V2`, `ka` | Two-compartment, first-order oral |
+| `CL`, `V1`, `Q`, `V2`, `Q2`, `V3` | Three-compartment, IV input |
+| `CL`, `V1`, `Q`, `V2`, `Q2`, `V3`, `ka` | Three-compartment, oral |
+
+Alternative names are accepted for each parameter: `Vc` or `V1` for central volume; `Vp`, `Vt`, or `V2` for first peripheral volume; `Vp2`, `Vt2`, or `V3` for second peripheral volume; `CLD`, `CLD2`, or `CL2` for intercompartmental clearance. When `ka` (or `k01`) is present, an implicit depot compartment is created and the dose is absorbed first-order into the central compartment — no `d/dt(depot)` line is needed.
+
+Micro-rate constants can replace macro-clearances: `k` or `k10` for the elimination rate, `k12` and `k21` for the first intercompartmental pair, `k13` and `k31` for the second. Micro and macro parameterisations must not be mixed in the same model.
+
+The return value of `linCmt()` is the concentration in the central compartment at each simulation time. In the simulation context, assign it to a named variable; in the nlmixr2 estimation context, place it on the left-hand side of a `~` observation line.
+
+### One-Compartment Models
+
+```{r}
+#| eval: false
+
+# One-compartment IV bolus
+mod_1cmt_iv <- rxode2({
+  CL <- 5      # clearance (L/h)
+  V  <- 50     # volume (L)
+  cp <- linCmt()
+})
+
+ev <- et(amt = 500) %>% et(seq(0, 48, by = 0.5))
+sim_iv <- rxSolve(mod_1cmt_iv, ev)
+
+# One-compartment oral — ka triggers implicit depot compartment
+mod_1cmt_oral <- rxode2({
+  CL <- 5
+  V  <- 50
+  ka <- 1.5    # first-order absorption rate (/h)
+  cp <- linCmt()
+})
+
+sim_oral <- rxSolve(mod_1cmt_oral, ev)
+```
+
+### Two- and Three-Compartment Models
+
+```{r}
+#| eval: false
+
+mod_2cmt <- rxode2({
+  CL <- 5
+  V1 <- 10     # central volume
+  Q  <- 20     # intercompartmental clearance
+  V2 <- 100    # peripheral volume
+  cp <- linCmt()
+})
+
+mod_3cmt <- rxode2({
+  CL  <- 5
+  V1  <- 10
+  Q   <- 20
+  V2  <- 100
+  Q2  <- 5
+  V3  <- 200
+  ka  <- 1.5
+  cp  <- linCmt()
+})
+
+ev_md <- et(amt = 200, ii = 24, addl = 6) %>% et(seq(0, 168, by = 0.5))
+sim_2cmt <- rxSolve(mod_2cmt, ev_md)
+sim_3cmt <- rxSolve(mod_3cmt, ev_md)
+```
+
+### Micro-Rate Constant Parameterisation
+
+```{r}
+#| eval: false
+
+# Two-compartment using micro-rate constants instead of clearances
+mod_micro <- rxode2({
+  k10 <- 0.10    # elimination rate (= CL / V1)
+  k12 <- 0.20    # central → peripheral transfer rate
+  k21 <- 0.04    # peripheral → central transfer rate
+  V   <- 10      # central volume
+  cp  <- linCmt()
+})
+```
+
+### Lag Time and Bioavailability
+
+Additional parameters modify the input function for oral models without changing the compartmental equations:
+
+| Parameter | Meaning |
+|---|---|
+| `tlag`, `lag`, `alag1` | First-order absorption lag time (h) |
+| `F1`, `F`, `bioav` | Bioavailability fraction (0–1) |
+| `d1`, `dur1` | Duration of zero-order input from depot compartment |
+
+```{r}
+#| eval: false
+
+mod_lag <- rxode2({
+  CL   <- 5
+  V    <- 50
+  ka   <- 1.5
+  tlag <- 0.5    # 30-minute lag before absorption begins
+  F1   <- 0.8    # 80% bioavailability
+  cp   <- linCmt()
+})
+```
+
+### Population Simulations
+
+`linCmt()` works with ETAs and omega matrices in exactly the same way as ODE-based models:
+
+```{r}
+#| eval: false
+
+mod_pop <- rxode2({
+  CL <- exp(log(5)   + eta.cl)
+  V  <- exp(log(50)  + eta.v)
+  ka <- exp(log(1.5) + eta.ka)
+  cp <- linCmt()
+})
+
+omega <- lotri({
+  eta.cl ~ 0.09
+  eta.v  ~ 0.04
+  eta.ka ~ 0.25
+})
+
+sim_pop <- rxSolve(mod_pop, et(amt = 200) %>% et(seq(0, 24, by = 0.5)),
+                   omega = omega, nSub = 200)
+```
+
+### Combining linCmt() with PD ODEs
+
+`linCmt()` can be mixed with explicit ODE-based PD equations in the same model. Assign the output of `linCmt()` to a named variable, then reference it in the PD expressions. The PK is computed analytically; the PD compartments are integrated numerically.
+
+```{r}
+#| eval: false
+
+mod_pkpd_lc <- rxode2({
+  # PK — analytical solution
+  CL  <- 5
+  V   <- 50
+  ka  <- 1.5
+  cp  <- linCmt()
+
+  # PD — numerical ODE driven by the analytical PK concentration
+  keo <- 0.3
+  Emax <- 100
+  EC50 <- 10
+  d/dt(effect) <- keo * (cp - effect)
+  E <- Emax * effect / (EC50 + effect)
+})
+
+sim_pkpd_lc <- rxSolve(mod_pkpd_lc, et(amt = 200) %>% et(seq(0, 48, by = 0.1)))
+```
+
+This hybrid approach is the standard pattern for PK/PD modelling when the PK structure is a linear compartmental model and the PD requires a nonlinear ODE (effect compartment, indirect response, turnover).
+
+### When to Use linCmt() and When to Use Explicit ODEs
+
+| Situation | Use |
+|---|---|
+| Standard 1-, 2-, 3-compartment linear PK | `linCmt()` |
+| nlmixr2 estimation of linear PK models | `linCmt()` |
+| PD compartment added to linear PK | `cp = linCmt()` + PD ODEs |
+| Michaelis-Menten or TMDD elimination | Explicit ODEs |
+| Running AUC as a state variable | Explicit ODE: `d/dt(auc) = cp` |
+| Time-varying clearance (autoinduction, maturation) | Explicit ODEs |
+| Dose-dependent bioavailability or absorption | Explicit ODEs |
+| Nonlinear binding or saturable distribution | Explicit ODEs |
+
+For every scenario in the first group, `linCmt()` should be the default choice. It eliminates the tolerance and step-size concerns that make ODE simulation sensitive to parameter values, removes the boilerplate of writing compartment ODEs, and is faster — particularly for parameter-rich population simulations. The explicit ODE form remains necessary whenever the model includes components that break the linearity assumption underlying the analytical solution.
 
 ## Troubleshooting Guide
 
@@ -1252,7 +1433,7 @@ Key concepts for solving ODEs in `rxode2`:
 
 ## Next Steps
 
-Chapter 9 explores different model types in detail: compartmental models (1-, 2-, 3-compartment), TMDD, indirect response, and more complex PK/PD structures.
+@sec-model-types explores different model types in detail: compartmental models (1-, 2-, 3-compartment), TMDD, indirect response, and more complex PK/PD structures.
 
 ::: callout-tip
 ## Solver Troubleshooting Flowchart

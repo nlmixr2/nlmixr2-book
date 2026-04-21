@@ -1,0 +1,233 @@
+# The nlmixr2 Package Ecosystem {#sec-nlmixr2-packages}
+
+`nlmixr2` is easiest to understand if you do not think of it as a single monolithic package. It is the front door to a family of packages — introduced at a high level in @sec-ecosystem. Some packages are loaded for almost every analysis, some sit underneath the solver and compilation machinery, and others are optional companions for diagnostics, reporting, translation, and workflow management.
+
+The package list in this chapter is grounded in the local source trees for `nlmixr2` and `rxode2`. In particular, the core and optional package names come from `nlmixr2`'s `DESCRIPTION`, `R/verse.R`, `R/nlmixr2CheckInstall.R`, and `README.Rmd`, and the solver-layer packages come from `rxode2`'s `DESCRIPTION` and `NAMESPACE`. That distinction matters: a book chapter should not turn into a long list of every pharmacometric package that could possibly be useful. The packages below are the ones the source code itself treats as part of the nlmixr2/rxode2 world, plus a few low-level dependencies that explain why installation and performance sometimes behave the way they do.
+
+## The Core Stack {#sec-core-stack}
+
+When you call:
+
+``` r
+library(nlmixr2)
+```
+
+you are not only attaching the small `nlmixr2` wrapper package. The source file `R/verse.R` defines a core set of packages that make up the working stack:
+
+| Package | Role in the stack |
+|------------------------------------|------------------------------------|
+| `nlmixr2` | The user-facing entry point and orchestration package |
+| `nlmixr2est` | Estimation methods and fit-object machinery |
+| `nlmixr2extra` | Higher-level utilities such as SCM, bootstrap, and related model-development helpers |
+| `nlmixr2plot` | Built-in plotting, including VPC-related functions |
+| `rxode2` | Model parser, event-table system, ODE solver, and simulation engine |
+| `lotri` | Concise lower-triangular variance-covariance matrix syntax |
+| `nlmixr2data` | Example datasets used throughout examples, tests, and documentation |
+
+This split is intentional. `nlmixr2` is the analyst's interface: you write a model function, pass data to `nlmixr()` or `nlmixr2()`, and receive a fit object. Under that interface, `nlmixr2est` handles the estimation workflow, `rxode2` translates and solves the model, `lotri` represents the random-effects matrices, `nlmixr2plot` supplies plotting methods, and `nlmixr2extra` provides common post-fit and model-building routines.
+
+For day-to-day work, this means you rarely need to attach each package manually. Loading `nlmixr2` attaches the core packages that are installed and reports optional packages that are available or missing. If something is wrong with an installation, `nlmixr2CheckInstall()` checks the same conceptual groups: `rxode2` packages, `nlmixr2` packages, and optional ecosystem packages.
+
+``` r
+library(nlmixr2)
+nlmixr2CheckInstall()
+```
+
+## The Solver Layer {#sec-solver-layer}
+
+The deepest layer is `rxode2`. It is the reason nlmixr2 models can be written as ordinary-looking R functions and still run as compiled ODE models. The `rxode2` package parses the model language, generates compiled code, manages event tables, solves ODE systems, and returns simulation or estimation-ready output.
+
+The `rxode2` source makes clear that this layer is not just one package. Several dependencies support compilation, numerical accuracy, plotting, and fast data handling:
+
+| Package | Why it matters |
+|------------------------------------|------------------------------------|
+| `rxode2ll` | Low-level compiled solver support used by `rxode2` |
+| `dparser` | Parser support for the rxode2 model language |
+| `PreciseSums` | Numerically stable summation used in likelihood and solver-related calculations |
+| `Rcpp`, `RcppArmadillo`, `RcppEigen`, `RcppParallel` | C++ interfaces and numerical infrastructure used by compiled code |
+| `data.table` | Fast tabular work for large simulation and event-table outputs |
+| `ggplot2` | Plotting support for rxode2 objects |
+| `memoise`, `qs2`, `sys`, `inline`, `checkmate` | Caching, serialization, system calls, inline compilation, and argument checking |
+
+Most users do not call these packages directly during a model analysis. They matter because they explain the two practical requirements that appear repeatedly in this book. First, `rxode2` needs a working compilation toolchain because model code is translated and compiled. Second, solver performance depends on both compiled code and efficient data movement. If `rxode2` cannot compile models, `nlmixr2` cannot fit ODE-based models reliably, no matter how simple the R model function looks.
+
+This is also why the `nlmixr2` README emphasises compiler setup on Windows, macOS, and Linux before moving on to model fitting. A broken compiler installation is not a cosmetic problem; it prevents the solver layer from doing its central job.
+
+## Estimation and Model Development {#sec-estimation-development-packages}
+
+The estimation layer is where the pharmacometric workflow becomes recognisable: fit a model, inspect it, improve it, quantify uncertainty, and decide whether it is useful for the intended question.
+
+`nlmixr2est` supplies the estimation methods and fit-object infrastructure. It is the package you rely on when you choose `est = "focei"` or `est = "saem"`, even though you usually access it through the `nlmixr()` or `nlmixr2()` functions. The point of the user-facing `nlmixr2` package is to hide most of that package boundary.
+
+`nlmixr2extra` contains utilities that sit just above routine fitting. In this book, the most visible examples are `runSCM()` for stepwise covariate modelling and `runBootstrap()` for bootstrap uncertainty analysis. Both run many related model fits and therefore connect naturally to the parallel computing material in @sec-parallel-computing. They are not separate modelling languages; they automate repetitive pieces of a standard nlmixr2 workflow.
+
+`nlmixr2plot` supplies plotting methods that are close to the fit object. The VPC functions discussed in @sec-vpc and the ordinary fit plots are deliberately available without requiring a full external reporting framework. This gives every analysis a lightweight diagnostic baseline before the analyst reaches for more specialised plotting packages.
+
+`lotri` is smaller but foundational. Its lower-triangular syntax appears anywhere an omega or sigma matrix is declared. That syntax is used in both `rxode2` simulation and `nlmixr2` estimation, which is why it belongs in the core stack rather than in an optional "nice to have" category.
+
+## Optional Companion Packages {#sec-optional-companion-packages}
+
+The optional packages named in `R/verse.R` and the `nlmixr2` README are not required for every model fit. They become useful when the analysis moves beyond basic estimation.
+
+For diagnostics and visualisation, the main companions are `xpose.nlmixr2`, `ggPMX`, and `xgxr`. `xpose.nlmixr2` converts a fit into an xpose database so the broader xpose plotting vocabulary can be used. `ggPMX` builds a controller object around a fit and produces structured diagnostic plots and reports. `xgxr` is earlier in the workflow: it supports structured exploratory graphics for PK/PD data, including plot themes, readable time and log scales, and data-checking and summarising helpers. A practical rule is simple: use `xgxr` for exploratory data analysis, use the built-in `plot()` and `vpcPlot()` immediately after fitting, use `xpose.nlmixr2` when you want flexible exploratory diagnostics, and use `ggPMX` when you want a more standardised diagnostic set for communication or reporting.
+
+For cross-platform work, the source names `babelmixr2`, `nonmem2rx`, and `monolix2rx`. `babelmixr2` lets nlmixr2-style models be translated to or run through other estimation engines, including NONMEM and Monolix workflows. `nonmem2rx` and `monolix2rx` help bring existing external models into the rxode2/nlmixr2 model language. These packages are most useful when an organisation has a legacy model library, when collaborators work in different tools, or when a regulatory comparison requires a familiar external engine. Chapter @sec-babelmixr2 covers this use case in detail.
+
+For model libraries and repeated model-building patterns, `nlmixr2lib` provides reusable model structures and model modification helpers. This package is not a substitute for understanding the model syntax, but it can reduce boilerplate once the modelling problem is familiar.
+
+For generating starting values, `nlmixr2autoinit` is a companion from the UCL Pharmacometrics group. It is not part of the core `nlmixr2` source tree, but it fills a practical gap at the beginning of population PK model development: producing initial estimates for structural PK parameters, residual unexplained variability, and inter-individual variability. Its README describes a pipeline that combines adaptive single-point methods, naive pooled graphical approaches, noncompartmental analysis methods, and parameter sweeping. This makes it most useful when a new dataset has enough concentration-time information to support automated initialisation, but the analyst does not yet have reliable starting values from prior models.
+
+For workflow management, `nlmixr2targets` connects nlmixr2 fits to the `targets` pipeline framework. It is useful when an analysis contains many models, diagnostics, simulations, reports, and derived tables that need to be rebuilt reproducibly. Chapter @sec-nlmixr2targets covers this style of workflow.
+
+For reporting, `nlmixr2rpt` is the package named by the source for automated Microsoft Word and PowerPoint reporting. It belongs near the end of an analysis, after the model, diagnostics, and uncertainty assessments are stable. Reporting with `nlmixr2rpt` is discussed in @sec-nlmixr2rpt.
+
+For interactive model management, `shinyMixR` provides a Shiny-based interface for running and comparing models. It is particularly useful in training, exploratory model management, and team settings where not every participant wants to work directly in scripts. See @sec-shinymixr.
+
+Two additional optional names appear in the source: `posologyr` and `ggPMX`. `posologyr` is a dosing and individualisation companion rather than a core estimation package. `ggPMX`, as noted above, is a diagnostics package outside the nlmixr2 GitHub organisation but explicitly named by the README as a supported plotting option.
+
+## Installation Strategy {#sec-ecosystem-installation}
+
+For most users, the right first installation is still the simple one:
+
+``` r
+install.packages("nlmixr2", dependencies = TRUE)
+```
+
+That installs the core modelling stack from CRAN when binaries are available. If you are installing development versions, the local README lists the family packages in dependency order:
+
+``` r
+install.packages(
+  c(
+    "dparser",
+    "nlmixr2data",
+    "lotri",
+    "rxode2ll",
+    "rxode2",
+    "nlmixr2est",
+    "nlmixr2extra",
+    "nlmixr2plot",
+    "nlmixr2"
+  ),
+  repos = c("https://nlmixr2.r-universe.dev", "https://cloud.r-project.org")
+)
+```
+
+Optional packages can then be added according to the work you actually do:
+
+``` r
+install.packages(
+  c(
+    "xpose.nlmixr2",
+    "nlmixr2targets",
+    "babelmixr2",
+    "nonmem2rx",
+    "nlmixr2lib",
+    "nlmixr2rpt"
+  ),
+  repos = c("https://nlmixr2.r-universe.dev", "https://cloud.r-project.org")
+)
+```
+
+The source README lists `ggPMX` and `shinyMixR` as GitHub-installed companions:
+
+``` r
+# install.packages("remotes")
+remotes::install_github("ggPMXdevelopment/ggPMX")
+remotes::install_github("RichardHooijmaijers/shinyMixR")
+```
+
+`xgxr` is available from CRAN. `nlmixr2autoinit` is also installable from CRAN, with the development version available from GitHub:
+
+``` r
+install.packages(c("xgxr", "nlmixr2autoinit"), dependencies = TRUE)
+
+# Development version of nlmixr2autoinit
+remotes::install_github("ucl-pharmacometrics/nlmixr2autoinit")
+```
+
+Do not install every optional package just because it exists. A lean, reliable installation is usually better than a large environment that changes frequently. Add packages when a project needs them: exploratory graphics when you are learning a dataset, automated initialisation when starting values are hard to choose, diagnostics when you are producing diagnostic plots, translation tools when you are comparing software platforms, reporting tools when you are preparing outputs, and workflow tools when the analysis has become too large for linear scripts.
+
+## Choosing Packages by Task {#sec-choosing-ecosystem-packages}
+
+The ecosystem is easier to navigate if each package is associated with a modelling task rather than memorised as a name.
+
+| Task | Start with | Add when needed |
+|------------------------|------------------------|------------------------|
+| Fit an nlmixr2 model | `nlmixr2` | `nlmixr2est` is used underneath |
+| Simulate or solve an rxode2 model | `rxode2` | `rxode2ll`, `dparser`, and compiled dependencies are underneath |
+| Specify omega/sigma matrices | `lotri` | Usually loaded through `nlmixr2` or `rxode2` |
+| Built-in plots and VPCs | `nlmixr2plot` | `ggplot2` for custom refinement |
+| Stepwise covariate modelling | `nlmixr2extra::runSCM()` | `future` workers for parallel candidate fits |
+| Bootstrap uncertainty | `nlmixr2extra::runBootstrap()` | `future` workers for parallel bootstrap fits |
+| Exploratory PK/PD graphics | `xgxr` | Data summaries, PK/PD plot themes, readable time/log scales |
+| Automatic initial estimates | `nlmixr2autoinit` | Starting values for population PK model development |
+| Exploratory diagnostics | `xpose.nlmixr2` | `xpose` plotting functions |
+| Structured diagnostic reporting | `ggPMX` | Project-specific plot themes |
+| Cross-platform translation | `babelmixr2` | `nonmem2rx`, `monolix2rx` for import workflows |
+| Model templates | `nlmixr2lib` | Custom model libraries for a project |
+| Reproducible pipelines | `nlmixr2targets` | `targets`, `future`, and project-specific functions |
+| Word/PowerPoint reporting | `nlmixr2rpt` | Quarto or R Markdown for bespoke reports |
+| Interactive model management | `shinyMixR` | Useful for teaching and team review |
+
+This table is not a loading order. It is a map. In a small analysis, `library(nlmixr2)` plus a few custom plots may be enough. In a submission project, the same dataset may first be explored with `xgxr`, initialised with help from `nlmixr2autoinit`, fitted with `nlmixr2`, and then passed through `runBootstrap()`, `xpose.nlmixr2`, `ggPMX`, `nlmixr2rpt`, and a `targets` pipeline. The packages support different phases of the same modelling lifecycle.
+
+## A Typical Analysis Path {#sec-ecosystem-analysis-path}
+
+A conventional nlmixr2 analysis often starts before any model is fitted. The modeller explores the raw concentration-time data, checks dose and sampling patterns, and chooses plausible starting values. `xgxr` and `nlmixr2autoinit` can help at this stage:
+
+``` r
+library(xgxr)
+library(nlmixr2autoinit)
+
+init <- getPPKinits(dat = data)
+```
+
+The core stack then takes over. The modeller writes the model, fits it, checks the basic plots, and refines the structure:
+
+``` r
+library(nlmixr2)
+
+fit <- nlmixr(my_model, data, est = "focei")
+plot(fit)
+vpcPlot(fit, n = 500)
+```
+
+If covariate modelling becomes systematic, `nlmixr2extra` enters:
+
+``` r
+scm <- runSCM(
+  fit      = fit,
+  data     = data,
+  pairsVec = list(
+    list(var = "CL", covar = "WT"),
+    list(var = "V",  covar = "WT")
+  ),
+  workers  = 4L
+)
+```
+
+If parameter uncertainty must be reported, the same package supplies bootstrap support:
+
+``` r
+boot <- runBootstrap(fit, nboot = 500, workers = 4L)
+```
+
+If plots need to move from private model development to shared review, external plotting packages become useful:
+
+``` r
+library(xpose.nlmixr2)
+xpdb <- xpose_data_nlmixr2(fit)
+
+library(ggPMX)
+pmx <- pmx_nlmixr(fit)
+```
+
+If the analysis becomes a reproducible pipeline, `nlmixr2targets` and `targets` take over orchestration. If a model must be compared with NONMEM or Monolix, `babelmixr2` becomes the bridge. If outputs need to be assembled into standard office documents, `nlmixr2rpt` handles that final layer.
+
+The important point is that these packages are not competitors. They are layers around the same model object and the same modelling language.
+
+## Summary
+
+The nlmixr2 ecosystem has a compact core and a wider set of optional companions. The core stack is `nlmixr2`, `nlmixr2est`, `nlmixr2extra`, `nlmixr2plot`, `rxode2`, `lotri`, and `nlmixr2data`. Under `rxode2` sits the compiled solver infrastructure, including `rxode2ll`, `dparser`, `PreciseSums`, `Rcpp`, and related numerical packages. Optional companions extend the workflow outward: `xgxr` for exploratory PK/PD graphics, `nlmixr2autoinit` for initial estimates, `xpose.nlmixr2` and `ggPMX` for diagnostics, `babelmixr2`, `nonmem2rx`, and `monolix2rx` for translation, `nlmixr2lib` for reusable models, `nlmixr2targets` for pipelines, `nlmixr2rpt` for reporting, and `shinyMixR` for interactive model management.
+
+The practical advice is to start with the core, check the installation with `nlmixr2CheckInstall()`, and add optional packages when a project reaches the stage that needs them. This keeps the modelling environment understandable while still giving access to the broader ecosystem when the analysis grows.

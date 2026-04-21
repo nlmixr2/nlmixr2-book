@@ -1,0 +1,695 @@
+# Model Fitting and Output Objects {#sec-fitting-output}
+
+@sec-estimation-methods described what each estimation algorithm does. This chapter covers the mechanics of running them: the argument list of `nlmixr2()`, the options that control what appears in the output table, and a systematic tour of every accessible component of the fitted model object. The fit object is richer than it appears on first inspection, and knowing what is stored — and where — makes the difference between searching through documentation and writing clean, efficient analysis code.
+
+## The `nlmixr2()` Function {#sec-nlmixr2-function}
+
+The top-level fitting function is `nlmixr2()` (with `nlmixr()` as an alias for backward compatibility). Its full signature is:
+
+``` r
+nlmixr2(object, data, est = NULL, control = list(),
+        table = tableControl(), ..., save = NULL,
+        envir = parent.frame())
+```
+
+### `object`
+
+The first argument accepts three types of input, and the behaviour changes accordingly.
+
+A **model function** is the standard input: an ordinary R function containing `ini()` and `model()` blocks. The dataset and estimation method must be provided as the next two arguments.
+
+An **`rxUi` object** — the compiled model representation produced by calling `nlmixr2()` on a model function without data or `est` — can also be passed. This is useful for inspecting and modifying the model before fitting.
+
+A **fit object from a previous run** enables warm-starting. When a prior fit is passed as `object`, the model and data are read from that fit, so neither needs to be repeated. The most common use is passing a SAEM fit to initialise a subsequent FOCEI run (see @sec-choosing-method for when this is the right strategy):
+
+``` r
+fit_saem  <- nlmixr2(my_model, data, est = "saem",
+                     control = saemControl(print = 0))
+fit_focei <- nlmixr2(fit_saem, est = "focei",
+                     control = foceiControl(print = 0))
+```
+
+You can also replace the model while keeping the dataset from a prior fit, which is useful when updating a model specification without reloading data:
+
+``` r
+fit_v2 <- nlmixr2(updated_model, fit_saem, est = "focei",
+                  control = foceiControl(print = 0))
+```
+
+### `data`
+
+A data frame in NONMEM-compatible format: at minimum containing `ID`, `TIME`, `DV`, and `EVID` (or `AMT`). Any additional columns referenced in the model (covariates, occasion variables) must also be present. When `object` is a prior fit, `data` defaults to the dataset embedded in that fit and can be omitted.
+
+### `est`
+
+A character string specifying the estimation algorithm. All available methods are listed by `nlmixr2AllEst()`. The most commonly used are `"saem"`, `"focei"`, `"laplace"`, and `"agq"`. The method determines which control object is appropriate for the `control` argument. Guidance on choosing between methods — including how the number of random effects affects which algorithm is appropriate — is in @sec-choosing-method.
+
+### `control`
+
+A method-specific list of tuning options created by the corresponding control constructor:
+
+``` r
+saemControl(nBurn = 200, nEm = 300, nmc = 3, print = 0)
+foceiControl(maxOuterIterations = 5000, covMethod = "r,s", print = 0)
+laplaceControl(print = 0)
+agqControl(nAGQ = 2, print = 0)
+foControl(print = 0)
+foiControl(print = 0)
+nlmeControl(method = "ML")
+```
+
+If `control` is omitted or an empty list `list()`, the method defaults are used. Passing a control object from a different method than `est` is silently ignored. @sec-estimation-methods documents every tunable parameter for each control function.
+
+### `table`
+
+A `tableControl()` object specifying which columns are computed and appended to the output data frame. This is discussed in detail in @sec-tablecontrol.
+
+### `save`
+
+When `TRUE` (or when the global option `nlmixr2.save` is `TRUE`), the fit object is automatically written to an `.rds` file in the working directory after fitting. The filename is derived from the name of the fit variable. This provides an automatic checkpoint for long-running fits. To disable saving globally:
+
+``` r
+options(nlmixr2.save = FALSE)
+```
+
+To save a specific fit regardless of the global option:
+
+``` r
+fit <- nlmixr2(my_model, data, est = "saem",
+               control = saemControl(print = 0),
+               save = TRUE)
+```
+
+A saved fit is reloaded with `readRDS()`. The full model and environment are preserved, so `$omega`, `$eta`, and all other accessors work immediately on the reloaded object.
+
+## Output Table Control {#sec-tablecontrol}
+
+`tableControl()` determines which columns appear in the fit data frame after estimation. Its arguments are:
+
+``` r
+tableControl(
+  npde       = NULL,    # TRUE: compute NPDE/NPD/EPRED/ERES during fitting
+  cwres      = NULL,    # TRUE: force CWRES computation even for non-FOCEI methods
+  nsim       = 300,     # simulations used for NPDE/EPRED
+  ties       = TRUE,    # jitter PD ties in the CDF step
+  censMethod = "truncated-normal",  # censoring handling
+  seed       = 1009,    # RNG seed for NPDE simulation
+  state      = TRUE,    # include ODE state variables in output
+  lhs        = TRUE,    # include left-hand-side calculated variables
+  eta        = TRUE,    # include individual ETAs in output
+  covariates = TRUE,    # include covariates from the dataset
+  addDosing  = FALSE,   # include dosing rows in output
+  subsetNonmem = TRUE,  # restrict to NONMEM-compatible EVIDs
+  cores      = NULL,    # parallel ODE solving threads
+  keep       = NULL,    # extra columns to carry from the dataset
+  drop       = NULL     # columns to drop from the output
+)
+```
+
+The default behaviour includes state variables, LHS expressions, ETAs, and covariates. For a clean output with only the residual columns, use:
+
+``` r
+fit <- nlmixr2(my_model, data, est = "focei",
+               control = foceiControl(print = 0),
+               table = tableControl(state = FALSE, lhs = FALSE,
+                                    covariates = FALSE))
+```
+
+NPDE and EPRED are computationally expensive (they require `nsim` model solves per fit) and are therefore not computed during fitting by default. Requesting them at fit time avoids a separate `addNpde()` call later:
+
+``` r
+fit <- nlmixr2(my_model, data, est = "saem",
+               control = saemControl(print = 0),
+               table = tableControl(npde = TRUE, nsim = 500))
+```
+
+Similarly, CWRES are not automatically provided by the SAEM method, so you would need to request them:
+
+``` r
+fit <- nlmixr2(my_model, data, est = "saem",
+               control = saemControl(print = 0),
+               table = tableControl(cwres = TRUE))
+```
+
+If you forget, you can always add them later on using `addCwres()`.
+
+The `censMethod` argument controls how observations below the limit of quantification (BLOQ) are handled when computing residuals. `"truncated-normal"` (default) simulates from a truncated normal distribution consistent with the model and the censoring threshold. `"cdf"` applies the CDF method for NPDE and all other residuals. `"omit"` sets residuals for censored observations to `NA`.
+
+The `keep` argument passes additional columns from the input dataset into the output data frame, which is useful for retaining stratification variables or dose labels for plotting:
+
+``` r
+fit <- nlmixr2(my_model, data, est = "saem",
+               control = saemControl(print = 0),
+               table = tableControl(keep = c("DOSE", "STUDY", "FLAG")))
+```
+
+## The Fit Object {#sec-fit-object}
+
+The object returned by `nlmixr2()` is a modified data frame. Every row corresponds to one observation (dosing rows are excluded unless `addDosing = TRUE`). Because it is a data frame, all standard subsetting operations work:
+
+``` r
+fit[fit$ID == "1", ]        # one subject's rows
+nrow(fit)                   # total observation count
+head(as.data.frame(fit))    # plain data frame without special methods
+```
+
+The special behaviour is found in the `$` accessor. When you write `fit$omega`, R does not look for a column named `omega` — instead, the nlmixr2 accessor method intercepts the call and returns the omega matrix from the embedded environment. The precedence order for `$` lookups is:
+
+1.  Data frame columns (`DV`, `PRED`, `IPRED`, `CWRES`, ETAs, state variables, …)
+2.  Parsed model information via `fit$ui`
+3.  SAEM parameter history (`fit$parHist` for a wide version, or `fit$parHistStacked` as a stacked dataset)
+4.  Fixed effects table (`fit$parFixed` for processed text versions, or `fit$parFixedDf` with unprocessed numeric values)
+5.  Individual random effects (`fit$eta`)
+6.  Residual calculation environment
+7.  Model specification and estimation options
+
+This means a column named `omega` in the input dataset would shadow `fit$omega`. In practice this rarely matters, but it is worth knowing when debugging unexpected `$` behaviour.
+
+### Printing the Fit
+
+Calling `print(fit)` or typing the object name produces a structured summary:
+
+```         
+-- nlmixr2 SAEM fit (ODE); OBJF calculated from FOCEi approximation ---
+
+     OBJF      AIC      BIC Log-likelihood Condition Number
+ 345.678  361.678  389.234      -172.839            31.4
+
+-- Time (sec; fit$time): -----------------------------------------------
+       saem  setup  Likelihood Calculation  covariance  table
+elapsed 42.1   0.83                   0.31        0.12   0.45
+
+-- Parameters (fit$parFixed): ------------------------------------------
+         Parameter  Estimate    SE   %RSE Back-transformed(95%CI)  BSV(CV%)
+tka    log Ka        0.451   0.043   9.5%     1.57 (1.44, 1.71)     77.3%
+tcl    log Cl        0.992   0.031   3.1%     2.70 (2.54, 2.87)     27.8%
+tv     log V         3.448   0.039   1.1%     31.4 (29.1, 33.9)     14.1%
+add.sd               0.695                    0.695
+
+-- Fit Data (object fit is a modified data.frame): ---------------------
+# A tibble: 132 × 17
+  ID    TIME    DV  PRED    RES   WRES IPRED   IRES  IWRES CPRED  CRES CWRES ...
+```
+
+The printout shows the estimation method, whether CWRES was computed from the native algorithm or via a post-hoc FOCEi step, the GOF summary, timing, fixed effects with back-transformed values and between-subject variability, and the first few rows of the output data frame.
+
+## Parameter Estimates {#sec-param-estimates}
+
+### Fixed Effects
+
+``` r
+fit$parFixed      # formatted character data frame — for display only
+fit$parFixedDf    # numeric data frame — for computation
+```
+
+`parFixed` is what the printout displays: rounded values with units in the Parameter column, confidence intervals written as strings. It cannot be used for arithmetic directly. `parFixedDf` is the numeric equivalent with columns `Estimate`, `SE`, `%RSE`, `Back-transformed`, `CI Lower`, `CI Upper`, and `BSV(CV%)`. Extract estimates for downstream computation from here:
+
+``` r
+pf   <- fit$parFixedDf
+est  <- setNames(pf[["Estimate"]], rownames(pf))
+# Back-transformed Ka estimate
+exp(est[["tka"]])
+```
+
+`fit$theta` returns the named vector of fixed effect estimates (population parameters and residual error parameters), equivalent to `fixed.effects(fit)`:
+
+``` r
+fit$theta
+fixed.effects(fit)   # same result
+```
+
+### Random Effects (Omega)
+
+``` r
+fit$omega    # variance-covariance matrix (Ω) — on variance scale
+fit$omegaR   # correlation matrix form — diagonals are standard deviations
+```
+
+`omega` is the full matrix returned in the same parameterisation used during estimation. For a diagonal omega, only the diagonal values are non-zero. Off-diagonal elements represent the covariances for correlated random effects.
+
+``` r
+diag(fit$omega)          # variance for each ETA
+sqrt(diag(fit$omega))    # standard deviations
+```
+
+### Individual Random Effects (EBEs)
+
+``` r
+fit$eta                  # data frame, one row per subject; columns are ETA names
+random.effects(fit)      # same result
+```
+
+The EBE data frame has one column per random effect and one row per subject, with the subject ID as the row name. These are the empirical Bayes estimates $\hat\eta_i$ that minimise the individual posterior objective function given the population parameters. They are the basis for individual predictions (IPRED) and ETA-covariate diagnostics.
+
+The precision of individual estimates is also available:
+
+``` r
+fit$phiR      # list of per-subject ETA correlation matrices (diagonals = SD)
+fit$phiSE     # standard errors of ETAs, one row per subject
+fit$phiRSE    # relative standard errors (%RSE) of ETAs, one row per subject
+```
+
+## Goodness-of-Fit Metrics {#sec-gof-metrics}
+
+``` r
+fit$objf                # OFV = −2 log-likelihood (FOCEI approximation for SAEM)
+AIC(fit)                # OFV + 2 * npar
+BIC(fit)                # OFV + log(nobs) * npar
+logLik(fit)             # log-likelihood object (compatible with lmtest, bbmle, etc.)
+fit$conditionNumberCov  # max/min eigenvalue ratio of the parameter covariance matrix
+fit$conditionNumberCor  # same, computed from the correlation matrix
+```
+
+Two condition number variants are provided. `fit$conditionNumberCov` is computed from the covariance matrix of the fixed effects; `fit$conditionNumberCor` is computed from the corresponding correlation matrix and is less sensitive to parameter scaling. Values below 1,000 are generally acceptable; values above 10,000 suggest near-collinearity between parameters or overparameterisation. Both are `NA` if the covariance step was skipped (`covMethod = ""`).
+
+## Standard Errors and Covariance {#sec-se-cov}
+
+``` r
+fit$cov        # variance-covariance matrix of fixed effects (population params)
+fit$cor        # correlation matrix of fixed effects
+fit$covMethod  # character: method used ("r,s", "r", "s", "linFim", "fim", or "")
+```
+
+The covariance matrix `fit$cov` has one row/column per estimated fixed effect parameter (the same set as `fit$theta`). Its square root diagonal gives the standard errors that appear in `fit$parFixed`. An empty string for `covMethod` means the covariance step was not run and `fit$cov` will be `NULL`.
+
+For FOCEI fits, `fit$scaleInfo` reports the parameter scaling factors used during optimisation and the gradient tolerances applied at each step. This is primarily a diagnostic for the optimiser itself rather than the model:
+
+``` r
+fit$scaleInfo
+# $est:                named vector of parameter estimates at convergence
+# $scaleC:             named vector of scaling coefficients used per parameter
+# $`Initial Gradient`: gradient values at the initial parameter vector
+# $`Forward aEps` / $`Forward rEps`:   absolute/relative eps for forward differences
+# $`Central aEps` / $`Central rEps`:   absolute/relative eps for central differences
+# $`Covariance Gradient` / aEps / rEps: gradient and eps used in the covariance step
+```
+
+If gradient quality warnings appear in `fit$scaleInfo`, they are also surfaced in `fit$runInfo` (see @sec-runinfo).
+
+## Shrinkage {#sec-shrinkage-accessor}
+
+``` r
+fit$shrink
+```
+
+This returns a data frame where each column corresponds to one random effect (one ETA, and IWRES) and each row is a summary statistic. The rows are: `mean`, `var` (variance), `sd` (standard deviation), `skewness`, `kurtosis`, `var shrinkage (%)` (shrinkage on the variance scale), `sd shrinkage (%)` (shrinkage on the SD scale), `t statistic`, and `p-value` (Wilcoxon test against zero mean). For example, to extract the SD shrinkage for all ETAs:
+
+``` r
+fit$shrink["sd shrinkage (%)", ]
+```
+
+The variance and SD shrinkage values are what diagnostic tools like xpose report in plot subtitles. The relationship between shrinkage and the reliability of individual-based diagnostics is discussed in @sec-shrinkage.
+
+## Convergence and Timing {#sec-convergence-accessors}
+
+``` r
+fit$message     # character: optimiser convergence message
+fit$gradNorm    # numeric: gradient norm at the final parameter estimate
+fit$time        # named numeric vector: elapsed seconds per phase
+```
+
+`fit$time` breaks the total run time into components:
+
+``` r
+fit$time
+#         setup optimize covariance table other
+# elapsed 0.008     0.51       0.51  0.17 1.982
+```
+
+For FOCEI, the phases are `setup`, `optimize`, `covariance`, `table` and `other`. For SAEM, the `optimize` phase is replaced by `saem` and covers both burn-in and EM.
+
+For guidance on interpreting these values — what constitutes an acceptable gradient norm, how to read SAEM trace plots, and what to do when convergence fails — see @sec-convergence-diagnostics.
+
+### Run Information and Warnings {#sec-runinfo}
+
+``` r
+fit$runInfo
+```
+
+A named list of all warnings and informational messages generated during fitting. These cover issues like gradient quality problems, covariance step failures, parameters near their bounds, and uninformative ETA warnings from SAEM. Inspecting `fit$runInfo` after fitting is a good habit — problems that are non-fatal (and therefore don't stop the fit) often appear here before they become visible in diagnostics.
+
+## Model and Data Information {#sec-model-data-info}
+
+### The `ui` Object
+
+``` r
+fit$ui
+```
+
+The `ui` (user interface) slot contains the parsed and compiled model with the final parameter estimates substituted in. It is an `rxUi` object and can be passed directly to `nlmixr2()` for re-fitting with different options, or used with `rxSolve()` for simulation. The model equations, omega structure, residual error specification, and parameter boundaries are all accessible from `fit$ui`.
+
+### Simulation Information
+
+``` r
+fit$simInfo
+```
+
+A named list containing everything needed to reproduce the fit's model behaviour in `rxSolve()`: the compiled model (`$rx`), population parameter vector (`$params`), event table (`$events`), parameter uncertainty matrix (`$thetaMat`), omega and sigma matrices, and degrees of freedom. Pass it directly to `rxSolve()` with `do.call()`:
+
+``` r
+# Simulate using the same events as the original fit
+sim <- do.call(rxSolve, c(fit$simInfo, list(nSub = 1000)))
+
+# Simulate with a custom event table
+si <- fit$simInfo
+si$events <- my_event_table
+sim <- do.call(rxSolve, c(si, list(nSub = 1000)))
+```
+
+### ODE Solver Settings
+
+``` r
+fit$rxControl
+```
+
+The `rxControl()` object that was active during estimation. Checking this confirms which solver (`liblsoda`, `lsoda`, `dop853`, etc.), tolerances, and threading settings were used. For how to configure these settings before fitting, see @sec-ode-settings.
+
+### Table Options
+
+``` r
+fit$table
+```
+
+The `tableControl()` object that governed the output. Useful for confirming what was and was not computed — for example, checking whether `npde = TRUE` was set before looking for NPDE columns that are absent.
+
+### Censoring Information
+
+``` r
+fit$censInfo
+```
+
+Reports the types of censoring encountered in the dataset and how they were handled. When BLOQ observations are present, this confirms that the `censMethod` chosen in `tableControl()` was applied and describes the effective LLOQ and ULOQ values from the dataset.
+
+<!-- ### Dataset Merges -->
+
+<!-- ``` r -->
+
+<!-- fit$dataMergeInner   # inner join: only rows present in both fit output and input -->
+
+<!-- fit$dataMergeLeft    # left join: all fit output rows -->
+
+<!-- fit$dataMergeRight   # right join: all input data rows including dosing -->
+
+<!-- fit$dataMergeFull    # full join: union of fit output and input data rows -->
+
+<!-- ``` -->
+
+<!-- Each merge variant includes all columns from the standard fit data frame plus all columns from the original dataset, aligned by `ID` and `TIME`. All four also include a `nlmixrLlikObs` column giving each observation's individual contribution to the log-likelihood, which can be used for influential-observation analysis. -->
+
+### SAEM-Specific: Parameter History
+
+``` r
+fit$parHist          # data frame: parameter values at each SAEM iteration
+fit$parHistStacked   # same, in long format: (iteration, parameter, value)
+fit$seed             # integer: random seed used for the SAEM MCMC chain
+```
+
+`parHist` is what `traceplot()` (from `nlmixr2plot`) visualises. It has one row per SAEM iteration and one column per estimated parameter. To reproduce a trace plot manually or to check the stabilisation of specific parameters:
+
+``` r
+ph <- fit$parHist
+plot(ph$iter, ph$tcl, type = "l", xlab = "Iteration", ylab = "tcl")
+abline(v = fit$control$mcmc$niter[1], lty = 2)   # burn-in / accumulation boundary
+```
+
+The `fit$seed` value records which random seed produced the result, making it possible to exactly reproduce the stochastic SAEM iterations.
+
+## Post-hoc Column Additions {#sec-posthoc-additions}
+
+### Adding CWRES
+
+If CWRES was not computed during the original fit (common when `est = "saem"` and `table = tableControl(cwres = FALSE)`), it can be added afterwards:
+
+``` r
+fit <- addCwres(fit)
+```
+
+This runs a post-hoc FOCEi linearisation at the final parameter estimates, attaches `CWRES`, `WRES`, `CPRED`, and `CRES` columns to the fit data frame, and updates `fit$objf` with the FOCEi-approximated OFV. The `focei = TRUE` argument (default) requests FOCEi; set `focei = FALSE` for the FOCE (no interaction) variant.
+
+### Adding NPDE, NPD, and EPRED
+
+``` r
+fit <- addNpde(fit)
+```
+
+Runs `nsim` (default 300) forward simulations from the fitted model and computes `EPRED`, `ERES`, `NPD`, `NPDE`, `PD`, and `PDE`, attaching them to the fit data frame. The `table` argument accepts a `tableControl()` object to override the simulation count:
+
+``` r
+fit <- addNpde(fit, table = tableControl(nsim = 1000))
+```
+
+Both `addCwres()` and `addNpde()` update the fit object in the calling environment by default (`updateObject = TRUE`), so the assignment back to `fit` is optional but recommended for clarity.
+
+## Re-fitting and Model Updating {#sec-refitting}
+
+Any fit object can be used as the starting point for a new estimation run. When a fit object is the first argument, the model and data are taken from it. Providing an updated model function as the first argument while passing the prior fit as `data` replaces the model but keeps the dataset. Providing a new dataset as `data` while passing a fit as `object` replaces the data but re-uses the model structure and the previous final estimates as starting values for the new fit.
+
+``` r
+# Re-run with a different estimation method, keeping model and data
+fit_focei <- nlmixr2(fit_saem, est = "focei",
+                     control = foceiControl(print = 0))
+
+# Replace the model specification, keep the dataset from a prior fit
+fit_v2 <- nlmixr2(updated_model, fit_saem, est = "focei",
+                  control = foceiControl(print = 0))
+
+# Replace the dataset, keep the model and use prior estimates as starting values
+fit_new_data <- nlmixr2(fit_saem, new_data, est = "saem",
+                        control = saemControl(print = 0))
+```
+
+@sec-choosing-method discusses when warm-starting with a prior fit is beneficial and what to check when the OFVs from the two steps diverge.
+
+## Standard R Methods {#sec-standard-methods}
+
+The fit object supports the standard S3 methods expected of a statistical model:
+
+``` r
+coef(fit)              # all estimated parameters (theta + residual variances)
+fixed.effects(fit)     # fixed effect estimates (equivalent to fit$theta)
+random.effects(fit)    # individual EBEs (equivalent to fit$eta)
+residuals(fit)         # model summary followed by IRES (individual residuals)
+AIC(fit)               # Akaike information criterion
+BIC(fit)               # Bayesian information criterion
+logLik(fit)            # log-likelihood object compatible with likelihood ratio tests
+vcov(fit)              # variance-covariance matrix of fixed effects
+```
+
+Note that `residuals(fit)` returns IRES (individual residuals, DV − IPRED), not CWRES. For CWRES or other residual types, use the fit data frame directly: `fit$CWRES`, `fit$IWRES`, etc.
+
+## Tidy Model Output with `broom` {#sec-broom}
+
+The `broom` package provides two generics with nlmixr2 support — `tidy()` and `glance()` — that convert model objects into plain tibbles with standardised column names following `broom.mixed` conventions. The result of every call is a regular data frame that flows directly into tidyverse pipelines, `ggplot2`, `gt`, and similar tools without any further unpacking. Note that `augment()` is not yet implemented for nlmixr2 fit objects; use `as.data.frame(fit)` for observation-level output (see @sec-fit-object).
+
+### `tidy()`: Parameter Estimates Table
+
+`tidy()` returns one row per estimated parameter. The default `effects = c("fixed", "ran_pars")` returns fixed effects and variance-component parameters together, with an `effect` column distinguishing the two:
+
+``` r
+library(broom)
+
+tidy(fit)
+# # A tibble: 7 × 7
+#   effect   group          term       estimate std.error statistic  p.value
+#   <chr>    <chr>          <chr>         <dbl>     <dbl>     <dbl>    <dbl>
+# 1 fixed    NA             tka           0.451    0.0430     10.5   3.2e-19
+# 2 fixed    NA             tcl           0.992    0.0310     32.0   2.1e-68
+# 3 fixed    NA             tv            3.448    0.0390     88.4   5.1e-99
+# 4 ran_pars ID             sd__eta.ka    0.773      NA        NA       NA
+# 5 ran_pars ID             sd__eta.cl    0.534      NA        NA       NA
+# 6 ran_pars ID             sd__eta.v     0.316      NA        NA       NA
+# 7 ran_pars Residual(add)  add.sd        0.695      NA        NA       NA
+```
+
+Estimates are returned on the estimation scale by default — log-transformed fixed effects appear in their log form, exactly as in `fit$parFixedDf`. The `p.value` for fixed effects is computed via `stats::pt()` with `nobs - df` degrees of freedom; it is `NA` for variance parameters which have no standard error from the linearisation.
+
+The `effects` argument selects which component to return:
+
+``` r
+tidy(fit, effects = "fixed")      # fixed effects only
+tidy(fit, effects = "ran_pars")   # omega variance-component parameters and residual error params
+tidy(fit, effects = "ran_vals")   # individual EBEs — one row per subject per ETA
+tidy(fit, effects = "ran_coef")   # mu-referenced individual parameter values (theta + EBE)
+```
+
+For `"ran_pars"`, term names follow `broom.mixed` style: `sd__eta.cl` for standard deviations, `cor__eta.cl.eta.v` for correlations. The `group` column is `"ID"` for omega parameters and `"Residual(<err>)"` for residual error terms. For `"ran_vals"`, each row has `group = "ID"`, `level` set to the subject identifier, and `term` set to the ETA name. For `"ran_coef"`, the individual parameter value is `theta + EBE` for mu-referenced parameters, back-transformed when `exponentiate = NA` auto-detects a log-link.
+
+Multiple effects can be requested together and are bound into a single tibble:
+
+``` r
+tidy(fit, effects = c("fixed", "ran_vals"))
+```
+
+Confidence intervals are added with `conf.int = TRUE` (they are not included by default):
+
+``` r
+tidy(fit, effects = "fixed", conf.int = TRUE)
+# # A tibble: 3 × 9
+#   effect term  estimate std.error statistic  p.value conf.low conf.high
+#   ...
+# 1 fixed  tka      0.451    0.0430     10.5  3.2e-19    0.367     0.535
+# ...
+```
+
+The `conf.level` argument (default `0.95`) sets the coverage. The `exponentiate` argument controls back-transformation: `FALSE` (default) returns estimation-scale estimates; `TRUE` exponentiates all fixed effects; `NA` auto-detects which parameters are log-transformed and exponentiates only those. Three optional arguments include additional columns: `rse = TRUE` adds the `%RSE` column, `bsv = TRUE` adds between-subject variability (CV%), and `shrink = TRUE` adds the shrinkage column.
+
+The main advantage of `tidy()` over `fit$parFixedDf` is the standardised column names. Code that works on `tidy()` output is reusable across model classes. A typical use is collecting estimates from a set of candidate models for comparison:
+
+``` r
+models <- list(base = fit_base, weight = fit_wt, renal = fit_renal)
+
+bind_rows(lapply(models, tidy, effects = "fixed", conf.int = TRUE),
+          .id = "model") %>%
+  filter(term %in% c("tcl", "tv")) %>%
+  ggplot(aes(x = estimate, xmin = conf.low, xmax = conf.high,
+             y = model, colour = model)) +
+  geom_pointrange() +
+  facet_wrap(~term, scales = "free_x") +
+  theme_bw()
+```
+
+### `glance()`: Model-Level Fit Statistics
+
+`glance()` returns a single-row tibble from `fit$objDf`, with the column names `Log-likelihood`, `Condition#(Cor)`, and `Condition#(Cov)` standardised to `logLik`, `conditionNumberCor`, and `conditionNumberCov`:
+
+``` r
+glance(fit)
+# # A tibble: 1 × 6
+#     OBJF    AIC    BIC  logLik  conditionNumberCor  conditionNumberCov
+#    <dbl>  <dbl>  <dbl>   <dbl>               <dbl>               <dbl>
+# 1   346.   362.   390.   -173.                  NA                31.4
+```
+
+When both FOCEI and FOCE approximation rows are available in `fit$objDf`, the row matching `fit$ofvType` is returned. The `type` argument can override this: `glance(fit, type = "focei")`.
+
+`glance()` is most useful for assembling a model comparison table in a single pipeline:
+
+``` r
+models <- list(
+  base      = fit_base,
+  covariate = fit_cov,
+  final     = fit_final
+)
+
+bind_rows(lapply(models, glance), .id = "model") %>%
+  select(model, AIC, BIC, OBJF) %>%
+  mutate(dOFV = OBJF - min(OBJF))
+```
+
+This produces a tidy data frame ready for `knitr::kable()`, `gt::gt()`, or any other table renderer — the same information that would otherwise require separately extracting `AIC(fit)`, `BIC(fit)`, and `fit$objf` from each object.
+
+### When to Use `broom` vs Direct Accessors
+
+| Task | Prefer |
+|------------------------------------|------------------------------------|
+| Feeding estimates into a multi-model comparison table | `tidy()` / `glance()` |
+| Programmatic access to a single estimate | `fit$parFixedDf["tka", "Estimate"]` |
+| Diagnostic plots using ggplot2 | `as.data.frame(fit)` |
+| Passing to tools that expect standard model output (e.g., `modelsummary`) | `tidy()` / `glance()` |
+| Checking OFV or AIC in an interactive session | `fit$objf`, `AIC(fit)` |
+
+The two approaches are interchangeable in content; the choice is one of interface style. Direct accessors are faster to type in an interactive session. `broom` functions are preferred when writing code that must work generically across different model types or when the output needs to feed into table-rendering packages (`modelsummary`, `gtsummary`) that expect the `tidy()` / `glance()` contract.
+
+### Theophylline Example
+
+The one-compartment oral absorption model fit to the theophylline data (`theo_sd`) demonstrates both functions. The model has three log-transformed fixed effects (`tka`, `tcl`, `tv`), three random effects, and an additive residual error.
+
+```{r}
+#| label: theo-broom-fit
+#| cache: true
+#| message: false
+#| warning: false
+
+library(broom)
+
+one_compartment <- function() {
+  ini({
+    tka <- 0.45; label("Ka")
+    tcl <- 1;    label("Cl")
+    tv  <- 3.45; label("V")
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v  ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv  + eta.v)
+    d/dt(depot)  = -ka * depot
+    d/dt(center) =  ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
+  })
+}
+
+fit_theo <- nlmixr(one_compartment, theo_sd, est = "focei",
+                   control = foceiControl(print = 0))
+```
+
+`tidy()` with the default `effects = c("fixed", "ran_pars")` returns all seven parameter rows in one tibble. The `effect` column identifies whether each row is a fixed effect or a variance-component parameter:
+
+```{r}
+#| label: theo-broom-tidy
+tidy(fit_theo)
+```
+
+Passing `exponentiate = NA` auto-detects which fixed effects are log-transformed and returns their back-transformed values with delta-method standard errors. This is convenient when the goal is to report Ka, Cl, and V on their natural scale with confidence intervals:
+
+```{r}
+#| label: theo-broom-tidy-exp
+tidy(fit_theo, effects = "fixed", conf.int = TRUE, exponentiate = NA)
+```
+
+`glance()` returns the model-level fit statistics as a single row:
+
+```{r}
+#| label: theo-broom-glance
+glance(fit_theo)
+```
+
+## Quick-Reference: Fit Object Accessors {#sec-fit-reference}
+
+The table below summarises the most frequently used accessors.
+
+| Accessor | Type | Contents |
+|---------------------------|------------------|---------------------------|
+| `fit$parFixed` | Character data frame | Formatted fixed effects for display |
+| `fit$parFixedDf` | Numeric data frame | Fixed effects with SE, %RSE, CI |
+| `fit$theta` | Named numeric | Fixed effects point estimates |
+| `fit$omega` | Matrix | Between-subject variance-covariance (Ω) |
+| `fit$omegaR` | Matrix | Ω in correlation form (diagonals = SD) |
+| `fit$eta` | Data frame | Individual EBEs, one row per subject |
+| `fit$phiSE` | Data frame | Standard errors of EBEs |
+| `fit$shrink` | Data frame | ETA/EPS shrinkage and ETA distribution stats |
+| `fit$objf` | Numeric | OFV (−2 log-likelihood) |
+| `fit$conditionNumberCov` | Numeric | Max/min eigenvalue ratio of `fit$cov` |
+| `fit$conditionNumberCor` | Numeric | Max/min eigenvalue ratio of `fit$cor` |
+| `fit$cov` | Matrix | Variance-covariance of fixed effects |
+| `fit$cor` | Matrix | Correlation matrix of fixed effects |
+| `fit$covMethod` | Character | Method used to compute SE |
+| `fit$message` | Character | Optimiser convergence message |
+| `fit$gradNorm` | Numeric | Gradient norm at final estimates |
+| `fit$time` | Named numeric | Elapsed seconds per estimation phase |
+| `fit$runInfo` | List | Warnings and informational messages |
+| `fit$ui` | rxUi | Compiled model with final estimates |
+| `fit$rxControl` | rxControl | ODE solver settings used |
+| `fit$simInfo` | List | Ready-to-use `rxSolve()` arguments |
+| `fit$table` | tableControl | Output table options used |
+| `fit$parHist` | Data frame | SAEM parameter trace (one row per iteration) |
+| `fit$seed` | Integer | SAEM random seed |
+| `fit$censInfo` | List | Censoring type and threshold information |
+| `fit$dataMergeFull` | Data frame | Full join of output and input data (+ `nlmixrLlikObs`) |
+| `fit$scaleInfo` | List | FOCEI parameter scaling and gradient quality |
+| `tidy(fit)` | Tibble | Fixed effects and/or ran_pars / ran_vals / ran_coef in tidy format |
+| `glance(fit)` | Tibble (1 row) | Model-level stats: OBJF, AIC, BIC, logLik, condition numbers |
+
+In the next chapter (@sec-model-diagnostics), these outputs become the raw material for the diagnostic plots and metrics used to evaluate whether the model is adequate.
+
+## Summary
+
+`nlmixr()` returns a fit object that carries everything needed to evaluate and report a population model. Fixed-effect point estimates and precision are in `parFixed` (formatted) and `parFixedDf` (numeric with SE, %RSE, and confidence intervals). The between-subject variance-covariance matrix is in `omega`; individual empirical Bayes estimates in `eta`; ETA and EPS shrinkage in `shrink`. Goodness-of-fit scalars — OFV, AIC, BIC — are accessible via `objf` or `glance()`. Standard errors are computed in a post-estimation covariance step; `conditionNumberCov` flags numerical instability. SAEM runs store the full parameter trace in `parHist` for convergence inspection. The `simInfo` slot provides ready-to-use arguments for `rxSolve()`, making post-fit simulation straightforward without re-specifying the model or event table.
+
+## Next Steps
+
+@sec-model-diagnostics shows how to translate these fit-object components into diagnostic plots — goodness-of-fit, CWRES, ETA distributions, and VPC — to evaluate whether the structural and statistical model is adequate. Once the model passes diagnostics, @sec-covariate-modeling describes how to use the EBEs in `fit$eta` as the starting point for covariate screening. If the covariance step fails or parameter estimates look unreasonable, revisiting starting values is often the fastest route to stable convergence; @sec-initial-estimates covers automated tools — `nlmixr2autoinit` and PKNCA — for deriving better initial estimates from NCA summaries.

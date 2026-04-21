@@ -1,0 +1,499 @@
+# Exploratory Analysis {#sec-exploratory-analysis}
+
+Before fitting a model, a thorough graphical exploration of the raw data pays dividends many times over. Exploratory analysis reveals the compartmental structure likely to describe the data, highlights between-subject variability and potential covariate relationships, uncovers data quality issues such as below-quantification-limit observations, and identifies both individual subjects whose profiles depart markedly from the group and isolated observations that are implausible given their surrounding data. The findings from exploration directly inform model selection, starting parameter estimates, and the handling of problematic records — all before a single line of estimation code is written.
+
+This chapter uses `xgxr`, a package developed by Novartis that provides PK/PD-specific helper functions for `ggplot2`. These helpers make common exploratory plots concise to write and consistent in appearance. The demonstration dataset is `case1_pkpd`, which ships with `xgxr` and contains simulated concentration and pharmacodynamic observations from a multiple-dose oral study across several dose levels.
+
+```{r}
+#| eval: true
+xgx_theme_set()   # apply black-and-white PMx theme globally
+```
+
+## The Dataset
+
+`case1_pkpd` contains dosing records (EVID = 1, CMT = 1), PK concentration observations (EVID = 0, CMT = 2), and PD observations (EVID = 0, CMT ≥ 3) from a simulated oral multiple-dose study. Key columns include `LIDV` (the observed value), `NOMTIME` (nominal sampling time in hours), `TIME` (actual elapsed time), `DOSE` (nominal dose in mg), `TRTACT` (dose-group label), `CENS` (below-quantification-limit flag: 1 = censored), and `WEIGHTB` (baseline body weight in kg).
+
+The first step is to isolate the PK concentration observations from active dose groups, then create the ordered treatment-group factors and shared label variables used throughout all subsequent plots:
+
+```{r}
+#| eval: true
+pk_data <- case1_pkpd %>%
+  filter(EVID == 0, CMT == 2, TRTACT != "Placebo")
+
+# Ordered treatment factors (low-to-high and high-to-low by dose)
+trtact_levels <- pk_data %>%
+  distinct(TRTACT, DOSE) %>%
+  arrange(DOSE) %>%
+  pull(TRTACT) %>%
+  as.character()
+
+pk_data <- pk_data %>%
+  mutate(
+    TRTACT_low2high = factor(TRTACT, levels = trtact_levels),
+    TRTACT_high2low = factor(TRTACT, levels = rev(trtact_levels))
+  )
+
+# Shared labels and time-unit settings
+time_units_dataset <- "hours"
+time_units_plot    <- "days"
+conc_label         <- "Concentration (ng/mL)"
+```
+
+Before plotting, verify a few structural features of the dataset: dose groups present, subjects per group, time range, and the proportion of censored observations.
+
+```{r}
+#| eval: true
+pk_data %>%
+  group_by(TRTACT_low2high, DOSE) %>%
+  summarise(
+    n_subjects   = n_distinct(ID),
+    n_obs        = n(),
+    n_censored   = sum(CENS),
+    pct_censored = round(100 * mean(CENS), 1),
+    .groups = "drop"
+  )
+```
+
+## Data Map
+
+Before examining concentration–time profiles it is useful to visualise the raw data structure itself: which subjects received which doses, when observations were collected, and whether different measurement types (PK, PD) are present and aligned. A data map — also called an event plot or subject-event plot — shows one horizontal track per subject with points of different colours and shapes marking doses, observations, and other events. It immediately reveals missing data, irregular sampling, subjects with shorter follow-up, and any systematic differences in observation density across dose groups.
+
+The key steps are to classify each record by event type, order subjects in a meaningful way (typically by dose group then by subject ID), and draw the tracks before overlaying the points:
+
+```{r}
+#| eval: true
+# Classify each record by event type
+data_map <- case1_pkpd %>%
+  mutate(
+    event_type = case_when(
+      EVID == 1 ~ "Dose",
+      CMT  == 2 ~ "PK observation",
+      CMT  >= 3 ~ "PD observation",
+      TRUE      ~ "Other"
+    ),
+    event_type = factor(event_type,
+                        levels = c("Dose", "PK observation", "PD observation"))
+  )
+
+# Exclude placebo (no PK data), order by dose then ID, keep first 20
+subject_order <- data_map %>%
+  filter(TRTACT != "Placebo") %>%
+  distinct(ID, DOSE) %>%
+  arrange(DOSE, ID) %>%
+  pull(ID)
+
+data_map <- data_map %>%
+  filter(ID %in% subject_order[1:20]) %>%
+  mutate(ID_f = factor(ID, levels = subject_order[1:20]))
+
+# Small fixed y-offset per event type so symbols do not overlap
+y_offsets <- c("Dose" = -0.25, "PK observation" = 0, "PD observation" = 0.25)
+data_map <- data_map %>%
+  mutate(y_pos = as.numeric(ID_f) + y_offsets[as.character(event_type)])
+
+# Compute the time span of each subject for the background track
+subject_range <- data_map %>%
+  group_by(ID_f) %>%
+  summarise(y_mid = first(as.numeric(ID_f)),
+            t_min = min(TIME), t_max = max(TIME), .groups = "drop")
+
+ggplot(data_map, aes(x = TIME, y = y_pos)) +
+  geom_segment(data    = subject_range,
+               mapping = aes(x = t_min, xend = t_max,
+                             y = y_mid,  yend = y_mid),
+               colour  = "grey80", linewidth = 0.3,
+               inherit.aes = FALSE) +
+  geom_point(aes(colour = event_type, fill = event_type, shape = event_type),
+             size = 2) +
+  scale_colour_manual(
+    values = c("Dose"           = "#E69F00",
+               "PK observation" = "#0072B2",
+               "PD observation" = "#009E73")
+  ) +
+  scale_fill_manual(
+    values = c("Dose"           = "#E69F00",
+               "PK observation" = "#0072B2",
+               "PD observation" = "#009E73"),
+    guide  = "none"
+  ) +
+  scale_shape_manual(
+    values = c("Dose"           = 25,
+               "PK observation" = 16,
+               "PD observation" = 17)
+  ) +
+  scale_y_continuous(
+    breaks = seq_along(levels(data_map$ID_f)),
+    labels = levels(data_map$ID_f),
+    expand = expansion(add = 0.6)
+  ) +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_plot) +
+  labs(x = paste0("Time (", time_units_plot, ")"), y = "Individual",
+       colour = "Event type", shape = "Event type") +
+  xgx_annotate_status("DRAFT")
+```
+
+Subjects are grouped by dose so that within-group patterns are easy to compare. Ordering by dose also makes it straightforward to spot whether lower-dose subjects dropped out earlier, whether PD sampling was aligned with PK sampling, or whether any subjects are missing a dose event entirely. In this example, the 20 subjects we have picked look identical - in a real world setting, you would probably split the plot up to include all patients, and the event times would probably vary a little between patients.
+
+Common findings from a data map include: sparse late-phase PK sampling in lower-dose arms (where BLQ observations accumulate), misaligned PD and PK sampling windows, and occasional subjects with apparent missing doses or extra observations at unexpected times. Each of these findings shapes how the data are modelled.
+
+## Concentration–Time Profiles
+
+The first plot to produce is a mean concentration–time profile by dose group on a semi-logarithmic scale. A straight log-linear decline signals first-order elimination from a single compartment; a biphasic decline — rapid drop followed by a shallower terminal slope — is characteristic of a two-compartment model.
+
+`xgx_geom_ci()` plots the geometric mean and a 95% confidence interval in a single `ggplot2` layer, avoiding the need to pre-compute summary statistics. `xgx_scale_y_log10()` adds a log₁₀ y-axis with minor gridlines at every power of ten. `xgx_scale_x_time_units()` converts the numeric time column to labelled day or hour units on the axis without altering the underlying data. `xgx_annotate_status()` stamps the figure with a status watermark.
+
+```{r}
+#| eval: true
+ggplot(pk_data, aes(x      = NOMTIME,
+                    y      = LIDV,
+                    group  = DOSE,
+                    colour = TRTACT_high2low)) +
+  xgx_geom_ci(conf_level = 0.95) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_plot) +
+  labs(y = conc_label, colour = "Dose") +
+  xgx_annotate_status("DRAFT")
+```
+
+This plot answers several questions at once: are concentration levels clearly separated by dose, what is the approximate half-life, and does the terminal slope appear consistent across dose groups? Dose groups that overlap suggest very high between-subject variability or a narrow dose range. Terminal slopes that differ by dose group may indicate non-linear kinetics.
+
+When intensive PK sampling is restricted to a few specific days in a long study, the full time-range plot compresses each sampling window to the point where the within-day concentration–time shape is unreadable. The `PROFDAY` and `PROFTIME` columns in the dataset identify the profile day and the time post dose within that day, making it straightforward to zoom in. Here PK profiles were collected on day 1 and day 85; plotting `PROFTIME` on the x-axis within each day reveals the absorption and elimination shape that is invisible in the full-range view:
+
+```{r}
+#| eval: true
+pk_zoom <- pk_data %>%
+  filter(PROFDAY %in% c(1, 85)) %>%
+  mutate(day_label = factor(paste0("Day ", PROFDAY),
+                            levels = c("Day 1", "Day 85")))
+
+ggplot(pk_zoom, aes(x      = PROFTIME,
+                    y      = LIDV,
+                    group  = DOSE,
+                    colour = TRTACT_high2low)) +
+  xgx_geom_ci(conf_level = 0.95) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_wrap(~day_label) +
+  labs(x      = paste0("Time post dose (", time_units_dataset, ")"),
+       y      = conc_label,
+       colour = "Dose") +
+  xgx_annotate_status("DRAFT")
+```
+
+Comparing the two panels directly shows whether the shape of the profile (time to peak, rate of decline) is consistent between day 1 and steady state, and whether the absolute concentrations are higher on day 85 — as expected if there is accumulation. Differences in shape between the two days may indicate time-dependent pharmacokinetics.
+
+The mean-and-CI plot summarises across subjects but conceals individual variability. A spaghetti version of the same zoomed view — faceted by day and dose group — shows how tightly individuals cluster around the group mean on each occasion and makes outlying profiles immediately visible:
+
+```{r}
+#| eval: true
+ggplot(pk_zoom, aes(x = PROFTIME, y = LIDV)) +
+  geom_line(aes(group = ID), colour = "grey60", linewidth = 0.4, alpha = 0.5) +
+  xgx_geom_ci(aes(group = 1), conf_level = 0.95) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_grid(day_label ~ TRTACT_low2high) +
+  labs(x = paste0("Time post dose (", time_units_dataset, ")"),
+       y = conc_label) +
+  xgx_annotate_status("DRAFT")
+```
+
+Using `facet_grid()` here places the two sampling days as rows and the dose groups as columns, so the eye can scan across a row to compare dose groups on the same day, or down a column to compare the same dose group between day 1 and day 85.
+
+## Dose Linearity
+
+If the drug follows linear (dose-proportional) pharmacokinetics, concentrations scaled by dose should collapse to a single curve. Plotting dose-normalised concentrations overlaid by dose group is one of the most efficient ways to assess linearity.
+
+```{r}
+#| eval: true
+concnorm_label <- "Dose-Normalised Concentration (ng/mL)/mg"
+
+ggplot(pk_data,
+       aes(x      = NOMTIME,
+           y      = LIDV / as.numeric(as.character(DOSE)),
+           group  = DOSE,
+           colour = TRTACT_high2low)) +
+  xgx_geom_ci(conf_level = 0.95, alpha = 0.5,
+              position = position_dodge(width = 1)) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_plot) +
+  labs(y = concnorm_label, colour = "Dose") +
+  xgx_annotate_status("DRAFT")
+```
+
+When the curves overlap, the data are consistent with dose-proportional pharmacokinetics and a linear structural model is appropriate. When higher dose groups show disproportionately higher normalised concentrations, saturable clearance (Michaelis–Menten kinetics) may be warranted. The reverse pattern — lower normalised concentrations at higher doses — may indicate saturable absorption or auto-induction of clearance.
+
+As with the concentration–time profiles, the full time-range view compresses the individual sampling days. The same zoomed approach using `PROFTIME` and `pk_zoom` allows dose linearity to be assessed within each profile day:
+
+```{r}
+#| eval: true
+ggplot(pk_zoom,
+       aes(x      = PROFTIME,
+           y      = LIDV / as.numeric(as.character(DOSE)),
+           group  = DOSE,
+           colour = TRTACT_high2low)) +
+  xgx_geom_ci(conf_level = 0.95, alpha = 0.5,
+              position = position_dodge(width = 1)) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_wrap(~day_label) +
+  labs(x      = paste0("Time post dose (", time_units_dataset, ")"),
+       y      = concnorm_label,
+       colour = "Dose") +
+  xgx_annotate_status("DRAFT")
+```
+
+The spaghetti version adds individual lines to show whether the dose-normalised curves collapse at the subject level as well as at the group mean:
+
+```{r}
+#| eval: true
+ggplot(pk_zoom,
+       aes(x = PROFTIME,
+           y = LIDV / as.numeric(as.character(DOSE)))) +
+  geom_line(aes(group = ID), colour = "grey60", linewidth = 0.4, alpha = 0.5) +
+  xgx_geom_ci(aes(group = 1), conf_level = 0.95) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_grid(day_label ~ TRTACT_low2high) +
+  labs(x = paste0("Time post dose (", time_units_dataset, ")"),
+       y = concnorm_label) +
+  xgx_annotate_status("DRAFT")
+```
+
+Wide spread of individual dose-normalised lines within a dose group indicates high between-subject variability in exposure per unit dose, which will need to be captured by the omega structure of the model. Systematic separation between dose groups — visible in both the mean and individual spaghetti lines — is strong evidence against dose proportionality.
+
+## Data Quality: Censored Observations
+
+Observations reported as below the lower limit of quantification (BLQ) are flagged with `CENS = 1` in standard NONMEM-compatible datasets. When these records are included in mean calculations they bias the mean downward, most severely in the late elimination phase at lower dose levels where BLQ concentrations cluster. Before modelling it is important to understand how much censoring is present and where it occurs.
+
+Comparing mean curves computed with and without censored records reveals the magnitude of the bias:
+
+```{r}
+#| eval: true
+pk_zoom_cens <- pk_zoom %>%
+  mutate(blq = factor(ifelse(CENS == 1, "Including BLQ", "BLQ excluded"),
+                      levels = c("Including BLQ", "BLQ excluded"))) %>%
+  bind_rows(pk_zoom %>%
+              filter(CENS == 0) %>%
+              mutate(blq = factor("BLQ excluded",
+                                  levels = c("Including BLQ", "BLQ excluded"))))
+
+ggplot(pk_zoom_cens,
+       aes(x = PROFTIME, y = LIDV, group = DOSE, colour = TRTACT_high2low)) +
+  xgx_geom_ci(conf_level = 0.95) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_grid(blq ~ day_label, scales = "free_y") +
+  labs(x      = paste0("Time post dose (", time_units_dataset, ")"),
+       y      = conc_label,
+       colour = "Dose") +
+  xgx_annotate_status("DRAFT")
+```
+
+Where the two panels diverge substantially — particularly in the terminal phase at lower dose groups — the modelling strategy must account for censoring explicitly. `nlmixr2` supports the M3 method, which incorporates censored observations into the likelihood as a probability that the true concentration falls below the LLOQ, rather than discarding or substituting them.
+
+## Covariate Exploration
+
+Covariate relationships are most efficiently spotted during exploratory analysis rather than during stepwise covariate model building, where statistical thresholds can miss biologically meaningful effects or flag spurious ones. The starting point is a numerical summary of the covariate data itself — distributions, missing values, and group-level differences — before any graphical exploration of covariate–exposure relationships.
+
+`dgr_table()` from the `pmxTools` package produces a formatted demographics and covariates summary table from a one-row-per-subject dataset. Continuous variables are summarised with mean (or geometric mean), standard deviation, median, and range; variables with fewer unique values than the `cutoff` threshold are treated as categorical and summarised with counts and percentages. Passing a treatment or dose column as `by` produces separate columns per group, making between-group covariate balance immediately visible.
+
+```{r}
+#| eval: true
+# Reduce to one row per subject at baseline
+subject_data <- pk_data %>%
+  group_by(ID) %>%
+  slice(1) %>%
+  ungroup()
+
+dgr_table(
+  dat    = subject_data,
+  fields = c("WEIGHTB", "DOSE"),
+  names  = c("Baseline weight (kg)", "Dose (mg)"),
+  by     = "TRTACT_low2high",
+  idvar  = "ID",
+  mtype  = "mean"
+)
+```
+
+The table confirms whether covariates are balanced across dose groups — an important check before attributing any exposure difference to the covariate rather than to dose. Large imbalances (e.g., substantially heavier subjects concentrated in one dose arm) can confound graphical covariate–exposure comparisons and should be noted when interpreting the plots that follow.
+
+Splitting concentration profiles by a covariate stratum then provides a direct visual test of whether the covariate shifts PK.
+
+The example below splits subjects into quartiles of baseline body weight, with quartile boundaries computed from one weight observation per individual so that subjects with many rows in the dataset do not disproportionately influence the cut-points. A weight effect on volume of distribution or clearance would produce separated mean curves that are sustained over time.
+
+```{r}
+#| eval: true
+# One row per subject (guards against multiple WEIGHTB values per ID)
+wt_per_subject <- pk_zoom %>%
+  group_by(ID) %>%
+  summarise(WEIGHTB = first(WEIGHTB), .groups = "drop")
+
+wt_breaks <- quantile(wt_per_subject$WEIGHTB, probs = c(0, 0.25, 0.5, 0.75, 1))
+
+wt_labels <- paste0(
+  "Q", 1:4, " (",
+  round(wt_breaks[1:4]), "–", round(wt_breaks[2:5]), " kg)"
+)
+
+wt_per_subject <- wt_per_subject %>%
+  mutate(weight_q = cut(WEIGHTB, breaks = wt_breaks,
+                        labels = wt_labels, include.lowest = TRUE))
+
+pk_zoom_wt <- pk_zoom %>%
+  left_join(wt_per_subject %>% select(ID, weight_q), by = "ID")
+
+ggplot(pk_zoom_wt,
+       aes(x      = PROFTIME,
+           y      = LIDV,
+           group  = weight_q,
+           colour = weight_q)) +
+  xgx_geom_ci(conf_level = 0.95) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_grid(day_label ~ TRTACT_low2high) +
+  labs(x      = paste0("Time post dose (", time_units_dataset, ")"),
+       y      = conc_label,
+       colour = "Weight quartile") +
+  xgx_annotate_status("DRAFT")
+```
+
+Separated confidence intervals that are sustained across multiple time points and multiple dose groups suggest a genuine covariate effect worth carrying into the model. Overlapping intervals — particularly when bands are wide — suggest either no effect or insufficient power to detect one at this stage.
+
+For continuous covariates, a scatter plot of an exposure metric against the covariate is more informative than a binary split. These plots are best revisited after fitting a base structural model, using empirical Bayes estimates of individual clearance and volume as the exposure variables (see @sec-covariate-modeling).
+
+## Identifying Outlying Subjects
+
+No single diagnostic identifies outliers definitively, but several patterns are worth flagging during exploration:
+
+-   Individual profiles that are uniformly above or below all others across all time points — a possible indication of unusually high or low bioavailability, or a systematic recording error such as a wrong dose or incorrect time stamp.
+-   Subjects with a terminal slope that differs markedly from the rest of the group, suggesting a different elimination pathway or a missed dose.
+-   Subjects with a run of BLQ values followed by measurable concentrations, which may indicate a protocol deviation or a re-dosing event not captured in the dataset.
+-   Isolated extreme values at a single time point surrounded by otherwise normal concentrations — consistent with a data entry or transcription error.
+
+When a suspect record or subject is identified, the correct response is to query the clinical database and document the finding. If a data point is confirmed as valid, the model must be able to accommodate it. If it is confirmed as erroneous, exclusion must be pre-specified in the analysis plan.
+
+## Identifying Outlying Observations
+
+An outlying observation is a single data point that is implausible given the surrounding measurements from the same subject and from other subjects at the same nominal time and dose. It differs from an outlying subject, where the entire concentration–time profile is displaced or shaped differently from the group. A subject can have an outlying profile without containing any single aberrant observation, and conversely a dataset can contain isolated extreme observations embedded in otherwise typical profiles.
+
+The most direct visual screen is a box plot of concentrations at each nominal time point. The interquartile range and whiskers immediately reveal whether any individual measurement sits far outside the distribution of all observations collected at that time:
+
+```{r}
+#| eval: true
+pk_box <- pk_data %>%
+  filter(CENS == 0, PROFDAY %in% c(1, 85)) %>%
+  mutate(day_label = factor(paste0("Day ", PROFDAY),
+                            levels = c("Day 1", "Day 85")))
+
+# Identify outliers (outside 1.5 × IQR) per time × dose × day stratum
+pk_box <- pk_box %>%
+  group_by(TRTACT_low2high, day_label, PROFTIME) %>%
+  mutate(
+    q1         = quantile(LIDV, 0.25),
+    q3         = quantile(LIDV, 0.75),
+    is_outlier = LIDV < q1 - 1.5 * (q3 - q1) | LIDV > q3 + 1.5 * (q3 - q1)
+  ) %>%
+  ungroup()
+
+ggplot(pk_box, aes(x = factor(PROFTIME), y = LIDV)) +
+  geom_boxplot(outlier.colour = NA) +
+  geom_point(data  = filter(pk_box, is_outlier),
+             colour = "firebrick", size = 2, shape = 17) +
+  ggrepel::geom_text_repel(
+    data    = filter(pk_box, is_outlier),
+    mapping = aes(label = paste0("ID ", ID)),
+    size    = 2.5,
+    colour  = "firebrick",
+    min.segment.length = 0
+  ) +
+  xgx_scale_y_log10() +
+  facet_grid(day_label ~ TRTACT_low2high) +
+  labs(x = paste0("Time post dose (", time_units_dataset, ")"),
+       y = conc_label) +
+  xgx_annotate_status("DRAFT")
+```
+
+Points rendered beyond the whiskers are candidates for further investigation. On a log scale a single point that is more than one order of magnitude away from the box is almost always worth querying.
+
+A complementary numerical screen flags observations that differ from the median concentration in their dose group and nominal time stratum by more than a specified fold threshold. Five-fold is a common starting point for PK data on a log scale:
+
+```{r}
+#| eval: true
+outlier_flag <- pk_data %>%
+  filter(CENS == 0) %>%
+  group_by(DOSE, NOMTIME) %>%
+  mutate(
+    median_conc = median(LIDV),
+    fold_diff   = LIDV / median_conc
+  ) %>%
+  ungroup() %>%
+  mutate(flagged = fold_diff > 5 | fold_diff < 1 / 5)
+
+outlier_flag %>%
+  filter(flagged) %>%
+  select(ID, NOMTIME, DOSE, LIDV, median_conc, fold_diff) %>%
+  arrange(desc(fold_diff))
+```
+
+Once flagged, plot those observations in context so that their relationship to surrounding data from the same subject can be assessed. Colouring the flagged points makes them stand out without removing them from the figure:
+
+```{r}
+#| eval: true
+outlier_zoom <- outlier_flag %>%
+  filter(PROFDAY %in% c(1, 85)) %>%
+  mutate(day_label = factor(paste0("Day ", PROFDAY),
+                            levels = c("Day 1", "Day 85")))
+
+ggplot(outlier_zoom, aes(x = PROFTIME, y = LIDV)) +
+  geom_line(aes(group = ID), colour = "grey70", linewidth = 0.3) +
+  geom_point(data = filter(outlier_zoom, !flagged),
+             colour = "grey50", size = 1, alpha = 0.6) +
+  geom_point(data = filter(outlier_zoom, flagged),
+             colour = "firebrick", size = 3, shape = 17) +
+  ggrepel::geom_text_repel(
+    data    = filter(outlier_zoom, flagged),
+    mapping = aes(label = paste0("ID ", ID)),
+    size    = 2.5,
+    colour  = "firebrick",
+    min.segment.length = 0
+  ) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_grid(day_label ~ TRTACT_low2high) +
+  labs(x      = paste0("Time post dose (", time_units_dataset, ")"),
+       y      = conc_label) +
+  xgx_annotate_status("DRAFT")
+```
+
+This plot answers two questions for each flagged point: is the extreme value isolated (one point surrounded by plausible measurements from the same subject) or part of a broader pattern (the whole profile is shifted)? An isolated extreme value with normal flanking measurements is more likely a data entry or sampling error; a flagged point that fits a consistently elevated or depressed profile points to a subject-level explanation rather than a recording error.
+
+As with outlying subjects, a flagged observation must be queried against the source data before any action is taken. Confirmed errors require pre-specified exclusion criteria documented in the analysis plan; confirmed valid measurements must be retained and the model must be capable of accommodating them.
+
+## Summary
+
+A thorough exploratory analysis before model building should establish the following:
+
+| Question | What to plot | What to look for |
+|------------------------|------------------------|------------------------|
+| Data completeness | Subject and observation counts by group | Missing dose groups, very unequal group sizes |
+| Data structure | Data map (event plot by individual) | Missing doses, irregular sampling, short follow-up, misaligned PK/PD |
+| Compartmental structure | Log-linear mean profile | Number of phases; curvature; lag time |
+| Dose proportionality | Dose-normalised mean profiles | Separation or collapse across doses |
+| Between-subject variability | Spaghetti plots by dose group | Spread of individuals; bimodal patterns |
+| Censoring burden | Paired plots with/without BLQ | Divergence in terminal phase |
+| Covariate distributions | `dgr_table()` summary | Imbalance across dose groups; missing values |
+| Covariate effects | Mean profiles stratified by covariate | Sustained separation across time points |
+| Outlying subjects | Individual profiles | Uniform offset; unusual terminal slope |
+| Outlying observations | Box plots at each nominal time; flagged spaghetti plot | Points \> 5-fold from stratum median; isolated extremes |
+
+These findings feed directly into subsequent decisions: which structural model to start with (@sec-model-types), which error model is appropriate (@sec-model-specification), and which covariates to prioritise in the covariate modelling step (@sec-covariate-modeling). When the NCA summaries from exploratory analysis suggest plausible parameter ranges, `nlmixr2autoinit` and PKNCA (see @sec-initial-estimates) can translate those estimates into defensible starting values before the first model run. The same principles apply to PKPD and PD modeling, although curve shapes and data types will of course differ.

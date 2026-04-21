@@ -1,0 +1,845 @@
+# Estimation Methods {#sec-estimation-methods}
+
+@sec-nlmixr2-intro introduced the basic nlmixr2 fitting workflow. This chapter goes deeper into the estimation algorithms themselves: what each one does, when to use it, and how to configure it for reliable results.
+
+## Overview of Estimation Methods {#sec-methods-overview}
+
+nlmixr2 supports several estimation algorithms drawn from different statistical families. The right choice depends on the complexity of the model, the size of the dataset, the required accuracy, and whether the observation distribution is normal.
+
+| Method | `est =` | Speed | Best for |
+|------------------|------------------|------------------|-------------------|
+| SAEM | `"saem"` | Fast | Initial fitting; complex models; poor starting values |
+| FOCEI | `"focei"` | Moderate | Final estimates and standard errors |
+| Laplace | `"laplace"` | Moderate | Higher likelihood accuracy than FOCEI; normal distributions |
+| AGQ | `"agq"` | Slow | Non-normal distributions; few ETAs; no ODE |
+| FO / FOi | `"fo"` / `"foi"` | Fast | Quick exploratory checks only |
+| nlme | `"nlme"` | Fast | Simple models with diagonal omega |
+
+For most workflows, SAEM and FOCEI are the workhorse methods: SAEM for robust initial fitting, then FOCEI for final parameter estimates and standard errors (although it is perfectly fine to use one or the other by themselves if you get a robust fit). The other methods are specialised tools used in specific circumstances. The full list of supported methods can be printed with `nlmixr2AllEst()`.
+
+For NONMEM users: FOCEI in nlmixr2 is the equivalent of FOCE INTERACTION in NONMEM. SAEM is broadly comparable to NONMEM's SAEM, though the implementations differ. The Laplace approximation in nlmixr2 is more accurate than NONMEM's Laplace because nlmixr2 computes the curvature using a first-order numeric derivative of the exact likelihood gradient, rather than a purely numerical second-order Hessian as NONMEM does. This is discussed further in @sec-laplace-agq.
+
+## SAEM {#sec-saem}
+
+SAEM (Stochastic Approximation Expectation-Maximisation) is generally the best starting point for a new nlmixr2 analysis.
+
+### How SAEM Works
+
+The SAEM algorithm alternates between simulating individual random effects (η) from the current parameter distribution and updating the parameter estimates using those simulations. Averaging over many such updates drives the estimates toward the maximum likelihood solution. Because it is stochastic, SAEM explores the parameter space rather than following a single gradient path, which makes it more robust to poor initial estimates and less likely to get trapped in local minima than gradient-based methods.
+
+The algorithm has two main phases. In the **burn-in** phase (default: 200 iterations), the step size is relatively large and the algorithm explores parameter space. In the **accumulation** phase (default: 300 iterations), the step size shrinks and the algorithm averages its updates toward stable final estimates. After estimation, nlmixr2 computes standard errors and diagnostic quantities.
+
+### Usage
+
+``` r
+# Basic SAEM fit
+fit_saem <- nlmixr(one_compartment, theo_sd, est = "saem",
+                   control = saemControl(print = 0))
+```
+
+Customise the burn-in and accumulation lengths when the trace plots show that parameters have not stabilised by the end of the accumulation phase:
+
+``` r
+fit_saem <- nlmixr(one_compartment, theo_sd, est = "saem",
+                   control = saemControl(
+                     nBurn = 400,   # default 200
+                     nEm   = 600,   # default 300
+                     nmc   = 5,     # MCMC chains per iteration; default 3
+                     print = 5      # print every 5 iterations
+                   ))
+```
+
+The `nmc` argument controls how many MCMC chains are run at each iteration. Increasing it can help for complex random effects structures or when convergence traces are unstable, at the cost of longer run time.
+
+### `saemControl()` options
+
+All tuning parameters are passed through `saemControl()`. The defaults are reasonable for most datasets, but knowing what each argument does makes it easier to diagnose and resolve convergence problems.
+
+#### Iteration counts and reproducibility
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `nBurn` | `200` | Burn-in iterations (Phase 1). The algorithm explores parameter space with a relatively large step size. Increase if trace plots have not stabilised by the end of burn-in. |
+| `nEm` | `300` | Accumulation iterations (Phase 2). The step size shrinks and estimates are averaged toward the final values. Increase if traces are still drifting at the end. |
+| `nmc` | `3` | Number of MCMC chains per iteration (equivalent to Monolix's `L`). More chains give more accurate Monte Carlo integration at the cost of runtime. |
+| `nu` | `c(2,2,2)` | Number of transitions for each of the three Metropolis-Hastings kernels (each value is multiplied by 20 internally): multivariate Gibbs draws, univariate random-walk draws, and bootstrap/reshuffling draws. |
+| `seed` | `99` | Random seed for the MCMC sampler. Set explicitly for reproducible results. |
+| `print` | `1` | Print progress every `print` iterations. Use `print = 0` to suppress all output during fitting. |
+
+#### MCMC exploration behaviour
+
+These proportions control how the burn-in phase is internally structured. They rarely need adjustment but can help with difficult models.
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `perSa` | `0.75` | Fraction of `nBurn` iterations that use simulated annealing. Simulated annealing temporarily accepts worse parameter values to escape local modes; the high default keeps exploration aggressive through most of burn-in. |
+| `perNoCor` | `0.75` | Fraction of the MCMC phase in which the off-diagonal elements of Ω are held at zero. Sampling a diagonal matrix first stabilises the variances before correlations are introduced. |
+| `perFixOmega` | `0.1` | Fraction of `nBurn` at the start during which Ω is held fixed, allowing the fixed effects to move without being pulled by simultaneously updating variances. |
+| `perFixResid` | `0.1` | Fraction of `nBurn` at the start during which residual error parameters are held fixed, for the same reason. |
+
+#### Covariance estimation
+
+The `covMethod` argument determines how the parameter uncertainty (standard errors and the full covariance matrix) is computed after the SAEM iterations finish.
+
+| Value | Description |
+|--------------------------|---------------------------------------------|
+| `"linFim"` | **(default)** Linearised Fisher Information Matrix. Fast and usually reliable; equivalent to the FIM computed after linearising the model around the EBEs. |
+| `"fim"` | SAEM-internal FIM, accumulated during the accumulation phase. Can be more accurate than `linFim` for nonlinear models. |
+| `"r,s"` | Sandwich estimator: $R^{-1} S R^{-1}$, where $R$ is the Hessian and $S$ is the cross-product of individual gradients. Robust to mild model misspecification. |
+| `"r"` | Hessian-only: $2 R^{-1}$. |
+| `"s"` | Cross-product-only: $4 S^{-1}$. |
+| `""` | Skip covariance computation entirely. Useful for a quick exploratory fit. |
+
+``` r
+# Skip covariance step for a fast screening run
+fit_screen <- nlmixr(my_model, data, est = "saem",
+                     control = saemControl(covMethod = "", print = 0))
+
+# Sandwich covariance for a final robust fit
+fit_final <- nlmixr(my_model, data, est = "saem",
+                    control = saemControl(covMethod = "r,s", print = 0))
+```
+
+#### Log-likelihood by Gaussian quadrature
+
+By default, nlmixr2 reports the OFV from a final FOCEI pass at the SAEM estimates. Setting `logLik = TRUE` instead computes the log-likelihood by Gaussian quadrature, which is more accurate but slower.
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `logLik` | `FALSE` | Compute the log-likelihood by Gaussian quadrature after fitting. |
+| `nnodesGq` | `3` | Number of quadrature nodes. More nodes give higher accuracy at greater cost. |
+| `nsdGq` | `1.6` | Integration range in standard deviations around the conditional mode. |
+
+#### Mu-referencing and uninformative ETAs
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `muRefCov` | `TRUE` | When `TRUE`, mu-referenced covariate effects receive special Gibbs-step treatment rather than Metropolis-Hastings, making their updates faster and more accurate. |
+| `muRefCovAlg` | `TRUE` | When `TRUE`, algebraic expressions that can be re-written in mu-referenced form are automatically transformed before fitting and then restored afterwards. This improves convergence speed for covariate-heavy models without changing the model output. |
+| `handleUninformativeEtas` | `TRUE` | Detects ETAs that the data cannot distinguish from zero and handles them with a targeted sampler, preventing them from slowing convergence. |
+
+#### Residual error optimisation
+
+For complex residual error structures (e.g., combined additive-proportional, Box-Cox), SAEM uses a separate inner optimiser.
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `addProp` | `"combined2"` | Form of the combined additive-proportional error. `"combined2"` uses $\sigma^2_\text{add} + \sigma^2_\text{prop} \cdot f^2$ (the more common form); `"combined1"` uses $(\sigma_\text{add} + \sigma_\text{prop} \cdot f)^2$. |
+| `type` | `"nelder-mead"` | Inner optimiser for residual parameters. `"newuoa"` is a derivative-free quadratic approximation method that can be faster on smooth problems. |
+| `tol` | `1e-6` | Convergence tolerance for the inner residual optimiser. |
+| `itmax` | `30` | Maximum iterations per parameter for the inner optimiser (total iterations = `itmax × n_parameters`). |
+| `powRange` | `10` | Constrains power-law residual exponents to the interval `[-powRange, powRange]`. |
+| `lambdaRange` | `3` | Constrains Box-Cox and Yeo-Johnson λ parameters to `[-lambdaRange, lambdaRange]`. |
+
+#### IOV random-effect transformation
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `iovXform` | `"sd"` | Scale on which inter-occasion variability (IOV) random effects are sampled: `"sd"` (standard deviation), `"var"` (variance), `"logsd"`, or `"logvar"`. |
+
+#### Objective function and output
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `adjObf` | `TRUE` | Adjust the objective function to be comparable to NONMEM's default OFV (adds a constant based on the number of observations). Set to `FALSE` if you need the raw log-likelihood. |
+| `sigdig` | `NULL` | Significant digits for convergence and output. When `NULL`, inherited from `rxControl`. |
+| `ci` | `0.95` | Confidence level for the parameter uncertainty intervals reported in the fit summary. |
+
+### SAEM trace plots
+
+Calling `plot()` on a SAEM fit returns trace plots of each parameter across iterations, split by burn-in and accumulation phases. Well-converged traces will plateau during accumulation without sustained upward or downward drift. If the traces are still moving at the end of accumulation, you have not arrived at a final estimate: increase `nBurn` or `nEm`.
+
+``` r
+plot(fit_saem)
+```
+
+### Strengths and limitations
+
+SAEM is robust to poor initial estimates and handles complex random effects structures — including block omega matrices and many ETAs — reliably. It is fast on large datasets compared to gradient-based methods. The stochastic nature means results vary slightly between runs; re-running with different random seeds is a practical check on stability. Standard errors from SAEM are adequate for screening but less precise than those from FOCEI. Importantly, you are not penalized for putting random effects on all fixed effects.
+
+## FOCEI: First-Order Conditional Estimation with Interaction {#sec-focei}
+
+FOCEI (First-Order Conditional Estimation with Interaction) is the gold standard method for parameter estimates and inference in population PK/PD modelling. It is a gradient-based algorithm: it approximates the marginal likelihood using a first-order Taylor expansion around each individual's conditional mode of the random effects, then maximises this approximation with respect to the population parameters. The "interaction" refers to allowing the residual variance to depend on the individual random effects, which is the more statistically correct formulation for most pharmacometric models with proportional or combined error.
+
+FOCEI in nlmixr2 is equivalent to FOCE INTERACTION in NONMEM. To fit FOCE without interaction is rarely needed, but occasionally useful for comparison — set `interaction = FALSE` in `foceiControl()`.
+
+### Usage
+
+``` r
+# Direct fit from model function
+fit_focei <- nlmixr(one_compartment, theo_sd, est = "focei",
+                    control = foceiControl(print = 0))
+
+# Warm-start from a previous SAEM fit
+fit_focei <- nlmixr(fit_saem, est = "focei",
+                    control = foceiControl(print = 0))
+```
+
+Passing a previous fit object as the first argument is the standard way to warm-start FOCEI from SAEM estimates. The model and dataset are read from the fit object, so they do not need to be repeated.
+
+### `foceiControl()` options
+
+All tuning parameters are passed through `foceiControl()`. The most commonly adjusted options are in the first two groups; the remainder are rarely needed outside of troubleshooting.
+
+#### Convergence and precision
+
+| Argument | Default | Description |
+|-----------------------|---------------------|-----------------------------|
+| `sigdig` | `3` | Significant digits for optimization and ODE tolerances. Controls inner/outer convergence tolerance (`10^-sigdig`), ODE solver tolerance (`0.5 × 10^(-sigdig-2)`), and boundary check tolerance (`5 × 10^(-sigdig+1)`). Increase to 4 or 5 for more precise final estimates. |
+| `maxOuterIterations` | `5000` | Maximum iterations for the outer (population) optimiser. Increase if the fit terminates early with a non-convergence message. |
+| `maxInnerIterations` | `1000` | Maximum iterations for the inner (individual ETA) optimiser per subject per outer step. |
+| `print` | `1` | Print every `print` outer iterations. Use `print = 0` to suppress output. |
+| `nRetries` | `3` | If FOCEI fails from the current starting point, randomly draw new starting values and retry up to this many times. Analogous to PsN resampling. |
+
+#### Covariance estimation
+
+| Argument | Default | Description |
+|-----------------------|---------------------|-----------------------------|
+| `covMethod` | `"r,s"` | How the parameter covariance matrix is computed. See table below. |
+| `covDerivMethod` | `"central"` | Finite-difference method for the covariance step: `"central"` (more accurate) or `"forward"` (faster). |
+| `covTryHarder` | `FALSE` | If the R matrix is non-positive-definite and cannot be corrected, retry the Hessian on the unscaled parameter space. |
+
+The `covMethod` options for FOCEI differ slightly from SAEM — there is no `linFim` or `fim`:
+
+| Value | Description |
+|--------------------------|----------------------------------------------|
+| `"r,s"` | **(default)** Sandwich estimator: $R^{-1} S R^{-1}$. Robust to mild model misspecification; reported when both matrices are well-conditioned. |
+| `"r"` | Hessian-only: $2 R^{-1}$. Faster; appropriate when the model is correctly specified. |
+| `"s"` | Cross-product-only: $4 S^{-1}$. |
+| `""` | Skip covariance step. Useful during model building to speed up fitting. |
+
+``` r
+# Fast screening fit — skip covariance
+fit_screen <- nlmixr(fit_saem, est = "focei",
+                     control = foceiControl(covMethod = "", print = 0))
+
+# Precise final fit
+fit_final <- nlmixr(fit_saem, est = "focei",
+                    control = foceiControl(
+                      sigdig   = 4,
+                      covMethod = "r,s",
+                      print    = 0
+                    ))
+```
+
+#### Outer optimiser
+
+FOCEI's outer problem (maximising the population log-likelihood) supports several optimisers. The default `"nlminb"` is fast and reliable; `"bobyqa"` is a derivative-free quadratic approximation that can help when gradient estimates are noisy.
+
+| Argument | Default | Description |
+|-----------------------|---------------------|-----------------------------|
+| `outerOpt` | `"nlminb"` | Outer optimiser: `"nlminb"`, `"bobyqa"`, `"L-BFGS-B"`, `"lbfgsb3c"`, `"mma"`, `"lbfgsbLG"`, `"slsqp"`, or `"Rvmmin"`. |
+| `innerOpt` | `"n1qn1"` | Inner optimiser for individual ETAs: `"n1qn1"` (default, with Hessian restart) or `"BFGS"`. |
+| `interaction` | `TRUE` | When `TRUE`, uses FOCEI (residual variance depends on ETAs). Set to `FALSE` for FOCE without interaction — rarely needed. |
+
+#### Gradient calculation
+
+| Argument | Default | Description |
+|-----------------------|---------------------|-----------------------------|
+| `derivMethod` | `"switch"` | Finite-difference method for the outer gradient: `"switch"` (starts with forward differences, switches to central near convergence), `"forward"`, or `"central"`. |
+| `derivSwitchTol` | `2 × 10^(-sigdig-1)` | OFV change threshold below which `"switch"` moves from forward to central differences. |
+| `derivEps` | `c(20√ε, 20√ε)` | Step-size tolerances for forward differences: `h = |x| × derivEps[1] + derivEps[2]`. |
+
+#### Omega and ETA parameterisation
+
+| Argument | Default | Description |
+|-----------------------|---------------------|-----------------------------|
+| `diagXform` | `"sqrt"` | Transformation applied to the diagonal of `chol(solve(Ω))` during estimation: `"sqrt"` (default), `"log"`, or `"identity"`. |
+| `iovXform` | `"sd"` | Scale for IOV random effects: `"sd"`, `"var"`, `"logsd"`, or `"logvar"`. |
+| `diagOmegaBoundUpper` | `5` | Upper bound on diagonal Ω elements, expressed as a multiplier of the initial value. Set to `1` to remove the upper bound. |
+| `diagOmegaBoundLower` | `100` | Lower bound divisor. Set to `1` to remove the lower bound. |
+| `resetEtaP` | `0.15` | p-value threshold for resetting an individual ETA to zero during optimisation. ETAs that pass a z-test at this level are reset. `0` = never reset; `1` = always reset. |
+
+#### Error model and output
+
+| Argument | Default | Description |
+|-----------------------|---------------------|-----------------------------|
+| `addProp` | `"combined2"` | Form of combined additive-proportional error. `"combined2"`: $\sqrt{a^2 + b^2 f^{2c}}$ (variances add); `"combined1"`: $(a + b f^c)$ (standard deviations add). |
+| `ci` | `0.95` | Confidence level for parameter uncertainty intervals in the fit summary. |
+| `adjLik` | `TRUE` | Adjust the log-likelihood by a $2\pi$ constant to match NONMEM's OFV. Setting to `FALSE` gives values closer to `nlme` and SAS approximations. |
+| `seed` | `42` | Random seed used when `nRetries > 0` or `mceta > 1`. |
+
+### Strengths and limitations
+
+FOCEI is deterministic and produces well-calibrated standard errors, making it esepcially useful for final model evaluation, likelihood ratio tests, and regulatory reporting. It is, however, often unstable in the presence of noisy data and sensitive to initial estimates: poor starting values can cause it to converge slowly, fail altogether, or reach a local maximum. This is why the SAEM-FOCEI two-step workflow can be a useful approach.
+
+### Eta initialisation with `mceta` {#sec-mceta}
+
+One aspect of FOCEI estimation that practitioners rarely adjust — but can make a meaningful difference for complex models — is how the between-subject random effects (ETAs) are initialised at the start of each individual's inner optimisation. The `mceta` argument in `foceiControl()` controls this strategy.
+
+| `mceta` value | Behaviour |
+|-----------------------------------------|-------------------------------|
+| `-1` (nlmixr2 default) | Use the best ETA estimate carried forward from the previous outer iteration |
+| `0` (NONMEM default) | Initialise all ETAs to zero |
+| `1` | Try both zero-initialised and previous-best ETAs; begin from whichever gives the lower individual objective function |
+| `N > 1` | Try the above, plus N−1 random draws from the current omega matrix; begin from the best of all candidates |
+
+``` r
+# Try zero-start and previous-best, pick the lower individual OFV
+fit <- nlmixr(fit_saem, est = "focei",
+              control = foceiControl(mceta = 1))
+
+# Add 4 Monte-Carlo ETA samples on top
+fit <- nlmixr(fit_saem, est = "focei",
+              control = foceiControl(mceta = 5))
+```
+
+For simple, well-specified models the default (`mceta = -1`) is generally sufficient. For complex models — particularly those with many ETAs, a non-trivial random effects structure, or persistent convergence difficulties — higher `mceta` values give the inner optimiser more starting points and can improve both the individual estimates and the overall solution quality. When `mceta > 1`, random ETA samples are drawn from the omega matrix at each iteration, making the fit non-deterministic; set a random seed before fitting if reproducibility matters.
+
+`mceta` is available for all FOCEI-family methods: `est = "focei"`, `"foce"`, `"laplace"`, and `"agq"`.
+
+### FOCE: first-order conditional estimation without interaction {#sec-foce}
+
+`est = "foce"` runs FOCE without the interaction term — equivalent to setting `interaction = FALSE` in `foceiControl()`, but with its own dedicated control function `foceControl()`. `foceControl()` is a thin wrapper: it accepts every argument that `foceiControl()` does, but `interaction` is hardcoded to `FALSE` and cannot be overridden.
+
+``` r
+fit_foce <- nlmixr(fit_saem, est = "foce",
+                   control = foceControl(print = 0))
+```
+
+In practice FOCE is rarely preferred over FOCEI for pharmacometric models, because the interaction term is almost always appropriate when residual variance is proportional or combined. The main use cases are reproducing a NONMEM FOCE (non-interaction) run for platform comparison, or fitting a model where the residual error genuinely does not depend on the random effects (purely additive error on a log scale). For all other purposes, use `est = "focei"`.
+
+## Laplace and Adaptive Gaussian Quadrature {#sec-laplace-agq}
+
+Both Laplace and AGQ (Adaptive Gaussian Quadrature) evaluate the marginal likelihood more accurately than FOCEI's first-order Taylor expansion, at the cost of additional computation (and time). They share the same underlying algorithm; the only difference is the number of quadrature points used to evaluate each individual's likelihood contribution.
+
+### Laplace
+
+FOCEI approximates the marginal likelihood by expanding the integrand in a Taylor series around the conditional mode of the random effects. This expansion is (relatively) fast but introduces approximation error, particularly when the random effects distribution is not well-approximated by a multivariate normal centred at the mode.
+
+The Laplace method takes a more accurate approach: rather than using a purely numerical second-order Hessian (as in NONMEM's Laplace), nlmixr2 computes the first-order numeric derivative of the exact likelihood gradient. This yields a more precise curvature estimate and can produce greater accuracy with potentially less computation than the NONMEM equivalent.
+
+In practice, `est = "laplace"` is equivalent to AGQ with one quadrature point (`nAGQ = 1`).
+
+``` r
+fit_laplace <- nlmixr(fit_saem, est = "laplace",
+                      control = laplaceControl(print = 0))
+```
+
+To make the nlmixr2 Laplace behave more like NONMEM's Laplace — using a purely numerical Hessian — add `+ dnorm()` to the observation model:
+
+``` r
+model({
+  # ... structural model ...
+  cp ~ add(add.sd) + dnorm()   # numerical Hessian; closer to NONMEM Laplace
+})
+```
+
+### AGQ
+
+AGQ evaluates each individual's likelihood at `nAGQ` quadrature points rather than relying on a single-point approximation. As `nAGQ` increases, the approximation converges to the exact marginal likelihood — but the number of required model evaluations grows steeply:
+
+-   **Even** `nAGQ`: approximately nAGQ\^n_η additional evaluations per subject
+-   **Odd** `nAGQ`: approximately (nAGQ\^n_η − 1) additional evaluations per subject
+
+For example, with 10 ETAs, `nAGQ = 3`, and 2 subjects, this amounts to roughly 118,000 additional model evaluations. AGQ is therefore only practical when the number of random effects is small and each model evaluation is fast.
+
+For normal random effects distributions, the marginal accuracy gain beyond `nAGQ = 2` is typically small. Higher `nAGQ` is most valuable when non-normal distributions are needed. In a theophylline example with 12 subjects and 3 ETAs, increasing from `nAGQ = 1` to `nAGQ = 7` increased computation time from around 5 to 30 seconds while the OFV changed by less than 1 unit — demonstrating that for normal random effects, even the Laplace approximation is quite accurate.
+
+``` r
+# AGQ with the default nAGQ = 2
+fit_agq <- nlmixr(fit_saem, est = "agq",
+                  control = agqControl(print = 0))
+
+# More quadrature points — more accurate, much slower
+fit_agq3 <- nlmixr(fit_saem, est = "agq",
+                   control = agqControl(nAGQ = 3, print = 0))
+```
+
+Because Laplace and AGQ are FOCEI-family methods, the `mceta` ETA-initialisation strategies described in @sec-mceta are also available and can be particularly useful for AGQ fits where accurate individual likelihoods matter most.
+
+### When to use each
+
+Use **Laplace** when you have an established model and want a more accurate likelihood than FOCEI provides, the random effects distribution is approximately normal, and you are comparing competing models using the OFV. Laplace is often very close to FOCEI in run time. Laplace is also the **method of choice for categorical, count, and time-to-event endpoints**: the log-likelihood for these discrete endpoint types is written directly in the model block, and Laplace evaluates it accurately without the normal-residual assumption that FOCEI requires. See @sec-categorical-count-data for categorical and count data models and @sec-tte for time-to-event models.
+
+Use **AGQ** when non-normal random effects or endpoint distributions are required — for example, a beta-distributed PD endpoint or count data with a negative binomial — and the model has few ETAs and no slow ODE solving. In these cases, FOCEI and even Laplace may give inaccurate likelihood values, while AGQ with `nAGQ = 2` can substantially improve accuracy. Categorical and count data models are covered in @sec-categorical-count.
+
+Avoid AGQ when the model contains ODE solving with many subjects or many ETAs: each quadrature point requires a full solve per subject and the runtime quickly becomes prohibitive.
+
+| Method  | `nAGQ` | Relative accuracy            | Relative speed   |
+|---------|--------|------------------------------|------------------|
+| FOCEI   | —      | Baseline                     | Fast             |
+| Laplace | 1      | Moderate gain                | Similar to FOCEI |
+| AGQ     | 2      | Good gain                    | Slow             |
+| AGQ     | 3+     | Diminishing returns (normal) | Very slow        |
+
+### `laplaceControl()` and `agqControl()` options
+
+Both `laplaceControl()` and `agqControl()` are thin wrappers around `foceiControl()`. All parameters described in the `foceiControl()` options section above apply equally here. The tables below cover only the parameters that differ between the two wrappers and that are not otherwise overridden by the caller.
+
+**Parameters unique to `agqControl()`**
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `nAGQ` | `2` | Number of quadrature points. Increasing this raises accuracy but scales computation as nAGQ\^n_η per subject. For normal random effects, `nAGQ = 2` is usually sufficient; higher values are most useful with non-normal distributions. In `laplaceControl()`, this is fixed at `1` and cannot be changed. |
+| `agqLow` | `-Inf` | Lower integration bound for the quadrature nodes. Widening the default (`-Inf`) is rarely needed. |
+| `agqHi` | `Inf` | Upper integration bound for the quadrature nodes. |
+
+**Parameters with different defaults or forced values**
+
+| Parameter | `laplaceControl()` | `agqControl()` | Notes |
+|----------------|-----------------------|-------------------|----------------|
+| `sigdig` | `3` | `3` | Same default as `foceiControl()`. |
+| `nAGQ` | `1` (fixed) | `2` (user-adjustable) | `laplaceControl()` hard-codes `nAGQ = 1`; passing a different value has no effect. |
+| `interaction` | inherited | `TRUE` (forced) | AGQ requires the interaction term to compute the Hessian at each quadrature node; it cannot be disabled. |
+
+Because the underlying optimiser and tolerance logic are identical to FOCEI, convergence-related parameters (`sigdig`, `outerOpt`, `outerOptControl`, `derivMethod`, `mceta`, and the covariance options) all carry the same meaning as documented in @sec-focei and @sec-mceta.
+
+``` r
+# Laplace — defaults are the same as foceiControl except nAGQ = 1
+fit_lap <- nlmixr(fit_saem, est = "laplace",
+                  control = laplaceControl(sigdig = 4, print = 0))
+
+# AGQ with the default two-point quadrature
+fit_agq <- nlmixr(fit_saem, est = "agq",
+                  control = agqControl(print = 0))
+
+# AGQ with three quadrature points and narrower integration bounds
+fit_agq3 <- nlmixr(fit_saem, est = "agq",
+                   control = agqControl(nAGQ = 3, agqLow = -6, agqHi = 6, print = 0))
+```
+
+## FO and FOi: First-Order Methods {#sec-fo-methods}
+
+FO (First-Order) and FOi (First-Order with interaction) use a simpler likelihood approximation than FOCEI: the Taylor expansion is taken around the population typical values rather than each individual's conditional mode. This is faster but materially less accurate when between-subject variability is substantial. These methods should not be used for final estimates or published results. They are occasionally useful for a very quick exploratory check or when debugging a model specification, where speed matters more than accuracy.
+
+``` r
+fit_fo  <- nlmixr(my_model, data, est = "fo")
+fit_foi <- nlmixr(my_model, data, est = "foi")
+```
+
+### `foControl()` and `foiControl()` options
+
+Both `foControl()` and `foiControl()` are wrappers around `foceiControl()`, and all `foceiControl()` parameters documented in @sec-focei apply. The only parameter that differs from `foceiControl()` is `posthoc`.
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `posthoc` | `TRUE` | After the FO/FOi population step, re-run the inner optimiser with `maxOuterIterations = 0` to compute individual conditional estimates (equivalent to a FOCE post-hoc step). Setting `posthoc = FALSE` skips this and returns only the population estimates, which is faster but gives less informative individual predictions. |
+
+**Forced values (cannot be changed by the user)**
+
+| Parameter | `foControl()` | `foiControl()` | Notes |
+|----------------|-------------------|----------------------|----------------|
+| `interaction` | `0` (off) | `1` (on) | FO ignores the η–ε interaction; FOi includes it. Passing `interaction=` to either function has no effect. |
+| `covMethod` | `0` during FO step | `0` during FOi step | Covariance is not estimated during the FO population step; it is computed (using the `covMethod` you supply) during the post-hoc step. |
+
+``` r
+# FO — post-hoc individual estimates enabled by default
+fit_fo <- nlmixr(my_model, data, est = "fo",
+                 control = foControl(print = 0))
+
+# FOi — with η–ε interaction; skip post-hoc for speed
+fit_foi <- nlmixr(my_model, data, est = "foi",
+                  control = foiControl(posthoc = FALSE, print = 0))
+```
+
+## nlme {#sec-nlme}
+
+`est = "nlme"` interfaces with the `nlme` package's penalised nonlinear least squares algorithm. It is fast and works (somewhat) well for models with diagonal omega (no correlated random effects), but cannot handle block omega structures or complex variance specifications. It is a reasonable choice for simple exploratory models but is not useful for anything intended for publication or regulatory use.
+
+``` r
+fit_nlme <- nlmixr(my_model, data, est = "nlme")
+```
+
+### `nlmeControl()` options
+
+Unlike the FOCEI-family methods, `nlmeControl()` (also exported as `nlmixr2NlmeControl()`) is its own independent control function that wraps `nlme::nlme()`. The parameters below are specific to the nlme algorithm.
+
+**Convergence and iterations**
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `maxIter` | `100` | Maximum number of outer PNLS/EM iterations. |
+| `pnlsMaxIter` | `100` | Maximum iterations for the penalised nonlinear least squares (PNLS) inner step. |
+| `msMaxIter` | `100` | Maximum iterations for the `nlm` minimiser (only used when `opt = "nlm"`). |
+| `niterEM` | `25` | Number of EM iterations performed before switching to PNLS. More EM steps can improve stability with poor starting values. |
+| `tolerance` | `1e-5` | Convergence criterion for the outer loop. |
+| `pnlsTol` | `0.001` | Convergence tolerance for the PNLS step. |
+| `msTol` | `1e-6` | Convergence tolerance for the `nlm` step (used when `opt = "nlm"`). |
+| `minScale` | `0.001` | Minimum step-size scaling factor; prevents the line search from taking arbitrarily small steps. |
+
+**Algorithm**
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `opt` | `"nlminb"` | Outer optimiser: `"nlminb"` (default) or `"nlm"`. `nlminb` is generally more reliable for pharmacometric models. |
+| `method` | `"ML"` | Likelihood type: `"ML"` (maximum likelihood, default) or `"REML"` (restricted ML). Use `"ML"` for model comparison by OFV; `"REML"` for final variance estimates when not comparing fixed effects. |
+| `gradHess` | `TRUE` | Compute numerical gradient and Hessian for the outer optimiser. Setting to `FALSE` uses finite differences only, which can be less stable. |
+| `natural` | `TRUE` | Use the natural (unconstrained) parametrisation for the random effects covariance. |
+
+**Variance-covariance**
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `apVar` | `TRUE` | Compute the approximate variance-covariance matrix of the variance-covariance parameters (omega and sigma). |
+| `.relStep` | `.Machine$double.eps^(1/3)` | Relative step size for numerical differentiation in `apVar`. |
+| `minAbsParApVar` | `0.05` | Minimum absolute parameter value used in the `apVar` computation; prevents division by near-zero parameters. |
+| `sigma` | `NULL` | If supplied, fixes the within-group residual standard deviation to the specified value rather than estimating it. |
+
+**ODE solver**
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `rxControl` | `NULL` | An `rxode2::rxControl()` object controlling ODE solver tolerances. Defaults to `rxControl(atol = 1e-4, rtol = 1e-4)` — looser than the FOCEI default, trading accuracy for speed. Supply a custom object to tighten tolerances for stiff systems. |
+| `optExpression` | `TRUE` | Pre-optimise the compiled model expression before solving (reduces per-call overhead). |
+| `literalFix` | `TRUE` | Apply literal-fix substitutions in the model before solving. |
+| `sumProd` | `FALSE` | Replace sums with sum-product operations in the ODE solver for improved numerical stability (rarely needed). |
+
+**Model specification overrides**
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `random` | `NULL` | Override the random effects formula derived from the rxode2 model. Supplying this also sets `returnNlme = TRUE`. |
+| `fixed` | `NULL` | Override the fixed effects formula. |
+| `weights` | `NULL` | Override the variance function (e.g., a `nlme::varPower()` object). |
+| `returnNlme` | `FALSE` | If `TRUE`, return the raw `nlme` object instead of the nlmixr2-formatted fit. Set automatically to `TRUE` if `random`, `fixed`, or `weights` are supplied. |
+
+**Output**
+
+| Parameter | Default | Description |
+|------------------------|--------------------|----------------------------|
+| `verbose` | `TRUE` | Print iteration progress from `nlme::nlme()`. |
+| `msVerbose` | `FALSE` | Print verbose output from the `nlm` inner optimiser. |
+| `msWarnNoConv` | `TRUE` | Emit a warning if the `nlm` step does not converge. |
+| `addProp` | `"combined2"` | Formula for additive+proportional combined error. |
+| `calcTables` | `TRUE` | Compute residual and diagnostic tables after fitting. |
+| `compress` | `TRUE` | Compress the returned fit object. |
+| `adjObf` | `TRUE` | Adjust the objective function value for the number of observations. |
+| `ci` | `0.95` | Confidence level for parameter uncertainty intervals. |
+| `sigdig` | `4` | Significant digits for parameter estimates. |
+| `sigdigTable` | `NULL` | Significant digits for table output; defaults to `round(sigdig)`. |
+| `muRefCovAlg` | `TRUE` | Apply mu-referencing optimisations for covariate models. |
+
+``` r
+# Default nlme fit — ML, nlminb optimiser
+fit_nlme <- nlmixr(my_model, data, est = "nlme",
+                   control = nlmeControl(print = 0))
+
+# REML for variance estimation; tighter ODE tolerances
+fit_nlme_reml <- nlmixr(my_model, data, est = "nlme",
+                        control = nlmeControl(
+                          method  = "REML",
+                          rxControl = rxode2::rxControl(atol = 1e-6, rtol = 1e-6),
+                          verbose = FALSE
+                        ))
+```
+
+## Direct Optimizer Methods {#sec-direct-optimizers}
+
+SAEM, FOCEI, Laplace, AGQ, and nlme all integrate over the between-subject random effects as part of the estimation. There is a second family of methods — **direct optimizers** — that instead maximize the user-supplied log-likelihood directly, without any random-effects integration step. These are the methods of choice when the model block contains a custom log-likelihood for a discrete or non-standard endpoint, as in the categorical and count data models in @sec-categorical-count-data and the time-to-event models in @sec-tte.
+
+In these chapters the observation model is not a normal residual: the user writes an expression for the log-probability of each observation (e.g. `ll(bin) = dbinom(...)` for a binary endpoint or a custom hazard log-likelihood for a TTE model). FOCEI and Laplace cannot be used here because they assume a normal residual structure. A direct optimizer treats the model block's log-likelihood as a black box and finds the parameter values that maximise it.
+
+The two direct optimizers used most commonly in practice are `est = "bobyqa"` and `est = "nlm"`.
+
+### `est = "bobyqa"` {#sec-bobyqa}
+
+BOBYQA (Bound Optimization BY Quadratic Approximation) is a **derivative-free** optimizer. It builds a quadratic approximation to the objective function from function evaluations alone, without requiring gradient information. This makes it robust when gradients are noisy, unavailable, or expensive to compute — all common situations with custom log-likelihoods.
+
+``` r
+fit <- nlmixr(my_model, data, est = "bobyqa",
+              control = bobyqaControl(print = 0))
+```
+
+Key `bobyqaControl()` arguments:
+
+| Argument | Default | Description |
+|---|---|---|
+| `npt` | `min(n*2, n+2)` | Number of quadrature interpolation points for the quadratic model. Must be in `[n+2, (n+1)(n+2)/2]`. Values above `2n+1` are not recommended. |
+| `rhobeg` | `min(0.95, 0.2*max(|par|))` | Initial trust-region radius. Should be roughly one tenth of the largest expected parameter change. |
+| `rhoend` | `1e-6 * rhobeg` | Final (minimum) trust-region radius — the convergence tolerance. |
+| `maxfun` | `10000` | Maximum number of function evaluations before termination. |
+| `covMethod` | `"r"` | Covariance method after convergence. Same options as `foceiControl()`. |
+
+### `est = "nlm"` {#sec-nlm-est}
+
+`est = "nlm"` uses R's `stats::nlm()` — a **gradient-based** Newton-type optimizer. It can use nlmixr2's analytical gradients when available, or fall back to numerical finite differences.
+
+``` r
+fit <- nlmixr(my_model, data, est = "nlm",
+              control = nlmControl(print = 0))
+```
+
+The key `nlmControl()` argument is `solveType`, which controls how derivatives are computed:
+
+| `solveType` | Behaviour |
+|---|---|
+| `"hessian"` | Use analytical gradients to build the Hessian via finite differences. |
+| `"gradient"` | Use analytical gradients; let `nlm` compute the finite-difference Hessian. |
+| `"fun"` | Let `nlm` compute both gradient and Hessian by finite differences. |
+
+`nlm` is generally faster than `bobyqa` on smooth log-likelihoods but can be less robust when the surface is irregular or parameters are near boundaries.
+
+### Other members of the family
+
+nlmixr2est exports several additional direct optimizers — `est = "nlminb"`, `"optim"`, `"newuoa"`, `"n1qn1"`, `"lbfgsb3c"`, `"uobyqa"`, `"nls"` — each with a matching `*Control()` function. They share the same direct-optimization role and are used in the same circumstances. `bobyqa` and `nlm` are the two most commonly used; the others are available when a specific optimizer characteristic is needed (e.g. `lbfgsb3c` for box-constrained problems, `nls` for nonlinear least-squares without random effects).
+
+## Choosing the Right Method {#sec-choosing-method}
+
+The choice of estimation method depends on the nature of the model and the data. The table below summarises when each method is appropriate.
+
+| Method | Use when |
+|--------------------------------|----------------------------------------|
+| **SAEM** | The model is complex, starting values are uncertain, or FOCEI fails to converge. SAEM is the most robust choice for nonlinear mixed-effects models and handles a wide range of model structures without requiring good initial estimates. |
+| **FOCEI** | The model is well-specified, starting values are reasonable, and you want fast, gradient-based estimation with standard errors. FOCEI is the workhorse for routine analyses. |
+| **Laplace** | FOCEI's first-order approximation may be introducing bias in the OFV, or the endpoint is categorical, count, or time-to-event (see @sec-categorical-count-data, @sec-tte). |
+| **AGQ** | The observation model is non-normal (count, binary, beta-distributed endpoints) and the model has few ETAs and fast evaluations. FOCEI and Laplace can give inaccurate likelihoods in these settings. |
+| **FO / FOi** | Quick exploratory checks or model debugging only. Not suitable for final estimates or published results. |
+| **nlme** | Simple models with diagonal omega, fast estimation needed, or interoperability with the `nlme` ecosystem. Not suitable for correlated random effects or complex variance structures, or anything else really. |
+| **bobyqa / nlm** | The model block contains a custom log-likelihood (categorical, count, or time-to-event endpoint). Use `bobyqa` by default; switch to `nlm` when smoother gradients are available and speed matters. |
+
+### A brief foray into random effects
+
+One of the most practically important differences between methods is how they scale with the number of random effects (ETAs).
+
+SAEM, and stochastic methods generally, handle large numbers of ETAs well. The MCMC step samples from the joint distribution of all ETAs simultaneously, so adding more random effects increases computation roughly linearly. Models with large numbers of ETAs are routine for SAEM.
+
+FOCEI's inner optimiser, by contrast, must find the conditional mode of every individual's ETA vector at each outer iteration by solving a nonlinear optimisation problem of dimension n_η. The computational cost grows super-linearly with n_η, and the Hessian approximations become less reliable in high-dimensional ETA space. In practice, FOCEI can struggle - slow to converge, or fail to converge at all - when the number of ETAs is relatively large. Laplace and AGQ share this scaling problem, since they also rely on the conditional mode as a starting point.
+
+If your model would benefit from many random effects, SAEM is the natural primary method. FOCEI remains useful for simpler models.
+
+SAEM and FOCEI can also be used in sequence. You might apply SAEM first to obtain robust population estimates regardless of starting values, then run a FOCEI fit warm-started from the SAEM result for the final gradient-based solution and covariance. This approach is useful when neither method alone is sufficient - SAEM is typically tolerant of poor starting values but is often slower, while FOCEI is fast but sensitive to them. (That being said, SAEM is parallelized and FOCEI is not, so the speed difference may indeed swing in the opposite direction.) That being said, it is very easy to chain model fits using nlmixr2, so if run times are acceptable, there really is no reason not to try it.
+
+``` r
+# SAEM alone — robust for complex models or uncertain starting values
+fit_saem <- nlmixr(my_model, data, est = "saem",
+                   control = saemControl(print = 0))
+
+# FOCEI alone — fast gradient-based estimation with good starting values
+fit_focei <- nlmixr(my_model, data, est = "focei",
+                    control = foceiControl(print = 0))
+
+# Sequential: SAEM then FOCEI warm-start
+fit_saem  <- nlmixr(my_model, data, est = "saem",
+                    control = saemControl(print = 0))
+plot(fit_saem)  # check convergence traces
+fit_final <- nlmixr(fit_saem, est = "focei",
+                    control = foceiControl(print = 0))
+```
+
+When using the sequential approach, comparing `fit_saem$objf` and `fit_final$objf` is a useful sanity check: the values should be close. A large discrepancy suggests that SAEM had not fully converged, or that FOCEI found a different region of parameter space, possibly a local minimum. The mechanics of passing a prior fit as the starting point for a new run — including replacing the model or dataset — are described in @sec-refitting.
+
+## The Objective Function Value {#sec-ofv}
+
+The objective function value (OFV) is the central numerical output of population model fitting. Understanding how it is computed, and how that computation differs between methods, is essential for interpreting model comparison results correctly.
+
+### What the OFV Measures
+
+nlmixr2 reports the OFV as −2 times the log marginal likelihood:
+
+$$\text{OFV} = -2 \log L(\hat\theta; y)$$
+
+where $L(\hat\theta; y)$ is the likelihood of the observed data $y$ evaluated at the estimated parameters $\hat\theta$. The marginal likelihood integrates out the individual random effects $\eta$:
+
+$$L(\theta; y) = \int \prod_i p(y_i \mid \eta_i, \theta) \cdot p(\eta_i \mid \theta) \, d\eta_i$$
+
+This integral is generally intractable in closed form, which is why every estimation method uses a different approximation to evaluate it.
+
+### How Each Method Computes the OFV
+
+**FOCEI** approximates the log marginal likelihood using a first-order Taylor expansion of the integrand around each individual's conditional mode of $\eta_i$. The approximation is analytically tractable and gives a smooth objective function for gradient-based optimisation. The approximation error is small when the posterior distribution of $\eta_i$ is close to a normal distribution centred at its mode, which is usually true when random effects are modest in magnitude. `fit$objf` after a FOCEI fit is this approximated −2LL.
+
+**Laplace** uses a more accurate curvature estimate. Rather than a purely numerical second-order Hessian, nlmixr2 computes the first-order numeric derivative of the exact likelihood gradient. This generally produces a better log-likelihood approximation than FOCEI at similar speed, particularly when the posterior of $\eta_i$ is wider or more asymmetric. As with FOCEI, `fit$objf` reports this approximated −2LL.
+
+**AGQ** numerically evaluates the marginal likelihood using `nAGQ` quadrature points rather than a single-point curvature approximation. As `nAGQ` increases, the approximation converges to the exact marginal likelihood. The OFV from AGQ therefore represents the most accurate likelihood estimate of any of the gradient-based methods, at the cost of substantially (!) longer run times.
+
+**FO and FOi** expand the integrand around the population typical values ($\eta_i = 0$) rather than each individual's conditional mode. This is a coarser approximation than FOCEI, and the resulting OFV is less accurate and generally not comparable with those from FOCEI or above. These methods should not be used for model selection.
+
+**SAEM** is a different kind of algorithm: the stochastic EM iterations themselves do not directly maximise a tractable log-likelihood and do not produce a running OFV during fitting. After the algorithm converges, nlmixr2 automatically runs a final FOCEI step at the fixed SAEM parameter estimates to compute the OFV. This means the OFV stored in `fit$objf` after a SAEM fit is a FOCEI-approximated log-likelihood evaluated at the SAEM solution, not an independent estimate. If the SAEM and FOCEI OFVs for the same model are close, it is strong evidence that both methods converged to the same solution. If they differ substantially, one or both methods may not have converged ("substantially", in practice, means quite a large difference - if there's any doubt, compare the parameter estimates.).
+
+``` r
+fit_saem$objf    # FOCEI-approximated OFV at the SAEM parameter estimates
+fit_focei$objf   # FOCEI-approximated OFV at the FOCEI parameter estimates
+```
+
+### Interpreting OFV Differences
+
+The absolute value of the OFV has no useful interpretation. It depends on the dataset, sample size, and the likelihood approximation used. What matters is the difference in OFV between two models fitted to the same data with the same method.
+
+For nested models (one model is a special case of the other, obtained by fixing or removing parameters), the likelihood ratio test applies. Under the null hypothesis that the simpler model is correct, $\Delta\text{OFV}$ follows a chi-squared distribution with degrees of freedom equal to the number of additional free parameters in the more complex model:
+
+$$\Delta\text{OFV} = \text{OFV}_\text{simple} - \text{OFV}_\text{complex} \sim \chi^2_{df}$$
+
+A decrease of 3.84 OFV units for one additional parameter (or degree of freedom) corresponds to α = 0.05; a decrease of 10.83 corresponds to α = 0.001. These thresholds are commonly used as forward-selection and backward-elimination criteria in covariate model building (covered in @sec-covariate-modeling).
+
+For non-nested models (different structural assumptions or error models that cannot be reduced to one another), direct OFV comparison is not valid. Use AIC or BIC instead:
+
+``` r
+AIC(fit)   # OFV + 2 * number_of_parameters
+BIC(fit)   # OFV + log(n_observations) * number_of_parameters
+```
+
+AIC penalises model complexity less heavily than BIC; BIC tends to prefer simpler models, particularly in large datasets. Neither AIC nor BIC requires the models to be nested.
+
+### Comparing OFV Across Methods
+
+Because each method uses a different likelihood approximation, OFV values from different methods are not directly comparable for model selection purposes. Comparing the FOCEI OFV with the AGQ OFV for the same model reflects the difference in approximation accuracy, not a difference in model fit. The most accurate OFV estimate for a given model comes from AGQ, and the least accurate from FO. Within a single analysis, model comparison should always be conducted using the same estimation method.
+
+One practically important exception is the SAEM–FOCEI two-step workflow. Since SAEM reports a FOCEI-approximated OFV at the end, comparing the SAEM and FOCEI OFVs for the same model is meaningful: if they agree, the two algorithms converged to the same parameter point, and the FOCEI standard errors are reliable. If they disagree by more than a few units, re-examine the SAEM traces and ensure both methods have actually converged.
+
+## Method Comparison: Theophylline Benchmark {#sec-method-comparison}
+
+The theophylline single-dose dataset provides a reproducible, low-dimensional test case for comparing estimation methods. The model is a one-compartment oral PK model with three random effects (Ka, Cl, V) and additive residual error — simple enough that all methods should converge, but real enough to produce meaningful differences in run time and likelihood accuracy.
+
+Each method is run independently from the same starting values so that the elapsed times are directly comparable. For gradient-based methods (FOCEI, Laplace, AGQ), the SAEM estimates would normally be used as starting values in practice, making them faster than shown here; the independent runs below reflect worst-case cold-start behaviour. The same random seed is used wherever the algorithm is stochastic (SAEM) to ensure the results are reproducible.
+
+```{r}
+#| label: theo-benchmark
+#| cache: true
+
+theo_mod <- function() {
+  ini({
+    tka <- 0.48; label("Ka")
+    tcl <- 1.05; label("Cl")
+    tv  <- 3.50; label("V")
+    eta.ka ~ 0.25
+    eta.cl ~ 0.09
+    eta.v  ~ 0.09
+    add.sd <- 0.8
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv  + eta.v)
+    d/dt(depot)  = -ka * depot
+    d/dt(center) =  ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
+  })
+}
+
+# Extract key parameter estimates from a fit object
+get_est <- function(fit) {
+  tryCatch({
+    pf  <- fit$parFixedDf          # numeric data frame; parFixed is formatted strings
+    est <- setNames(pf[["Estimate"]], rownames(pf))
+    om  <- tryCatch(
+      diag(fit$omega),
+      error = function(e) c(eta.ka = NA_real_, eta.cl = NA_real_, eta.v = NA_real_)
+    )
+    data.frame(
+      Ka     = round(exp(est[["tka"]]), 2),
+      Cl     = round(exp(est[["tcl"]]), 2),
+      V      = round(exp(est[["tv"]]),  1),
+      add_sd = round(est[["add.sd"]],   3),
+      BSV_Ka = round(om[["eta.ka"]],    3),
+      BSV_Cl = round(om[["eta.cl"]],    3),
+      BSV_V  = round(om[["eta.v"]],     3),
+      OFV    = round(fit$objf,          1)
+    )
+  }, error = function(e) {
+    data.frame(Ka = NA_real_, Cl = NA_real_, V = NA_real_, add_sd = NA_real_,
+               BSV_Ka = NA_real_, BSV_Cl = NA_real_, BSV_V = NA_real_,
+               OFV = NA_real_)
+  })
+}
+
+# Run one method and return a combined timing + estimates row.
+# seed: integer passed to set.seed() before fitting (for stochastic methods);
+#       NULL for deterministic methods.
+run_method <- function(label, est, ctrl = NULL, seed = NULL) {
+  if (!is.null(seed)) set.seed(seed)
+  t <- system.time(
+    fit <- tryCatch(
+      if (is.null(ctrl)) nlmixr(theo_mod, theo_sd, est = est)
+      else               nlmixr(theo_mod, theo_sd, est = est, control = ctrl),
+      error = function(e) NULL
+    )
+  )
+  cbind(
+    data.frame(Method = label, Time_s = round(t["elapsed"], 1),
+               stringsAsFactors = FALSE),
+    get_est(fit)
+  )
+}
+
+cmp <- rbind(
+  run_method("SAEM",           "saem",    saemControl(print = 0),    seed = 42),
+  run_method("FOCEI",          "focei",   foceiControl(print = 0)),
+  run_method("Laplace",        "laplace", laplaceControl(print = 0)),
+  run_method("AGQ (nAGQ = 2)", "agq",     agqControl(print = 0)),
+  run_method("FO",             "fo",      foControl(print = 0)),
+  run_method("FOi",            "foi",     foiControl(print = 0))
+)
+
+knitr::kable(
+  cmp, row.names = FALSE,
+  col.names = c("Method", "Time (s)", "Ka (h\u207b\u00b9)", "Cl (L/h)", "V (L)",
+                "add.sd", "\u03c9\u00b2 Ka", "\u03c9\u00b2 Cl", "\u03c9\u00b2 V", "OFV"),
+  caption   = "Estimation method comparison on the theophylline single-dose dataset (12 subjects, 132 observations). All methods run cold from the same initial estimates. nlme is excluded: its PNLS solver does not reliably support ODE-based models."
+)
+```
+
+SAEM, FOCEI, Laplace, and AGQ all recover the same population parameter values to two significant figures, confirming that the likelihood surface is unimodal for this dataset. The OFV decreases slightly from FOCEI to Laplace to AGQ as the likelihood approximation improves, but the differences are small under normal random effects — consistent with the theophylline-based simulation study described in @sec-laplace-agq. FO and FOi produce visibly different estimates, particularly for BSV, illustrating why they should not be used for final results. Run times will vary by hardware; the relative ordering is more informative than the absolute values.
+
+**Why is the SAEM OFV different from the others?** SAEM and the FOCEI-family methods report −2LL, but they compute the likelihood integral using fundamentally different approximations. FOCEI, Laplace, and AGQ are deterministic and produce a smooth, analytically tractable approximation of the log-likelihood that can be compared directly between those three methods. SAEM evaluates the OFV using a Monte Carlo (stochastic) approximation of the same integral: the value depends on the current MCMC state and is noisier than the gradient-based methods, even at convergence. As a result, the SAEM OFV and the FOCEI OFV should not be compared numerically, even for the same model and data. If SAEM has converged to a good solution and FOCEI is warm-started from it, the FOCEI OFV will typically be slightly lower (more negative), not because the model improved, but because the approximation changed. For model selection by OFV, always compare fits from the same method.
+
+## Convergence Diagnostics {#sec-convergence-diagnostics}
+
+A fit that completes without an error is not necessarily a good fit. Before using any results, check four things. The accessors used here — `fit$message`, `fit$objf`, `fit$gradNorm`, `fit$parFixed`, `fit$omega` — are described fully in @sec-convergence-accessors and @sec-param-estimates.
+
+**Convergence message.** `fit$message` reports the optimiser's convergence status. A message indicating successful convergence is required; anything else warrants investigation.
+
+**Objective function.** `fit$objf` should be finite. An `NA` or `Inf` value means the likelihood could not be evaluated, usually due to a model or data problem.
+
+**Parameter estimates.** Inspect `fit$parFixed` and `fit$omega`. Estimates sitting at parameter bounds, or omega values near zero, often indicate over-parameterisation, inappropriate initial estimates or boundaries, or identifiability problems.
+
+**Gradient norm.** For gradient-based methods, `fit$gradNorm` should be small. Values below 0.01 are generally acceptable; larger values mean the optimiser stopped before reaching a stationary point.
+
+For SAEM fits, the trace plots (`plot(fit_saem)`) are the primary convergence tool. Check that all parameters have stabilised during the accumulation phase and are not still drifting at the end.
+
+### Common problems and solutions
+
+**SAEM traces not stabilising.** Increase `nBurn` and `nEm`. If traces are highly variable, try increasing `nmc` (more MCMC chains per iteration). Also check whether model mis-specification — wrong structural model, wrong units, outlying observations — is causing extreme parameter values during burn-in.
+
+**FOCEI hits maximum iterations.** Use SAEM estimates to warm-start: `nlmixr(fit_saem, est = "focei")`. If it still fails after warm-starting, increase `maxOuterIterations`. Persistent failure to converge after warm-starting with good SAEM estimates usually indicates a model problem rather than an algorithm problem — the model may be over-parameterised or poorly identified.
+
+**Parameters at bounds.** If a parameter estimate lands exactly on a bound, the bound is too tight or the model is over-parameterised. Relax the bound or, better, reparameterise so the bound is not needed. Hitting the lower bound on an omega parameter is a sign that the corresponding random effect may not be supported by the data.
+
+**Covariance step failure.** If standard error calculation fails, try `covMethod = "r"` (R-matrix only) or `covMethod = ""` to skip it entirely. A failed covariance step often signals that the model is too complex for the data — the information matrix is near-singular.
+
+**Large discrepancy between SAEM and FOCEI OFVs.** Run SAEM with more iterations and inspect the trace plots carefully. If SAEM is well-converged and the discrepancy persists, try re-running FOCEI from perturbed starting values to check whether FOCEI is finding a local minimum. For SAEM, running with multiple seeds is a practical stability check:
+
+``` r
+set.seed(123)
+fit_a <- nlmixr(my_model, data, est = "saem", control = saemControl(print = 0))
+set.seed(456)
+fit_b <- nlmixr(my_model, data, est = "saem", control = saemControl(print = 0))
+
+# Compare — should be close if SAEM is stable
+fit_a$objf
+fit_b$objf
+```
+
+## ODE Solver Settings {#sec-ode-settings}
+
+For models with ODEs, the solver settings passed via `rxControl()` can affect both speed and accuracy of estimation. The defaults are appropriate for most PK models, but complex or stiff systems may benefit from adjustment. All FOCEI-family and nlme control functions accept an `rxControl` argument; for SAEM, solver settings are passed via `saemControl(rxControl = ...)`.
+
+``` r
+fit <- nlmixr(my_model, data, est = "focei",
+              control = foceiControl(
+                rxControl = rxControl(
+                  atol = 1e-8,
+                  rtol = 1e-6
+                ),
+                print = 0
+              ))
+```
+
+Loosening tolerances (`atol` and `rtol`) speeds up estimation at the cost of numerical accuracy; tightening them improves accuracy but increases the cost of each ODE solve. To confirm which solver settings were actually used during a fit, inspect `fit$rxControl` (see @sec-fitting-output). ODE solver options are discussed in more detail in @sec-solving-odes.
+
+## Summary
+
+SAEM and FOCEI cover the vast majority of pharmacometric analyses. SAEM is robust to poor starting values, handles large numbers of random effects well, and is the most reliable first choice for complex models. FOCEI is deterministic and produces well-calibrated standard errors, but its inner optimiser scales poorly with the number of ETAs and is sensitive to starting values. The two can be used independently or in sequence: SAEM first for robust estimation, then FOCEI warm-started from SAEM for a final gradient-based solution. The right choice depends on model complexity, the number of random effects, and data characteristics — not on a fixed protocol.
+
+Laplace (`est = "laplace"`) improves on FOCEI's first-order likelihood approximation at similar computational cost, and is worth using when OFV accuracy matters for model comparison. AGQ (`est = "agq"`) provides further accuracy by evaluating the marginal likelihood at multiple quadrature points; it is most valuable for non-normal observation models and should be avoided when ETAs are numerous or ODE solving is slow, because the computation scales as nAGQ\^n_η per subject. FO and FOi are available for quick exploratory checks only and should never be used for final results.
+
+Every estimation method exposes a dedicated control function — `saemControl()`, `foceiControl()`, `laplaceControl()`, `agqControl()`, `foControl()`, `foiControl()`, and `nlmeControl()` — through which convergence criteria, covariance methods, ODE solver options, and output verbosity can all be configured. `laplaceControl()` and `agqControl()` inherit the full `foceiControl()` parameter set; `foControl()` and `foiControl()` do the same and add `posthoc` to control whether individual conditional estimates are computed after the population step.
+
+The OFV reported by SAEM is not directly comparable to the OFV from FOCEI-family methods: SAEM uses a stochastic Monte Carlo approximation of the likelihood while FOCEI, Laplace, and AGQ use deterministic analytical approximations. Always compare fits by OFV within the same estimation method.
+
+Always verify convergence before reporting results. For SAEM, inspect the trace plots; for FOCEI, check the convergence message and gradient norm. A comparison of SAEM and FOCEI objective functions — when both are run on the same model — provides a useful cross-check, but remember that a numerical difference between the two is expected and does not indicate a problem.
+
+Further reading: @Kuhn2005 describe the SAEM algorithm and prove its convergence properties; @BealSheiner1982 derive the FOCE approximation and its statistical foundations. @Schoemaker2019 benchmark SAEM and FOCEI in an earlier version of nlmixr against NONMEM and Monolix.
+
+In the next chapter (@sec-exploratory-analysis), we explore the raw data graphically before fitting — concentration–time profiles, dose linearity, censoring burden, and covariate effects. Model fitting mechanics are covered in @sec-fitting-output, and diagnostic evaluation of the fitted model in @sec-model-diagnostics.

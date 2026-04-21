@@ -1,0 +1,460 @@
+# Reporting and Documenting Results {#sec-reporting-results}
+
+A complete pharmacometric analysis does not end when the final model converges. The value of a population PK analysis depends on whether it can be assessed, reproduced, and acted upon by others—whether a co-author reviewing a manuscript, a regulatory assessor evaluating a submission, or a colleague reproducing results two years later. The authoritative framework for how such analyses should be planned, documented, and reported is ICH M15 (EMA/CHMP/ICH/496426/2024) [@ich_m15_2024], the international guideline on model-informed drug development adopted in January 2026 and effective July 2026 across ICH regions. Two jurisdiction-specific documents provide additional implementation guidance: the EMA guideline on reporting the results of population pharmacokinetic analyses (CHMP/EWP/185990/06) [@ema_popPK_2007] and the FDA draft guidance for industry on population pharmacokinetics (July 2019) [@fda_popPK_2019]. The three documents overlap substantially but differ in structure, emphasis, and some specific requirements. Where the EMA or FDA guidelines add requirements not addressed in ICH M15, those requirements apply within their respective jurisdictions; where they conflict with ICH M15, ICH M15 takes precedence.
+
+The regulatory documents build on a longer history of industry good practice development. The most comprehensive pre-regulatory articulation of these principles is the EFPIA MID3 Workgroup white paper by Marshall et al. [-@marshall_good_2016], which established planning and documentation good practices for what the authors termed Model Informed Drug Discovery and Development (MID3). That document introduced the distinction—central to the entire framework—that R&D decisions should be *informed* rather than *based* on model outputs: models support and discipline the decision-making process but do not replace the judgement of the decision-maker. It also introduced a structured approach to assumption documentation, a risk-calibrated framework for QC and verification effort, and a three-tier classification of analysis business value that anticipates the Model Risk concept later codified in ICH M15. Where this chapter describes regulatory requirements, Marshall et al. provide the industry good practice reasoning behind them.
+
+## The MIDD Assessment Framework {#sec-midd-assessment}
+
+ICH M15 introduces a structured framework for model-informed drug development (MIDD) built around the concept of model risk. Before a model is developed or applied, the intended use must be formally characterised in an Assessment Table that captures, for each analytical question, how much the model influences the regulatory or clinical decision and what happens if that decision is wrong. This is not a bureaucratic formality: the Assessment Table is what makes a model analysis defensible rather than merely statistical, because it forces the analyst to state in advance what the model must accomplish and how good it must be to accomplish it.
+
+Each row of the Assessment Table contains a Question of Interest (QoI)—a specific, answerable question such as "what is the effect of renal impairment on warfarin clearance and AUC?"—and a Context of Use (CoU)—the specific role the model plays in answering it, such as "population PK model used to estimate covariate effect on clearance in phase 3 patients." Model Influence captures how much the model's output drives the decision; Consequence of Wrong Decision captures the patient or regulatory impact if the model-informed decision proves incorrect. Model Risk is the combination of these two dimensions: a high-influence model informing a decision with serious consequences for patients carries high model risk, and must be evaluated with correspondingly greater rigour than a low-risk exploratory analysis.
+
+From the Model Risk assessment, the analyst derives Technical Criteria—pre-specified, quantitative performance thresholds that the model must meet to be considered adequate for its intended use. Technical Criteria are part of the Model Analysis Plan (MAP) and are established before analysis begins. A high-risk application might require that the bootstrap success rate exceed 90%, that the condition number remain below 1000, and that the pcVPC show no systematic bias in any relevant subgroup; a low-risk descriptive analysis might require only acceptable visual GOF. Pre-specifying the criteria is what separates an honest assessment of model adequacy from a post-hoc rationalisation. After the analysis is complete, the Assessment Table is updated with Model Impact—whether the model actually changed the decision—providing a retrospective account of the model's contribution.
+
+The Model Risk concept formalises an intuition that the pharmacometrics community had developed before ICH M15 was written. Marshall et al. [-@marshall_good_2016] proposed a three-tier categorisation of MID3 business value for internal decision-making: analyses that *describe* (Low category—consistent with standard reporting, limited impact at the next decision point), analyses that *inform* (Medium category—extend beyond standard reporting and will be supplemented by future evidence), and analyses that *replace* the need for additional experimental or trial data (High category—MID3 inference alone can address the strategic question). The appropriate level of documentation, verification effort, and validation rigour was calibrated to this tier. The ICH M15 Model Risk framework translates this into the Assessment Table: Influence and Consequence determine Model Risk, and Model Risk determines the Technical Criteria against which adequacy is judged. The practical implication is the same: a population PK analysis used to approve an untested dosing regimen for a narrow-therapeutic-index drug requires more rigorous planning and documentation than one used to characterise typical PK for internal dose-selection discussions, and the difference is determined before the analysis begins rather than decided retroactively based on what the results turned out to be.
+
+## The Model Analysis Plan {#sec-analysis-plan}
+
+ICH M15 formalises the prospective analysis plan as the Model Analysis Plan (MAP). The MAP is the pre-specified document that governs the entire model development process and must be finalised before any model fitting begins. Its purpose is to establish accountability for analytical decisions that are easily rationalised post hoc once the results are known, and to provide the context against which the final Model Analysis Report (MAR) will be evaluated.
+
+The MAP must contain the Assessment Table described above, because the Technical Criteria and evaluation strategy are derived from it. It must state the objectives and Questions of Interest; describe the studies and populations from which data originate; specify how many subjects are included and whether sampling is rich or sparse; define procedures for handling missing data and outliers; name the software, estimation method, and version to be used; describe the overall modelling strategy; list the structural models to be evaluated; specify the variability models; and enumerate the candidate covariates with a biological or pharmacological rationale for each. The covariate selection algorithm and the significance thresholds for each step must also appear in the MAP. The FDA guidance notes that stepwise covariate modelling, the full covariate model approach, and the Lasso are all valid approaches, and that the justification for the chosen approach belongs in the MAP, not discovered post-hoc. The EMA requires the MAP to be retained as an appendix to the final report so that deviations can be identified and explained.
+
+When the analysis is conducted in R using nlmixr2, the MAP naturally includes the version of R, the version of nlmixr2, and any key dependencies such as rxode2 or babelmixr2. These are recoverable after the fact using `sessionInfo()`, but recording them in the MAP avoids ambiguity if package updates occur during a long analysis.
+
+Marshall et al. propose a structured assumption documentation approach that should be a formal MAP component. Not every modelling assumption warrants documentation—the routine choices inherent in any NLME analysis (that random effects are normally distributed, that the residual error model is multiplicative) need not be itemised. What the MAP must identify are the important assumptions that could affect the key conclusions: those that are non-obvious, that depend on prior information not in the current dataset, or that fill knowledge gaps where no direct experimental evidence exists. Marshall et al. classify these into five categories: *pharmacological* assumptions (for example, fixing the Hill coefficient to 1 based on a mechanistic prior); *physiological* assumptions (for example, treating patients as pharmacokinetically equivalent to healthy subjects once age and weight are accounted for); *disease-related* assumptions (for example, treating disease progression as linear at a rate derived from the literature rather than estimated from the current sparse dataset); *data* assumptions (for example, that BLQ observations can be omitted because they constitute fewer than 20% of the total concentrations); and *mathematical or statistical* assumptions (for example, that clearance variability in the paediatric population is comparable in magnitude to the adult population).
+
+For each important assumption, the MAP should record the justification, whether the assumption is established in the literature or new to this analysis, whether it is testable with available or future data, and—if testable—the planned approach to test it. For non-testable assumptions, a sensitivity analysis must be pre-specified that evaluates the impact on the primary outputs if the assumption proves incorrect. An assumption that the Emax model is more physiologically appropriate than a linear model cannot be tested against the current sparse data but can be explored by simulating the clinical implications of each competing model and comparing the dose regimens they imply. The MAP should state that this comparison will be performed and the threshold at which the two models would be considered clinically meaningfully different. Deviations from the planned approach—assumptions that could not be tested as anticipated, sensitivity analyses that were added in response to unexpected findings—must be described and justified in the MAR. The appropriate level of documentation overall is calibrated to the intended use: analyses conducted exclusively for internal go/no-go decisions require a concise plan memo and abbreviated report; analyses intended for regulatory interaction require fully structured MAP and MAR documentation with formal QA procedures. The linkage between input data, data transformations, model code, and conclusions must be traceable at all documentation levels.
+
+## Report Structure {#sec-report-structure}
+
+ICH M15 specifies the Model Analysis Report (MAR) as the primary output document, with eight sections: Executive Summary, Introduction, Objectives, Data and Methods, Results, Discussion, Conclusions, and Appendices. The EMA guideline specifies seven sections—Summary, Introduction, Objectives, Data, Methods, Results, Discussion—separating Data and Methods into two sections and omitting Conclusions as a distinct section. The FDA guidance specifies nine sections: Executive Summary, Synopsis, Introduction, Data, Methods, Results, Discussion, Conclusions, and Appendix. For an independent perspective on report structure and content requirements from an industry working group, see also Dykstra et al. [@dykstra_reporting_2015], whose reporting guidelines for population pharmacokinetic analyses complement the regulatory documents and were developed contemporaneously with the EFPIA MID3 framework. The ICH MAR structure takes precedence; the key practical differences are as follows.
+
+ICH M15 combines Data and Methods into a single section, reflecting that data handling decisions—exclusion rules, LOQ treatment, covariate derivation—are methodological choices that cannot be cleanly separated from the statistical model. The FDA requires a two-layer opening with a separate Synopsis presenting results as their effect on clinical exposures rather than PK variables—the distinction between "clearance was 15% lower in patients with mild renal impairment" and "AUC was 20% higher in patients with mild renal impairment" is exactly what the FDA Synopsis is designed to enforce. This is a US-jurisdiction requirement not mandated by ICH M15, though the Executive Summary in the ICH MAR serves an equivalent function for key findings. The FDA also requires a separate Conclusions section as a short plain-language summary, which is consistent with the ICH MAR structure; the EMA does not have an equivalent separate section.
+
+Both agencies and ICH M15 require that the report contain enough information to allow an independent analyst to reproduce the analysis. For nlmixr2 submissions this means providing the data, the model code, and all intermediate datasets in a form traceable from input to output. ICH M15 explicitly requires that user-generated code for the relevant models be included in the appendix of the MAR—a stricter and jurisdiction-independent requirement that applies regardless of whether the submission is to EMA or FDA.
+
+Marshall et al. recommend adding an *Assumptions* section as a distinct named section in the MAR, separate from and following the Methods section. The Methods section documents what was done; the Assumptions section documents the non-obvious premises that underpin the conclusions—the important testable and non-testable assumptions identified in the MAP, together with the results of the planned sensitivity analyses and tests. Marshall et al. address this section to all readers rather than only to technical reviewers, because the key caveats that affect the clinical interpretation of results—the limits of the covariate range, the reliance on a literature-derived disease-progression rate, the handling of BLQ data—are decisions that a non-technical decision-maker reading the executive summary and discussion should be aware of. Placing assumption documentation only within the Methods section risks burying the most important limitations in technical prose that non-technical readers skip. Whether implemented as a named section or as a prominently placed subsection of Discussion, the practical goal is that assumption limitations be visible and legible to the full intended audience of the report.
+
+## Data Description {#sec-data-description}
+
+The combined Data and Methods section must state the total number of subjects and the total number of observed concentrations included in the analysis. These counts should reflect what was actually used in estimation, after any exclusions. The FDA adds a requirement absent from the EMA guidance: the data section must explicitly distinguish between all available data and the final data used for model building and evaluation, and must give reasons for not including studies that had available and potentially informative data. Where data from a study were excluded because of a known bioanalytical problem or a protocol deviation, that reason must be stated and referenced to the original study report. The LOQ should be reported for each study and for each bioanalytical method if different methods were used across studies; LOQ samples must be counted separately from quantifiable observations.
+
+Raw data should be plotted on both linear and log-linear scales. Lines connecting observations from the same subject are useful for visualising individual PK behaviour in rich datasets; in sparse designs, points alone are acceptable. These plots serve as a visual data audit and allow the reader to identify obvious outliers, dose-dependency, or atypical profiles before any modelling output is presented.
+
+Continuous covariates should be summarised as histograms or box plots, with means, medians, and ranges tabulated. Categorical covariates require frequency tables. The FDA is more specific than the EMA or ICH M15 on the covariate range requirement: covariates cannot be claimed to be influential or non-influential if the range is narrow for continuous covariates or the category size is inadequate for categorical covariates. If dosing recommendations will be proposed for categories defined by cutpoints of a continuous covariate—mild, moderate, and severe renal impairment, for example—the covariate range in the dataset should span the full range of each category. Correlations between covariates should be reported because collinearity can make it impossible to separate the effects of two covariates that are highly correlated; body weight and Cockcroft–Gault creatinine clearance are the canonical example in pharmacometrics.
+
+The method used to derive any calculated covariates must be stated and ideally included as executable code. Missing covariate data requires explicit handling: when values are carried forward, replaced by a population median, or imputed by another method, the approach and the number of affected records must be reported. Data below the LOQ should be handled by a pre-specified method—omission, imputation at LOQ/2, or an M3/M4 likelihood-based approach—with the choice justified. Missing dose and sample times should also be described.
+
+## Methods {#sec-methods}
+
+The Methods component of the combined Data and Methods section should describe what was done, not merely what was intended in the MAP. Where the analysis departed from the MAP, the departure must be clearly identified and explained.
+
+### Structural and Covariate Models
+
+The choice of candidate structural models should be justified by prior knowledge of the drug's disposition. Mathematical notation must be provided for the selected model, making the parameterisation unambiguous. The FDA requires equations for all tested covariate relationships, not only those retained in the final model; this allows the assessor to verify that the full exploration was conducted. The form of each covariate relationship—power model, proportional model, linear model, piece-wise linear—must be stated, and the reference covariate value for each parameter must be defined. If parameters are back-transformed or reported in units different from those in the model output, the transformation equations must be provided. For allometric scaling of clearance to body weight, the methods section must state the reference weight and whether the exponent was fixed or estimated.
+
+The choice of covariate selection strategy requires explicit justification. Stepwise covariate modelling is the most widely used approach: forward inclusion at p \< 0.05 (ΔOFV \> 3.84 for one degree of freedom) followed by backward elimination at p \< 0.01 (ΔOFV \> 6.63). The full covariate model approach—estimating all candidate covariate effects simultaneously and making decisions based on parameter precision and clinical relevance rather than stepwise significance—avoids some of the multiple testing problems of stepwise selection but requires larger datasets. The Lasso provides a penalised regression alternative that can handle many candidate covariates simultaneously. Whichever approach is used, the justification must appear in the MAP and be referenced in the MAR.
+
+### Variability Models
+
+The between-subject variability structure requires explicit description: which parameters carry random effects, whether the omega matrix has diagonal or block structure, and how inter-occasion variability was handled if the data included multiple occasions. Ignoring large between-occasion variability can lead to biased population parameter estimates; when IOV is likely to be substantial—for example in dose-escalation designs where bioavailability may differ between occasions—the methods section should explain why IOV was or was not included. The residual error model must be specified with the corresponding mathematical expression.
+
+### Outlier Handling
+
+The FDA makes an important distinction that the EMA does not draw explicitly: outlying data points and outlying individuals require different treatment. Individual data points that are suspected outliers can be excluded during model development, but the influence of those exclusions must be evaluated by refitting the final model to the complete dataset. Removing suspected outlying individuals from the analysis is generally discouraged unless the reason is a protocol violation or other verifiable external cause. The criteria for identifying outliers—for example, \|CWRES\| \> 5—must be pre-specified in the MAP. The number of excluded observations and the identities of any excluded subjects must be clearly documented in the report and in the dataset, and the effect of exclusions on the final parameter estimates must be reported as a sensitivity analysis.
+
+### Verification, Validation, and Applicability Assessment
+
+ICH M15 restructures model evaluation around three distinct and sequential activities: Verification, Validation, and Applicability Assessment. These formalise and replace the less precisely defined concepts in the earlier EMA and FDA guidance, and each must be addressed explicitly in the MAR.
+
+Verification confirms that the code correctly implements the intended model. It is not a statistical evaluation of model fit; it is a quality assurance step that establishes that the equations in the model code match those documented in the MAR, that the software system is valid and traceable, and that the analysis has undergone independent review. For nlmixr2-based analyses, verification encompasses confirming that the nlmixr2 model function encodes the structural model described in the methods section, that the version of nlmixr2 and rxode2 used has been validated for the intended estimation methods, and that a second analyst has confirmed the code produces the stated outputs on the stated data. This step is often skipped in practice but is a formal requirement under ICH M15 and should be documented in both the MAP and the MAR.
+
+Marshall et al. propose a risk-based framework for calibrating the level of QC and verification effort that is particularly useful for deciding where to invest independent review time. Three dimensions determine the risk level of a given analysis component: the probability that an error was introduced during its creation, the probability that such an error would remain undetected by routine checks, and the potential impact on the conclusions if the error is not caught. Code that generates standard GOF plots is low-risk across all three dimensions—errors produce visually nonsensical output that would be caught immediately during routine review, and a GOF plot error does not affect the parameter estimates—and requires only basic testing such as confirming the script finishes without error messages and the output matches the preceding tabular results. A pcVPC combined with a final covariate model is medium-risk—a subtle parameterisation error could produce a plausible-looking but incorrect VPC, and if the error is in the covariate relationship it could affect the primary conclusions—and warrants code review by a second analyst checking the implementation against the MAP specification. Simulation code used to predict exposures at doses or in subpopulations outside the investigated range is high-risk—errors cannot be validated against observed data, and the output may be used directly to support a label claim—and should be independently re-programmed by a second analyst who then compares results. This stratification of verification effort, calibrated to Model Risk, ensures that the most consequential code receives the most rigorous review without imposing independent re-programming on every piece of analytical output.
+
+Validation demonstrates that the model adequately describes the observed data and can reliably predict future observations. The validation methods—GOF diagnostics, simulation-based diagnostics, bootstrap, external evaluation—are described in the MAP and their results reported in the MAR. ICH M15 makes explicit that the rigour of validation must be calibrated to the Model Risk: a model used to support a label change for a drug with a narrow therapeutic index requires more extensive validation than one used for exploratory characterisation. This calibration principle is the formal replacement for the FDA's "fit-for-purpose" framing: the Technical Criteria pre-specified in the MAP based on Model Risk define what adequate validation means for that specific analysis.
+
+Applicability Assessment evaluates whether a validated model is fit for its specific intended use. A model can describe the data adequately in the general sense—demonstrate acceptable GOF, a successful bootstrap, and good VPC performance—while still being inappropriate for a particular application. A model with high eta shrinkage in clearance may pass GOF diagnostics based on population predictions but fail to support individual exposure estimates for exposure-response analysis, because the EBEs are dominated by the prior distribution rather than individual data. A model that was estimated in adults may not be applicable for paediatric dose selection without additional evidence. The Applicability Assessment answers the question: given what we know about this model's performance, does it meet the Technical Criteria required for the specific use stated in the Context of Use?
+
+The methods section should enumerate all evaluation procedures to be used and map them to their role within the triad—which procedures serve Verification, which serve Validation, and which inform the Applicability Assessment. This mapping clarifies to the reviewer why each diagnostic was conducted and what conclusion it was designed to support.
+
+## The Run Record {#sec-run-record}
+
+The run record is the chronological documentation of all model runs during development. It is the audit trail that allows a reviewer to reconstruct every decision made during model building: which models were evaluated, in what order, what changed between runs, what the objective function value was, whether the minimisation was successful, and what conclusion was drawn at each step. ICH M15, the EMA guideline, and the FDA guidance all require it—the EMA and ICH MAR in the results section or appendix, the FDA explicitly in the appendix.
+
+A minimal run record entry contains a run identifier, a description of what changed from the previous run, the OFV, a convergence indicator, and a decision. Ambiguous abbreviations should be avoided; a run described only as "2cmt + ka lag" is less informative than "Two-compartment model with first-order absorption and estimated lag time added to run 05." Key parameter estimates should be included for important runs, particularly for candidate base models and the final model. If the dataset changes during the analysis—a common occurrence when bioanalytical reassays arrive or when data cleaning is updated—the run record should document which dataset version was used for each run.
+
+In R the run record is typically maintained as a plain-text or spreadsheet file updated as runs are completed. A structured data frame allows programmatic table generation:
+
+```{r run-record-table}
+#| eval: false
+run_record <- data.frame(
+  Run = 1:7,
+  Description = c(
+    "Base: one-compartment, first-order absorption, proportional error",
+    "Structural: two-compartment",
+    "Structural: three-compartment",
+    "Error: combined additive + proportional",
+    "BSV: add eta.ka",
+    "BSV: block omega CL-V1",
+    "BSV: diagonal omega CL, V1, ka (final base)"
+  ),
+  OFV = c(1345.2, 1312.5, 1311.8, 1309.7, 1298.4, 1295.1, 1296.3),
+  dOFV = c(NA, -32.7, -0.7, -2.8, -11.3, -3.3, 1.2),
+  nPar = c(5, 7, 9, 6, 8, 9, 9),
+  Converged = c(TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE),
+  Decision = c(
+    "Start",
+    "Accept (p<0.001)",
+    "Reject (no convergence)",
+    "Accept (p<0.05)",
+    "Accept (p<0.001)",
+    "Reject (p=0.07)",
+    "Accept (final base)"
+  )
+)
+
+knitr::kable(run_record,
+  col.names = c("Run", "Description", "OFV", "ΔOFV", "Params",
+                "Converged", "Decision"),
+  caption = "Base model run record"
+)
+```
+
+The covariate selection steps require a separate run record showing the results of each forward inclusion and backward elimination test. The FDA requires a comparison of parameter estimates from the base model to the final model—this is most efficiently presented as a single table with a column for each, allowing the reader to assess how much the covariate model changed parameter values and reduced between-subject variability.
+
+## Parameter Tables {#sec-parameter-tables}
+
+All three guidelines require all parameter estimates in the base model and the final model to be tabulated with their standard errors and confidence intervals. The FDA specifies that between-subject variability should be reported as CV% and precision should be reported as RSE% or 95% confidence interval—this is a specific formatting expectation that differs from the EMA's more general requirement for standard errors. Reporting only point estimates without uncertainty is not acceptable in a regulatory submission and gives an incomplete picture in any scientific communication.
+
+For fixed effects, estimates are usually reported on the natural scale even when estimated on the log scale. An estimate of `tcl = log(5)` with a standard error of 0.09 becomes CL = 5.0 L/h with an RSE of 9% (since the RSE for a log-transformed parameter equals the SE of the log-scale estimate expressed as a fraction). The nlmixr2 fit object provides the necessary components:
+
+```{r parameter-table}
+#| eval: false
+par_fixed <- fit$parFixedDf %>%
+  mutate(
+    Estimate_real = exp(Estimate),
+    CI_lower = exp(Estimate - 1.96 * SE),
+    CI_upper = exp(Estimate + 1.96 * SE),
+    RSE_pct = SE / abs(Estimate) * 100
+  )
+
+knitr::kable(
+  par_fixed %>%
+    select(Parameter = row.names(.), Estimate_real, SE, RSE_pct, CI_lower, CI_upper),
+  digits = c(0, 3, 4, 1, 3, 3),
+  caption = "Fixed effects parameter estimates"
+)
+```
+
+Between-subject variability is reported as variance (ω²) and as CV% (100 × √ω²% for small variances; the exact expression 100 × √(exp(ω²) − 1) for larger ones). Off-diagonal omega elements, when estimated, should be reported as both the covariance and the correlation coefficient.
+
+Shrinkage must appear alongside the random effect estimates. All three guidelines note the threshold of approximately 20–30% above which EBE-based diagnostics become unreliable. When eta shrinkage in a parameter exceeds this threshold, individual estimates of that parameter are dominated by the prior distribution rather than the individual data, and plots of ETAs versus covariates may no longer reveal true relationships. This must be reported explicitly so the reader can judge whether EBE-based covariate screening was informative. In the ICH M15 framework, high shrinkage is a direct input to the Applicability Assessment: it may limit the model's applicability for individual exposure-response analysis even when validation diagnostics are otherwise acceptable.
+
+```{r bsv-table}
+#| eval: false
+bsv_df <- data.frame(
+  Parameter     = rownames(fit$omega),
+  Variance      = diag(fit$omega),
+  CV_pct        = sqrt(diag(fit$omega)) * 100,
+  Shrinkage_pct = fit$shrink[names(diag(fit$omega)), "shrink"] * 100
+)
+
+knitr::kable(bsv_df, digits = c(0, 4, 1, 1),
+  caption = "Between-subject variability and shrinkage"
+)
+```
+
+A numerical metric that the FDA guidance highlights but is often omitted in practice is the condition number of the covariance matrix—the ratio of the largest to the smallest eigenvalue of the covariance matrix of the parameter estimates. A condition number above 1000 indicates that the data cannot support the estimation of one or more parameters, and the model should be simplified or the over-parameterised elements fixed. This diagnostic is also relevant to Verification: a model that produces implausible parameter precision should be reviewed for coding errors before the precision problem is attributed to the data.
+
+## Goodness-of-Fit Plots {#sec-gof-plots}
+
+All three guidelines specify the same minimum set of goodness-of-fit plots: DV versus IPRED; DV versus PRED; CWRES versus PRED; CWRES versus time (both time after dose and clock time if relevant); \|IWRES\| versus IPRED; and a histogram or QQ plot of the CWRES distribution. Individual concentration–time profiles overlaying IPRED and PRED for a representative subset of subjects are also required. For analyses using FOCEI—the default estimator in nlmixr2—CWRES should be used rather than WRES.
+
+The FDA adds requirements not explicit in the EMA guideline or ICH M15: distributions (histogram and QQ plots) of the ETAs, the correlations between ETAs, and plots of ETAs versus covariates before and after covariate inclusion. The ETA-versus-covariate comparison is the primary tool for verifying that the covariate model has absorbed the relevant relationships; if a trend in ETAs versus a covariate persists after the covariate is included in the model, the covariate relationship may be misspecified.
+
+The following code generates the four fundamental diagnostic panels:
+
+```{r gof-four-panel}
+#| eval: false
+fit_df <- as.data.frame(fit)
+
+p_dv_ipred <- ggplot(fit_df, aes(x = IPRED, y = DV)) +
+  geom_point(alpha = 0.4, size = 1.5) +
+  geom_abline(slope = 1, intercept = 0, colour = "red") +
+  geom_smooth(method = "loess", se = FALSE, colour = "blue",
+              linewidth = 0.8, linetype = "dashed") +
+  labs(x = "Individual predictions (mg/L)",
+       y = "Observed concentrations (mg/L)") +
+  theme_bw()
+
+p_dv_pred <- ggplot(fit_df, aes(x = PRED, y = DV)) +
+  geom_point(alpha = 0.4, size = 1.5) +
+  geom_abline(slope = 1, intercept = 0, colour = "red") +
+  geom_smooth(method = "loess", se = FALSE, colour = "blue",
+              linewidth = 0.8, linetype = "dashed") +
+  labs(x = "Population predictions (mg/L)",
+       y = "Observed concentrations (mg/L)") +
+  theme_bw()
+
+p_cwres_time <- ggplot(fit_df, aes(x = TIME, y = CWRES)) +
+  geom_point(alpha = 0.4, size = 1.5) +
+  geom_hline(yintercept = 0, colour = "red") +
+  geom_hline(yintercept = c(-2, 2), colour = "blue", linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, colour = "darkgreen",
+              linewidth = 0.8) +
+  labs(x = "Time (hours)", y = "CWRES") +
+  theme_bw()
+
+p_cwres_pred <- ggplot(fit_df, aes(x = PRED, y = CWRES)) +
+  geom_point(alpha = 0.4, size = 1.5) +
+  geom_hline(yintercept = 0, colour = "red") +
+  geom_hline(yintercept = c(-2, 2), colour = "blue", linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, colour = "darkgreen",
+              linewidth = 0.8) +
+  labs(x = "Population predictions (mg/L)", y = "CWRES") +
+  theme_bw()
+
+gridExtra::grid.arrange(p_dv_ipred, p_dv_pred,
+                        p_cwres_time, p_cwres_pred,
+                        ncol = 2)
+```
+
+A requirement that the FDA emphasises more strongly than the EMA is stratification of GOF plots by relevant subgroups. Global GOF plots that show acceptable performance across the full dataset can conceal systematic bias in specific subpopulations. If the model will be used to predict exposures in patients with severe renal impairment or in children, the GOF plots should be stratified by the relevant covariate so that performance in that subgroup is directly visible. Under the ICH M15 framework, subgroup-stratified GOF feeds directly into the Applicability Assessment: if the stated Context of Use is specifically about a subpopulation, the model's performance in that subgroup is a Technical Criterion, and the stratified GOF is the evidence against which it is assessed.
+
+Both agencies and ICH M15 require interpretation of each GOF plot in the report text. The assessor needs to know what patterns are present and how they were evaluated. Systematic trends in CWRES versus time after dose are the most common finding in structurally misspecified models; random scatter around zero with no systematic trend provides the strongest evidence of adequate fit.
+
+### Simulation-Based Diagnostics
+
+When shrinkage is high, EBE-based diagnostics (GOF plots that depend on IPRED or IWRES) become unreliable. Simulation-based diagnostics are not affected by shrinkage in the same way and are more informative under these conditions. The VPC is the most widely used: it compares model-predicted percentiles of the concentration distribution against observed percentiles over time. Systematic bias in the median VPC line indicates structural misspecification; discrepancy between predicted and observed spread indicates misspecification of the variability model.
+
+The prediction-corrected VPC (pcVPC), which normalises observations by the population prediction to remove dose and covariate heterogeneity, is particularly useful for datasets with multiple dose groups or covariate-dependent PK. The Numerical Predictive Check (NPC) quantifies the same comparison numerically rather than graphically. Both are mentioned explicitly in the FDA guidance as alternatives or supplements to the standard VPC.
+
+The VPC should be stratified by dose group, formulation, or covariate whenever the model is expected to behave differently across strata. A VPC that passes overall but fails in a specific subgroup indicates that the model does not meet its Technical Criteria for that subgroup's Context of Use, and the failure must be described, explained, and its implications for the Applicability Assessment stated explicitly.
+
+## Covariate Results {#sec-covariate-results}
+
+The covariate results section must document both the selection process and the final covariate model. EBE-based screening—plotting individual empirical Bayes estimates against covariates—is the most common initial step, but the report must note the shrinkage for each random effect and qualify the interpretation accordingly. When shrinkage is high, a covariate relationship can be obscured even when it is clinically meaningful, and a direct modelling approach that tests covariate effects without relying on EBEs is more appropriate.
+
+The stepwise selection results should appear in a table showing every covariate tested at each step, the ΔOFV, the degrees of freedom, the nominal p-value, and the decision. The FDA specifically requires a comparison of parameter estimates between the base model and the final model so that the impact of covariate inclusion on both the fixed effect values and the between-subject variability can be assessed.
+
+For the final covariate model, the parameter estimates should be presented both as model parameters and graphically as the predicted effect on the relevant PK parameter across the observed range of the covariate. A forest plot showing exposure ratios at the 5th and 95th percentiles of each covariate distribution, relative to the reference subject, is the standard presentation for regulatory submissions. The FDA guidance notes that forest plots generated with parameter uncertainty—using bootstrap samples rather than point estimates—are more informative than those generated from fixed-effect estimates alone, because they convey the precision of the covariate effect alongside its magnitude.
+
+If a covariate is tested and concluded to have no effect, a confidence interval for the estimated effect size is required by all three guidelines. A p-value alone is insufficient when a no-effect claim will appear in labelling. The confidence interval must be wide enough to exclude clinically meaningful effect sizes, and should be derived by a method that does not assume symmetry—bootstrap or profile likelihood. Under the ICH M15 Assessment Table, a no-effect conclusion that will support a labelling statement is a high-consequence decision, and the Technical Criteria should reflect that: the confidence interval bounds should be specified in the MAP before the analysis begins.
+
+## Final Model and Validation {#sec-final-model-validation}
+
+The final model description must include the complete mathematical specification, the full parameter table with standard errors and confidence intervals, a comparison to the base model parameter estimates, and a statement of how much covariate inclusion reduced between-subject variability. The fundamental GOF plots must be repeated for the final model; where the final model is identical to the base model, this should be stated and the base model plots can be referenced.
+
+Parameter uncertainty can be estimated by bootstrap, by log-likelihood profiling, or from the asymptotic standard errors of the Fisher information matrix. Substantial discrepancy between bootstrap-derived and asymptotic confidence intervals indicates that the asymptotic approximation is unreliable—this occurs most often in nonlinear models with small datasets, highly correlated parameters, or boundary constraints—and the bootstrap intervals should be preferred for reporting. The bootstrap success rate must be reported alongside the confidence intervals; a low success rate (below approximately 80%) should prompt investigation of model instability.
+
+External evaluation provides the strongest evidence for predictive performance when a holdout dataset or a replication study is available. The external predictions are generated using the final model parameters without re-estimation, and the predictions are compared against observations using metrics such as median prediction error (MPE, a measure of bias) and root mean squared prediction error (RMSPE, a measure of precision). Both the FDA and EMA note that external validation is particularly important when the model will be used to make dosing recommendations in a population that was underrepresented in the estimation dataset. Under ICH M15, the availability and results of external evaluation are part of the evidence base for the Applicability Assessment, and whether external evaluation is required at all is a question the MAP should answer when specifying the Technical Criteria for a given Context of Use and Model Risk level.
+
+## Simulations {#sec-simulation-reporting}
+
+The FDA guidance provides a useful taxonomy of simulation types that clarifies what variability components should be included depending on the purpose. Simulations based on fixed-effect estimates only characterise the typical individual: they show what concentration–time profile is expected for a subject with the reference covariate values. Importantly, predictions from the typical subject do not equal mean predictions across the population, because the nonlinearity of PK models means that the mean of log-normally distributed parameters does not produce the same prediction as the log of the mean parameter.
+
+Simulations that incorporate between-subject variability show the range of individual profiles expected in a population, and produce concentration distributions from which coverage statistics and probability of target attainment can be computed. Simulations that additionally incorporate parameter uncertainty—using bootstrap samples or covariance matrices to vary the fixed-effect estimates—show not only the between-subject spread but also the imprecision in the population parameters themselves. This is the appropriate simulation type for forest plots of covariate effects intended to show confidence bounds around the exposure ratio. When the purpose is to predict the observed range of concentrations in a future population, residual error should be added on top of BSV and parameter uncertainty.
+
+Simulations for dosing recommendations must be conducted in a population with realistic demographic variables. Demographic distributions can be obtained from external databases, generated by resampling with replacement from the observed study data, or by sampling the covariate distributions and their correlations estimated from the target population. The FDA emphasises that correlations between covariates must be preserved in simulations to avoid generating biologically implausible parameter combinations—simulating body weight and creatinine clearance as independent when they are correlated would produce subjects with unusual combinations of the two.
+
+The simulation protocol must be described in the MAP and the results reported in the MAR with sufficient detail that the simulation can be assessed and reproduced. All three guidelines require the description to include the number of simulated subjects, the number of Monte Carlo replications, the dose regimens evaluated, the covariate distribution of the simulated population, and the quantities derived. It is not sufficient to state only the conclusion of the simulation.
+
+## Labeling {#sec-labeling}
+
+The FDA guidance addresses the translation of population PK results into drug labelling—a topic the EMA guideline and ICH M15 do not cover in equivalent detail for US-specific label requirements. Results from population PK analysis are typically placed in the Clinical Pharmacology section of the label and summarised in the Specific Populations and Drug Interactions subsections. The FDA specifies that there is generally no need to state explicitly that the information comes from population PK analysis. More importantly, the FDA requires that labelling present results as their effect on clinically relevant drug exposures—AUC and Cmax—rather than as changes in PK parameters. A statement that "mild renal impairment decreased clearance by 15%" is less useful to prescribers than "AUC was 20% higher in patients with mild renal impairment compared to patients with normal renal function."
+
+The clinical relevance of any identified covariate effect should be interpreted in the context of the drug's exposure-response relationships for both efficacy and safety. This is a critical step that population PK analysis alone cannot complete: the PK model characterises the covariate effect on exposure, but whether that change in exposure warrants a dose adjustment depends on where the exposure falls relative to the exposure-response curve. In the ICH M15 framework, this translation from PK finding to labelling recommendation is a high-consequence decision, and the simulation and covariate analyses that support it should be assigned high Model Risk in the Assessment Table accordingly.
+
+## Electronic Submission {#sec-electronic-submission}
+
+The FDA guidance provides specific requirements for electronic submission of population PK analyses for NDA and BLA submissions. Population PK reports that support regulatory decisions should be included in eCTD module 5.3.3.5. All datasets and model files submitted for the base, final, and key intermediate models must be identical to those used to generate the outputs in the report appendices; any postprocessing steps used to produce summary statistics or derived exposure metrics must be documented through definition files, reviewer guides, or annotated code so that the reviewer can trace the output back to the source data.
+
+The full analysis report in module 5.3.3.5 is not the only required placement. The key results and clinical implications of the population PK analysis must also appear in the clinical pharmacology summary in module 2 of the eCTD. High-level results—covariate effects on exposure, dose adjustment recommendations, labelling implications—belong in module 2.7.2.1 (Background and Overview of Clinical Pharmacology Studies), with a fuller account of objectives, data, methods, and results in module 2.7.2.2 (Summary of Results of Individual Studies). When results from multiple population PK analyses are integrated across studies or subpopulations, the synthesis belongs in module 2.7.2.3 (Comparison and Analyses of Results Across Studies). The original synopsis should be provided in module 2.7.6 (Synopsis of Individual Studies). Population PK analyses where exposure-response is a primary rather than a supporting objective—those designed specifically to characterise dose-exposure-efficacy or dose-exposure-safety relationships—should be described in module 2.7.3 (Summary of Efficacy) or 2.7.4 (Summary of Safety) rather than module 2.7.2, because they are reviewed by different assessors and evaluated against different standards than clinical pharmacology studies. The distinction between 2.7.2 and 2.7.3/2.7.4 determines which review division at FDA, or which assessors at EMA, receives the analysis as part of their primary review package; misplacement can result in the analysis not being considered by the most relevant reviewers.
+
+ICH M15 adds an explicit and jurisdiction-independent requirement: user-generated code for the relevant models must be included in the appendix of the MAR. This is stronger than the FDA's existing guidance, which asks for code for non-standard figures but does not uniformly require all model code as appendix material. For nlmixr2-based analyses, the user-generated code that must appear in the appendix includes the model function, the `nlmixr()` call with all options specified, any post-processing scripts, and the code used to generate all tables and figures in the report. Including this code in the Quarto document itself—rather than as separate supplementary files—is the most reliable way to satisfy the ICH M15 requirement, because the code and its output remain co-located and version-controlled.
+
+Subject identifiers in the population PK dataset must be consistent with the identifiers in the individual clinical study report datasets. This traceability is essential when individual PK estimates—post-hoc clearance or volume values generated from the population PK model—are used as inputs to a sequential exposure-response analysis. If the identifiers are inconsistent across datasets, the linkage between PK model output and clinical outcomes cannot be verified; this is a failure of the Verification step under ICH M15 and must be resolved before submission.
+
+## Preparing Reports with Quarto {#sec-quarto-reports}
+
+The MAR should be reproducible: given the same data and code, another analyst should be able to regenerate every table and figure without manual intervention. Quarto documents are the recommended format within the R ecosystem for combining narrative text, executable R code, and output. A self-contained Quarto report eliminates transcription errors between analysis output and the report, ensures that version information is always current, and makes it straightforward to update results when the dataset is extended or a model is revised.
+
+A minimal Quarto analysis report contains a YAML header specifying the title, author, date, and output format; a setup chunk that loads all required packages and sets chunk options; sections corresponding to the eight-section ICH MAR structure; and a session information appendix generated by `sessionInfo()` that records the exact software environment. The model code should appear in the report verbatim—this directly satisfies ICH M15's requirement that user-generated code be included in the appendix, with no additional effort beyond normal Quarto authoring.
+
+```{r session-info}
+#| eval: false
+sessionInfo()
+```
+
+The FDA appendix requirement—methods and code for generating key figures—and the ICH M15 requirement for user-generated model code in the appendix are both naturally satisfied by a Quarto report, where the code that generates each figure and runs each model is embedded in the document alongside the output. Non-standard figures require annotation explaining what the key features are and how to interpret any trends or patterns.
+
+## Preparing Reports with nlmixr2rpt {#sec-nlmixr2rpt-brief}
+
+Quarto documents work well when the primary deliverable is a reproducible analysis record where code and output are co-located. For submissions that require Word documents or PowerPoint slide decks—a common requirement in regulatory and clinical settings—the `nlmixr2rpt` package [@nlmixr2rpt] provides a templated workflow that generates both formats directly from an nlmixr2 fit object.
+
+The package depends on `onbrand`, which handles document templates and organisational branding, and `officer`, which writes Word and PowerPoint files. The core workflow has three steps: load a template, populate it with results from the fit, and save the output.
+
+```{r nlmixr2rpt-basic}
+#| eval: false
+library(nlmixr2rpt)
+library(onbrand)
+
+obnd <- read_template(
+  template = "report_template.docx",
+  mapping  = "report_mapping.yaml"
+)
+
+obnd <- report_fit(
+  obnd    = obnd,
+  fit     = fit,
+  rptyaml = "report_fit.yaml"
+)
+
+save_report(obnd, output_file = "population_pk_report.docx")
+```
+
+Replacing the `.docx` template with a `.pptx` template in `read_template()` produces a PowerPoint presentation using the same three-step workflow. Both outputs can be generated in the same session by running the populate and save steps twice with different template objects.
+
+The `rptyaml` argument points to a YAML configuration file that specifies which figures and tables to include, their captions and titles, and the R expressions used to produce each element. The two lower-level functions `build_figures()` and `build_tables()` can be called independently to inspect or customise individual report elements before assembling the final document. Parameter estimates are handled by `gen_pest_table()`, which returns both a `flextable` object ready for document insertion and a data frame for further processing; the data frame includes columns for parameter name, estimate, standard error, RSE%, back-transformed confidence intervals, between-subject variability, and shrinkage.
+
+```{r nlmixr2rpt-tables}
+#| eval: false
+rptdetails <- yaml_read_fit(rptyaml = "report_fit.yaml", fit = fit)
+
+pest <- gen_pest_table(obnd = obnd, fit = fit, rptdetails = rptdetails)
+
+# flextable for insertion into the document
+pest$ft
+
+# data frame for further processing or custom tables
+pest$df
+```
+
+The YAML-driven approach allows institutional reporting standards to be encoded once and reused across analyses. A sponsor that has agreed on a standard GOF layout or parameter table format with a regulatory agency can capture that format in the template and YAML files, ensuring every subsequent submission uses identical formatting without manual adjustment. Covariates can be passed directly to `report_fit()` via the `cat_covars` and `cont_covars` arguments to override YAML defaults when a specific analysis differs from the template's assumptions.
+
+`nlmixr2rpt` and Quarto address different parts of the reporting workflow. Quarto is the better choice for the analysis record and source of truth—the document where model code appears verbatim alongside its output, satisfying the ICH M15 code-in-appendix requirement. `nlmixr2rpt` is the better choice when the deliverable must be a formatted Word report or slide deck conforming to a predefined institutional or submission template. In practice both are used together: the Quarto document serves as the reproducible record, while `nlmixr2rpt` generates the submission-ready formatted output from the same fit object.
+
+## Preparing Reports with PharmTeX {#sec-pharmtex}
+
+PharmTeX [@claussen_pharmtex_2021] is an open-source LaTeX framework designed specifically for submission-ready pharmacometric reports (pharmtex.org). Where Quarto generates HTML, PDF, or Word output from a single source document and `nlmixr2rpt` generates Word or PowerPoint output from an nlmixr2 fit object, PharmTeX targets the specific requirements of regulated pharmaceutical documents: approval pages, finalisation workflows that strip draft watermarks before submission, and automatic file traceability inventories. It is available for Windows and Linux under the AGPLv3 licence.
+
+A PharmTeX document is declared with `\documentclass{PharmTeX}` and a separate preamble file included via `\pmxinput{preamble.tex}`. The cover page is configured through a small set of commands:
+
+```latex
+\documentclass{PharmTeX}
+\pmxinput{preamble.tex}
+
+\doctype{Modeling Analysis Report}
+\doctitle{Population Pharmacokinetic Analysis of Warfarin}
+\docdate{\today}
+
+\begin{document}
+\maketitle
+```
+
+The `\doctype` field already uses ICH M15 MAR terminology. A Synopsis can be attached with `\synopsis{synopsis.tex}` and compiled independently using the `synonly` class option, which allows the synopsis to circulate for review without distributing the full report.
+
+The approval workflow is handled through two commands. `\docapprover{}` registers approvers and produces a `sigpage.pdf` containing signature lines. Once approvals are obtained, `\signaturepage{}` inserts the signed page in place of the blank signature block, and `\qapage{}` adds a QA statement. Finalisation is triggered with the F12 key in the PharmTeX editor: the watermark is removed, external hyperlinks are disabled, and the document is locked into a submission-ready state. The draft-to-final transition is a single deterministic action rather than a manual editing step, which reduces the risk of submitting a document still marked "Draft" or one with live hyperlinks that may not resolve in a reviewer's environment.
+
+### LIST OF ITEMS
+
+PharmTeX automatically generates a LIST OF ITEMS—an index of every file included in the document, together with each file's path and modification date. For a MAR submitted under ICH M15, this list directly satisfies the code-in-appendix and file traceability requirements: every dataset, model file, and analysis script that appears in the appendix is inventoried with a timestamp, giving the reviewer and the sponsor's quality unit an auditable record of what was current at submission. A Verification failure that traces to a mismatch between the listed model file and the documented equations becomes visible in the LIST OF ITEMS comparison between draft and final versions.
+
+### R and knitr Integration
+
+PharmTeX supports embedded R code through knitr. The path to the R executable is declared once in the document options:
+
+```latex
+%rpath=C:\Program Files\R\R-X.X.X\bin\x64
+```
+
+Inline expressions use `\Sexpr{}` and code chunks use standard Sweave syntax:
+
+```latex
+<<Run1>>=
+library(nlmixr2)
+fit <- nlmixr(model, data, est = "saem")
+summary(fit)
+@
+```
+
+This embeds the full analysis code in the document source and causes the output to be generated at compile time, satisfying the ICH M15 principle that model code and its output appear together in a single version-controlled record.
+
+### Direct nlmixr2 Integration
+
+PharmTeX provides a `\nlmixr{}` command that reads all output files in a specified nlmixr2 run folder and generates a `.tex` file containing formatted tables and listings:
+
+```latex
+\nlmixr{../analysis/run1}
+\pmxinclude{nlmixr-analysis-run1.tex}
+```
+
+The first command processes the run folder and writes `nlmixr-analysis-run1.tex`. The second includes it in the document. Because the generated file is derived directly from the run folder rather than copied manually, the parameter tables and model listings in the report are guaranteed to match the saved estimation output—eliminating a common source of transcription error where parameter values in the report body and in the appendix model file diverge.
+
+Delimiter-separated files can also be imported directly as formatted tables:
+
+```latex
+\pmxtable{results/parameter_table.csv}{comma}{C C C C}
+          {tab:params}{Parameter Estimates}
+          {Fixed-effect and variance parameter estimates from the final model.}{}
+```
+
+The column format argument (`C C C C`) follows standard LaTeX tabular specification, giving full control over alignment and width without requiring manual table construction.
+
+## Preparing Reports with the ISOP PMx Report Template {#sec-pmx-report-template}
+
+The ISOP PMx Report Template [@isop_pmx_template] is a community-maintained Quarto project published by the International Society of Pharmacometrics. Where writing a population PK report in plain Quarto requires the analyst to construct the document structure from scratch, the PMx template provides a pre-built starting point with the sections, metadata fields, and document appearance appropriate for a submission-ready MAR. It occupies a different position from nlmixr2rpt (which generates formatted output programmatically from a fit object) and from PharmTeX (which provides a full regulated-document production system in LaTeX): the PMx template is a structured authoring scaffold that the analyst populates with content.
+
+The template's ten substantive sections—Executive Summary, Introduction, Objectives, Data, Methods, Results, Discussion, Conclusion, References, and Appendices—map directly to the ICH M15 MAR structure and the FDA's nine-section layout. An eleventh file, `11_tips.qmd`, contains authoring guidance and can be excluded from the rendered output. The project is configured via `_quarto.yml`, which specifies the KOMA-Script `scrreprt` document class, Times New Roman fonts, standard submission margins, a blue-linked table of contents, and custom LaTeX partials for the title page and front matter. The cover page metadata is set in `index.qmd` and captures the fields a regulated document requires: report identifier, drug and study details, document status (DRAFT), and named authors, reviewers, and approvers. A confidentiality notice is included by default. PDF output is rendered with TinyTeX via `quarto render`; a `word-template/` directory provides a pre-formatted Word template for sponsors whose submission workflow requires a DOCX deliverable.
+
+Because the template is built on Quarto, R code chunks, inline `r` expressions, and all standard Quarto cross-referencing and figure-management features work without additional configuration. The analyst writes the analysis in the same environment used for the analytical record, and the rendered PDF is the MAR. There is no programmatic fit-object integration: parameter tables, GOF figures, and model listings must be generated by the analysis code embedded in the document, rather than being assembled automatically from a fit object as they are in `nlmixr2rpt` or via `\nlmixr{}` in PharmTeX. This places more responsibility on the analyst to write the reporting code but gives complete control over every table and figure in the document.
+
+The DRAFT watermark that appears during authoring is removed when the document status is changed before final render; there is no dedicated finalisation workflow or approval-page mechanism comparable to PharmTeX's F12 step and `sigpage.pdf`. Organisations with formal document management systems that require a QA statement or electronic approval record will need to add those elements separately. The template is an early-stage project—useful as a community-agreed starting point for the structure and appearance of a population PK MAR—and is likely to evolve as ISOP members contribute improvements.
+
+## Choosing a Reporting Tool {#sec-reporting-tool-choice}
+
+The four tools described in the preceding sections—plain Quarto, the ISOP PMx Report Template, `nlmixr2rpt`, and PharmTeX—address different parts of the reporting problem. The right choice depends on the required output format, how much of the report structure must be pre-specified, whether programmatic fit-object integration is needed, and what document-management formality the organisation requires. @tbl-reporting-tools summarises the main distinctions.
+
+| | Quarto | PMx Template | nlmixr2rpt | PharmTeX |
+|---|---|---|---|---|
+| **Output** | HTML / PDF / Word | PDF (Word option) | Word / PowerPoint | PDF |
+| **Pre-structured MAR sections** | No | Yes | Via Word template | Via `\doctype{}` |
+| **Programmatic fit integration** | No | No | Yes (`report_fit()`) | Yes (`\nlmixr{}`) |
+| **Approval page / QA workflow** | No | No | No | Yes (F12) |
+| **Automatic file inventory** | No | No | No | Yes (LIST OF ITEMS) |
+| **R code native** | Yes | Yes | Yes | Via `%rpath=` |
+| **Maintained by** | Posit | ISOP community | nlmixr2 team | C. H. Claussen |
+| **Licence** | MIT | Not stated | GPL-2 | AGPLv3 |
+
+: Comparison of semi-automated reporting tools for population PK analyses. {#tbl-reporting-tools}
+
+Plain Quarto gives the most flexibility and is the right choice for the analysis record—the document where model code appears verbatim alongside its output, satisfying the ICH M15 code-in-appendix requirement. Every other tool in the table either produces output from a Quarto source or benefits from a Quarto analytical record sitting alongside it. Quarto should be considered the foundation regardless of which delivery tool is used downstream.
+
+The PMx Report Template is the lowest-friction entry point for analysts who want a correctly structured, professionally formatted MAR without building the document layout themselves. Because it is Quarto-based, the transition from plain Quarto is minimal: clone or copy the template, replace the placeholder content, and render. It is the most appropriate starting point for organisations that do not yet have a reporting infrastructure and want a community-agreed baseline.
+
+`nlmixr2rpt` is the most appropriate choice when the required deliverable is a Word document or PowerPoint slide deck and the organisation has an established Office template that governs fonts, colours, and layout. Its core advantage is programmatic: `report_fit()` generates parameter tables, GOF figures, and model listings directly from the fit object without the analyst writing reporting code. This reduces transcription risk and enforces consistency across analyses. It is the weakest choice for submission PDFs, where Word-to-PDF conversion can introduce formatting inconsistencies that are difficult to control.
+
+PharmTeX is the most appropriate choice when the deliverable must be a PDF that meets the specific procedural requirements of a regulated document-management environment: sponsor-signed approval page, QA statement, and an automatically generated file inventory that can be audited against the submission content. The `\nlmixr{}` command eliminates the manual step of copying parameter estimates into the report body. The F12 finalisation step is a single deterministic action that removes the DRAFT watermark and disables hyperlinks, removing two common sources of submission error. The cost is a steeper initial setup and a dependency on a working LaTeX installation, which may be a barrier in organisations that have standardised on Office-based workflows.
+
+The tools are not mutually exclusive. A common workflow is to conduct and document the analysis in Quarto (satisfying the ICH M15 code-in-appendix requirement and providing the reproducible record), then generate the submission deliverable using whichever tool matches the required format: the PMx template or PharmTeX for a submission PDF, `nlmixr2rpt` for a Word report or slide deck. The Quarto document and the formatted deliverable both derive from the same fit object and the same analysis code, so they cannot diverge on the numbers.
+
+## Discussion {#sec-reporting-discussion}
+
+All three guidelines require the discussion to address how well the final model describes the data, interpret the clinical relevance of covariate effects, and describe how the results will be used. The FDA adds two requirements not made explicit in the EMA guideline or ICH M15: the discussion should compare the population PK results with those from stand-alone clinical pharmacology studies, noting any consistency or inconsistency; and it should assess alternative dosing regimens in the context of exposure-response analyses for both efficacy and safety.
+
+The consistency comparison is important because stand-alone renal impairment, hepatic impairment, and DDI studies provide controlled assessments that the population PK analysis—conducted in heterogeneous clinical trial populations with sparse sampling—may not fully corroborate. When the population PK and stand-alone study results agree, each reinforces the other. When they disagree, the discrepancy must be explained rather than ignored; reasons may include differences in the patient populations studied, differences in the covariate distribution, or limitations of one or both analytical approaches.
+
+The discussion should also address data adequacy: whether the covariate range was sufficient to support the conclusions drawn, whether the number of subjects in relevant subpopulations was adequate, and whether sampling was sufficient to characterise the parameters of interest. The FDA is explicit that covariates cannot be claimed as influential or non-influential when the data do not support the conclusion, and this judgement must be made in the discussion. Common limitations—restricted covariate ranges, sparse sampling, a single study population—should be acknowledged honestly. Acknowledging limitations is not a weakness in a report; failing to acknowledge them when they are apparent to a knowledgeable reviewer erodes confidence in the entire analysis.
+
+ICH M15 adds a forward-looking element not prominent in the earlier guidelines: the discussion should address the Model Impact—whether the analysis produced findings that changed any regulatory or clinical decisions, and what would have been decided differently in their absence. This retrospective completion of the Assessment Table provides evidence that the analysis had the intended value and closes the loop between the MAP and the MAR. In practice this means the discussion should state plainly which decisions were supported by the model's findings, and where the model's conclusions were consistent with or refined the prior understanding.
+
+When the study had substantial dropout, the discussion should address whether dropout was informative. Informative dropout—where subjects with higher or lower than expected concentrations were more likely to leave the study—can introduce bias into the parameter estimates.
+
+## Summary
+
+Population PK analyses intended for regulatory submissions must conform to ICH M15 (EMA/CHMP/ICH/496426/2024), the authoritative international guideline on model-informed drug development, effective July 2026 across ICH regions. The EMA guideline (CHMP/EWP/185990/06) and the FDA draft guidance (July 2019) provide jurisdiction-specific implementation requirements; where they conflict with ICH M15, ICH M15 takes precedence.
+
+ICH M15 introduces the Assessment Table as the central planning tool: each Question of Interest is assigned a Context of Use, a Model Influence rating, a Consequence of Wrong Decision rating, a Model Risk level derived from their combination, and a set of pre-specified Technical Criteria. Model Risk calibrates the rigour required for Verification, Validation, and Applicability Assessment—the three formal evaluation activities that replace the more loosely defined validation concepts in the earlier guidance. Verification confirms code correctness and software traceability; Validation demonstrates that the model describes the data; Applicability Assessment confirms the model meets its Technical Criteria for the specific Context of Use. ICH M15 explicitly requires user-generated model code in the appendix of the MAR, regardless of jurisdiction.
+
+The formal document types are the Model Analysis Plan (MAP), written prospectively before model fitting begins, and the Model Analysis Report (MAR), with eight sections: Executive Summary, Introduction, Objectives, Data and Methods, Results, Discussion, Conclusions, and Appendices. The FDA's Synopsis requirement and separate nine-section structure are US-jurisdiction-specific; the FDA's requirements for a run record, parameter tables with CV% and RSE%, stratified GOF plots, ETA distribution diagnostics, ETA-versus-covariate comparisons before and after covariate inclusion, pcVPC and NPC as shrinkage-robust diagnostics, forest plots with bootstrap uncertainty, and the simulation taxonomy (fixed effects only; plus BSV; plus parameter uncertainty; plus residual error) remain in force for US submissions and are consistent with the ICH M15 framework. Quarto documents naturally satisfy both the ICH M15 code-in-appendix requirement and both agencies' reproducibility requirements, because model code and its output are co-located in a single version-controlled document.

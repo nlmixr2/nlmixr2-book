@@ -1,0 +1,500 @@
+# babelmixr2, nonmem2rx, and monolix2rx {#sec-babelmixr2}
+
+The nlmixr2 ecosystem is not intended to live in isolation. Most pharmacometric groups have accumulated models, scripts, reports, and reviewer expectations around more than one tool. A sponsor may develop a model in nlmixr2, compare it with NONMEM for a regulatory package, receive a partner model in Monolix, or inherit a long-running NONMEM model library that needs to be simulated in R. The packages `babelmixr2`, `nonmem2rx`, and `monolix2rx` are the main bridges for that work.
+
+The direction of travel is important. `babelmixr2` starts from an nlmixr2/rxode2 model and helps run or export it through other engines, including NONMEM and Monolix. `nonmem2rx` and `monolix2rx` go the other way: they read external model files and translate them into rxode2-compatible model objects that can often be used in nlmixr2 workflows. Together they make cross-platform work a practical engineering problem rather than a manual reimplementation exercise.
+
+## Why This Matters
+
+NONMEM has been a central tool for population PK/PD analysis for decades. Its control-stream format encodes a model as a sequence of records such as `$PROBLEM`, `$INPUT`, `$DATA`, `$PK`, `$DES`, `$ERROR`, `$THETA`, `$OMEGA`, `$SIGMA`, `$ESTIMATION`, and `$TABLE`. The language is compact and familiar to many pharmacometricians, but it is also tied to a specific file-based workflow and to conventions that are not always obvious from the model equations alone. Bauer's NONMEM tutorials remain useful background for understanding how control streams, data records, and estimation options fit together [@bauer_nonmem_2019-1; @bauer_nonmem_2019].
+
+Monolix occupies a different part of the same landscape. It is a commercial mixed-effects modeling platform built around SAEM, an algorithm with roots in stochastic approximation expectation-maximization [@Delyon1999]. Monolix projects are typically described through MLXTRAN files, data-file definitions, model-library references, parameter settings, and exported result folders. The GUI and project structure are often part of the modelling workflow, so translating a Monolix analysis means reading both model equations and the metadata that describes data mappings, parameter distributions, observation models, and output files.
+
+nlmixr2 was designed to provide an open R-based route for nonlinear mixed-effects model development and simulation [@Fidler2019]. Its FOCEI and SAEM implementations have been compared with corresponding NONMEM and Monolix workflows [@Schoemaker2019]. In practice, though, cross-platform consistency is not only a question of algorithms. It also depends on data handling, residual-error definitions, ODE solvers, parameter transformations, tolerances, event records, exported tables, and whether the translated model is actually predicting the same values as the source model.
+
+This chapter therefore treats these packages as interoperability tools, not as magic converters. They are most valuable when they shorten the distance between tools while still leaving the modeller in control of inspection, validation, and documentation.
+
+## Package Roles
+
+The three packages work best when their responsibilities are kept distinct:
+
+| Package | Main direction | Typical use |
+|------------------------|------------------------|------------------------|
+| `babelmixr2` | nlmixr2 to external engine | Run an nlmixr2 model in NONMEM or Monolix and import the results back as an nlmixr2-like fit object. |
+| `nonmem2rx` | NONMEM to rxode2/nlmixr2 | Read a NONMEM control stream or output file, translate the model, import estimates and output tables when available, and compare rxode2 predictions with NONMEM outputs. |
+| `monolix2rx` | Monolix to rxode2/nlmixr2 | Read an MLXTRAN project or Monolix model file, translate the model, import data and result files when available, and compare rxode2 predictions with Monolix outputs. |
+
+`babelmixr2` imports `nonmem2rx` and `monolix2rx`, so many workflows can begin with `library(babelmixr2)`. Loading the converter packages directly is still useful when the main task is importing a model rather than running an nlmixr2 model in another tool.
+
+```{r}
+#| eval: false
+install.packages("babelmixr2")
+install.packages("nonmem2rx")
+install.packages("monolix2rx")
+
+library(babelmixr2)
+library(nonmem2rx)
+library(monolix2rx)
+```
+
+## Running nlmixr2 Models in NONMEM
+
+When `babelmixr2` is loaded, NONMEM becomes available as an estimation method through the usual `nlmixr()` or `nlmixr2()` interface. The model remains written in nlmixr2 syntax; `babelmixr2` translates it to a NONMEM control stream, writes the required input files, runs NONMEM if requested, and reads back the outputs.
+
+```{r}
+#| eval: false
+library(babelmixr2)
+
+one_compartment <- function() {
+  ini({
+    tka <- log(1)
+    tcl <- log(0.1)
+    tv  <- log(10)
+
+    eta.ka ~ 0.5
+    eta.cl ~ 0.2
+    eta.v  ~ 0.1
+
+    prop.err <- 0.1
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv  + eta.v)
+
+    d/dt(depot)  <- -ka * depot
+    d/dt(center) <-  ka * depot - cl / v * center
+
+    cp <- center / v
+    cp ~ prop(prop.err)
+  })
+}
+
+fit_nm <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "nonmem",
+  control = nonmemControl(
+    est = "focei",
+    modelName = "run001",
+    runCommand = "nmfe75"
+  )
+)
+```
+
+The `runCommand` argument is the key connection to the local NONMEM installation. It can be a command such as `"nmfe75"` or a full path to a site-specific executable. The same setting can be made once per R session:
+
+```{r}
+#| eval: false
+options(babelmixr2.nonmem = "nmfe75")
+
+fit_nm <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "nonmem",
+  control = nonmemControl(modelName = "run001")
+)
+```
+
+`nonmemControl()` exposes the options that usually matter when translating an nlmixr2 run to NONMEM: the estimation method (`est`), ODE ADVAN choice (`advanOde`), covariance request (`cov`), tolerances (`tol`, `atol`, `sstol`, `ssatol`), significant digits (`sigl`, `sigdig`), output file extensions, and whether `babelmixr2` should run NONMEM or only write the files. For example, an importance-sampling run can be requested with NONMEM-specific options:
+
+```{r}
+#| eval: false
+fit_imp <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "nonmem",
+  control = nonmemControl(
+    est = "imp",
+    niter = 1000,
+    isample = 3000,
+    seed = 20260417,
+    modelName = "run002_imp"
+  )
+)
+```
+
+There are two common dry-run patterns. `run = FALSE` asks `babelmixr2` to create the NONMEM model and data files without launching NONMEM. `runCommand = NA` also stops after writing files. This is useful when runs are submitted through a batch scheduler, PsN, or an organization-specific wrapper.
+
+```{r}
+#| eval: false
+nm_files <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "nonmem",
+  control = nonmemControl(
+    modelName = "run003_export_only",
+    run = FALSE
+  )
+)
+```
+
+When the run is imported, `babelmixr2` reads items such as the objective function, final estimates, covariance output when available, parameter history, and NONMEM prediction tables. These are used to reconstruct an nlmixr2-like object so that plotting, table generation, VPCs, and other downstream R workflows can be applied to the external run.
+
+## Running nlmixr2 Models in Monolix
+
+The Monolix route is similar from the user's point of view. The model is written in nlmixr2 syntax, and Monolix is selected as the estimation method:
+
+```{r}
+#| eval: false
+fit_mlx <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "monolix",
+  control = monolixControl(
+    modelName = "mlx001",
+    exploratoryIterations = 250,
+    smoothingIterations = 200
+  )
+)
+```
+
+If the `lixoftConnectors` package is installed and connected to a licensed Monolix installation, `babelmixr2` can use it to run Monolix directly. Otherwise, `runCommand` can point to a command-line launcher:
+
+```{r}
+#| eval: false
+options(babelmixr2.monolix = "runMonolix")
+
+fit_mlx <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "monolix",
+  control = monolixControl(modelName = "mlx001")
+)
+```
+
+`monolixControl()` includes SAEM and Monolix project options such as the number of burn-in, exploratory, simulated annealing, and smoothing iterations; whether to use linearization for likelihood and Fisher information calculations; how to handle parameters without variability; whether a stiff ODE solver should be used; and whether to run Monolix or only write the translated files.
+
+```{r}
+#| eval: false
+mlx_files <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "monolix",
+  control = monolixControl(
+    modelName = "mlx002_export_only",
+    run = FALSE
+  )
+)
+```
+
+The translation to Monolix has to handle not only equations but also administration mappings. For nlmixr2-style event data, `babelmixr2` derives Monolix administration identifiers from dose type and `CMT`, creates the corresponding dosing macros, and writes the MLXTRAN project components. That is why model translation and data translation should be treated as a pair.
+
+## Reading NONMEM Models with nonmem2rx
+
+`nonmem2rx` is the inbound NONMEM translator. It can read a NONMEM control stream, listing file, XML file, or other run-related file and build an rxode2 model object. When output files are available, it can update the model with final estimates and compare rxode2 predictions with NONMEM `PRED`, `IPRED`, and residual outputs.
+
+```{r}
+#| eval: false
+library(nonmem2rx)
+
+ctl <- system.file("mods/cpt/runODE032.ctl", package = "nonmem2rx")
+
+nm_rx <- nonmem2rx(
+  ctl,
+  lst = ".res",
+  validate = TRUE,
+  save = FALSE
+)
+
+nm_rx
+plot(nm_rx)
+```
+
+The print method shows the translated initialization block, ODE model, states, mu-referencing information when detected, translation notes, and validation summaries. The plot method compares NONMEM-derived predictions with the rxode2 solution. This is one of the package's most important features: instead of simply trusting that a translated model is equivalent, the user can inspect the numerical agreement.
+
+The most frequently used `nonmem2rx()` arguments are:
+
+| Argument | Purpose |
+|------------------------------------|------------------------------------|
+| `file` | The NONMEM control stream, `.lst`, `.xml`, or related run file. |
+| `inputData` | Override the dataset path when the control stream path is not valid on the current machine. |
+| `nonmemOutputDir` | Point to the directory containing NONMEM outputs when it differs from the control-stream directory. |
+| `rename` | Rename variables that conflict with rxode2/nlmixr2 names or need harmonization. |
+| `thetaNames`, `etaNames`, `cmtNames` | Use labels or supplied names for parameters and compartments. |
+| `updateFinal` | Replace initial estimates with final estimates from NONMEM output when available. |
+| `determineError` | Try to infer an nlmixr2-style residual error model. |
+| `validate` | Solve the translated model and compare with NONMEM outputs when possible. |
+| `save`, `load`, `overwrite` | Cache translated objects with `qs2` for large or slow translations. |
+
+For large model libraries, caching can save a noticeable amount of time:
+
+```{r}
+#| eval: false
+nm_rx <- nonmem2rx(
+  "models/run105/run105.lst",
+  inputData = "data/analysis.csv",
+  save = "models/run105/run105-nonmem2rx.qs2",
+  load = TRUE,
+  validate = TRUE
+)
+```
+
+Some NONMEM control streams use variable names that are legal in NONMEM but inconvenient or reserved in rxode2/nlmixr2. In that case `rename` provides an explicit map:
+
+```{r}
+#| eval: false
+nm_rx <- nonmem2rx(
+  "run201.ctl",
+  rename = c(dvid = "YTYPE"),
+  validate = TRUE
+)
+```
+
+If a residual-error model cannot be inferred reliably, import the structural model first and then supply an nlmixr2 model that adds the endpoint specification. This is a common pattern when the `$ERROR` block is complex, highly procedural, or written for a reporting table rather than for a clean observation model.
+
+```{r}
+#| eval: false
+nm_rx <- nonmem2rx(
+  "run301.ctl",
+  determineError = FALSE,
+  validate = FALSE
+)
+
+run301_nlmixr <- function() {
+  ini({
+    lcl <- 1.37
+    lvc <- 4.20
+    lq  <- 1.38
+    lvp <- 3.88
+    prop.err <- c(0, 0.20, 1)
+
+    eta.cl ~ 0.10
+    eta.vc ~ 0.10
+    eta.q  ~ 0.10
+    eta.vp ~ 0.07
+  })
+  model({
+    cmt(CENTRAL)
+    cmt(PERI)
+
+    cl <- exp(lcl + eta.cl)
+    vc <- exp(lvc + eta.vc)
+    q  <- exp(lq  + eta.q)
+    vp <- exp(lvp + eta.vp)
+
+    d/dt(CENTRAL) <- q / vp * PERI - q / vc * CENTRAL - cl / vc * CENTRAL
+    d/dt(PERI)    <- q / vc * CENTRAL - q / vp * PERI
+
+    cp <- CENTRAL / vc
+    cp ~ prop(prop.err)
+  })
+}
+
+checked <- as.nonmem2rx(run301_nlmixr, nm_rx)
+fit_from_nm <- as.nlmixr2(checked)
+```
+
+The two conversion helpers in the last lines come from the connection between `nonmem2rx` and `babelmixr2`. `as.nonmem2rx()` checks a user-supplied nlmixr2 model against the imported NONMEM object. `as.nlmixr2()` then converts the checked object into an nlmixr2-style fit object, making it available to downstream tools such as `vpcPlot()`, `augPred()`, `addCwres()`, and reporting packages.
+
+Because `nonmem2rx` preserves imported run information, translated objects are also useful for simulation. For example, after importing a NONMEM model, an event table can be solved with `rxSolve()`:
+
+```{r}
+#| eval: false
+ev <- et(timeUnits = "hours") |>
+  et(amt = 100, cmt = "CENTRAL") |>
+  et(seq(0, 72, by = 1))
+
+sim <- rxSolve(nm_rx, ev)
+```
+
+If the NONMEM covariance information was imported, the object can also support uncertainty-aware simulation workflows. The exact details depend on what files were available from the original run: `.xml`, `.ext`, `.cov`, `.phi`, `.lst`, and table files all carry different parts of the model history.
+
+## Reading Monolix Projects with monolix2rx
+
+`monolix2rx` is the inbound Monolix translator. It reads MLXTRAN project files and model files, converts the model to rxode2 syntax, imports final estimates and covariance information when available, and compares rxode2 predictions with Monolix outputs.
+
+```{r}
+#| eval: false
+library(monolix2rx)
+
+pkg_theo <- system.file("theo", package = "monolix2rx")
+mlx_file <- file.path(pkg_theo, "theophylline_project.mlxtran")
+
+mlx_rx <- monolix2rx(mlx_file)
+
+mlx_rx
+plot(mlx_rx)
+```
+
+The core arguments to `monolix2rx()` are fewer than for NONMEM because Monolix projects carry much of their structure in the MLXTRAN file and exported result folders:
+
+| Argument | Purpose |
+|------------------------------------|------------------------------------|
+| `mlxtran` | The MLXTRAN project or model file to translate. |
+| `update` | Use final parameter estimates when available. |
+| `thetaMatType` | Prefer simulated-annealing (`"sa"`) or linearized (`"lin"`) covariance information when both are available. |
+| `sd`, `cor`, `theta` | Defaults used when variability, correlation, or population estimates are missing. |
+| `ci`, `sigdig` | Settings used in validation summaries. |
+| `envir` | Environment used to evaluate the generated rxode2 function. |
+
+Sometimes the first step is not full translation but inspection of the MLXTRAN structure. The lower-level `mlxtran()` parser reads the file and returns a structured object. With `equation = TRUE`, it attempts to parse the model equations to rxode2 form; with `update = TRUE`, it tries to use final parameter estimates.
+
+```{r}
+#| eval: false
+mlx <- mlxtran(mlx_file)
+mlx
+
+mlx_list <- as.list(mlx)
+names(mlx_list)
+```
+
+For Monolix model-library entries, `mlxTxt()` can read a model text file or a `lib:` reference when the library is available:
+
+```{r}
+#| eval: false
+model_text <- mlxTxt("lib:bolus_1cpt_TlagVCl.txt")
+model_text
+```
+
+Older Monolix installations exposed the model library as text files. In that case, `monolix2rx` can be pointed to the library root:
+
+```{r}
+#| eval: false
+options(monolix2rx.library = "~/src/monolix/library/")
+
+lib_rx <- monolix2rx("lib:bolus_1cpt_TlagVCl.txt")
+```
+
+In newer installations, model-library content may be available through `lixoftConnectors`. If neither a text library nor connector access is available, the practical workaround is to save the model equations to a text file outside the Monolix library and translate that file.
+
+As with NONMEM imports, the translated object can be solved directly:
+
+```{r}
+#| eval: false
+ev <- et(timeUnits = "hours") |>
+  et(amt = 320, cmt = "depot") |>
+  et(seq(0, 24, by = 0.25))
+
+sim <- rxSolve(mlx_rx, ev)
+```
+
+When the Monolix result folder is present, `monolix2rx` imports data, individual parameters, prediction outputs, covariance estimates, and run metadata where possible. The resulting validation messages quantify agreement between Monolix predictions and the rxode2 solution. Small differences can occur even when the translation is correct, particularly when ODE solver choices differ.
+
+## A Practical Migration Workflow
+
+Model migration should be done as a reproducible workflow, not as a one-off copy-and-paste exercise. A reliable migration usually has five steps.
+
+First, preserve the original run. Keep the NONMEM control stream, data file, result files, table outputs, and run logs together. For Monolix, keep the MLXTRAN project, model files, data files, and exported result directory. Translation is much easier when the source run is complete.
+
+Second, translate with validation enabled. For NONMEM, begin with `nonmem2rx(file, validate = TRUE)` whenever output tables are available. For Monolix, begin with `monolix2rx(mlxtran)` and inspect the validation section printed with the model.
+
+Third, inspect the generated model. Look at the `ini()` block, random-effects structure, state names, residual-error model, compartment mappings, and covariate transformations. Translation can preserve the numerical model while producing parameter names that should be cleaned up before the model becomes part of a new R model library.
+
+Fourth, convert to an nlmixr2-style fit only after the translated model is understood. For NONMEM imports, this may be a direct `as.nlmixr2()` call, or it may require `as.nonmem2rx()` with a hand-edited nlmixr2 model that supplies clearer names or a more explicit residual model.
+
+Fifth, re-run simulations and diagnostics in the target workflow. The purpose is not merely to produce a syntactically valid rxode2 model; it is to show that the translated model supports the scientific decisions for which it will be used.
+
+```{r}
+#| eval: false
+library(babelmixr2)
+
+# 1. Import the legacy model.
+legacy <- nonmem2rx(
+  "legacy/run042/run042.lst",
+  inputData = "legacy/run042/analysis.csv",
+  validate = TRUE,
+  save = "legacy/run042/run042.qs2"
+)
+
+# 2. Inspect the translated model and validation diagnostics.
+legacy
+plot(legacy, page = 1, log = "y")
+
+# 3. Convert to an nlmixr2-like object for downstream tools.
+legacy_fit <- as.nlmixr2(legacy)
+
+# 4. Use nlmixr2 ecosystem diagnostics and simulation tools.
+vpcPlot(legacy_fit)
+```
+
+## Cross-Platform Comparison
+
+A cross-platform comparison is useful when it answers a specific question: Does the nlmixr2 model give the same predictions as the NONMEM model? Does the Monolix import preserve the original observation model? Does a reviewer-facing NONMEM run support the same parameter estimates as the nlmixr2 development run?
+
+For a model developed in nlmixr2, the comparison might look like this:
+
+```{r}
+#| eval: false
+fit_focei <- nlmixr(one_compartment, analysis_data, est = "focei")
+
+fit_nm <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "nonmem",
+  control = nonmemControl(modelName = "cmp_nonmem")
+)
+
+fit_mlx <- nlmixr(
+  one_compartment,
+  analysis_data,
+  est = "monolix",
+  control = monolixControl(modelName = "cmp_monolix")
+)
+
+fixef(fit_focei)
+fixef(fit_nm)
+fixef(fit_mlx)
+
+vpcPlot(fit_nm)
+vpcPlot(fit_mlx)
+```
+
+There is no universal function that can declare models equivalent in all relevant senses. A responsible comparison usually checks several layers:
+
+-   Parameter estimates and standard errors, recognizing that parameterization can differ across tools.
+-   Objective function or log-likelihood only when the likelihood definitions are comparable.
+-   Population predictions and individual predictions against the source tool's exported tables.
+-   Residuals and weighted residuals, with attention to definitions.
+-   Simulation behavior under clinically relevant dosing scenarios.
+-   Diagnostics such as VPCs, individual fits, and covariate relationships.
+
+The strongest evidence comes from prediction-level comparisons. If the translated rxode2 model reproduces the source tool's `PRED` and `IPRED` values within tolerances appropriate to the solver and model scale, the translation is likely capturing the same model. If those values differ materially, parameter tables alone are not enough.
+
+## Common Pitfalls
+
+The main failures in model translation are usually mundane.
+
+Paths are the first source of trouble. NONMEM control streams often point to data files with relative paths that were valid only on the original modelling machine. Use `inputData` or `nonmemOutputDir` to tell `nonmem2rx` where the files live now. Monolix projects have the same issue when data or model-library references move.
+
+Residual-error models are the second. NONMEM `$ERROR` blocks can contain table-only calculations, conditional logic, alternative residual definitions, or problem-specific transformations. `nonmem2rx(determineError = TRUE)` can often infer the nlmixr2 endpoint, but not always. When the residual model is scientifically important, inspect it manually.
+
+Parameter transformations are the third. A model may estimate `log(CL)` in one tool, `CL` in another, and a typical value plus covariate effect in a third. Good translation preserves the computation, but the names and scales may still require explanation in the analysis report.
+
+Solver differences also matter. Monolix and rxode2 may use different ODE solver settings, and NONMEM ADVAN routines have their own tolerances. Small numerical differences are expected for ODE models; large or structured differences need investigation.
+
+Finally, translation is not validation. It is evidence-generating infrastructure. The package can tell you how closely predictions match, but the modelling team still decides whether the agreement is adequate for the intended use.
+
+## When to Use Each Route
+
+Use `babelmixr2` when the source of truth is an nlmixr2 model and the goal is to run it elsewhere:
+
+```{r}
+#| eval: false
+fit_nm  <- nlmixr(model, data, est = "nonmem")
+fit_mlx <- nlmixr(model, data, est = "monolix")
+```
+
+Use `nonmem2rx` when the source of truth is a NONMEM run:
+
+```{r}
+#| eval: false
+nm_rx <- nonmem2rx("run001.lst", validate = TRUE)
+nm_fit <- as.nlmixr2(nm_rx)
+```
+
+Use `monolix2rx` when the source of truth is a Monolix project:
+
+```{r}
+#| eval: false
+mlx_rx <- monolix2rx("project.mlxtran")
+sim <- rxSolve(mlx_rx, events)
+```
+
+Use all three when a model needs a full round trip: develop or refactor in nlmixr2, run the model in NONMEM or Monolix for comparison, import the external outputs, and continue diagnostics and simulation in R.
+
+## Summary
+
+`babelmixr2`, `nonmem2rx`, and `monolix2rx` make nlmixr2 part of a larger pharmacometric toolchain. `babelmixr2` sends nlmixr2 models outward to NONMEM and Monolix. `nonmem2rx` and `monolix2rx` bring established external models back into rxode2 and nlmixr2 workflows. The most important feature is not file conversion by itself, but validation against source predictions and preservation of enough run metadata to support diagnostics, simulation, and reporting.
+
+Used well, these tools let a modelling group keep legacy assets useful, compare engines without rewriting models from scratch, and move more of the surrounding scientific workflow into reproducible R code.

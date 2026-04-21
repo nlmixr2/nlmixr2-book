@@ -1,0 +1,569 @@
+# Initial Estimates with nlmixr2autoinit and PKNCA {#sec-initial-estimates}
+
+Good initial estimates are not a cosmetic detail in nonlinear mixed-effects modelling. They shape the first likelihood evaluations, determine whether the optimizer sees a plausible part of parameter space, and often decide whether a model converges cleanly or spends hours exploring nonsense. This is especially true for PK models with exponentiated parameters, multiple compartments, sparse sampling, nonlinear elimination, or a residual error model whose scale is far from the observed data.
+
+Historically, modelers have obtained starting values from prior studies, noncompartmental analysis, graphical inspection, naive pooled fits, or a short manual search over plausible values. Those habits remain useful, but the nlmixr2 ecosystem now has more formal support. Two routes are particularly practical:
+
+-   `babelmixr2` can call `PKNCA` through `est = "pknca"` to update the initial values in an nlmixr2 model from noncompartmental calculations.
+-   `nlmixr2autoinit` provides an automated pipeline that combines adaptive single-point methods, naive pooled graphical approaches, NCA-based estimates, parameter sweeping, residual-error estimation, and pragmatic ETA variance defaults [@Huang2025autoinit].
+
+The two tools have different personalities. The `PKNCA` route is compact and directly tied to an existing nlmixr2 model. It is ideal when the dataset supports conventional NCA and when the model uses familiar PK parameter names such as `ka`, `cl`, and `vc`. `nlmixr2autoinit` is more exploratory. It is useful before the final base model has been chosen, when the modeller wants plausible values for one-, two-, three-compartment, and nonlinear-elimination structures.
+
+```{r}
+#| label: setup-initial-estimates
+#| include: false
+library(nlmixr2)
+library(babelmixr2)
+library(nlmixr2autoinit)
+library(dplyr)
+
+theo_pk <- nlmixr2data::theo_sd
+
+# Keep the autoinit examples fast and readable while preserving repeated-dose
+# structure in the example dataset.
+auto_pk <- nlmixr2data::Oral_1CPT |>
+  dplyr::filter(ID %in% 1:4)
+```
+
+## Why Initial Values Fail
+
+Most nlmixr2 PK models estimate positive parameters on a transformed scale. The fixed effect is on the log scale, while `cl` and `vc` are on the natural pharmacokinetic scale:
+
+```{r}
+#| label: transformed-scale-example
+start_values <- data.frame(
+  quantity = c("clearance", "central volume"),
+  ini_name = c("tcl", "tv"),
+  ini_value = c(log(4), log(70)),
+  natural_scale = exp(c(log(4), log(70)))
+)
+
+start_values
+```
+
+This is statistically sensible, but it also means a small-looking mistake in `ini()` can be large on the natural scale. `log(4)` and `4` are not close as initial values; the second implies `exp(4)`, or about 55, before random effects. Similar problems arise with residual error. An additive error of `0.1` may be reasonable for concentrations in mg/L and absurd for concentrations in ng/mL.
+
+Poor starts commonly come from four places. The first is unit mismatch: dose, concentration, time, clearance, and volume units are not internally consistent. The second is scale mismatch: values are supplied on the natural scale when the model estimates them on the log scale, or vice versa. The third is structural mismatch: a one-compartment estimate is used as if it were a central-volume estimate in a multicompartment model without adjustment. The fourth is data mismatch: NCA is performed on sparse or multiple-dose data as if it were rich single-dose data.
+
+The goal of automatic initialisation is not to find the final model. It is to start the optimizer in a defensible region, make failures easier to diagnose, and reduce arbitrary hand tuning.
+
+## PKNCA Through babelmixr2
+
+The `babelmixr2` package registers a `"pknca"` estimation method for `nlmixr()` and `nlmixr2()`. Despite the name, this is not a population estimation algorithm. It is a model-preparation step. It runs NCA with `PKNCA`, converts selected NCA summaries into compartmental starting values, updates the model's `ini()` block, and returns an object that can then be fitted with FOCEI, SAEM, or another nlmixr2 method.
+
+```{r}
+#| label: define-pknca-model
+one_compartment <- function() {
+  ini({
+    tka <- log(1)
+    tcl <- log(1)
+    tv <- log(10)
+
+    eta.ka ~ 0.3
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+
+    prop.err <- 0.2
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    vc <- exp(tv + eta.v)
+
+    d/dt(depot) <- -ka * depot
+    d/dt(center) <- ka * depot - cl / vc * center
+
+    cp <- center / vc
+    cp ~ prop(prop.err)
+  })
+}
+
+nlmixr2(one_compartment)
+```
+
+The model deliberately exposes the natural-scale names `ka`, `cl`, and `vc` in the `model()` block. That naming is what allows the PKNCA preparation step to trace the quantities back to `tka`, `tcl`, and `tv` in `ini()`.
+
+```{r}
+#| label: pknca-prepare
+prepared <- nlmixr2(
+  one_compartment,
+  data = theo_pk,
+  est = "pknca",
+  control = pkncaControl(
+    concu = "mg/L",
+    doseu = "mg",
+    timeu = "hr",
+    volumeu = "L"
+  )
+)
+
+prepared
+```
+
+The returned object has two pieces that matter most. `prepared$ui` is the updated rxode2/nlmixr2 model, including the new starting values and bounds. `prepared$nca` is the `PKNCAresults` object used to compute them. The fixed effects have moved from deliberately rough placeholders to data-informed values:
+
+```{r}
+#| label: pknca-updated-ini
+ini(prepared$ui)
+```
+
+The NCA results are retained for inspection and reporting:
+
+```{r}
+#| label: pknca-nca-summary
+summary(prepared$nca)
+```
+
+The next step in a modelling workflow is to pass the prepared model to a real estimator. The following chunk is a short screening fit, not a final analysis; its purpose is to show that the prepared model object can be used directly by nlmixr2.
+
+```{r}
+#| label: pknca-screen-fit
+screen_fit <- nlmixr2(
+  prepared,
+  data = theo_pk,
+  est = "focei",
+  control = foceiControl(print = 0, maxOuterIterations = 3)
+)
+
+fixef(screen_fit)
+```
+
+### What PKNCA Updates
+
+The PKNCA route looks for conventional parameter names in the model block and traces them back to fixed effects in `ini()`.
+
+```{r}
+#| label: pknca-parameter-map
+data.frame(
+  model_parameter = c("ka", "cl", "vc", "vp", "q", "vp2", "q2"),
+  interpretation = c(
+    "First-order absorption rate constant",
+    "Clearance",
+    "Central volume",
+    "Peripheral volume for a two-compartment model",
+    "Intercompartmental clearance for a two-compartment model",
+    "Second peripheral volume for a three-compartment model",
+    "Second intercompartmental clearance for a three-compartment model"
+  )
+)
+```
+
+The conversion rules are deliberately simple. `ka` is derived from `tmax`, assuming about four absorption half-lives to `tmax` and capped at an upper value of 3. `vc` is based on dose-normalized `Cmax`. `cl` is based on median NCA clearance. For multicompartment starts, `vp` and `vp2` are multiples of `vc`, while `q` and `q2` are multiples of `cl`. The default multipliers are set in `pkncaControl()`: `vpMult = 2`, `qMult = 1/2`, `vp2Mult = 4`, and `q2Mult = 1/4`.
+
+Because the update traces through the model expression, the fixed effects can still have descriptive transformed names. The important part is that the model block exposes the expected natural-scale parameter names:
+
+```{r}
+#| label: pknca-name-tracing
+named_model <- function() {
+  ini({
+    log_ka <- log(1)
+    log_cl <- log(4)
+    log_vc <- log(50)
+    eta.ka ~ 0.2
+    eta.cl ~ 0.1
+    eta.vc ~ 0.1
+    prop.err <- 0.2
+  })
+  model({
+    ka <- exp(log_ka + eta.ka)
+    cl <- exp(log_cl + eta.cl)
+    vc <- exp(log_vc + eta.vc)
+    d/dt(depot) <- -ka * depot
+    d/dt(center) <- ka * depot - cl / vc * center
+    cp <- center / vc
+    cp ~ prop(prop.err)
+  })
+}
+
+named_prepared <- nlmixr2(
+  named_model,
+  data = theo_pk,
+  est = "pknca",
+  control = pkncaControl(concu = "mg/L", doseu = "mg", timeu = "hr", volumeu = "L")
+)
+```
+
+If the model uses `v` rather than `vc`, or `clearance` rather than `cl`, the automatic update will not know that these are the same pharmacokinetic quantities. In that situation, either rename the model variables or update the `ini()` block manually from the NCA output.
+
+### Units and the Observation Scale
+
+Unit handling is one of the most useful features of the `babelmixr2` PKNCA workflow. The control arguments `concu`, `doseu`, `timeu`, and `volumeu` tell the pipeline how to interpret the observed concentrations, dosing amounts, time column, and desired model volume. The workflow uses `PKNCA::pknca_units_table()` and `babelmixr2::modelUnitConversion()` internally to convert NCA summaries to model-scale clearance and volume values.
+
+```{r}
+#| label: unit-conversion-example
+modelUnitConversion(
+  dvu = "ng/mL",
+  amtu = "mg",
+  timeu = "hr",
+  volumeu = "L"
+)
+```
+
+`dvParam` identifies the model variable that is assigned before the residual error line. It should appear on its own line:
+
+```{r}
+#| label: dv-param-example
+dv_lines <- c(
+  "cp <- center / vc",
+  "cp ~ prop(prop.err)"
+)
+
+dv_lines
+```
+
+Keeping the prediction assignment separate from the residual model gives the PKNCA preparation step a clean location to apply concentration-unit scaling when needed.
+
+### Dense, Sparse, and Precomputed NCA Inputs
+
+The simplest PKNCA use case is a rich single-dose dataset. In a larger modelling dataset, however, the full data may include sparse sampling, multiple-dose periods, dose modifications, or observations that are not suitable for NCA. In that case, provide a separate NCA dataset with `ncaData`.
+
+```{r}
+#| label: pknca-ncadata
+dense_pk <- subset(theo_pk, ID <= 6)
+
+prepared_dense <- nlmixr2(
+  one_compartment,
+  data = theo_pk,
+  est = "pknca",
+  control = pkncaControl(
+    concu = "mg/L",
+    doseu = "mg",
+    timeu = "hr",
+    volumeu = "L",
+    ncaData = dense_pk
+  )
+)
+
+rxode2::ini(prepared_dense$ui)
+```
+
+For sparse PK, set `sparse = TRUE` and provide grouping columns in `groups`. This example treats the dose group as the NCA stratum:
+
+```{r}
+#| label: pknca-sparse
+sparse_like_pk <- theo_pk |>
+  mutate(DOSE = AMT[AMT > 0][1])
+
+table(sparse_like_pk$DOSE)
+
+sparse_control <- pkncaControl(
+  concu = "mg/L",
+  doseu = "mg",
+  timeu = "hr",
+  volumeu = "L",
+  sparse = TRUE,
+  groups = "DOSE"
+)
+
+sparse_control[c("sparse", "groups")]
+```
+
+The sparse option delegates sparse-summary handling to `PKNCA`. In real sparse data, each group supplied through `groups` must have consistent dosing information; otherwise `PKNCA` correctly stops rather than calculating a misleading group-level NCA summary.
+
+If NCA has already been computed, pass the existing `PKNCAresults` object with `ncaResults`. The object must include at least `tmax`, `cmax.dn`, and `cl.last`, because those summaries drive the starting-value calculations.
+
+```{r}
+#| label: pknca-existing-results
+prepared_from_results <- nlmixr2(
+  one_compartment,
+  data = theo_pk,
+  est = "pknca",
+  control = pkncaControl(
+    concu = "mg/L",
+    doseu = "mg",
+    timeu = "hr",
+    volumeu = "L",
+    ncaResults = prepared$nca
+  )
+)
+
+rxode2::ini(prepared_from_results$ui)
+```
+
+## Initial Estimates with nlmixr2autoinit
+
+`nlmixr2autoinit` attacks a broader problem: obtaining a useful set of starting values when the final PK structure is still uncertain or when standard NCA is not enough. Its full workflow is exposed through `getPPKinits(dat, control = initsControl())`; internally, that workflow brings together data preprocessing, half-life estimation, adaptive single-point calculations, graphical calculations, pooled NCA, parameter sweeping, residual-error estimation, and initial ETA variance suggestions.
+
+For most users, the starting point is the high-level `getPPKinits()` call:
+
+```{r}
+#| label: autoinit-getppkinits
+autoinit <- getPPKinits(dat = auto_pk, verbose = FALSE)
+
+autoinit$Recommended_initial_estimates
+```
+
+The returned object includes the recommended initial estimates, information about the input data, run history, ETA variance suggestions, and parameter descriptions. The examples below inspect the same exported building blocks that `getPPKinits()` uses internally, which makes the high-level output easier to interpret.
+
+```{r}
+#| label: autoinit-process-data
+processed <- processData(auto_pk, verbose = FALSE)
+
+processed$Datainfo
+```
+
+`processData()` normalizes the dataset, classifies dose route and dose type, adds time-after-dose, identifies reset and steady-state related columns, and prepares the data for downstream initialisation.
+
+```{r}
+#| label: autoinit-half-life
+auto_dat <- processed$dat
+pooled <- get_pooled_data(auto_dat, dose_type = "combined_doses")
+half_life <- get_hf(auto_dat, pooled = pooled, verbose = FALSE)
+
+half_life[c("half_life_median", "half_life_fd", "half_life_md")]
+```
+
+The half-life estimate is used by several downstream methods. The adaptive single-point method uses observed concentrations, recent dosing history, steady-state classification, and the half-life estimate to obtain clearance and volume starts:
+
+```{r}
+#| label: autoinit-single-point
+single_point <- run_single_point_base(
+  auto_dat,
+  route = "oral",
+  half_life = half_life$half_life_median,
+  dose_type = "combined_doses"
+)
+
+single_point$summary
+```
+
+Graphical calculations provide an alternative one-compartment set of starts:
+
+```{r}
+#| label: autoinit-graphical
+graphical <- run_graphcal(
+  auto_dat,
+  route = "oral",
+  dose_type = "combined_doses",
+  pooled = pooled
+)
+
+data.frame(
+  ka = graphical$ka,
+  cl = graphical$cl,
+  vd = graphical$vd,
+  method = graphical$method
+)
+```
+
+Pooled NCA provides another route to clearance and volume estimates. The output separates first-dose, post-first-dose, and all-data calculations when those are available:
+
+```{r}
+#| label: autoinit-pooled-nca
+pooled_nca <- run_pooled_nca(
+  auto_dat,
+  route = "oral",
+  dose_type = "combined_doses",
+  pooled = pooled
+)
+
+data.frame(
+  source = c("first dose", "after first dose", "all observations"),
+  cl = c(
+    pooled_nca$nca.fd.results$clobs,
+    pooled_nca$nca.efd.results$clobs,
+    pooled_nca$nca.all.results$clobs
+  ),
+  vz = c(
+    pooled_nca$nca.fd.results$vzobs,
+    pooled_nca$nca.efd.results$vzobs,
+    pooled_nca$nca.all.results$vzobs
+  ),
+  half_life = c(
+    pooled_nca$nca.fd.results$half_life,
+    pooled_nca$nca.efd.results$half_life,
+    pooled_nca$nca.all.results$half_life
+  )
+)
+```
+
+The full `getPPKinits()` pipeline compares candidate starts using prediction-error metrics. A compact manual summary of the same one-compartment candidates is often enough to understand what is happening:
+
+```{r}
+#| label: autoinit-candidate-summary
+candidate_starts <- data.frame(
+  method = c("adaptive single-point", "graphical", "pooled NCA: first dose"),
+  ka = c(NA_real_, graphical$ka, 1),
+  cl = c(
+    single_point$summary$cl,
+    graphical$cl,
+    pooled_nca$nca.fd.results$clobs
+  ),
+  vc = c(
+    single_point$summary$vd,
+    graphical$vd,
+    pooled_nca$nca.fd.results$vzobs
+  )
+)
+
+candidate_starts
+```
+
+For an oral one-compartment model, the `Ka`, `CL`, and `Vd` rows from `getPPKinits()` map directly to natural-scale model quantities. If an nlmixr2 model estimates those parameters on the log scale, take logs in `ini()`.
+
+```{r}
+#| label: autoinit-one-compartment-model
+autoinit_table <- autoinit$Recommended_initial_estimates
+autoinit_value <- function(parameter) {
+  as.numeric(autoinit_table$Values[autoinit_table$Parameters == parameter])
+}
+
+oral_1cpt_from_autoinit <- function() {
+  ini({
+    tka <- log(autoinit_value("Ka"))
+    tcl <- log(autoinit_value("CL"))
+    tvc <- log(autoinit_value("Vd"))
+
+    eta.ka ~ 0.1
+    eta.cl ~ 0.1
+    eta.vc ~ 0.1
+
+    prop.err <- autoinit_value("Sigma proportional")
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    vc <- exp(tvc + eta.vc)
+
+    d/dt(depot) <- -ka * depot
+    d/dt(center) <- ka * depot - cl / vc * center
+
+    cp <- center / vc
+    cp ~ prop(prop.err)
+  })
+}
+
+rxode2::ini(rxode2::rxode2(oral_1cpt_from_autoinit))
+```
+
+### Residual Error and Random-Effect Starts
+
+`nlmixr2autoinit` also proposes statistical-model starts. Residual unexplained variability can be estimated from the observed profiles:
+
+```{r}
+#| label: autoinit-sigma
+sigma_start <- getsigma(auto_dat)
+
+sigma_start$summary
+```
+
+ETA variances are initialized pragmatically. These values are not scientific conclusions; they are starting points that let the optimizer begin with nonzero random-effect variance.
+
+```{r}
+#| label: autoinit-omegas
+head(getOmegas(), 10)
+```
+
+The `initsControl()` function collects controls for the full automated pipeline. It is the object supplied to `getPPKinits()` when you want to change steady-state detection, pooled-time binning, NCA settings, fallback behavior, or selection metrics.
+
+```{r}
+#| label: autoinit-control
+ctrl <- initsControl(
+  ss.control = ss_control(ss_method = "combined", no.doses = 5),
+  pooled.control = pooled_control(nbins = 8),
+  nca.control = nca_control(
+    trapezoidal.rule = "linear_up_log_down",
+    nlastpoints = 3,
+    slope.method = "bestfitforce"
+  ),
+  fallback.control = fallback_control(),
+  selmetrics = "rRMSE2",
+  hybrid.base = TRUE,
+  preferNCA = TRUE
+)
+
+str(ctrl, max.level = 1)
+```
+
+The corresponding high-level call remains the same; only the control object changes:
+
+```{r}
+#| label: autoinit-high-level-call
+controlled_autoinit <- getPPKinits(dat = auto_pk, control = ctrl, verbose = FALSE)
+
+controlled_autoinit$Recommended_initial_estimates
+```
+
+## Choosing Between PKNCA and nlmixr2autoinit
+
+The two tools overlap, but they are not interchangeable.
+
+Use `est = "pknca"` when you already have an nlmixr2 model and want its `ini()` values updated from NCA. This is the shortest path from data to a prepared model object. It is also convenient when units must be reconciled between dosing, concentration, time, and model volume.
+
+Use `nlmixr2autoinit` when the model structure is not yet settled, the data are sparse or mixed, or you want a broader set of candidate starts for one-, two-, three-compartment, or nonlinear-elimination models. It is especially useful before a systematic model search, because it can standardize starts rather than letting each candidate model inherit a different degree of manual attention.
+
+In many projects, the best workflow uses both:
+
+```{r}
+#| label: combined-workflow
+workflow_steps <- data.frame(
+  step = 1:4,
+  action = c(
+    "Use nlmixr2autoinit to inspect plausible starts across structures",
+    "Build the selected nlmixr2 model using natural-scale values",
+    "Use est = 'pknca' to update the selected model with explicit unit handling",
+    "Fit the prepared model with FOCEI, SAEM, or another nlmixr2 estimator"
+  )
+)
+
+workflow_steps
+```
+
+## A Practical Initialisation Checklist
+
+Before fitting, check the initial values on the natural scale:
+
+```{r}
+#| label: checklist-ini
+rxode2::ini(prepared$ui)
+```
+
+Then simulate without estimation. The model should produce concentrations on the right order of magnitude, with peaks and terminal slopes that are at least plausible.
+
+```{r}
+#| label: checklist-simulate
+theta <- exp(prepared$ui$theta[c("tka", "tcl", "tv")])
+names(theta) <- c("ka", "cl", "vc")
+
+initial_profile <- data.frame(time = seq(0, 72, by = 1))
+initial_profile$cp <- with(
+  as.list(theta),
+  320 * ka / (vc * (ka - cl / vc)) *
+    (exp(-(cl / vc) * initial_profile$time) - exp(-ka * initial_profile$time))
+)
+
+head(initial_profile, 8)
+```
+
+The initial profile can be visualized before any estimation is attempted:
+
+```{r}
+#| label: fig-initial-simulation
+#| fig-cap: "Simulation from the PKNCA-prepared model before population estimation."
+#| fig-alt: "A line plot of predicted concentration over time after a single dose, rising after dosing and then declining over the next 72 hours."
+plot(
+  initial_profile$time,
+  initial_profile$cp,
+  type = "l",
+  xlab = "Time (hr)",
+  ylab = "Concentration (mg/L)"
+)
+```
+
+Finally, inspect the first successful fit and update the model deliberately. Automatic starts are inputs to judgement, not replacements for it. If the fit immediately drives a parameter to a boundary, collapses a variance, or produces implausible individual predictions, revise the starting values or the structure before launching a long final estimation.
+
+## Common Pitfalls
+
+Do not mix natural and transformed scales. If `cl <- exp(tcl + eta.cl)`, the initial value for `tcl` is `log(CL)`, not `CL`.
+
+Do not ignore units. If concentrations are in ng/mL and doses are in mg, a volume estimate is off by orders of magnitude unless the unit conversion is handled explicitly.
+
+Do not let a sparse NCA result silently define a rich model. Sparse settings and grouping columns should be chosen intentionally, and the resulting estimates should be checked against observed concentrations.
+
+Do not assume multicompartment distribution parameters are data-identified from NCA alone. Defaults such as `vp = 2 * vc` and `q = 0.5 * cl` are useful starts, not scientific conclusions.
+
+Do not over-interpret ETA starts. Initial ETA variances help the optimizer begin. They are rarely strong prior knowledge unless they were derived from previous studies or a formal prior model.
+
+## Summary
+
+Initial estimates deserve the same care as model equations and datasets. `babelmixr2` with `PKNCA` provides a direct way to update an nlmixr2 model from NCA summaries, including unit-aware conversion and optional dense or sparse NCA inputs. `nlmixr2autoinit` provides a broader automated framework for generating candidate starts across common PK structures, including sparse-data and parameter-sweeping scenarios. Used together, they give nlmixr2 model development a more reproducible starting point and reduce the amount of invisible hand tuning that can otherwise accumulate in a modelling project.

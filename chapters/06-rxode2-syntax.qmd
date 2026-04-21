@@ -10,7 +10,7 @@ An `rxode2` model consists of mathematical expressions that define:
 2.  **Differential equations** - How state variables change over time
 3.  **Derived variables** - Calculated outputs
 
-Here's a quick illustrative example, similar to the one we looked at in Chapter 5.
+Here's a quick illustrative example, similar to the one we looked at in @sec-rxode2-intro.
 
 ```{r}
 #| eval: false
@@ -130,7 +130,7 @@ Consider a very simple three-compartment system. Let's assume we know the values
 
 First, and most simply, `rxode2({})` block statements can be used.
 
-```{r}         
+```{r}
 #| eval: false
 library(rxode2)
 
@@ -144,7 +144,7 @@ mod <- rxode2({
 
 One could also put the model inside an `rxode2("")` string statement:
 
-```{r}      
+```{r}
 #| eval: false
 mod <- rxode2("
   C2 <- central/V2
@@ -156,7 +156,7 @@ mod <- rxode2("
 
 We could load the model code from an external file:
 
-```{r}    
+```{r}
 #| eval: false
 writeLines("
   C2 <- central/V2
@@ -171,7 +171,7 @@ mod <- rxode2(filename='modelFile.rxode2')
 
 Or we could specify the model as part of a model function:
 
-```{r}         
+```{r}
 #| eval: false
 mod <- function() {
   model({
@@ -187,7 +187,7 @@ mod <- rxode2(mod)
 
 This last formulation is the most convenient for our purposes, since it is easy to read and write, can be modified by using piping, and is the format used by `nlmixr2`. Model functions often have residual components and initial conditions attached as well - the classical theophylline model, for example, can be defined as:
 
-```{r} 
+```{r}
 #| eval: false
 one.compartment <- function() {
   ini({
@@ -274,7 +274,7 @@ Currently, the `rxode2` modeling language only recognizes system state variables
 In addition to these event-related terms, the following are also reserved (although most can be accessed).
 
 | Reserved Name | Meaning | Alias |
-|-------------------|-------------------|------------------------------------|
+|-------------------|-------------------|----------------------------------|
 | `time` | Solver time | `t` |
 | `podo` | Last dose amount (transit models) |  |
 | `tlast` | Time of last dose |  |
@@ -313,7 +313,7 @@ In addition to these event-related terms, the following are also reserved (altho
 
 All the functions supported in `rxode2` can be returned using `rxSupportedFuns()`. Since there are more than 200 of them, we won't discuss them all, but suffice it to say that whatever you might need is available in some form. The assortment includes trigonometry, virtually all statistical distributions of any note, and many, many log-likelihoods.
 
-## Differential Equations
+## Differential Equations {#sec-syntax-odes}
 
 The core of rxode2 is specifying how compartments change over time using `d/dt(compartment)` notation. Algebraic variables can be defined on the left-hand side of a plain `=` assignment and used anywhere in the model.
 
@@ -342,7 +342,7 @@ model_oral <- rxode2({
 
 These two examples cover the essential ODE syntax. For a full catalog of one-, two-, and three-compartment models, absorption variants (zero-order, transit compartments, saturable absorption), elimination variants (Michaelis-Menten, parallel pathways), and PK/PD model types, see @sec-pk-models.
 
-## Conditional Logic
+## Conditional Logic {#sec-syntax-conditionals}
 
 ### If-Then-Else
 
@@ -415,7 +415,7 @@ model <- rxode2({
 })
 ```
 
-## Random Effects (Between-Subject Variability)
+## Random Effects (Between-Subject Variability) {#sec-syntax-bsv}
 
 So far, we've just been looking at individuals. Individuals, however, vary between one another. To handle this, we need to specify between-subject variability (BSV, also called interindividual variability, IIV). Between-subject random effects are traditionally normally distributed with mean 0 and variance $\omega^2$.
 
@@ -477,7 +477,7 @@ $$
 \end{pmatrix}
 $$
 
-### Specifying Omega Matrices with `lotri`
+### Specifying Omega Matrices with `lotri` {#sec-syntax-lotri}
 
 The `~` notation shown above, whether inside a model block or an `ini()` block, declares which parameters carry random effects and sets their variance values. When running a population simulation, you could supply an omega matrix as the `omega` argument. The `lotri` package provides a compact lower-triangular syntax for constructing this matrix that mirrors the way pharmacometricians write omega blocks on paper.
 
@@ -508,7 +508,7 @@ $$
 
 The `lotri` syntax scales cleanly to large omega matrices without becoming hard to read, and is the approach used throughout this book wherever omega is passed to `rxSolve()`.
 
-### Exponential (Log-Normal) Parameterization
+### Exponential (Log-Normal) Parameterization {#sec-syntax-lognormal}
 
 We can parameterize BSV in a number of ways.
 
@@ -579,13 +579,13 @@ model <- rxode2({
 })
 ```
 
-## Inter-Occasion Variability (IOV)
+## Inter-Occasion Variability (IOV) {#sec-syntax-iov}
 
 Between-subject variability (BSV) captures differences between individuals. Within an individual, however, parameters can also shift from one occasion to the next - for example, clearance may differ between a patient's first and second study visit, or between dosing periods separated by a washout. This within-subject, between-occasion variation is called inter-occasion variability (IOV).
 
 IOV is declared with the same `~` syntax as BSV, but with a `| occ` qualifier that names the column in your dataset that identifies the occasion:
 
-```
+```         
 iov.CL ~ 0.05 | occ
 iov.V  ~ 0.02 | occ
 ```
@@ -633,7 +633,7 @@ BSV (`eta.*`) and IOV (`iov.*`) coexist in the same model. BSV captures the pers
 Covariance between IOV terms is not currently supported. Each `iov.*` term must be declared independently (diagonal omega structure for the IOV block). Correlation between IOV and BSV terms is also not supported at the time of writing.
 :::
 
-## Residual Error Models
+## Residual Error Models {#sec-syntax-residual}
 
 ### Simple form
 
@@ -704,7 +704,7 @@ var ~ add(add.sd) + prop(prop.sd) # combined2 is the default
 Sometimes, if our residual error distribution is not normal, using the default normal distribution for the residual error model is just not going to be adequate. Fortunately, `rxode2` and `nlmixr2` support several transformations that might be of use. Be warned, though: here there be tygers.
 
 | Transformation | Usage |
-|------------------------|-----------------------------------------------|
+|-------------------------|-----------------------------------------------|
 | Box-Cox [@box_analysis_1964] | `+boxCox(lambda)` |
 | Yeo-Johnson [@yeo_new_2000] | `+yeoJohnson(lambda)` |
 | logit-normal [@aitchison_logistic-normal_1980] | `+logitNorm(logit.sd, low, hi)` |
@@ -725,7 +725,7 @@ cp ~ prop(add.err) + boxCox(lambda) + dcauchy()
 
 where `cp` is modeled concentration, and `lambda` is a parameter in the model.
 
-## Covariate Effects
+## Covariate Effects {#sec-syntax-covariates}
 
 Covariate effects are almost always needed.
 
@@ -750,7 +750,7 @@ model <- rxode2({
 
 ### Categorical Covariates
 
-Categorical covariates work much the same way, as in this example with race and sex. Here, `eff_female`, `eff_asian` and `eff_aa` are estimated parameters.
+Categorical covariates can be expressed with `ifelse()` inside the model block. The example below illustrates the concept, but see the warning that follows before using this pattern with estimated parameters.
 
 ```{r}
 #| eval: false
@@ -762,10 +762,18 @@ model <- rxode2({
   cl_race = ifelse(race == 1, 1.0,           # Caucasian
             ifelse(race == 2, eff_asian,     # Asian
             ifelse(race == 3, eff_aa, 1.0))) # African American
-  
+
     CL = tCL * cl_sex * cl_race * exp(eta.CL)
 })
 ```
+
+::: callout-warning
+## `ifelse()` with estimated parameters is unreliable
+
+Using `ifelse()` inside a model block when one or more branches contain **estimated parameters** (such as `eff_female` above) does not work consistently in current nlmixr2/rxode2 releases. The C code generator may fail to include the parameter in the gradient or parameter list when the branch that references it is never evaluated for a given subject.
+
+For rxode2 **simulation** with fixed constants in both branches (e.g. `ifelse(sex == 1, 1.0, 0.85)`) the pattern is safe. For any model that will be **estimated** with nlmixr2, pre-build indicator columns in the dataset and add them additively inside `exp()` instead — see @sec-covariate-formulations.
+:::
 
 ### Multiple Covariate Effects
 
@@ -778,7 +786,7 @@ model <- rxode2({
   CL = tCL *
        (wt / 70)^0.75 *               # Weight
        (creat_cl / 100)^0.6 *         # Renal function
-       ifelse(sex == 1, 1.0, 0.85) *  # Sex
+       ifelse(sex == 1, 1.0, 0.85) *  # Sex (fixed constants only — safe)
        exp(eta.CL)                     # Random effect
 })
 ```
@@ -974,17 +982,17 @@ model <- rxode2({
 print(model)
 ```
 
-## Common Syntax Errors
+## Common Syntax Errors {#sec-syntax-errors}
 
 ::: callout-warning
 ## Some common mistakes
 
--  **Missing multiplication**: `2x` should be `2 * x`
--  **Using `=` instead of `==`**: `if(time = 0)` should be `ifelse(time == 0, ...)`
--  **Undefined variables**: All parameters must be defined or provided in input data
--  **Inconsistent compartment names**: `central` and `Central` are different
+-   **Missing multiplication**: `2x` should be `2 * x`
+-   **Using `=` instead of `==`**: `if(time = 0)` should be `ifelse(time == 0, ...)`
+-   **Undefined variables**: All parameters must be defined or provided in input data
+-   **Inconsistent compartment names**: `central` and `Central` are different
 :::
 
 ## Next Steps
 
-Now that you understand `rxode2` syntax, Chapter 7 covers event tables in detail: how to specify complex dosing regimens, observations, and other events that drive your simulations and what you get out of them.
+Now that you understand `rxode2` syntax, @sec-event-tables covers event tables in detail: how to specify complex dosing regimens, observations, and other events that drive your simulations and what you get out of them.

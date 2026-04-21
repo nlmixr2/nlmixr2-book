@@ -1,0 +1,2600 @@
+# Categorical and Count Data Models {#sec-categorical-count-data}
+
+Most of the examples so far have used continuous concentration or response measurements. Many pharmacometric questions, however, end in a discrete observation: a patient responds or does not respond, an adverse event is graded as mild or moderate, a subject has three seizures in a week, or a pump fails a fixed number of times during follow-up. These data are not well described by a normal residual error model. The likelihood must describe the observation scale directly.
+
+The model-building workflow established in @sec-nlmixr2-intro through @sec-simulating-from-fits carries over directly. You write the same `ini{}` and `model{}` blocks, call `nlmixr2()` with the same syntax, and inspect the same fit object components. Data preparation follows @sec-data-structures, covariate modelling follows @sec-covariate-modeling, and model comparison follows @sec-model-comparison — none of that changes. What changes is the observation model: instead of linking a derived quantity to a normal residual, you declare the probability or rate of the discrete outcome and attach it to a distribution such as `dbinom()`, `dpois()`, or an ordinal probability vector. The continuous PK/PD workflow is the foundation; this chapter extends it to endpoints that the normal error model cannot adequately describe.
+
+`nlmixr2` supports this style of model by allowing the left-hand side of an observation statement to be linked to a non-normal distribution. The examples below use the same approach as the `laplaceControl()` and `agqControl()` examples in the `nlmixr2est` source: prepare a standard `nlmixr2` data set, write the probability or mean of the discrete endpoint in the model block, and then attach the endpoint to a distribution such as `dbinom()`, `dpois()`, `dnbinomMu()`, or an ordinal probability vector.
+
+```{r}
+#| label: ch25-setup
+# Load packages used throughout the chapter.
+library(nlmixr2)
+library(dplyr)
+library(ggplot2)
+library(knitr)
+
+# Make simulated examples reproducible.
+set.seed(2501)
+
+# Number of simulated data sets used in the simulation-based checks.
+n_vpc_sim <- 100
+
+# Use vpc::vpc_cat() when it is available, with a lightweight fallback.
+plot_cat_vpc <- function(obs, sim, bins, title, xlab = "Independent variable") {
+  if (requireNamespace("vpc", quietly = TRUE)) {
+    return(
+      suppressWarnings(
+        vpc::vpc_cat(
+          obs = obs,
+          sim = sim,
+          obs_cols = list(id = "ID", idv = "IDV", dv = "DV"),
+          sim_cols = list(id = "ID", idv = "IDV", dv = "DV", sim = "SIM"),
+          software = "auto",
+          bins = bins,
+          smooth = FALSE,
+          xlab = xlab,
+          ylab = "Category proportion",
+          title = title
+        )
+      )
+    )
+  }
+
+  obs_summary <- obs %>%
+    mutate(bin = cut(IDV, bins, include.lowest = TRUE, right = FALSE)) %>%
+    group_by(bin, DV) %>%
+    summarise(n = n(), .groups = "drop_last") %>%
+    mutate(proportion = n / sum(n)) %>%
+    ungroup()
+
+  ggplot(obs_summary, aes(x = bin, y = proportion, fill = DV)) +
+    geom_col(position = "dodge") +
+    labs(
+      x = xlab,
+      y = "Observed category proportion",
+      fill = "Category",
+      title = paste(title, "(observed proportions only)")
+    ) +
+    theme_bw()
+}
+
+# Convert integer counts into categories for categorical VPCs.
+count_category <- function(x, breaks, labels) {
+  factor(cut(x, breaks = breaks, labels = labels, right = TRUE), levels = labels)
+}
+
+# Sample one categorical value per row from a matrix of row-wise probabilities.
+sample_categories <- function(prob_matrix, categories) {
+  apply(
+    prob_matrix,
+    1,
+    function(prob) sample(categories, size = 1, prob = prob)
+  )
+}
+```
+
+## Discrete Likelihoods in nlmixr2 {#sec-discrete-likelihoods}
+
+For a continuous endpoint, the observation statement often looks like `cp ~ add(add.sd)` or `cp ~ prop(prop.sd)`. For a discrete endpoint, the right side is a probability mass function or an ordinal probability vector. The following table summarizes the patterns used in this chapter.
+
+| Endpoint | Model statement | Interpretation |
+|---|---|---|
+| Binary or grouped binomial response | `x ~ dbinom(m, p)` | `x` successes out of `m` trials, with success probability `p` |
+| Poisson count | `y ~ dpois(lam)` | `y` events, with expected count `lam` |
+| Negative-binomial count | `COUNT ~ dnbinomMu(nb_size, mu)` | `COUNT` events, with mean `mu` and size parameter `nb_size` |
+| Zero-inflated count | `ll(zip) ~ zip_ll` | Mixture of a structural-zero process and a count process |
+| Hurdle count | `ll(hurdle) ~ hurdle_ll` | Separate zero/nonzero process plus a zero-truncated positive count distribution |
+| Truncated or underdispersed count | `ll(name) ~ custom_ll` | Custom likelihood for a restricted count range or a nonstandard count distribution |
+| Unordered categorical endpoint | `CAT ~ c(p1, p2)` | Categories 1 and 2 have probabilities `p1` and `p2`; category 3 is the remainder |
+| Ordered categorical endpoint | `SEV ~ c(p1, p2, p3)` | Categories 1, 2, and 3 have probabilities `p1`, `p2`, and `p3`; category 4 is the remainder |
+
+A few details matter in practice.
+
+First, the data still need `ID`, a time column, and an observation column that `nlmixr2` can treat as the dependent variable. When a model uses a named endpoint such as `x`, `y`, `COUNT`, or `SEV` on the left-hand side, the data set must contain that column. The examples also copy the endpoint into `DV`, because that keeps the data set familiar and makes the returned fit data frame easy to inspect.
+
+Second, use functions supported by the `rxode2` model parser inside the model block. For logistic transformations, use `expit()` rather than base R `plogis()`. Outside the model block, for data simulation and post-processing, ordinary R functions such as `plogis()` are fine.
+
+Third, for discrete endpoints the `PRED` and `IPRED` columns returned by `as.data.frame(fit)` are on the likelihood scale used internally. They are not, in general, the fitted probability or count mean. If the model defines `p`, `lam`, `mu`, `p1`, `p2`, or `p3`, those columns are returned in the fit data frame and should be used for diagnostics.
+
+The examples use `est = "laplace"`, which integrates over random effects with a Laplace approximation. Adaptive Gauss-Hermite quadrature can be requested with `est = "agq"` when a more accurate quadrature approximation is needed.
+
+Count data also deserve one classification check before modeling. Plan defines count data as the number of events observed over an interval, often as a summarized version of repeated event times [@plan2014count]. That is different from grouped binary data, where successes are counted out of a known number of Bernoulli trials, and different again from ordered categorical data, where the numbers are category labels rather than event totals. A Poisson model can approximate a binomial model when the number of trials is very large and the event probability is small, but the binomial likelihood is the direct model when the denominator is known. Likewise, an ordered categorical likelihood is the direct model for severity grades.
+
+## Links, Latent Variables, and Random Effects {#sec-categorical-links-latent-random-effects}
+
+A useful way to think about binary and ordered categorical models is to separate the linear predictor from the probability scale. The linear predictor can contain dose, time, exposure, disease status, and random effects, but the predicted probability must stay between 0 and 1. The PAGE 2005 slides by Dunne make this point by starting with a Bernoulli response and then transforming the probability before modeling it [@dunne2005categorical].
+
+The logit link is the default choice in most of this chapter because it gives direct odds-ratio interpretations and is easy to implement with `expit()`. Other links are sometimes useful, especially when the event probability approaches 0 or 1 asymmetrically.
+
+| Link | Probability expression in a model block | Interpretation |
+|---|---|---|
+| Logit | `p <- expit(lp)` | Symmetric S-shaped response; coefficients are log odds ratios |
+| Probit | `p <- pnorm(lp)` | Normal latent-variable threshold model |
+| Complementary log-log | `p <- 1 - exp(-exp(lp))` | Asymmetric link often used when a binary response represents whether an event occurred during an interval |
+| Log-log | `p <- exp(-exp(-lp))` | Alternative asymmetric link; define the sign of `lp` so larger values increase the probability |
+
+The latent-variable interpretation is especially helpful. Imagine an unobserved continuous variable, such as drug effect, symptom burden, or biological tolerance. A binary endpoint is observed when that latent variable crosses one cut-point. An ordered categorical endpoint is observed when the latent variable falls between ordered cut-points. A logit model corresponds to a logistic latent distribution; a probit model corresponds to a normal latent distribution. The fitted category probabilities are therefore not arbitrary labels: they are probabilities induced by cut-points on an unobserved response scale.
+
+Repeated categorical observations also explain why random effects and Laplace or AGQ estimation appear throughout this chapter. If the same subject contributes several binary or categorical observations, those observations are correlated. A subject-level random effect, for example `eta_response`, lets one subject have persistently higher or lower response probability than another. The likelihood contribution for that subject is the product of the conditional categorical probabilities across observations, integrated over the random-effect distribution. `est = "laplace"` and `est = "agq"` approximate that integral.
+
+In PK-PD applications, the linear predictor often uses an exposure or effect-compartment variable instead of a simple treatment indicator. A repeated binary adverse-event model might have the form
+
+$$
+\text{logit}\{P(Y_{ij}=1)\} = \theta_0 + \theta_1 C_{e,ij} + \eta_i,
+$$
+
+where `Ce` is an effect-site concentration generated by the PK-PD model and `eta_i` induces within-subject correlation. In `nlmixr2`, the PK states, effect-compartment state, and categorical endpoint can live in the same model; the categorical observation statement then uses the probability defined from that exposure-driven linear predictor.
+
+## Logistic Regression for Binary Endpoints {#sec-logistic-regression-binary-endpoints}
+
+Logistic regression is the workhorse model for a single binary endpoint. Each observation is coded as 0 or 1, and the model describes the probability of response. In likelihood terms, this is a Bernoulli model, which is the same as a binomial model with one trial:
+
+$$
+Y_i \sim \text{Binomial}(1, p_i).
+$$
+
+The logistic regression model puts a linear predictor on the log-odds scale:
+
+$$
+\text{logit}(p_i) = \log\left\{\frac{p_i}{1 - p_i}\right\} = \beta_0 + \beta_1 x_i.
+$$
+
+In `nlmixr2`, the inverse-logit transformation is written with `expit()`. The model variable `p` is the response probability, and the observation statement is `RESPONSE ~ dbinom(one, p)`, where `one <- 1` is defined inside the model block. Defining the trial count as a model variable avoids parser ambiguity and follows the same pattern used for grouped binomial data later in the chapter.
+
+The example below simulates a simple binary responder endpoint across four dose groups. It can be read as a one-time pharmacodynamic responder assessment at the end of treatment.
+
+```{r}
+#| label: ch25-logistic-binary-data
+# Use a local seed so the simulated binary endpoint is reproducible.
+set.seed(2502)
+
+# Simulate one binary response per subject.
+n_binary <- 320
+binary_data <- data.frame(
+  ID = seq_len(n_binary),
+  TIME = 0,
+  DOSE = rep(c(0, 50, 100, 200), length.out = n_binary)
+)
+
+# Generate the true response probability with a logistic dose effect.
+binary_data$true_p <- plogis(-1.25 + 0.011 * binary_data$DOSE)
+
+# Draw the observed binary response.
+binary_data$RESPONSE <- rbinom(
+  n = n_binary,
+  size = 1,
+  prob = binary_data$true_p
+)
+
+# Copy the modeled endpoint to DV for familiar post-processing.
+binary_data$DV <- binary_data$RESPONSE
+```
+
+| Variable | Meaning |
+|---|---|
+| `ID` | Subject identifier |
+| `TIME` | Dummy time column required by `nlmixr2` |
+| `DOSE` | Dose group: 0, 50, 100, or 200 |
+| `RESPONSE` | Binary endpoint: 0 = nonresponder, 1 = responder |
+| `DV` | Copy of `RESPONSE` used as the nlmixr2 dependent variable |
+| `p` | Fitted response probability returned after model fitting |
+
+Before fitting, summarize the observed response proportions by dose. A logistic regression does not require dose groups, but grouped summaries are a helpful diagnostic when the covariate is discrete or when a continuous covariate has clinically meaningful reference values.
+
+```{r}
+#| label: ch25-logistic-binary-observed-summary
+# Summarize the observed binary response by dose group.
+binary_observed <- binary_data %>%
+  group_by(DOSE) %>%
+  summarise(
+    n = n(),
+    responders = sum(RESPONSE),
+    observed_probability = mean(RESPONSE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    # Exact binomial intervals for the observed response proportion.
+    ci_lower = qbeta(0.025, responders, n - responders + 1),
+    ci_upper = qbeta(0.975, responders + 1, n - responders)
+  )
+
+kable(binary_observed, digits = 3)
+```
+
+```{r}
+#| label: ch25-logistic-binary-observed-plot
+# Plot observed response proportions with exact binomial intervals.
+ggplot(binary_observed, aes(x = DOSE, y = observed_probability)) +
+  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), width = 8, color = "firebrick") +
+  geom_point(size = 2.5, color = "steelblue") +
+  geom_line(color = "steelblue") +
+  scale_y_continuous(limits = c(0, 1)) +
+  labs(
+    x = "Dose",
+    y = "Observed response probability",
+    title = "Observed binary response by dose"
+  ) +
+  theme_bw()
+```
+
+The `nlmixr2` model is the same likelihood as ordinary logistic regression. Because this example has one observation per subject and no random effect, there is no integration over `eta` values. The fixed-effect `nlm` estimator is therefore appropriate.
+
+```{r}
+#| label: ch25-logistic-binary-model
+#| message: false
+#| warning: false
+# Define a fixed-effect logistic regression for a binary endpoint.
+logistic_binary_model <- function() {
+  ini({
+    # Log odds of response at dose 0.
+    logit_p0 <- -1
+
+    # Change in log odds for each one-unit increase in dose.
+    beta_dose <- 0.008
+  })
+  model({
+    # Linear predictor on the log-odds scale.
+    lp <- logit_p0 + beta_dose * DOSE
+
+    # Inverse-logit transformation to obtain a probability.
+    p <- expit(lp)
+
+    # A binary response is a binomial endpoint with one trial.
+    one <- 1
+    RESPONSE ~ dbinom(one, p)
+  })
+}
+
+# Fit the logistic regression model.
+fit_logistic_binary <- nlmixr(
+  logistic_binary_model,
+  binary_data,
+  est = "nlm",
+  control = nlmControl(print = 0)
+)
+
+fit_logistic_binary$parFixedDf
+```
+
+The intercept `logit_p0` is the log odds of response at dose 0. The slope `beta_dose` is the log odds ratio for a one-unit dose increase. Exponentiating `100 * beta_dose` gives the odds ratio for a 100-unit dose contrast. This is an odds-ratio interpretation, not a direct probability difference; the same odds ratio produces different probability differences depending on the baseline probability.
+
+```{r}
+#| label: ch25-logistic-binary-parameter-interpretation
+# Convert fitted logistic-regression parameters into response-scale summaries.
+logistic_theta <- fit_logistic_binary$theta
+logistic_p0 <- plogis(logistic_theta["logit_p0"])
+logistic_p100 <- plogis(logistic_theta["logit_p0"] + 100 * logistic_theta["beta_dose"])
+logistic_p200 <- plogis(logistic_theta["logit_p0"] + 200 * logistic_theta["beta_dose"])
+
+logistic_interpretation <- data.frame(
+  quantity = c(
+    "Response probability at dose 0",
+    "Response probability at dose 100",
+    "Response probability at dose 200",
+    "Odds ratio for 100-unit dose increase"
+  ),
+  estimate = c(
+    logistic_p0,
+    logistic_p100,
+    logistic_p200,
+    exp(100 * logistic_theta["beta_dose"])
+  )
+)
+
+kable(logistic_interpretation, digits = 3)
+```
+
+On the response scale, the fitted probability increases from about `r round(100 * logistic_p0, 1)`% at dose 0 to about `r round(100 * logistic_p200, 1)`% at dose 200. The fitted 100-unit dose odds ratio is about `r round(exp(100 * logistic_theta["beta_dose"]), 2)`, meaning that each 100-unit increase in dose multiplies the odds of response by that factor.
+
+For diagnostics, use the fitted probability `p`. With a binary endpoint, a scatter plot of `DV` against `p` has only two y-values, so group-level calibration is usually more informative than an ordinary observed-versus-predicted plot.
+
+```{r}
+#| label: ch25-logistic-binary-diagnostics
+# Extract fitted probabilities and join the original dose column.
+logistic_binary_df <- as.data.frame(fit_logistic_binary) %>%
+  mutate(ID = as.integer(as.character(ID))) %>%
+  left_join(
+    binary_data %>% select(ID, DOSE),
+    by = "ID"
+  )
+
+# Compare observed and fitted response probabilities by dose.
+logistic_binary_calibration <- logistic_binary_df %>%
+  group_by(DOSE) %>%
+  summarise(
+    n = n(),
+    observed_responders = sum(DV),
+    expected_responders = sum(p),
+    observed_probability = mean(DV),
+    fitted_probability = mean(p),
+    .groups = "drop"
+  )
+
+kable(logistic_binary_calibration, digits = 3)
+```
+
+```{r}
+#| label: ch25-logistic-binary-calibration-plot
+# Plot observed and fitted response probabilities by dose.
+logistic_binary_calibration_long <- bind_rows(
+  logistic_binary_calibration %>%
+    transmute(DOSE, source = "Observed", probability = observed_probability),
+  logistic_binary_calibration %>%
+    transmute(DOSE, source = "Fitted", probability = fitted_probability)
+) %>%
+  mutate(source = factor(source, levels = c("Observed", "Fitted")))
+
+ggplot(logistic_binary_calibration_long, aes(x = DOSE, y = probability, color = source)) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  scale_y_continuous(limits = c(0, 1)) +
+  labs(
+    x = "Dose",
+    y = "Response probability",
+    color = "Source",
+    title = "Observed and fitted logistic-regression probabilities"
+  ) +
+  theme_bw()
+```
+
+The calibration plot compares averages. A simulation-based diagnostic asks a slightly different question: if the fitted model were the data-generating model, would the observed category proportions look typical among repeated simulated trials? For binary data, `vpc_cat()` treats 0 and 1 as categories and compares their proportions across dose bins.
+
+```{r}
+#| label: ch25-logistic-binary-vpc
+#| message: false
+#| warning: false
+# Simulate binary responses from the fitted logistic model.
+set.seed(25021)
+
+logistic_vpc_obs <- logistic_binary_df %>%
+  transmute(
+    ID = ID,
+    IDV = DOSE,
+    DV = factor(DV, levels = c(0, 1), labels = c("No response", "Response"))
+  )
+
+logistic_vpc_sim <- bind_rows(
+  lapply(seq_len(n_vpc_sim), function(sim_id) {
+    logistic_binary_df %>%
+      transmute(
+        SIM = sim_id,
+        ID = ID,
+        IDV = DOSE,
+        DV = factor(
+          rbinom(n(), size = 1, prob = p),
+          levels = c(0, 1),
+          labels = c("No response", "Response")
+        )
+      )
+  })
+)
+
+plot_cat_vpc(
+  obs = logistic_vpc_obs,
+  sim = logistic_vpc_sim,
+  bins = c(-1, 25, 75, 150, 250),
+  xlab = "Dose",
+  title = "Categorical VPC for binary logistic regression"
+)
+```
+
+If each subject contributes repeated binary observations, the same logistic mean structure can be retained, but a subject-level random effect is often needed to account for within-subject correlation. In that case, add an `eta`, for example `lp <- logit_p0 + beta_dose * DOSE + eta_response`, define `eta_response ~ ...` in `ini()`, and use `est = "laplace"` or `est = "agq"`.
+
+## Binomial Response Models {#sec-binomial-response-models}
+
+A binary response is a special case of a binomial response with one trial. Many pharmacometric data sets are naturally grouped binomial data: for example, the number of responding animals in a litter, the number of subjects with an event in a study arm, or the number of successful trials out of a known total. The `rats` data set distributed with `nlmixr2` gives a compact working example. Here `x` is the number of successes and `m` is the number of trials.
+
+The data come from a pregnant-rat diet experiment. Sixteen pregnant rats received a control diet and 16 received a chemically treated diet. For each mother, the litter size was recorded after 4 days (`m`) and again after 21 days (`x`). A convenient way to analyze these data is to treat the day-4 litter size as the number of trials and the day-21 litter size as the number of surviving pups. The response for each row is therefore a grouped binomial outcome: `x` survivors out of `m` pups in the litter. The original treatment variable is `trt`, with `c` for control diet and `t` for treated diet. The data also include two treatment indicators, `x1` and `x2`, but this example derives a clearer numeric treatment indicator directly from `trt`.
+
+```{r}
+#| label: ch25-rats-data
+# The rats data are loaded by nlmixr2 and contain grouped binomial outcomes.
+rats_binomial <- rats %>%
+  mutate(
+    # Use the observed treatment code as the driver for this example.
+    trt_label = factor(
+      if_else(as.character(trt) == "t", "Treatment", "Control"),
+      levels = c("Control", "Treatment")
+    ),
+
+    # nlmixr2 model code works most reliably with a numeric treatment indicator.
+    trt_num = if_else(as.character(trt) == "t", 1, 0),
+
+    # Observed litter-level success proportion for exploration and diagnostics.
+    observed_rate = x / m
+  )
+
+# Copy the modeled endpoint into DV and add a dummy time.
+# Time is required by nlmixr2 even though this model is not dynamic.
+rats_binomial$DV <- rats_binomial$x
+rats_binomial$TIME <- 0
+
+# Inspect the variables used in the binomial model.
+head(rats_binomial[, c("ID", "trt", "trt_label", "trt_num", "m", "x", "DV", "TIME")])
+```
+
+| Variable | Meaning |
+|---|---|
+| `ID` | Mother rat identifier |
+| `trt` | Diet group: `c` = control diet, `t` = chemically treated diet |
+| `m` | Litter size after 4 days; used as the binomial trial count |
+| `x` | Litter size after 21 days; used as the binomial success count |
+| `x1` | Indicator supplied with the data for the control diet |
+| `x2` | Indicator supplied with the data for the treated diet |
+| `trt_num` | Indicator derived here from `trt`: 0 = control, 1 = treatment |
+
+Before fitting a model, it is worth looking at the treatment groups directly. Each row is one litter, and each litter has its own number of trials. A simple summary should therefore report both the average litter proportion and the pooled proportion across all trials.
+
+```{r}
+#| label: ch25-rats-trt-summary
+# Summarize the grouped binomial endpoint by treatment.
+trt_summary <- rats_binomial %>%
+  group_by(trt_label) %>%
+  summarise(
+    litters = n(),
+    total_successes = sum(x),
+    total_trials = sum(m),
+    pooled_success_rate = total_successes / total_trials,
+    mean_litter_rate = mean(observed_rate),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    # Exact binomial intervals for the pooled success rate.
+    ci_lower = qbeta(0.025, total_successes, total_trials - total_successes + 1),
+    ci_upper = qbeta(0.975, total_successes + 1, total_trials - total_successes)
+  )
+
+kable(trt_summary, digits = 3)
+```
+
+The observed data already suggest a treatment relationship. The control group has `r trt_summary$total_successes[trt_summary$trt_label == "Control"]` surviving pups out of `r trt_summary$total_trials[trt_summary$trt_label == "Control"]` day-4 pups, for a pooled survival proportion of `r round(100 * trt_summary$pooled_success_rate[trt_summary$trt_label == "Control"], 1)`%. The treated group has `r trt_summary$total_successes[trt_summary$trt_label == "Treatment"]` survivors out of `r trt_summary$total_trials[trt_summary$trt_label == "Treatment"]`, for a pooled survival proportion of `r round(100 * trt_summary$pooled_success_rate[trt_summary$trt_label == "Treatment"], 1)`%. The treated group is therefore lower by about `r round(100 * abs(diff(trt_summary$pooled_success_rate)), 1)` percentage points. The litter-level plot below shows the same pattern while also preserving the individual litter sizes.
+
+```{r}
+#| label: ch25-rats-trt-exploration-plot
+# Plot litter-level proportions and treatment-level pooled proportions.
+ggplot(rats_binomial, aes(x = trt_label, y = observed_rate)) +
+  geom_jitter(aes(size = m), width = 0.08, height = 0, alpha = 0.7) +
+  geom_errorbar(
+    data = trt_summary,
+    aes(x = trt_label, ymin = ci_lower, ymax = ci_upper),
+    inherit.aes = FALSE,
+    width = 0.15,
+    color = "firebrick"
+  ) +
+  geom_point(
+    data = trt_summary,
+    aes(x = trt_label, y = pooled_success_rate),
+    inherit.aes = FALSE,
+    color = "firebrick",
+    size = 3
+  ) +
+  scale_y_continuous(limits = c(0, 1)) +
+  scale_size_continuous(name = "Trials") +
+  labs(
+    x = "Treatment group",
+    y = "Observed success proportion",
+    title = "Litter-level binomial response by treatment"
+  ) +
+  theme_bw()
+```
+
+Another way to view the same relationship is to stack successes and failures within each treatment group. This plot ignores the individual litter structure, but it makes the pooled treatment contrast visually direct.
+
+```{r}
+#| label: ch25-rats-trt-stacked-plot
+# Build a pooled success/failure table for a proportional bar plot.
+trt_outcomes <- bind_rows(
+  rats_binomial %>%
+    group_by(trt_label) %>%
+    summarise(outcome = "Success", n = sum(x), .groups = "drop"),
+  rats_binomial %>%
+    group_by(trt_label) %>%
+    summarise(outcome = "Not success", n = sum(m - x), .groups = "drop")
+) %>%
+  mutate(outcome = factor(outcome, levels = c("Success", "Not success")))
+
+ggplot(trt_outcomes, aes(x = trt_label, y = n, fill = outcome)) +
+  geom_col(position = "fill") +
+  scale_y_continuous(labels = function(x) paste0(round(100 * x), "%")) +
+  labs(
+    x = "Treatment group",
+    y = "Pooled proportion of trials",
+    fill = "Outcome",
+    title = "Pooled binomial outcomes by treatment"
+  ) +
+  theme_bw()
+```
+
+The model below uses `trt` as the scientific driver by fitting a treatment effect through `trt_num`, where control is 0 and treatment is 1. It uses a logit link: the linear predictor `lp` is mapped to a probability with `expit(lp)`. The statement `x ~ dbinom(m1, p)` says that the modeled endpoint `x` is binomial with `m1` trials and probability `p`. The random effect `eta_litter` allows litters within the same treatment group to differ in their survival probability, which is visible in the exploratory plot: some litters have nearly complete survival, while others have much lower survival, especially in the treated group.
+
+```{r}
+#| label: ch25-binomial-model
+# Define a grouped binomial model driven by treatment group.
+binomial_model <- function() {
+  ini({
+    # Control-group log odds of success.
+    logit_control <- 2
+
+    # Treatment effect on the log odds of success.
+    trt_effect <- -0.8
+
+    # Between-litter variability in the response probability.
+    eta_litter ~ 0.5
+  })
+  model({
+    # Linear predictor: control baseline plus the treatment effect.
+    lp <- logit_control + trt_effect * trt_num + eta_litter
+
+    # Logistic inverse link. The result must stay between zero and one.
+    p <- expit(lp)
+
+    # The number of trials is copied to a model variable before use.
+    m1 <- m
+
+    # x successes out of m1 trials.
+    x ~ dbinom(m1, p)
+  })
+}
+
+# Fit the model with the Laplace estimator.
+fit_binomial <- nlmixr(
+  binomial_model,
+  rats_binomial,
+  est = "laplace",
+  control = laplaceControl(print = 0)
+)
+
+# Display the fixed-effect and random-effect summary.
+fit_binomial$parFixedDf
+```
+
+The treatment coefficient is on the log-odds scale. Exponentiating it gives the treatment-to-control odds ratio for a typical litter, and applying the inverse logit gives typical success probabilities for each treatment group.
+
+```{r}
+#| label: ch25-binomial-trt-effect
+# Convert fitted log-odds parameters into response-scale quantities.
+logit_control_hat <- fit_binomial$theta["logit_control"]
+trt_effect_hat <- fit_binomial$theta["trt_effect"]
+
+binomial_treatment_effect <- data.frame(
+  quantity = c(
+    "Control probability",
+    "Treatment probability",
+    "Treatment/control odds ratio"
+  ),
+  estimate = c(
+    plogis(logit_control_hat),
+    plogis(logit_control_hat + trt_effect_hat),
+    exp(trt_effect_hat)
+  )
+)
+
+kable(binomial_treatment_effect, digits = 3)
+```
+
+The fitted fixed effects tell the same story as the exploratory summaries. The estimated `trt_effect` is negative, so the treated-diet group has lower fitted log odds of pup survival than the control-diet group. On the probability scale, the typical control litter has a fitted survival probability of about `r round(100 * binomial_treatment_effect$estimate[binomial_treatment_effect$quantity == "Control probability"], 1)`%, whereas the typical treated litter has a fitted survival probability of about `r round(100 * binomial_treatment_effect$estimate[binomial_treatment_effect$quantity == "Treatment probability"], 1)`%. The odds ratio of `r round(binomial_treatment_effect$estimate[binomial_treatment_effect$quantity == "Treatment/control odds ratio"], 2)` means that, after accounting for litter-to-litter variability, the treated group's odds of day-21 survival are roughly one third of the control group's odds. The wide uncertainty on `trt_effect` in the parameter table is a reminder that this is a small data set: there are only 16 litters per group.
+
+The fitted data frame contains the modeled probability `p`, which is the value to use for calibration plots and response-scale summaries.
+
+```{r}
+#| label: ch25-binomial-diagnostics
+# Convert the fit to a data frame and keep response-scale quantities.
+binomial_df <- as.data.frame(fit_binomial) %>%
+  mutate(
+    trt_label = factor(
+      if_else(trt_num == 1, "Treatment", "Control"),
+      levels = c("Control", "Treatment")
+    ),
+    observed_rate = DV / m,
+    fitted_successes = m * p
+  )
+
+# Summarize observed and predicted response by treatment group.
+binomial_calibration <- binomial_df %>%
+  group_by(trt_label) %>%
+  summarise(
+    mean_predicted_probability = weighted.mean(p, m),
+    observed_probability = sum(DV) / sum(m),
+    observed_successes = sum(DV),
+    expected_successes = sum(fitted_successes),
+    difference_successes = observed_successes - expected_successes,
+    total_trials = sum(m),
+    .groups = "drop"
+  )
+
+kable(binomial_calibration, digits = 3)
+```
+
+This calibration table compares the fitted model directly with the observed grouped data. The model predicts a weighted mean survival probability of `r round(100 * binomial_calibration$mean_predicted_probability[binomial_calibration$trt_label == "Control"], 1)`% for control litters, close to the observed pooled value of `r round(100 * binomial_calibration$observed_probability[binomial_calibration$trt_label == "Control"], 1)`%. For treated litters, the fitted value is `r round(100 * binomial_calibration$mean_predicted_probability[binomial_calibration$trt_label == "Treatment"], 1)`%, again close to the observed pooled value of `r round(100 * binomial_calibration$observed_probability[binomial_calibration$trt_label == "Treatment"], 1)`%. The fitted probabilities are not exactly the raw proportions because the model also estimates between-litter variability and borrows information across litters, but the group-level agreement shows that the treatment-driven model is capturing the main observed contrast.
+
+```{r}
+#| label: ch25-binomial-calibration-plot
+# Plot observed litter response rate against fitted treatment-driven probability.
+ggplot(binomial_df, aes(x = p, y = observed_rate, color = trt_label)) +
+  geom_point(aes(size = m), alpha = 0.75) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "firebrick") +
+  scale_size_continuous(name = "Trials") +
+  labs(
+    x = "Fitted response probability",
+    y = "Observed success proportion",
+    color = "Treatment group",
+    title = "Grouped binomial calibration"
+  ) +
+  theme_bw()
+```
+
+For a grouped binomial endpoint, a categorical VPC can be built by expanding each row into its underlying successes and failures. This keeps the diagnostic on the binary response scale while preserving the observed number of trials in each litter.
+
+```{r}
+#| label: ch25-binomial-vpc
+#| message: false
+#| warning: false
+# Simulate grouped binomial outcomes and expand them to binary trials.
+set.seed(25022)
+
+expand_grouped_binary <- function(dat, successes, sim_id = NULL) {
+  # Give each expanded binary trial a stable numeric identifier.
+  trial_id_start <- c(1L, cumsum(dat$m)[-nrow(dat)] + 1L)
+
+  bind_rows(
+    lapply(seq_len(nrow(dat)), function(i) {
+      out <- data.frame(
+        ID = seq.int(from = trial_id_start[i], length.out = dat$m[i]),
+        IDV = dat$trt_num[i],
+        DV = factor(
+          c(rep(1, successes[i]), rep(0, dat$m[i] - successes[i])),
+          levels = c(0, 1),
+          labels = c("Not success", "Success")
+        )
+      )
+      if (!is.null(sim_id)) {
+        out$SIM <- sim_id
+      }
+      out
+    })
+  )
+}
+
+binomial_vpc_base <- binomial_df %>%
+  mutate(ID = as.character(ID))
+
+binomial_vpc_obs <- expand_grouped_binary(
+  dat = binomial_vpc_base,
+  successes = binomial_vpc_base$DV
+)
+
+binomial_vpc_sim <- bind_rows(
+  lapply(seq_len(n_vpc_sim), function(sim_id) {
+    eta_sim <- rnorm(
+      n = nrow(binomial_vpc_base),
+      mean = 0,
+      sd = sqrt(fit_binomial$omega["eta_litter", "eta_litter"])
+    )
+    p_sim <- plogis(logit_control_hat + trt_effect_hat * binomial_vpc_base$trt_num + eta_sim)
+    sim_successes <- rbinom(nrow(binomial_vpc_base), size = binomial_vpc_base$m, prob = p_sim)
+
+    expand_grouped_binary(
+      dat = binomial_vpc_base,
+      successes = sim_successes,
+      sim_id = sim_id
+    )
+  })
+)
+
+plot_cat_vpc(
+  obs = binomial_vpc_obs,
+  sim = binomial_vpc_sim,
+  bins = c(-0.5, 0.5, 1.5),
+  xlab = "Treatment indicator",
+  title = "Categorical VPC for grouped binomial response"
+)
+```
+
+Grouped binomial data are therefore a direct extension of binary logistic regression: replace the single trial with the observed trial count and keep the same probability model. That extension is useful when each row summarizes several exchangeable binary trials, such as litter survival, responder counts within a cohort, or successful challenges out of a fixed number attempted.
+
+## Poisson Count Models {#sec-poisson-count-models}
+
+Counts arise when the endpoint is the number of events in an observation window: seizures per week, infections per treatment cycle, vomiting episodes, or device failures. The Poisson model assumes that the count mean and variance are both equal to `lambda`. That assumption is often too strict, but it is the natural first model for simple event counts.
+
+Plan emphasizes three assumptions behind the ordinary Poisson count model [@plan2014count]. First, the model is equidispersed: for a given individual and covariate pattern, the mean and variance are both `lambda`. Second, events are conditionally independent after the modeled covariates and random effects have been accounted for. Third, the event rate is treated as constant within the counting interval. If the event rate is constant over an interval of length `delta_time`, then
+
+$$
+\lambda = \text{event rate} \times \Delta t.
+$$
+
+This relationship is the bridge between count models and repeated time-to-event models. If exact event times are ignored and only interval counts are kept, a Poisson model is implicitly modeling a piecewise constant event rate. If the event rate changes meaningfully within the interval, a shorter interval, a repeated time-to-event model, or a custom likelihood based on an integrated hazard may be more appropriate.
+
+The `pump` data set is another small example used in the `nlmixr2est` Laplace documentation. It records failures and operation time for 10 groups of pumps. The endpoint `y` is the number of pump failures. The operation time is `t`, and `logtstd` is a centered log operation-time covariate. The `group` variable distinguishes continuous operation (`group == 1`) from intermittent operation (`group == 2`). Because longer operation times create more opportunity for failures, the model below lets the expected count depend on `logtstd` as well as operation group.
+
+```{r}
+#| label: ch25-pump-data
+# Prepare the pump count data for nlmixr2.
+pump_count <- pump %>%
+  mutate(
+    # Create readable labels for exploration and post-fit interpretation.
+    group_label = factor(
+      if_else(group == 1, "Continuous operation", "Intermittent operation"),
+      levels = c("Continuous operation", "Intermittent operation")
+    ),
+
+    # Crude observed rate for exploration. The fitted model uses logtstd.
+    failure_rate = y / t
+  )
+
+pump_count$DV <- pump_count$y
+pump_count$TIME <- 0
+
+# Inspect the count endpoint and predictors.
+head(pump_count[, c("ID", "group", "group_label", "t", "logtstd", "y", "DV", "TIME")])
+```
+
+| Variable | Meaning |
+|---|---|
+| `ID` | Identifier for each group of pumps |
+| `y` | Number of pump failures |
+| `t` | Pump operation time |
+| `group` | Operation type: 1 = continuous operation, 2 = intermittent operation |
+| `logtstd` | Centered log operation time |
+| `failure_rate` | Observed failures divided by operation time, used only for exploration |
+
+Unequal observation windows should be handled deliberately. When the scientific model is for a rate and all that differs is the amount of observation time, the usual log-linear form is
+
+$$
+\log(\lambda_i) = \log(\text{rate}_i) + \log(\Delta t_i),
+$$
+
+where `log(delta_time)` is an offset with a fixed coefficient of 1. In `nlmixr2`, this is implemented by adding the log window length as a data column and adding it directly to the log mean. The pump example below follows the `nlmixr2est` documentation by estimating the relationship with `logtstd` separately by operation group. That is useful for this small teaching data set, but for a planned study with known counting windows an offset is often the first model to consider.
+
+Before fitting a model, look at the raw counts and the crude failure rates. The data are small, so individual pumps matter: one intermittent-operation group has 22 failures despite a much shorter operation time than the continuous-operation groups.
+
+```{r}
+#| label: ch25-pump-group-summary
+# Summarize failures and operation time by operation group.
+pump_group_summary <- pump_count %>%
+  group_by(group_label) %>%
+  summarise(
+    pump_groups = n(),
+    total_failures = sum(y),
+    mean_failures = mean(y),
+    total_operation_time = sum(t),
+    mean_operation_time = mean(t),
+    failures_per_time = total_failures / total_operation_time,
+    mean_logtstd = mean(logtstd),
+    .groups = "drop"
+  )
+
+kable(pump_group_summary, digits = 3)
+```
+
+The summary shows why a count model should include operation time. The continuous-operation pumps have more total failures, but they also have much longer operation times. The intermittent-operation pumps have fewer total failures but a higher crude failure rate per unit operation time.
+
+```{r}
+#| label: ch25-pump-count-exploration-plot
+# Explore how observed failure counts vary with centered log operation time.
+ggplot(pump_count, aes(x = logtstd, y = y, color = group_label)) +
+  geom_point(aes(size = t), alpha = 0.85) +
+  geom_smooth(
+    method = "glm",
+    method.args = list(family = poisson(link = "log")),
+    formula = y ~ x,
+    se = FALSE
+  ) +
+  scale_size_continuous(name = "Operation time") +
+  labs(
+    x = "Centered log operation time",
+    y = "Observed pump failures",
+    color = "Operation group",
+    title = "Pump failures by operation time and group"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-pump-rate-exploration-plot
+# Compare crude observed failure rates across individual pump groups.
+ggplot(pump_count, aes(x = reorder(factor(ID), failure_rate), y = failure_rate, fill = group_label)) +
+  geom_col(alpha = 0.85) +
+  coord_flip() +
+  labs(
+    x = "Pump group ID",
+    y = "Observed failures per unit operation time",
+    fill = "Operation group",
+    title = "Crude pump failure rates before modeling"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-poisson-model
+# Define a random-effects Poisson model for pump failures.
+poisson_model <- function() {
+  ini({
+    # Group-specific intercept and slope parameters.
+    t1 <- 1
+    t2 <- 1
+    t3 <- 1
+    t4 <- 1
+
+    # Between-pump variability in the log count rate.
+    eta1 ~ 1
+  })
+  model({
+    # Group-specific log mean count.
+    if (group == 1) {
+      lp <- t1 + t2 * logtstd
+    } else {
+      lp <- t3 + t4 * logtstd
+    }
+
+    # Add the random effect on the log scale.
+    lp <- lp + eta1
+
+    # Convert the log mean to the positive count mean.
+    lam <- exp(lp)
+
+    # y is Poisson distributed with mean lam.
+    y ~ dpois(lam)
+  })
+}
+
+# Fit the Poisson model.
+fit_poisson <- nlmixr(
+  poisson_model,
+  pump_count,
+  est = "laplace",
+  control = laplaceControl(print = 0)
+)
+
+fit_poisson$parFixedDf
+```
+
+The parameters are all on the log mean-count scale. `t1` is the log expected count for a continuous-operation pump group at average centered log operation time (`logtstd = 0`) and with the random effect set to zero. `t2` is the change in log expected count for each one-unit increase in `logtstd` in the continuous-operation group. `t3` and `t4` are the corresponding intercept and slope for intermittent operation. The random effect `eta1` is added to the log mean count, so its standard deviation describes multiplicative between-pump variability after exponentiation.
+
+```{r}
+#| label: ch25-poisson-parameter-interpretation
+# Convert log-scale Poisson parameters into count-scale interpretations.
+poisson_theta <- fit_poisson$theta
+eta1_sd <- sqrt(fit_poisson$omega["eta1", "eta1"])
+
+poisson_parameter_interpretation <- data.frame(
+  parameter = c("t1", "t2", "t3", "t4", "eta1 SD"),
+  meaning = c(
+    "Continuous operation: log expected failures at logtstd = 0",
+    "Continuous operation: log count ratio for a 1-unit increase in logtstd",
+    "Intermittent operation: log expected failures at logtstd = 0",
+    "Intermittent operation: log count ratio for a 1-unit increase in logtstd",
+    "Between-pump SD on the log expected-count scale"
+  ),
+  estimate = c(
+    poisson_theta["t1"],
+    poisson_theta["t2"],
+    poisson_theta["t3"],
+    poisson_theta["t4"],
+    eta1_sd
+  ),
+  response_scale = c(
+    exp(poisson_theta["t1"]),
+    exp(poisson_theta["t2"]),
+    exp(poisson_theta["t3"]),
+    exp(poisson_theta["t4"]),
+    exp(eta1_sd)
+  )
+)
+
+kable(poisson_parameter_interpretation, digits = 3)
+```
+
+The response-scale column gives the easiest interpretation. At `logtstd = 0`, the typical expected count is about `r round(exp(poisson_theta["t1"]), 1)` failures for continuous operation and about `r round(exp(poisson_theta["t3"]), 1)` failures for intermittent operation. The slope terms are count ratios: for continuous operation, a one-unit increase in `logtstd` multiplies the expected count by about `r round(exp(poisson_theta["t2"]), 2)`, while for intermittent operation the same change multiplies the expected count by about `r round(exp(poisson_theta["t4"]), 2)`. The continuous-operation slope is negative in this small example, while the intermittent-operation slope is positive; this should be interpreted cautiously because there are only 10 observations and the operation groups occupy different parts of the time range. The estimated random-effect SD corresponds to an approximate one-SD multiplicative factor of `r round(exp(eta1_sd), 2)` on the expected count.
+
+The diagnostic comparison below uses `lam`, not `IPRED`, as the expected count. For each possible observed count, it compares the number of observations in the data with the expected number under the fitted Poisson probabilities.
+
+```{r}
+#| label: ch25-poisson-diagnostics
+# Extract fitted count means on the response scale.
+poisson_df <- as.data.frame(fit_poisson) %>%
+  mutate(ID = as.integer(as.character(ID))) %>%
+  left_join(
+    pump_count %>% select(ID, t, group_label),
+    by = "ID"
+  ) %>%
+  mutate(
+    failure_rate = DV / t,
+    pearson_resid = (DV - lam) / sqrt(lam)
+  )
+
+# Build an observed-versus-expected frequency table for the counts.
+count_grid <- 0:max(poisson_df$DV)
+poisson_frequency <- data.frame(
+  count = count_grid,
+  observed = as.integer(table(factor(poisson_df$DV, levels = count_grid))),
+  expected = sapply(count_grid, function(k) sum(dpois(k, lambda = poisson_df$lam)))
+)
+
+kable(poisson_frequency, digits = 2)
+```
+
+```{r}
+#| label: ch25-poisson-group-calibration
+# Compare observed and fitted failures by operation group.
+poisson_group_calibration <- poisson_df %>%
+  group_by(group_label) %>%
+  summarise(
+    pump_groups = n(),
+    observed_failures = sum(DV),
+    expected_failures = sum(lam),
+    observed_mean = mean(DV),
+    fitted_mean = mean(lam),
+    total_operation_time = sum(t),
+    observed_failures_per_time = observed_failures / total_operation_time,
+    .groups = "drop"
+  )
+
+kable(poisson_group_calibration, digits = 3)
+```
+
+At the operation-group level, the model reproduces the observed failure totals closely: about `r round(poisson_group_calibration$expected_failures[poisson_group_calibration$group_label == "Continuous operation"], 1)` fitted failures versus `r poisson_group_calibration$observed_failures[poisson_group_calibration$group_label == "Continuous operation"]` observed failures for continuous operation, and about `r round(poisson_group_calibration$expected_failures[poisson_group_calibration$group_label == "Intermittent operation"], 1)` fitted failures versus `r poisson_group_calibration$observed_failures[poisson_group_calibration$group_label == "Intermittent operation"]` observed failures for intermittent operation. This agreement is not enough to prove that the model is correct, but it shows that the fitted group/time structure captures the main count pattern in this small data set.
+
+```{r}
+#| label: ch25-poisson-observed-fitted-plot
+# Compare observed counts with fitted Poisson means for each pump group.
+ggplot(poisson_df, aes(x = lam, y = DV, color = group_label)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "firebrick") +
+  geom_point(aes(size = t), alpha = 0.85) +
+  scale_size_continuous(name = "Operation time") +
+  labs(
+    x = "Fitted mean count",
+    y = "Observed failures",
+    color = "Operation group",
+    title = "Observed versus fitted pump failures"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-poisson-residual-plot
+# Inspect Pearson residuals against the fitted mean count.
+ggplot(poisson_df, aes(x = lam, y = pearson_resid, color = group_label)) +
+  geom_hline(yintercept = c(-2, 0, 2), linetype = c("dashed", "solid", "dashed")) +
+  geom_point(aes(size = t), alpha = 0.85) +
+  scale_size_continuous(name = "Operation time") +
+  labs(
+    x = "Fitted mean count",
+    y = "Pearson residual",
+    color = "Operation group",
+    title = "Poisson residuals by fitted mean"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-poisson-frequency-plot
+# Overlay observed count frequencies and fitted expected frequencies.
+ggplot(poisson_frequency, aes(x = count)) +
+  geom_col(aes(y = observed), fill = "steelblue", alpha = 0.65) +
+  geom_point(aes(y = expected), color = "firebrick", size = 2.5) +
+  geom_line(aes(y = expected), color = "firebrick") +
+  labs(
+    x = "Observed count",
+    y = "Frequency",
+    title = "Poisson observed and expected count frequencies"
+  ) +
+  theme_bw()
+```
+
+The categorical VPC below groups counts into clinically interpretable bins rather than plotting every integer count separately. This is often easier to read for sparse count data, and it follows the same idea as a count-data VPC that compares `P(Y = 0)`, `P(1 <= Y <= 2)`, and other count ranges over the independent variable.
+
+```{r}
+#| label: ch25-poisson-vpc
+#| message: false
+#| warning: false
+# Simulate pump failure counts from the fitted Poisson model.
+set.seed(25023)
+
+poisson_count_breaks <- c(-0.5, 0.5, 2.5, 5.5, Inf)
+poisson_count_labels <- c("0", "1-2", "3-5", "6+")
+
+poisson_vpc_obs <- pump_count %>%
+  transmute(
+    ID = ID,
+    IDV = logtstd,
+    DV = count_category(y, poisson_count_breaks, poisson_count_labels)
+  )
+
+poisson_vpc_sim <- bind_rows(
+  lapply(seq_len(n_vpc_sim), function(sim_id) {
+    eta_sim <- rnorm(nrow(pump_count), mean = 0, sd = eta1_sd)
+    lp_sim <- if_else(
+      pump_count$group == 1,
+      poisson_theta["t1"] + poisson_theta["t2"] * pump_count$logtstd,
+      poisson_theta["t3"] + poisson_theta["t4"] * pump_count$logtstd
+    ) + eta_sim
+
+    pump_count %>%
+      transmute(
+        SIM = sim_id,
+        ID = ID,
+        IDV = logtstd,
+        DV = count_category(
+          rpois(nrow(pump_count), lambda = exp(lp_sim)),
+          poisson_count_breaks,
+          poisson_count_labels
+        )
+      )
+  })
+)
+
+plot_cat_vpc(
+  obs = poisson_vpc_obs,
+  sim = poisson_vpc_sim,
+  bins = seq(min(pump_count$logtstd) - 0.01, max(pump_count$logtstd) + 0.01, length.out = 4),
+  xlab = "Centered log operation time",
+  title = "Categorical VPC for Poisson pump failures"
+)
+```
+
+## Negative-Binomial Count Models {#sec-negative-binomial-count-models}
+
+The Poisson model can be too narrow because it forces the variance to equal the mean. Pharmacometric count data commonly show overdispersion: some subjects have many more events than the population mean predicts, while others have few or none. A negative-binomial model keeps a mean model like the Poisson model but adds a size parameter that allows the variance to exceed the mean:
+
+$$
+\operatorname{var}(Y_i) = \mu_i + \frac{\mu_i^2}{\text{size}}.
+$$
+
+This is the mean-parameterized form used by `dnbinomMu()`. Plan writes the negative-binomial variance as $\lambda(1 + O\lambda)$ [@plan2014count]. The two forms express the same idea with different symbols: `size` is inversely related to the overdispersion coefficient. Smaller `size` values mean larger variance for the same mean.
+
+The next example simulates a small longitudinal count data set and fits it with `dnbinomMu(size, mu)`, the mean-parameterized negative-binomial likelihood supported by `rxode2` and `nlmixr2`. The simulated endpoint can be read as an event count measured repeatedly over four visits. Half the subjects receive dose 0 and half receive dose 100. The simulation includes both subject-level variability and extra count dispersion, so it is deliberately more variable than a simple Poisson model would expect.
+
+| Variable | Meaning |
+|---|---|
+| `ID` | Subject identifier |
+| `TIME` | Visit number, coded 0 through 3 |
+| `DOSE` | Dose group, 0 or 100 |
+| `COUNT` | Simulated event count at the visit |
+| `DV` | Copy of `COUNT` used as the nlmixr2 dependent variable |
+| `mu` | Fitted negative-binomial mean count, returned after model fitting |
+| `nb_size` | Fitted negative-binomial size parameter, returned after model fitting |
+
+```{r}
+#| label: ch25-negbin-data
+# Use a local seed for this example so the simulated count data are stable.
+set.seed(25)
+
+# Simulate four count observations per subject.
+n_subjects <- 40
+nb_data <- expand.grid(ID = seq_len(n_subjects), TIME = 0:3)
+nb_data <- nb_data[order(nb_data$ID, nb_data$TIME), ]
+
+# Assign half the subjects to placebo and half to an active dose.
+dose_by_id <- rep(c(0, 100), each = n_subjects / 2)
+nb_data$DOSE <- dose_by_id[nb_data$ID]
+
+# Simulate subject-level variability in the event mean.
+eta_by_id <- rnorm(n_subjects, mean = 0, sd = sqrt(0.15))
+
+# Generate the true mean count for each observation.
+nb_data$true_mu <- exp(
+  log(6) -
+    0.004 * nb_data$DOSE -
+    0.08 * nb_data$TIME +
+    eta_by_id[nb_data$ID]
+)
+
+# Draw overdispersed counts with size = 3.
+nb_data$COUNT <- rnbinom(nrow(nb_data), size = 3, mu = nb_data$true_mu)
+nb_data$DV <- nb_data$COUNT
+
+# Keep only the columns needed by the fitted model.
+nb_data <- nb_data[, c("ID", "TIME", "DOSE", "COUNT", "DV")]
+```
+
+Before fitting, check whether the observed counts look overdispersed. A variance-to-mean ratio well above 1 is a simple warning that a Poisson likelihood may be too narrow.
+
+```{r}
+#| label: ch25-negbin-observed-summary
+# Summarize the observed count distribution by dose group.
+negbin_observed_summary <- nb_data %>%
+  group_by(DOSE) %>%
+  summarise(
+    subjects = n_distinct(ID),
+    observations = n(),
+    total_count = sum(COUNT),
+    mean_count = mean(COUNT),
+    variance_count = var(COUNT),
+    variance_to_mean = variance_count / mean_count,
+    .groups = "drop"
+  )
+
+kable(negbin_observed_summary, digits = 2)
+```
+
+In both dose groups, the observed variance is several times larger than the observed mean. The dose 0 group has a mean count of `r round(negbin_observed_summary$mean_count[negbin_observed_summary$DOSE == 0], 2)` and a variance-to-mean ratio of `r round(negbin_observed_summary$variance_to_mean[negbin_observed_summary$DOSE == 0], 2)`. The dose 100 group has a lower mean count, `r round(negbin_observed_summary$mean_count[negbin_observed_summary$DOSE == 100], 2)`, but still has a variance-to-mean ratio of `r round(negbin_observed_summary$variance_to_mean[negbin_observed_summary$DOSE == 100], 2)`. This is the kind of exploratory signal that motivates a negative-binomial model.
+
+```{r}
+#| label: ch25-negbin-count-exploration-plot
+# Inspect the observed count distribution by visit and dose group.
+ggplot(nb_data, aes(x = factor(TIME), y = COUNT, color = factor(DOSE))) +
+  geom_jitter(width = 0.12, height = 0, alpha = 0.65) +
+  stat_summary(fun = mean, geom = "point", size = 3, position = position_dodge(width = 0.35)) +
+  labs(
+    x = "Visit",
+    y = "Observed count",
+    color = "Dose",
+    title = "Observed negative-binomial counts by visit and dose"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-negbin-mean-exploration-plot
+# Plot observed mean counts over time by dose group.
+negbin_time_summary <- nb_data %>%
+  group_by(DOSE, TIME) %>%
+  summarise(
+    observed_mean = mean(COUNT),
+    observed_variance = var(COUNT),
+    .groups = "drop"
+  )
+
+ggplot(negbin_time_summary, aes(x = TIME, y = observed_mean, color = factor(DOSE))) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  labs(
+    x = "Visit",
+    y = "Observed mean count",
+    color = "Dose",
+    title = "Mean observed count over time"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-negbin-model
+# Define a negative-binomial model for longitudinal counts.
+negbin_model <- function() {
+  ini({
+    # Fixed effects for the log mean count.
+    log_mu0 <- log(5)
+    beta_dose <- -0.003
+    beta_time <- -0.05
+
+    # Log-transform the size parameter so the fitted value stays positive.
+    log_size <- log(2)
+
+    # Subject-level variability in the log mean.
+    eta_mu ~ 0.2
+  })
+  model({
+    # Mean count on the response scale.
+    mu <- exp(log_mu0 + beta_dose * DOSE + beta_time * TIME + eta_mu)
+
+    # Positive negative-binomial size parameter.
+    nb_size <- exp(log_size)
+
+    # Mean-parameterized negative-binomial likelihood.
+    COUNT ~ dnbinomMu(nb_size, mu)
+  })
+}
+
+# Fit the negative-binomial model.
+fit_negbin <- nlmixr(
+  negbin_model,
+  nb_data,
+  est = "laplace",
+  control = laplaceControl(print = 0)
+)
+
+fit_negbin$parFixedDf
+```
+
+The fixed effects are on the log mean-count scale. `log_mu0` is the log expected count at dose 0 and time 0 for a typical subject. `beta_dose` is the change in log expected count for each one-unit increase in `DOSE`, so a 100-unit dose contrast is interpreted as `exp(100 * beta_dose)`. `beta_time` is the log count ratio for each one-visit increase in `TIME`. `log_size` is transformed with `exp()` so that the negative-binomial size parameter stays positive. Smaller size values imply more overdispersion because the variance contribution $\mu^2 / \text{size}$ becomes larger.
+
+```{r}
+#| label: ch25-negbin-parameter-interpretation
+# Convert log-scale negative-binomial parameters into count-scale quantities.
+negbin_theta <- fit_negbin$theta
+negbin_eta_sd <- sqrt(fit_negbin$omega["eta_mu", "eta_mu"])
+
+negbin_parameter_interpretation <- data.frame(
+  parameter = c("log_mu0", "beta_dose", "beta_time", "log_size", "eta_mu SD"),
+  meaning = c(
+    "Log expected count at dose 0 and time 0",
+    "Log count ratio for a one-unit dose increase",
+    "Log count ratio for a one-visit time increase",
+    "Log negative-binomial size parameter",
+    "Between-subject SD on the log mean-count scale"
+  ),
+  estimate = c(
+    negbin_theta["log_mu0"],
+    negbin_theta["beta_dose"],
+    negbin_theta["beta_time"],
+    negbin_theta["log_size"],
+    negbin_eta_sd
+  ),
+  response_scale = c(
+    exp(negbin_theta["log_mu0"]),
+    exp(100 * negbin_theta["beta_dose"]),
+    exp(negbin_theta["beta_time"]),
+    exp(negbin_theta["log_size"]),
+    exp(negbin_eta_sd)
+  )
+)
+
+kable(negbin_parameter_interpretation, digits = 3)
+```
+
+On the response scale, the fitted baseline mean count is about `r round(exp(negbin_theta["log_mu0"]), 2)` at dose 0 and time 0. A 100-unit increase in dose multiplies the expected count by about `r round(exp(100 * negbin_theta["beta_dose"]), 2)`, so the model estimates lower counts in the dose 100 group. Each one-visit increase in time multiplies the expected count by about `r round(exp(negbin_theta["beta_time"]), 2)`, a small decline over visits in this example. The fitted size parameter is about `r round(exp(negbin_theta["log_size"]), 2)`, which allows the variance to exceed the mean. The between-subject random-effect SD corresponds to an approximate one-SD multiplicative factor of `r round(exp(negbin_eta_sd), 2)` on the expected count.
+
+For diagnostics, use the fitted `mu` and `nb_size` columns, not `IPRED`, as the response-scale mean and dispersion quantities. A Pearson residual for this parameterization divides the observed-minus-expected count by the negative-binomial standard deviation.
+
+```{r}
+#| label: ch25-negbin-diagnostics
+# Calculate response-scale residuals for the negative-binomial model.
+negbin_df <- as.data.frame(fit_negbin) %>%
+  mutate(
+    fitted_variance = mu + mu^2 / nb_size,
+    pearson_resid = (DV - mu) / sqrt(fitted_variance)
+  )
+
+# Summarize fit by dose group.
+negbin_summary <- negbin_df %>%
+  group_by(DOSE) %>%
+  summarise(
+    n = n(),
+    observed_total = sum(DV),
+    fitted_total = sum(mu),
+    observed_mean = mean(DV),
+    fitted_mean = mean(mu),
+    observed_variance = var(DV),
+    fitted_variance_mean = mean(fitted_variance),
+    .groups = "drop"
+  )
+
+kable(negbin_summary, digits = 2)
+```
+
+The fitted dose-group means are close to the observed dose-group means. For dose 0, the model predicts a mean count of `r round(negbin_summary$fitted_mean[negbin_summary$DOSE == 0], 2)` compared with the observed mean of `r round(negbin_summary$observed_mean[negbin_summary$DOSE == 0], 2)`. For dose 100, the model predicts `r round(negbin_summary$fitted_mean[negbin_summary$DOSE == 100], 2)` compared with the observed mean of `r round(negbin_summary$observed_mean[negbin_summary$DOSE == 100], 2)`. The fitted variance is also larger than the fitted mean, which is the key practical difference from the Poisson model.
+
+```{r}
+#| label: ch25-negbin-time-calibration
+# Compare observed and fitted mean counts by dose and visit.
+negbin_time_calibration <- negbin_df %>%
+  group_by(DOSE, TIME) %>%
+  summarise(
+    observed_mean = mean(DV),
+    fitted_mean = mean(mu),
+    .groups = "drop"
+  )
+
+kable(negbin_time_calibration, digits = 2)
+```
+
+```{r}
+#| label: ch25-negbin-time-calibration-plot
+# Plot observed and fitted mean counts over time by dose.
+negbin_time_calibration_long <- bind_rows(
+  negbin_time_calibration %>%
+    transmute(DOSE, TIME, source = "Observed", mean_count = observed_mean),
+  negbin_time_calibration %>%
+    transmute(DOSE, TIME, source = "Fitted", mean_count = fitted_mean)
+) %>%
+  mutate(source = factor(source, levels = c("Observed", "Fitted")))
+
+ggplot(negbin_time_calibration_long, aes(x = TIME, y = mean_count, color = factor(DOSE), linetype = source)) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  labs(
+    x = "Visit",
+    y = "Mean count",
+    color = "Dose",
+    linetype = "Source",
+    title = "Observed and fitted negative-binomial mean counts"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-negbin-observed-fitted-plot
+# Compare observed counts with fitted negative-binomial means.
+ggplot(negbin_df, aes(x = mu, y = DV, color = factor(DOSE))) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "firebrick") +
+  geom_point(alpha = 0.75) +
+  labs(
+    x = "Fitted mean count",
+    y = "Observed count",
+    color = "Dose",
+    title = "Observed versus fitted negative-binomial counts"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-negbin-residual-plot
+# Inspect Pearson residuals against the fitted count mean.
+ggplot(negbin_df, aes(x = mu, y = pearson_resid, color = factor(DOSE))) +
+  geom_hline(yintercept = c(-2, 0, 2), linetype = c("dashed", "solid", "dashed")) +
+  geom_point(alpha = 0.75) +
+  labs(
+    x = "Fitted mean count",
+    y = "Pearson residual",
+    color = "Dose",
+    title = "Negative-binomial residual check"
+  ) +
+  theme_bw()
+```
+
+The simulation-based check below simulates new subject-level random effects and new negative-binomial counts from the fitted model. The counts are grouped into categories so the VPC compares probabilities of count ranges over visit number.
+
+```{r}
+#| label: ch25-negbin-vpc
+#| message: false
+#| warning: false
+# Simulate negative-binomial counts from the fitted population model.
+set.seed(25024)
+
+negbin_count_breaks <- c(-0.5, 0.5, 3.5, 6.5, Inf)
+negbin_count_labels <- c("0", "1-3", "4-6", "7+")
+
+negbin_vpc_obs <- nb_data %>%
+  transmute(
+    ID = ID,
+    IDV = TIME,
+    DV = count_category(COUNT, negbin_count_breaks, negbin_count_labels)
+  )
+
+negbin_subjects <- sort(unique(nb_data$ID))
+negbin_vpc_sim <- bind_rows(
+  lapply(seq_len(n_vpc_sim), function(sim_id) {
+    eta_sim <- rnorm(length(negbin_subjects), mean = 0, sd = negbin_eta_sd)
+    names(eta_sim) <- negbin_subjects
+    mu_sim <- exp(
+      negbin_theta["log_mu0"] +
+        negbin_theta["beta_dose"] * nb_data$DOSE +
+        negbin_theta["beta_time"] * nb_data$TIME +
+        eta_sim[as.character(nb_data$ID)]
+    )
+
+    nb_data %>%
+      transmute(
+        SIM = sim_id,
+        ID = ID,
+        IDV = TIME,
+        DV = count_category(
+          rnbinom(nrow(nb_data), size = exp(negbin_theta["log_size"]), mu = mu_sim),
+          negbin_count_breaks,
+          negbin_count_labels
+        )
+      )
+  })
+)
+
+plot_cat_vpc(
+  obs = negbin_vpc_obs,
+  sim = negbin_vpc_sim,
+  bins = c(-0.5, 0.5, 1.5, 2.5, 3.5),
+  xlab = "Visit",
+  title = "Categorical VPC for negative-binomial counts"
+)
+```
+
+## Zero-Inflated Count Models {#sec-zero-inflated-count-models}
+
+The negative-binomial model handles extra variability in the count process, but sometimes the most visible feature of the data is not only overdispersion. It is a pile-up of zeros. For example, some subjects may be unable to experience the event at all during a particular observation window, while the remaining subjects have ordinary event counts. In that setting, a zero can arise in two ways: from the structural-zero process, or from the count process itself.
+
+A zero-inflated Poisson model represents this as a mixture:
+
+$$
+\Pr(Y_i = 0) = p_{0i} + (1 - p_{0i})\exp(-\lambda_i)
+$$
+
+and, for positive counts,
+
+$$
+\Pr(Y_i = y_i) = (1 - p_{0i})\frac{\lambda_i^{y_i}\exp(-\lambda_i)}{y_i!}, \quad y_i > 0.
+$$
+
+Here `p_zero` is the structural-zero probability and `lambda` is the mean of the underlying Poisson count process among subjects or intervals that are not structural zeros. The fitted marginal mean count is therefore `(1 - p_zero) * lambda`, not `lambda` alone.
+
+`nlmixr2` does not need a special one-line ZIP distribution for this example. We can write the log-likelihood directly with `ll(zip) ~ zip_ll`. Because repeated counts within a subject can support between-subject variability, this example adds an `eta` on the log count intensity and fits the model with `est = "laplace"`. The Laplace method approximates the integral over the subject-level random effect.
+
+A hurdle model is related, but it is not the same model. In a hurdle model, one process determines whether the count is zero or positive, and positive counts are then generated from a zero-truncated count distribution. Once the hurdle is crossed, the positive-count distribution cannot produce another zero. In a zero-inflated model, zeros can come from both the structural-zero process and the ordinary count distribution. Use a hurdle model when crossing into any positive count is the scientifically distinct step; use a zero-inflated model when a structural-zero subpopulation coexists with subjects or intervals that are still governed by the ordinary count process [@plan2014count].
+
+| Variable | Meaning |
+|---|---|
+| `ID` | Subject identifier |
+| `TIME` | Observation window, coded 1 through 4 |
+| `DOSE` | Dose group: 0, 50, 100, or 200 |
+| `COUNT` | Simulated event count in the observation window |
+| `DV` | Copy of `COUNT` used inside the custom likelihood |
+| `lambda` | Fitted Poisson mean among observations not in the structural-zero component |
+| `p_zero` | Fitted structural-zero probability |
+| `eta_lambda` | Subject-level random effect on the log Poisson mean |
+
+```{r}
+#| label: ch25-zip-data
+# Use a local seed so the simulated zero-inflated data are reproducible.
+set.seed(2522)
+
+# Simulate four count observations per subject.
+n_zip_subjects <- 120
+n_zip_windows <- 4
+zip_data <- expand.grid(
+  ID = seq_len(n_zip_subjects),
+  TIME = seq_len(n_zip_windows)
+)
+zip_data <- zip_data[order(zip_data$ID, zip_data$TIME), ]
+
+# Assign subjects evenly to four dose groups.
+zip_dose_by_id <- rep(c(0, 50, 100, 200), length.out = n_zip_subjects)
+zip_data$DOSE <- zip_dose_by_id[zip_data$ID]
+
+# Simulate subject-level variability in the non-zero count intensity.
+zip_eta_by_id <- rnorm(n_zip_subjects, mean = 0, sd = 0.3)
+
+# Define the true Poisson mean among non-structural-zero observations.
+zip_lambda_true <- exp(
+  log(2.5) -
+    0.004 * zip_data$DOSE +
+    zip_eta_by_id[zip_data$ID]
+)
+
+# Define the true structural-zero probability.
+zip_p_zero_true <- plogis(-0.8 + 0.006 * zip_data$DOSE)
+
+# Draw the structural-zero indicator and the Poisson count.
+zip_structural_zero <- rbinom(nrow(zip_data), 1, zip_p_zero_true)
+zip_poisson_count <- rpois(nrow(zip_data), zip_lambda_true)
+
+# Observed counts are zero for structural zeros and Poisson otherwise.
+zip_data$COUNT <- ifelse(zip_structural_zero == 1, 0, zip_poisson_count)
+zip_data$DV <- zip_data$COUNT
+
+# Keep only columns used by the model and diagnostics.
+zip_data <- zip_data[, c("ID", "TIME", "DOSE", "COUNT", "DV")]
+```
+
+Before fitting, examine both the mean count and the fraction of zeros. A high zero fraction by itself is not enough to prove zero inflation, because a low Poisson mean also produces many zeros. The useful exploratory pattern is a zero fraction that is high relative to the observed mean and that changes systematically with covariates.
+
+```{r}
+#| label: ch25-zip-observed-summary
+# Summarize the observed zero-inflated counts by dose.
+zip_observed_summary <- zip_data %>%
+  group_by(DOSE) %>%
+  summarise(
+    subjects = n_distinct(ID),
+    observations = n(),
+    total_count = sum(COUNT),
+    mean_count = mean(COUNT),
+    zero_fraction = mean(COUNT == 0),
+    variance_count = var(COUNT),
+    variance_to_mean = variance_count / mean_count,
+    .groups = "drop"
+  )
+
+kable(zip_observed_summary, digits = 2)
+```
+
+In this simulated data set, the mean count falls as dose increases, while the zero fraction rises. At dose 0 the observed zero fraction is `r round(zip_observed_summary$zero_fraction[zip_observed_summary$DOSE == 0], 2)`, and at dose 200 it is `r round(zip_observed_summary$zero_fraction[zip_observed_summary$DOSE == 200], 2)`. The variance-to-mean ratios are also above 1 for the lower dose groups, which is a common warning sign that a simple Poisson model may be too narrow.
+
+```{r}
+#| label: ch25-zip-zero-exploration-plot
+# Plot the observed fraction of zero counts by dose.
+ggplot(zip_observed_summary, aes(x = DOSE, y = zero_fraction)) +
+  geom_line(color = "steelblue") +
+  geom_point(size = 2.5, color = "steelblue") +
+  scale_y_continuous(limits = c(0, 1)) +
+  labs(
+    x = "Dose",
+    y = "Observed zero fraction",
+    title = "Zero counts increase with dose"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-zip-count-exploration-plot
+# Inspect the full observed count distribution by dose.
+ggplot(zip_data, aes(x = COUNT, fill = factor(DOSE))) +
+  geom_bar(position = "dodge", alpha = 0.8) +
+  labs(
+    x = "Observed count",
+    y = "Frequency",
+    fill = "Dose",
+    title = "Observed zero-inflated count distribution"
+  ) +
+  theme_bw()
+```
+
+The model below has two submodels. The first describes the Poisson intensity among observations that are not structural zeros. `log_lambda0` is the baseline log intensity, `beta_dose` is the log intensity slope for dose, and `eta_lambda` allows subjects to have persistently higher or lower count intensity across repeated windows. The second describes the structural-zero process. `logit_zero0` is the baseline logit structural-zero probability, and `beta_zero_dose` is the dose effect on the structural-zero log odds.
+
+```{r}
+#| label: ch25-zip-model
+#| message: false
+#| warning: false
+# Define a zero-inflated Poisson model with a random effect on lambda.
+zip_laplace_model <- function() {
+  ini({
+    # Fixed effects for the log Poisson mean.
+    log_lambda0 <- log(2.4)
+    beta_dose <- -0.0035
+
+    # Fixed effects for the structural-zero probability.
+    logit_zero0 <- -0.7
+    beta_zero_dose <- 0.005
+
+    # Subject-level variability in the log Poisson mean.
+    eta_lambda ~ 0.09
+  })
+  model({
+    # Poisson mean for observations not in the structural-zero component.
+    lambda <- exp(log_lambda0 + beta_dose * DOSE + eta_lambda)
+
+    # Structural-zero probability.
+    p_zero <- expit(logit_zero0 + beta_zero_dose * DOSE)
+
+    # Log-likelihood contribution for observed zeros.
+    ll_zero <- log(p_zero + (1 - p_zero) * exp(-lambda))
+
+    # Log-likelihood contribution for positive observed counts.
+    ll_count <- log(1 - p_zero) + DV * log(lambda) - lambda - lgamma(DV + 1)
+
+    # Select the correct contribution for each observation.
+    zip_ll <- (DV == 0) * ll_zero + (DV > 0) * ll_count
+
+    # Fit the custom log-likelihood directly.
+    ll(zip) ~ zip_ll
+  })
+}
+
+# Fit the random-effects ZIP model with the Laplace method.
+fit_zip <- nlmixr(
+  zip_laplace_model,
+  zip_data,
+  est = "laplace",
+  control = laplaceControl(print = 0, outerOpt = "bobyqa")
+)
+
+fit_zip$parFixedDf
+```
+
+The estimates separate two related but distinct effects. A negative `beta_dose` means dose lowers the Poisson count intensity among observations that are still at risk for events. A positive `beta_zero_dose` means dose increases the odds of belonging to the structural-zero component. These can operate together: the model can predict fewer events because the count process has a lower mean and because more observations are structural zeros.
+
+```{r}
+#| label: ch25-zip-parameter-interpretation
+# Convert log and logit parameters into response-scale summaries.
+zip_theta <- fit_zip$theta
+zip_eta_sd <- sqrt(fit_zip$omega["eta_lambda", "eta_lambda"])
+
+zip_parameter_interpretation <- data.frame(
+  parameter = c(
+    "log_lambda0",
+    "beta_dose",
+    "logit_zero0",
+    "beta_zero_dose",
+    "eta_lambda SD"
+  ),
+  meaning = c(
+    "Log Poisson mean at dose 0 for a typical subject",
+    "Log Poisson mean ratio for a one-unit dose increase",
+    "Logit structural-zero probability at dose 0",
+    "Structural-zero log-odds ratio for a one-unit dose increase",
+    "Between-subject SD on the log Poisson mean"
+  ),
+  estimate = unname(c(
+    zip_theta["log_lambda0"],
+    zip_theta["beta_dose"],
+    zip_theta["logit_zero0"],
+    zip_theta["beta_zero_dose"],
+    zip_eta_sd
+  )),
+  response_scale = unname(c(
+    exp(zip_theta["log_lambda0"]),
+    exp(100 * zip_theta["beta_dose"]),
+    plogis(zip_theta["logit_zero0"]),
+    exp(100 * zip_theta["beta_zero_dose"]),
+    exp(zip_eta_sd)
+  ))
+)
+
+kable(zip_parameter_interpretation, digits = 3)
+```
+
+The response-scale interpretation table uses a 100-unit dose contrast for the two dose effects. The fitted Poisson mean ratio for a 100-unit dose increase is about `r round(exp(100 * zip_theta["beta_dose"]), 2)`. The fitted structural-zero odds ratio for the same dose increase is about `r round(exp(100 * zip_theta["beta_zero_dose"]), 2)`. The baseline structural-zero probability is about `r round(plogis(zip_theta["logit_zero0"]), 2)`, while the subject-level random-effect SD corresponds to an approximate one-SD multiplicative factor of `r round(exp(zip_eta_sd), 2)` on the Poisson mean.
+
+For diagnostics, calculate both the marginal mean count and the fitted zero probability. The fitted zero probability is larger than `p_zero`, because zeros can also be produced by the Poisson component.
+
+```{r}
+#| label: ch25-zip-diagnostics
+# Calculate response-scale fitted quantities for the ZIP model.
+zip_df <- as.data.frame(fit_zip) %>%
+  mutate(
+    fitted_mean = (1 - p_zero) * lambda,
+    fitted_zero_probability = p_zero + (1 - p_zero) * exp(-lambda),
+    fitted_variance = (1 - p_zero) * lambda * (1 + p_zero * lambda),
+    pearson_resid = (DV - fitted_mean) / sqrt(fitted_variance)
+  )
+
+# Summarize observed and fitted values by dose.
+zip_summary <- zip_df %>%
+  group_by(DOSE) %>%
+  summarise(
+    subjects = n_distinct(ID),
+    observations = n(),
+    observed_mean = mean(DV),
+    fitted_mean = mean(fitted_mean),
+    observed_zero_fraction = mean(DV == 0),
+    fitted_zero_probability = mean(fitted_zero_probability),
+    observed_variance = var(DV),
+    fitted_variance_mean = mean(fitted_variance),
+    .groups = "drop"
+  )
+
+kable(zip_summary, digits = 2)
+```
+
+The fitted summary should be judged on two axes. It should reproduce the mean count reasonably well, and it should reproduce the fraction of zeros. For dose 200, the fitted mean is `r round(zip_summary$fitted_mean[zip_summary$DOSE == 200], 2)` compared with an observed mean of `r round(zip_summary$observed_mean[zip_summary$DOSE == 200], 2)`. The fitted zero probability is `r round(zip_summary$fitted_zero_probability[zip_summary$DOSE == 200], 2)` compared with an observed zero fraction of `r round(zip_summary$observed_zero_fraction[zip_summary$DOSE == 200], 2)`. A model that matches the mean but misses the zero fraction is usually telling you that the count distribution has not been specified carefully enough.
+
+```{r}
+#| label: ch25-zip-calibration-plot
+# Compare observed and fitted means and zero fractions by dose.
+zip_calibration_long <- bind_rows(
+  zip_summary %>%
+    transmute(
+      DOSE,
+      metric = "Mean count",
+      source = "Observed",
+      value = observed_mean
+    ),
+  zip_summary %>%
+    transmute(
+      DOSE,
+      metric = "Mean count",
+      source = "Fitted",
+      value = fitted_mean
+    ),
+  zip_summary %>%
+    transmute(
+      DOSE,
+      metric = "Zero fraction",
+      source = "Observed",
+      value = observed_zero_fraction
+    ),
+  zip_summary %>%
+    transmute(
+      DOSE,
+      metric = "Zero fraction",
+      source = "Fitted",
+      value = fitted_zero_probability
+    )
+) %>%
+  mutate(source = factor(source, levels = c("Observed", "Fitted")))
+
+ggplot(zip_calibration_long, aes(x = DOSE, y = value, color = source, linetype = source)) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  facet_wrap(~metric, scales = "free_y") +
+  labs(
+    x = "Dose",
+    y = "Value",
+    color = "Source",
+    linetype = "Source",
+    title = "Observed and fitted ZIP summaries"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-zip-frequency-plot
+# Compare observed count frequencies with fitted expected frequencies.
+zip_count_grid <- data.frame(count = 0:max(zip_df$DV))
+
+zip_expected_frequency <- zip_count_grid %>%
+  mutate(
+    expected = vapply(
+      count,
+      function(k) {
+        if (k == 0) {
+          sum(zip_df$fitted_zero_probability)
+        } else {
+          sum((1 - zip_df$p_zero) * dpois(k, zip_df$lambda))
+        }
+      },
+      numeric(1)
+    )
+  )
+
+zip_observed_frequency <- zip_df %>%
+  count(DV, name = "observed") %>%
+  rename(count = DV)
+
+zip_frequency <- full_join(
+  zip_observed_frequency,
+  zip_expected_frequency,
+  by = "count"
+) %>%
+  mutate(observed = if_else(is.na(observed), 0L, observed))
+
+ggplot(zip_frequency, aes(x = count)) +
+  geom_col(aes(y = observed), fill = "steelblue", alpha = 0.65) +
+  geom_point(aes(y = expected), color = "firebrick", size = 2.5) +
+  geom_line(aes(y = expected), color = "firebrick") +
+  labs(
+    x = "Observed count",
+    y = "Frequency",
+    title = "ZIP observed and expected count frequencies"
+  ) +
+  theme_bw()
+```
+
+The ZIP VPC should focus on the zero category as well as the positive counts. If the simulated ribbon captures the positive-count categories but misses the observed zero fraction, the structural-zero component is probably misspecified.
+
+```{r}
+#| label: ch25-zip-vpc
+#| message: false
+#| warning: false
+# Simulate zero-inflated Poisson counts from the fitted population model.
+set.seed(25025)
+
+zip_count_breaks <- c(-0.5, 0.5, 1.5, 2.5, Inf)
+zip_count_labels <- c("0", "1", "2", "3+")
+
+zip_vpc_obs <- zip_data %>%
+  transmute(
+    ID = ID,
+    IDV = DOSE,
+    DV = count_category(COUNT, zip_count_breaks, zip_count_labels)
+  )
+
+zip_subjects <- sort(unique(zip_data$ID))
+zip_vpc_sim <- bind_rows(
+  lapply(seq_len(n_vpc_sim), function(sim_id) {
+    eta_sim <- rnorm(length(zip_subjects), mean = 0, sd = zip_eta_sd)
+    names(eta_sim) <- zip_subjects
+    lambda_sim <- exp(
+      zip_theta["log_lambda0"] +
+        zip_theta["beta_dose"] * zip_data$DOSE +
+        eta_sim[as.character(zip_data$ID)]
+    )
+    p_zero_sim <- plogis(zip_theta["logit_zero0"] + zip_theta["beta_zero_dose"] * zip_data$DOSE)
+    structural_zero_sim <- rbinom(nrow(zip_data), size = 1, prob = p_zero_sim)
+    count_sim <- ifelse(
+      structural_zero_sim == 1,
+      0,
+      rpois(nrow(zip_data), lambda = lambda_sim)
+    )
+
+    zip_data %>%
+      transmute(
+        SIM = sim_id,
+        ID = ID,
+        IDV = DOSE,
+        DV = count_category(count_sim, zip_count_breaks, zip_count_labels)
+      )
+  })
+)
+
+plot_cat_vpc(
+  obs = zip_vpc_obs,
+  sim = zip_vpc_sim,
+  bins = c(-1, 25, 75, 150, 250),
+  xlab = "Dose",
+  title = "Categorical VPC for zero-inflated counts"
+)
+```
+
+## Other Count Model Features {#sec-other-count-model-features}
+
+The examples above cover the count models most often needed as first-line tools in `nlmixr2`: Poisson, negative-binomial, and zero-inflated Poisson. Plan's count tutorial also highlights several features that are important during model qualification, even when they do not lead to a full worked example in this chapter [@plan2014count].
+
+| Feature | What it looks like | Modeling implication |
+|---|---|---|
+| Underdispersion | Within-subject variance is lower than the mean | Poisson and negative-binomial models may be too wide; consider whether the process is regulated, truncated, or artificially regular |
+| Truncation | Some count values cannot be observed or are not recorded, such as zero-truncated counts or right-capped counts | Renormalize the probability mass function over the observable count range with a custom `ll()` likelihood |
+| Serial correlation | Counts occur in runs, so the current count depends on previous counts | Add a lagged count, lagged event indicator, or other Markov component to the mean or inflation probability |
+| Nonconstant event rate within intervals | A PK, biomarker, circadian pattern, or disease process changes substantially during the counting window | Shorten the interval, use a repeated time-to-event model, or use a custom likelihood based on the integrated hazard |
+| Mixture count process | Different latent subgroups or mechanisms produce different count intensities | Use mixture models, zero-inflated models, or other custom likelihoods when one mean process is not plausible |
+
+Underdispersion is the main addition to keep in mind. The negative-binomial model only expands the variance above the mean, so it does not solve a count process that is too regular. Generalized Poisson, double Poisson, Conway-Maxwell-Poisson, and related distributions can represent underdispersion, but they are not ordinary built-in `nlmixr2` observation statements in the same way as `dpois()` and `dnbinomMu()`. If such a model is needed, the practical route is a custom log-likelihood with `ll(name) ~ expression`, careful numerical work on the probability mass function, and strong diagnostics to justify the extra complexity.
+
+Serial correlation is a different issue from overdispersion. A subject can have the correct marginal mean and variance but still show dependence between neighboring observations. For repeated count endpoints such as daily seizures, migraines, or symptoms, inspect individual time profiles and lag plots of current count versus previous count. If dependence is visible, a Markov component can be added by including the previous count or a previous event indicator as a data column and allowing it to affect `lambda`, `p_zero`, or another probability parameter.
+
+The inhomogeneous Poisson-process idea is also worth separating from ordinary interval counts. If the event rate is driven by a rapidly changing concentration or biomarker inside the interval, the expected count over the interval is the integrated rate,
+
+$$
+E\{Y_i(a, b)\} = \int_a^b \lambda_i(u)\,du.
+$$
+
+In an `rxode2` model, that kind of quantity can be represented by an ODE state accumulating the instantaneous event rate over time. The observed count likelihood can then be written in terms of the accumulated mean count for the observation interval. This is more work than using `dpois(lam)`, but it avoids pretending that a rapidly changing hazard was constant throughout a wide counting window.
+
+## Unordered Categorical Models {#sec-unordered-categorical-models}
+
+Unordered categorical endpoints occur when the outcome is a category, but the
+categories do not have a natural severity or magnitude ordering. Examples
+include adverse-event type, reason for discontinuation, responder phenotype, or
+the anatomical site of an event. In these cases, assigning numeric scores such
+as 1, 2, and 3 is only a coding convenience. Category 3 is not "larger" than
+category 2; it is simply different.
+
+The `rxode2`/`nlmixr2` probability-vector syntax can be used for these models.
+For a three-category endpoint,
+
+`CAT ~ c(p1, p2)`
+
+assigns probability `p1` to category 1, probability `p2` to category 2, and the
+remaining probability `1 - p1 - p2` to category 3. The same syntax is used later
+for ordered categorical models, but the probability model is different. For
+unordered data, a multinomial-logit model is natural: choose one category as the
+reference, model the log odds of each other category relative to that reference,
+and convert the logits to probabilities with a softmax transformation.
+
+The example below simulates a three-category adverse-event type. Category 1 is
+gastrointestinal, category 2 is neurologic, and category 3 is dermatologic.
+These categories are deliberately unordered. Dose changes the relative
+probabilities of the event types, but it does not move subjects along a severity
+scale.
+
+| Variable | Meaning |
+|---|---|
+| `ID` | Subject identifier |
+| `TIME` | Dummy time column required by `nlmixr2` |
+| `DOSE` | Dose group: 0, 50, 100, or 200 |
+| `CAT` | Simulated unordered category, coded 1 through 3 |
+| `DV` | Copy of `CAT` used as the nlmixr2 dependent variable |
+| `category_label` | Human-readable category label used for plots |
+| `p1`, `p2` | Fitted probabilities for categories 1 and 2 |
+| `p3` | Fitted probability for category 3, computed as the remainder |
+
+```{r}
+#| label: ch25-unordered-data
+# Use a local seed so the simulated category distribution is reproducible.
+set.seed(2510)
+
+# Simulate one unordered categorical endpoint per subject.
+n_unordered <- 240
+unordered_data <- data.frame(
+  ID = seq_len(n_unordered),
+  TIME = 0,
+  DOSE = rep(c(0, 50, 100, 200), length.out = n_unordered)
+)
+
+# Category 1 is the reference. These logits define categories 2 and 3
+# relative to category 1.
+lp2_true <- -0.2 + 0.004 * (unordered_data$DOSE - 100)
+lp3_true <- 0.3 - 0.003 * (unordered_data$DOSE - 100)
+
+# Convert logits to probabilities with a softmax transformation.
+denom_true <- 1 + exp(lp2_true) + exp(lp3_true)
+category_probabilities <- cbind(
+  1 / denom_true,
+  exp(lp2_true) / denom_true,
+  exp(lp3_true) / denom_true
+)
+
+# Draw categories 1, 2, and 3.
+unordered_data$CAT <- apply(
+  category_probabilities,
+  1,
+  function(prob) sample.int(3, size = 1, prob = prob)
+)
+unordered_data$DV <- unordered_data$CAT
+
+# Add readable category names for summaries and plots.
+unordered_data$category_label <- factor(
+  unordered_data$CAT,
+  levels = c(1, 2, 3),
+  labels = c("Gastrointestinal", "Neurologic", "Dermatologic")
+)
+```
+
+Before fitting, inspect the category proportions by dose. Because the endpoint
+is unordered, the plot should show category composition rather than a mean score
+or a trend line through numeric category codes.
+
+```{r}
+#| label: ch25-unordered-observed-summary
+# Summarize observed category proportions by dose.
+unordered_observed <- unordered_data %>%
+  count(DOSE, category_label) %>%
+  group_by(DOSE) %>%
+  mutate(proportion = n / sum(n)) %>%
+  ungroup()
+
+unordered_observed_summary <- unordered_data %>%
+  group_by(DOSE) %>%
+  summarise(
+    n = n(),
+    prop_gastrointestinal = mean(CAT == 1),
+    prop_neurologic = mean(CAT == 2),
+    prop_dermatologic = mean(CAT == 3),
+    .groups = "drop"
+  )
+
+kable(unordered_observed_summary, digits = 3)
+```
+
+In the simulated data, the dermatologic category is most common at low dose,
+where it accounts for `r round(100 * unordered_observed_summary$prop_dermatologic[unordered_observed_summary$DOSE == 0], 1)`% of observations. The neurologic category becomes more common at higher dose, rising from `r round(100 * unordered_observed_summary$prop_neurologic[unordered_observed_summary$DOSE == 0], 1)`% at dose 0 to `r round(100 * unordered_observed_summary$prop_neurologic[unordered_observed_summary$DOSE == 200], 1)`% at dose 200. That is a change in category composition, not a movement along an ordered scale.
+
+```{r}
+#| label: ch25-unordered-observed-plot
+# Plot observed category proportions by dose.
+ggplot(unordered_observed, aes(x = factor(DOSE), y = proportion, fill = category_label)) +
+  geom_col() +
+  labs(
+    x = "Dose",
+    y = "Observed proportion",
+    fill = "Category",
+    title = "Observed unordered category distribution by dose"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-unordered-category-trend-plot
+# Plot observed category proportions as separate dose profiles.
+ggplot(unordered_observed, aes(x = DOSE, y = proportion, color = category_label)) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  labs(
+    x = "Dose",
+    y = "Observed proportion",
+    color = "Category",
+    title = "Category-specific proportions across dose"
+  ) +
+  theme_bw()
+```
+
+The model below uses category 1 as the reference category. `cat2_intercept` and
+`cat2_dose` describe the log odds of category 2 versus category 1. Similarly,
+`cat3_intercept` and `cat3_dose` describe the log odds of category 3 versus
+category 1. This is a fixed-effect multinomial-logit example, so it uses
+`est = "nlm"` rather than Laplace integration over random effects.
+
+This choice is about the estimation problem, not about whether unordered
+categorical data are supported. The model below has no ETA terms, so there is no
+individual-level random effect to integrate out. `nlm` directly maximizes the
+fixed-effect log-likelihood for the category probabilities. In contrast,
+`laplace` and `agq` are designed for mixed-effects likelihoods, where `nlmixr2`
+must approximate the integral over random effects. They are the right tools when
+an unordered categorical model includes identifiable subject-level variability,
+but they add an unnecessary approximation for this fixed-effect example. With
+one categorical observation per subject, a random intercept is also weakly
+informed, so the simpler fixed-effect model is the better teaching example.
+
+```{r}
+#| label: ch25-unordered-model
+# Define a fixed-effect multinomial-logit model for unordered categories.
+unordered_model <- function() {
+  ini({
+    # Category 2 versus category 1 at DOSE = 100.
+    cat2_intercept <- -0.2
+    cat2_dose <- 0.004
+
+    # Category 3 versus category 1 at DOSE = 100.
+    cat3_intercept <- 0.3
+    cat3_dose <- -0.003
+  })
+  model({
+    # Logits for categories 2 and 3 relative to reference category 1.
+    lp2 <- cat2_intercept + cat2_dose * (DOSE - 100)
+    lp3 <- cat3_intercept + cat3_dose * (DOSE - 100)
+
+    # Softmax transformation. Category 1 is represented by exp(0) = 1.
+    denom <- 1 + exp(lp2) + exp(lp3)
+    p1 <- 1 / denom
+    p2 <- exp(lp2) / denom
+
+    # Three categories: 1, 2, and the remainder category 3.
+    CAT ~ c(p1, p2)
+  })
+}
+
+# Fit the fixed-effect categorical model.
+fit_unordered <- nlmixr(
+  unordered_model,
+  unordered_data,
+  est = "nlm",
+  control = nlmControl(print = 0)
+)
+
+fit_unordered$parFixedDf
+```
+
+The fitted parameters are log odds relative to category 1. Exponentiating an
+intercept gives the odds ratio for that category versus category 1 at dose 100.
+Exponentiating a 100-unit dose effect gives the multiplicative change in those
+relative odds for a 100-unit dose increase.
+
+```{r}
+#| label: ch25-unordered-parameter-interpretation
+# Convert multinomial-logit parameters into odds-ratio interpretations.
+unordered_theta <- fit_unordered$theta
+
+unordered_parameter_interpretation <- data.frame(
+  parameter = c("cat2_intercept", "cat2_dose", "cat3_intercept", "cat3_dose"),
+  meaning = c(
+    "Log odds of neurologic versus gastrointestinal at DOSE = 100",
+    "Log odds-ratio change for neurologic versus gastrointestinal per dose unit",
+    "Log odds of dermatologic versus gastrointestinal at DOSE = 100",
+    "Log odds-ratio change for dermatologic versus gastrointestinal per dose unit"
+  ),
+  estimate = c(
+    unordered_theta["cat2_intercept"],
+    unordered_theta["cat2_dose"],
+    unordered_theta["cat3_intercept"],
+    unordered_theta["cat3_dose"]
+  ),
+  response_scale = c(
+    exp(unordered_theta["cat2_intercept"]),
+    exp(100 * unordered_theta["cat2_dose"]),
+    exp(unordered_theta["cat3_intercept"]),
+    exp(100 * unordered_theta["cat3_dose"])
+  )
+)
+
+kable(unordered_parameter_interpretation, digits = 3)
+```
+
+At dose 100, the fitted odds of a neurologic event versus a gastrointestinal
+event are about `r round(exp(unordered_theta["cat2_intercept"]), 2)`. A
+100-unit increase in dose multiplies those relative odds by about
+`r round(exp(100 * unordered_theta["cat2_dose"]), 2)`. For dermatologic versus
+gastrointestinal events, the fitted odds at dose 100 are about
+`r round(exp(unordered_theta["cat3_intercept"]), 2)`, and a 100-unit dose
+increase multiplies those relative odds by about
+`r round(exp(100 * unordered_theta["cat3_dose"]), 2)`. The two dose effects can
+move in different directions because the categories are not constrained to
+follow a single ordering.
+
+The fit data frame contains `p1` and `p2`; `p3` is the remainder. Compare these
+fitted probabilities with the observed category proportions by dose.
+
+```{r}
+#| label: ch25-unordered-diagnostics
+# Extract predicted category probabilities.
+unordered_df <- as.data.frame(fit_unordered) %>%
+  mutate(ID = as.integer(as.character(ID))) %>%
+  left_join(
+    unordered_data %>% select(ID, DOSE, category_label),
+    by = "ID"
+  ) %>%
+  mutate(
+    p3 = 1 - p1 - p2
+  )
+
+# Compare observed and predicted category probabilities by dose.
+unordered_predicted <- unordered_df %>%
+  group_by(DOSE) %>%
+  summarise(
+    obs_cat1 = mean(DV == 1),
+    obs_cat2 = mean(DV == 2),
+    obs_cat3 = mean(DV == 3),
+    pred_cat1 = mean(p1),
+    pred_cat2 = mean(p2),
+    pred_cat3 = mean(p3),
+    .groups = "drop"
+  )
+
+kable(unordered_predicted, digits = 3)
+```
+
+The fitted probabilities reproduce the main composition shift: category 3 is
+high at low dose and category 2 increases with dose. Because this model has no
+ordering constraint, it can let one non-reference category increase while
+another decreases relative to the gastrointestinal reference category.
+
+```{r}
+#| label: ch25-unordered-observed-fitted-plot
+# Compare observed and fitted category proportions by dose.
+unordered_calibration_long <- bind_rows(
+  unordered_predicted %>%
+    transmute(DOSE, source = "Observed", category = "Gastrointestinal", proportion = obs_cat1),
+  unordered_predicted %>%
+    transmute(DOSE, source = "Observed", category = "Neurologic", proportion = obs_cat2),
+  unordered_predicted %>%
+    transmute(DOSE, source = "Observed", category = "Dermatologic", proportion = obs_cat3),
+  unordered_predicted %>%
+    transmute(DOSE, source = "Fitted", category = "Gastrointestinal", proportion = pred_cat1),
+  unordered_predicted %>%
+    transmute(DOSE, source = "Fitted", category = "Neurologic", proportion = pred_cat2),
+  unordered_predicted %>%
+    transmute(DOSE, source = "Fitted", category = "Dermatologic", proportion = pred_cat3)
+) %>%
+  mutate(
+    source = factor(source, levels = c("Observed", "Fitted")),
+    category = factor(category, levels = c("Gastrointestinal", "Neurologic", "Dermatologic"))
+  )
+
+ggplot(unordered_calibration_long, aes(x = factor(DOSE), y = proportion, fill = category)) +
+  geom_col() +
+  facet_wrap(~ source) +
+  labs(
+    x = "Dose",
+    y = "Category proportion",
+    fill = "Category",
+    title = "Observed and fitted unordered category distributions"
+  ) +
+  theme_bw()
+```
+
+A simulation-based diagnostic for an unordered categorical model asks whether
+the fitted category probabilities generate category proportions like those
+observed in each dose group. The plot below uses the same category labels as
+the exploratory plots, so the comparison remains on the event-type scale rather
+than on the arbitrary numeric codes 1, 2, and 3.
+
+```{r}
+#| label: ch25-unordered-vpc
+#| message: false
+#| warning: false
+# Simulate unordered categories from the fitted category probabilities.
+set.seed(25026)
+
+unordered_categories <- c("Gastrointestinal", "Neurologic", "Dermatologic")
+
+unordered_vpc_obs <- unordered_df %>%
+  transmute(
+    ID = ID,
+    IDV = DOSE,
+    DV = factor(category_label, levels = unordered_categories)
+  )
+
+unordered_vpc_sim <- bind_rows(
+  lapply(seq_len(n_vpc_sim), function(sim_id) {
+    # Each row has fitted probabilities for categories 1, 2, and 3.
+    prob_matrix <- as.matrix(unordered_df[, c("p1", "p2", "p3")])
+
+    unordered_df %>%
+      transmute(
+        SIM = sim_id,
+        ID = ID,
+        IDV = DOSE,
+        DV = factor(
+          sample_categories(prob_matrix, unordered_categories),
+          levels = unordered_categories
+        )
+      )
+  })
+)
+
+plot_cat_vpc(
+  obs = unordered_vpc_obs,
+  sim = unordered_vpc_sim,
+  bins = c(-1, 25, 75, 150, 250),
+  xlab = "Dose",
+  title = "Categorical VPC for unordered categories"
+)
+```
+
+This unordered model sets up the contrast with ordered categorical models. Both
+use a category-probability observation statement, but ordered models exploit a
+known ordering by modeling cumulative probabilities. When the categories really
+are severity grades, the proportional-odds structure in the next section is more
+parsimonious and more interpretable than separate logits for each category.
+
+## Ordered Categorical Models {#sec-ordered-categorical-models}
+
+Ordered categorical endpoints are common for safety and symptom scores: none, mild, moderate, severe; grade 0 through grade 4 toxicity; or an ordered clinical global impression score. In `rxode2`/`nlmixr2`, ordinal endpoints can be written as an explicit probability vector:
+
+`SEV ~ c(p1, p2, p3)`
+
+For four categories, this means category 1 has probability `p1`, category 2 has probability `p2`, category 3 has probability `p3`, and category 4 has probability `1 - p1 - p2 - p3`. It is the modeler's responsibility to construct probabilities that are positive and sum to less than one. A convenient way to do that is a proportional-odds model with ordered thresholds.
+
+The proportional-odds model is a cumulative-logit model. For `K` ordered categories, it defines `K - 1` cumulative probabilities, `F_k = P(Y <= k)`. These cumulative probabilities correspond to a sequence of binary splits: category 1 versus categories 2 through `K`, categories 1 and 2 versus categories 3 through `K`, and so on. The proportional-odds assumption says that a covariate has the same effect on each cumulative logit:
+
+$$
+\text{logit}(F_k) = \theta_k - \text{lp}_i.
+$$
+
+This is equivalent to shifting the location of the latent severity distribution while keeping the cut-point spacing and spread fixed. That is often a reasonable first model for ordered safety grades: dose can shift the subject toward higher or lower severity without needing a separate dose slope for every threshold.
+
+The PAGE slides also highlight the complementary log-log cumulative link, sometimes called a proportional-hazards model for ordered categories. In that version,
+
+$$
+\log\{-\log(1 - F_k)\} = \alpha_k - \text{lp}_i.
+$$
+
+In a model block, the corresponding cumulative probabilities can be written as `F_k <- 1 - exp(-exp(alpha_k - lp))`, followed by the same probability differences used below. This asymmetric link can be useful when the ordered endpoint represents progression through event thresholds rather than a roughly symmetric severity scale. The example here uses proportional odds because it is the most common starting point and gives simple odds-ratio interpretations.
+
+The example below simulates an adverse-event severity score with four ordered categories. Higher categories represent more severe outcomes. The probability of higher severity increases with dose, but the data are still categorical: the distance between categories 1 and 2 is not assumed to be the same as the distance between categories 3 and 4. That is the reason to use an ordered categorical likelihood instead of treating the score as continuous.
+
+| Variable | Meaning |
+|---|---|
+| `ID` | Subject identifier |
+| `TIME` | Dummy time column required by `nlmixr2` |
+| `DOSE` | Dose group: 0, 50, 100, or 200 |
+| `SEV` | Simulated ordered severity category, coded 1 through 4 |
+| `DV` | Copy of `SEV` used as the nlmixr2 dependent variable |
+| `p1`, `p2`, `p3` | Fitted probabilities for categories 1, 2, and 3 |
+| `p4` | Fitted probability for category 4, computed as the remainder |
+
+```{r}
+#| label: ch25-ordinal-data
+# Use a local seed so the simulated severity distribution is reproducible.
+set.seed(2501)
+
+# Simulate one ordered categorical endpoint per subject.
+n_ordinal <- 200
+ordered_data <- data.frame(
+  ID = seq_len(n_ordinal),
+  TIME = 0,
+  DOSE = rep(c(0, 50, 100, 200), length.out = n_ordinal)
+)
+
+# Create cumulative probabilities from a proportional-odds data-generating model.
+lp_true <- 0.008 * (ordered_data$DOSE - 100)
+cut1_true <- -1.2
+cut2_true <- 0.4
+cut3_true <- 1.7
+
+cum1 <- plogis(cut1_true - lp_true)
+cum2 <- plogis(cut2_true - lp_true)
+cum3 <- plogis(cut3_true - lp_true)
+
+# Convert cumulative probabilities to category probabilities.
+category_probs <- cbind(
+  cum1,
+  cum2 - cum1,
+  cum3 - cum2,
+  1 - cum3
+)
+
+# Draw severity categories 1 through 4.
+ordered_data$SEV <- apply(
+  category_probs,
+  1,
+  function(prob) sample.int(4, size = 1, prob = prob)
+)
+ordered_data$DV <- ordered_data$SEV
+```
+
+Before fitting a model, summarize the observed category distribution by dose. The category proportions should be inspected directly; a single mean score can be useful, but it hides which categories are changing.
+
+```{r}
+#| label: ch25-ordinal-observed-summary
+# Summarize observed category proportions and simple severity summaries.
+ordinal_observed <- ordered_data %>%
+  count(DOSE, SEV) %>%
+  group_by(DOSE) %>%
+  mutate(proportion = n / sum(n)) %>%
+  ungroup()
+
+ordinal_observed_summary <- ordered_data %>%
+  group_by(DOSE) %>%
+  summarise(
+    n = n(),
+    mean_severity = mean(SEV),
+    prop_category_3_or_4 = mean(SEV >= 3),
+    prop_category_4 = mean(SEV == 4),
+    .groups = "drop"
+  )
+
+kable(ordinal_observed_summary, digits = 2)
+```
+
+The exploratory summary shows a dose-related shift toward more severe categories. At dose 0, `r round(100 * ordinal_observed_summary$prop_category_3_or_4[ordinal_observed_summary$DOSE == 0], 1)`% of subjects are in categories 3 or 4. At dose 200, that proportion rises to `r round(100 * ordinal_observed_summary$prop_category_3_or_4[ordinal_observed_summary$DOSE == 200], 1)`%. The mean score also increases from `r round(ordinal_observed_summary$mean_severity[ordinal_observed_summary$DOSE == 0], 2)` at dose 0 to `r round(ordinal_observed_summary$mean_severity[ordinal_observed_summary$DOSE == 200], 2)` at dose 200.
+
+```{r}
+#| label: ch25-ordinal-observed-plot
+# Plot the observed distribution of ordered severity categories.
+ggplot(ordinal_observed, aes(x = factor(DOSE), y = proportion, fill = factor(SEV))) +
+  geom_col() +
+  labs(
+    x = "Dose",
+    y = "Observed proportion",
+    fill = "Severity",
+    title = "Observed ordered categorical endpoint by dose"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-ordinal-mean-exploration-plot
+# Plot simple observed severity summaries by dose.
+ggplot(ordinal_observed_summary, aes(x = DOSE, y = mean_severity)) +
+  geom_line(color = "steelblue") +
+  geom_point(size = 2.5, color = "steelblue") +
+  labs(
+    x = "Dose",
+    y = "Mean observed severity",
+    title = "Observed severity increases with dose"
+  ) +
+  theme_bw()
+```
+
+The model below estimates three ordered thresholds. Rather than estimating the second and third thresholds directly, it estimates positive increments (`exp(log_delta2)` and `exp(log_delta3)`) so the thresholds remain ordered. Inside the model block, `expit()` is the inverse-logit transformation.
+
+The model can be written as:
+
+$$
+\text{logit}\{P(Y_i \leq k)\} = \theta_k - \{\beta_{\text{dose}}(\text{DOSE}_i - 100) + \eta_i\}.
+$$
+
+When `beta_dose` is positive, increasing dose lowers the cumulative probability of being at or below each threshold and shifts probability toward higher severity categories. Equivalently, the odds of being above a threshold increase with dose.
+
+```{r}
+#| label: ch25-ordinal-model
+# Define a proportional-odds ordered categorical model.
+ordinal_model <- function() {
+  ini({
+    # First threshold and positive log-increments to the next thresholds.
+    theta1 <- -1
+    log_delta2 <- log(1.4)
+    log_delta3 <- log(1.2)
+
+    # Dose effect on the latent severity scale.
+    beta_dose <- 0.005
+
+    # Subject-level variability in latent severity.
+    eta_sev ~ 0.05
+  })
+  model({
+    # Linear predictor centered at 100 mg for numerical stability.
+    lp <- beta_dose * (DOSE - 100) + eta_sev
+
+    # Ordered thresholds.
+    theta2 <- theta1 + exp(log_delta2)
+    theta3 <- theta2 + exp(log_delta3)
+
+    # Cumulative probabilities P(Y <= k).
+    cp1 <- expit(theta1 - lp)
+    cp2 <- expit(theta2 - lp)
+    cp3 <- expit(theta3 - lp)
+
+    # Category probabilities.
+    p1 <- cp1
+    p2 <- cp2 - cp1
+    p3 <- cp3 - cp2
+
+    # Four ordered categories: 1, 2, 3, and the remainder category 4.
+    SEV ~ c(p1, p2, p3)
+  })
+}
+
+# Fit the ordered categorical model.
+fit_ordinal <- nlmixr(
+  ordinal_model,
+  ordered_data,
+  est = "laplace",
+  control = laplaceControl(print = 0)
+)
+
+fit_ordinal$parFixedDf
+```
+
+The fitted thresholds are on the latent severity scale. `theta1` is the first threshold. `theta2` is computed as `theta1 + exp(log_delta2)`, and `theta3` is computed as `theta2 + exp(log_delta3)`, which keeps the thresholds ordered. The dose effect is also on the latent scale. A 100-unit increase in dose multiplies the odds of being above any given threshold by `exp(100 * beta_dose)`.
+
+```{r}
+#| label: ch25-ordinal-parameter-interpretation
+# Convert threshold and dose parameters into interpretable quantities.
+ordinal_theta <- fit_ordinal$theta
+ordinal_theta1 <- ordinal_theta["theta1"]
+ordinal_theta2 <- ordinal_theta1 + exp(ordinal_theta["log_delta2"])
+ordinal_theta3 <- ordinal_theta2 + exp(ordinal_theta["log_delta3"])
+ordinal_eta_sd <- sqrt(fit_ordinal$omega["eta_sev", "eta_sev"])
+
+ordinal_parameter_interpretation <- data.frame(
+  parameter = c("theta1", "theta2", "theta3", "beta_dose", "eta_sev SD"),
+  meaning = c(
+    "Threshold between category 1 and higher categories",
+    "Threshold between categories 1-2 and higher categories",
+    "Threshold between categories 1-3 and category 4",
+    "Dose effect on latent severity; positive values shift mass upward",
+    "Between-subject SD on the latent severity scale"
+  ),
+  estimate = c(
+    ordinal_theta1,
+    ordinal_theta2,
+    ordinal_theta3,
+    ordinal_theta["beta_dose"],
+    ordinal_eta_sd
+  ),
+  response_scale = c(
+    NA,
+    NA,
+    NA,
+    exp(100 * ordinal_theta["beta_dose"]),
+    exp(ordinal_eta_sd)
+  )
+)
+
+kable(ordinal_parameter_interpretation, digits = 3)
+```
+
+The estimated thresholds are approximately `r round(ordinal_theta1, 2)`, `r round(ordinal_theta2, 2)`, and `r round(ordinal_theta3, 2)`. The positive dose effect means higher doses are associated with higher severity. On the odds scale, a 100-unit increase in dose multiplies the odds of being above any severity threshold by about `r round(exp(100 * ordinal_theta["beta_dose"]), 2)`. The estimated between-subject variability corresponds to an approximate one-SD multiplicative factor of `r round(exp(ordinal_eta_sd), 2)` on the odds scale. In this small one-observation-per-subject example, random-effect shrinkage is high, so the dose trend and category probabilities are more informative than individual empirical Bayes estimates.
+
+The fit data frame contains `p1`, `p2`, and `p3`; the fourth probability is computed as the remainder. The table below compares observed category proportions with average predicted category probabilities by dose group.
+
+```{r}
+#| label: ch25-ordinal-diagnostics
+# Extract predicted category probabilities.
+ordinal_df <- as.data.frame(fit_ordinal) %>%
+  mutate(
+    p4 = 1 - p1 - p2 - p3,
+    pred_mean = 1 * p1 + 2 * p2 + 3 * p3 + 4 * p4,
+    pred_ge3 = p3 + p4
+  )
+
+# Compare observed and predicted category probabilities by dose.
+ordinal_predicted <- ordinal_df %>%
+  group_by(DOSE) %>%
+  summarise(
+    obs_cat1 = mean(DV == 1),
+    obs_cat2 = mean(DV == 2),
+    obs_cat3 = mean(DV == 3),
+    obs_cat4 = mean(DV == 4),
+    pred_cat1 = mean(p1),
+    pred_cat2 = mean(p2),
+    pred_cat3 = mean(p3),
+    pred_cat4 = mean(p4),
+    observed_mean = mean(DV),
+    fitted_mean = mean(pred_mean),
+    observed_cat3_or_4 = mean(DV >= 3),
+    fitted_cat3_or_4 = mean(pred_ge3),
+    .groups = "drop"
+  )
+
+kable(ordinal_predicted, digits = 3)
+```
+
+The fitted model captures the main dose trend. For dose 0, the observed proportion in categories 3 or 4 is `r round(100 * ordinal_predicted$observed_cat3_or_4[ordinal_predicted$DOSE == 0], 1)`%, while the fitted value is `r round(100 * ordinal_predicted$fitted_cat3_or_4[ordinal_predicted$DOSE == 0], 1)`%. For dose 200, the observed proportion in categories 3 or 4 is `r round(100 * ordinal_predicted$observed_cat3_or_4[ordinal_predicted$DOSE == 200], 1)`%, while the fitted value is `r round(100 * ordinal_predicted$fitted_cat3_or_4[ordinal_predicted$DOSE == 200], 1)`%. The category-level agreement is not exact, which is expected with only 50 subjects per dose group, but the fitted probabilities move in the same direction as the observed data.
+
+```{r}
+#| label: ch25-ordinal-observed-fitted-plot
+# Compare observed and fitted category proportions by dose.
+ordinal_calibration_long <- bind_rows(
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Observed", category = "1", proportion = obs_cat1),
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Observed", category = "2", proportion = obs_cat2),
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Observed", category = "3", proportion = obs_cat3),
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Observed", category = "4", proportion = obs_cat4),
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Fitted", category = "1", proportion = pred_cat1),
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Fitted", category = "2", proportion = pred_cat2),
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Fitted", category = "3", proportion = pred_cat3),
+  ordinal_predicted %>%
+    transmute(DOSE, source = "Fitted", category = "4", proportion = pred_cat4)
+) %>%
+  mutate(
+    source = factor(source, levels = c("Observed", "Fitted")),
+    category = factor(category, levels = c("1", "2", "3", "4"))
+  )
+
+ggplot(ordinal_calibration_long, aes(x = factor(DOSE), y = proportion, fill = category)) +
+  geom_col() +
+  facet_wrap(~ source) +
+  labs(
+    x = "Dose",
+    y = "Category proportion",
+    fill = "Severity",
+    title = "Observed and fitted ordered categorical distributions"
+  ) +
+  theme_bw()
+```
+
+```{r}
+#| label: ch25-ordinal-mean-calibration-plot
+# Compare observed and fitted mean severity by dose.
+ordinal_mean_calibration <- ordinal_predicted %>%
+  transmute(
+    DOSE,
+    observed_mean,
+    fitted_mean
+  )
+
+ggplot(ordinal_mean_calibration, aes(x = observed_mean, y = fitted_mean, label = DOSE)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "firebrick") +
+  geom_point(size = 2.5, color = "steelblue") +
+  geom_text(nudge_y = 0.04) +
+  labs(
+    x = "Observed mean severity",
+    y = "Fitted mean severity",
+    title = "Mean severity calibration by dose"
+  ) +
+  theme_bw()
+```
+
+The ordered categorical VPC simulates new latent subject effects and new
+severity categories from the fitted proportional-odds model. This preserves the
+ordinal probability structure while still displaying the result as category
+proportions by dose.
+
+```{r}
+#| label: ch25-ordinal-vpc
+#| message: false
+#| warning: false
+# Simulate ordered categories from the fitted proportional-odds model.
+set.seed(25027)
+
+ordinal_categories <- c("1", "2", "3", "4")
+
+ordinal_vpc_obs <- ordered_data %>%
+  transmute(
+    ID = ID,
+    IDV = DOSE,
+    DV = factor(SEV, levels = 1:4, labels = ordinal_categories)
+  )
+
+ordinal_vpc_sim <- bind_rows(
+  lapply(seq_len(n_vpc_sim), function(sim_id) {
+    # Draw one latent severity random effect for each simulated subject.
+    eta_sim <- rnorm(nrow(ordered_data), mean = 0, sd = ordinal_eta_sd)
+
+    # Reconstruct the latent linear predictor and cumulative probabilities.
+    lp_sim <- ordinal_theta["beta_dose"] * (ordered_data$DOSE - 100) + eta_sim
+    cp1 <- plogis(ordinal_theta1 - lp_sim)
+    cp2 <- plogis(ordinal_theta2 - lp_sim)
+    cp3 <- plogis(ordinal_theta3 - lp_sim)
+
+    # Convert cumulative probabilities into category probabilities.
+    prob_matrix <- cbind(
+      cp1,
+      cp2 - cp1,
+      cp3 - cp2,
+      1 - cp3
+    )
+
+    ordered_data %>%
+      transmute(
+        SIM = sim_id,
+        ID = ID,
+        IDV = DOSE,
+        DV = factor(
+          sample_categories(prob_matrix, ordinal_categories),
+          levels = ordinal_categories
+        )
+      )
+  })
+)
+
+plot_cat_vpc(
+  obs = ordinal_vpc_obs,
+  sim = ordinal_vpc_sim,
+  bins = c(-1, 25, 75, 150, 250),
+  xlab = "Dose",
+  title = "Categorical VPC for ordered categories"
+)
+```
+
+Named ordinal categories are also supported. For example, an endpoint with numeric categories 0, 1, 2, and 3 can be written as `SEV ~ c(p0 = 0, p1 = 1, p2 = 2, 3)`. The names identify the probability variables; the values identify the category values.
+
+## Custom Likelihoods {#sec-custom-likelihoods-discrete}
+
+Built-in likelihoods should be preferred whenever they describe the endpoint. They are easier to read, easier to diagnose, and better exercised in the `rxode2` and `nlmixr2` test suites. When a genuinely custom likelihood is needed, use the likelihood syntax `ll(name) ~ log_likelihood_expression`. The zero-inflated count example used this pattern because the likelihood is a mixture of a structural-zero process and a count process.
+
+Do not emulate a likelihood by creating a pseudo residual such as `-ll ~ dnorm(0, sd = 1e-10)`. That pattern does not express the discrete likelihood directly and is not the supported syntax for custom likelihood models. For many categorical and count endpoints, a built-in distribution or the ordinal `c(...)` form is the right implementation.
+
+## Diagnostics for Discrete Endpoints {#sec-discrete-endpoint-diagnostics}
+
+Diagnostics for non-continuous endpoints should stay on the response scale. Continuous-data habits such as plotting `DV` against `IPRED` can be misleading when `IPRED` is an internal likelihood quantity. The examples above illustrate the safer workflow:
+
+-   For binomial models, use fitted probabilities (`p`) and compare observed success proportions with predicted probabilities.
+-   For Poisson models, use fitted means (`lam`) to compute expected count frequencies.
+-   For negative-binomial models, use fitted means (`mu`) and the fitted size parameter (`nb_size`) to compute the variance and Pearson residuals.
+-   For zero-inflated count models, use both the fitted marginal mean and the fitted zero probability. Matching only the mean can hide a poor description of the zeros.
+-   For repeated count models, inspect mean-variance relationships and lag plots. A variance-to-mean ratio diagnoses dispersion only crudely; a lag plot can reveal serial dependence that a marginal count distribution will miss.
+-   For unordered categorical models, average the predicted category probabilities and compare them with observed category proportions for each covariate pattern.
+-   For ordered categorical models, average the predicted category probabilities (`p1`, `p2`, `p3`, and the remainder) and compare them with observed category proportions.
+
+Simulation-based diagnostics are often useful for discrete data because they avoid relying on normal residual approximations. The general idea is simple: simulate many replicate data sets from the fitted model, calculate the same summary on each replicate, and compare the observed summary with that simulated reference distribution. The worked examples use `vpc::vpc_cat()` when the `vpc` package is available. Binary and categorical endpoints can be passed to `vpc_cat()` directly after assigning readable category labels. Grouped binomial endpoints can be expanded to their underlying successes and failures for diagnostics. Count endpoints can be converted into clinically meaningful count categories, such as `P(Y = 0)`, `P(1 <= Y <= 2)`, `P(3 <= Y <= 5)`, and `P(Y >= 6)`, before calling `vpc_cat()`. @sec-model-diagnostics discusses prediction discrepancies and NPDE in more detail; the same logic applies here, but the summary statistic should match the endpoint type.
+
+## Practical Guidance {#sec-discrete-practical-guidance}
+
+Discrete endpoints usually contain less information per observation than continuous concentration measurements. Sparse binary outcomes, rare event counts, and categories with few observations can all create flat likelihoods and unstable random-effect estimates. Start with a simple mean structure, fit fixed effects that are strongly supported by the data, and add random effects only when the endpoint has enough repeated or grouped information to identify them.
+
+Choose the likelihood from the data-generating process, not from convenience. A single yes/no outcome is binomial with one trial. A count in a fixed interval is often Poisson at first, but overdispersion, underdispersion, serial correlation, unequal observation windows, and excess zeros should be checked. Negative-binomial models address extra count variability; zero-inflated models address an additional structural-zero process. Unordered categories should be modeled through category probabilities rather than numeric scores. Ordered severity grades should usually be modeled as ordered categorical data, not as continuous numbers, unless the score scale is known to behave like an approximately continuous measurement. For categorical probabilities, choose the link function deliberately: logit is a strong default, probit has a normal latent-variable interpretation, and complementary log-log links are useful when an event-in-interval or progression interpretation is more natural.
+
+A practical count-modeling workflow is to start with a Poisson model, inspect whether the observed variance, zero fraction, and serial pattern are compatible with that model, then decide whether the next step should be a different distribution, a better structural model for `lambda`, a random effect, a zero-inflation or hurdle component, or a time-varying rate model. It is tempting to move immediately to a more flexible distribution, but many apparent distributional problems are actually structural-model problems: missing treatment effects, missing time trends, unmodeled exposure, interval length differences, or carryover from the previous count.
+
+When linking a discrete pharmacodynamic endpoint to a PK model, the same principle applies. The PK part can be modeled with ordinary continuous residual error, while the PD endpoint can use a discrete likelihood and a `DVID` or compartment condition to keep endpoints separate. The model should define the exposure metric or latent drug effect first, then map it to the appropriate probability or count mean before the observation statement.
+
+## Summary
+
+`nlmixr2` can fit categorical and count models directly when the likelihood is written on the observation scale. Use `dbinom()` for binary or grouped binomial data, `dpois()` for Poisson counts, `dnbinomMu()` or `dnbinom()` for overdispersed counts, and `c(...)` for categorical probabilities. Count models should be interpreted as models for event totals over observation windows; when windows differ, use an offset or another explicit interval-length adjustment. Zero-inflated and hurdle count models can be written directly with the supported `ll(name) ~ expression` custom likelihood syntax, and can use `est = "laplace"` when random effects are included. For unordered categories, construct category probabilities directly, often with a multinomial-logit model. For ordered categories, construct cumulative probabilities from ordered thresholds and then convert them to category probabilities. Link functions are the bridge between linear predictors and probabilities; logit, probit, log-log, and complementary log-log links encode different latent-variable or event-process assumptions. Use `expit()` rather than `plogis()` inside model blocks, and use explicit response-scale model variables for diagnostics. For custom cases, prefer `ll(name) ~ expression` over pseudo-normal residual workarounds.
+
+The next chapter moves from discrete outcomes observed at a fixed time to time-to-event endpoints, where the likelihood is built from hazards and survival probabilities.

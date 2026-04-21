@@ -1,0 +1,450 @@
+# Parallel Computing with future {#sec-parallel-computing}
+
+Many pharmacometric workflows involve running the same operation repeatedly — fitting a model to many datasets, simulating under many dosing scenarios, or evaluating many candidate models. These jobs are independent of one another and can be distributed across CPU cores to run simultaneously. This chapter covers two complementary levels of parallelism: multi-threaded ODE solving within a single `nlmixr2` fit, and distributing independent jobs across multiple R sessions using the `future` framework.
+
+## Multi-Core ODE Solving Within a Fit {#sec-rxthreads}
+
+The most immediately available source of parallelism in `nlmixr2` is the `rxode2` ODE solver, which can solve the system of equations for multiple subjects simultaneously using shared-memory threading. This happens automatically inside every call to `nlmixr()` — you control it through `rxControl()`.
+
+### Thread count: `cores` and `setRxThreads()`
+
+The `cores` argument to `rxControl()` sets how many threads the ODE solver uses. It is equivalent to calling `setRxThreads()` globally.
+
+```{r}
+library(rxode2)
+
+# How many threads is rxode2 currently using?
+rxCores()
+```
+
+```{r}
+#| eval: false
+library(nlmixr2)
+
+# Fit using 4 ODE-solver threads
+fit <- nlmixr(
+  my_model, data, est = "focei",
+  control = foceiControl(
+    rxControl = rxControl(cores = 4)
+  )
+)
+
+# Same for SAEM
+fit_saem <- nlmixr(
+  my_model, data, est = "saem",
+  control = saemControl(
+    rxControl = rxControl(cores = 4)
+  )
+)
+```
+
+Setting `cores = 0` (the default) tells `rxode2` to use the value returned by `rxCores()`, which is set automatically based on your hardware. You can also set it globally for the entire session:
+
+```{r}
+#| eval: false
+# Set globally — all subsequent rxSolve() and nlmixr() calls use 8 threads
+setRxThreads(8)
+
+# Confirm
+rxCores()
+```
+
+::: callout-note
+## Threads vs. processes
+
+ODE-solver threading (`cores` / `setRxThreads()`) is **shared-memory parallelism**: all threads share the same R session and memory. This is distinct from the `future` framework used later in this chapter, which spawns separate R processes. Threading is faster for per-subject ODE solving within a fit; `future` is better for running multiple independent fits or simulations simultaneously.
+:::
+
+### Sigma sampling: `nCoresRV`
+
+`rxControl()` also has an `nCoresRV` argument that controls how many threads are used to sample from the residual error (sigma) distribution during simulation steps within estimation. Its default is `1`.
+
+```{r}
+#| eval: false
+# Increase sigma sampling threads (trades reproducibility for speed)
+fit <- nlmixr(
+  my_model, data, est = "saem",
+  control = saemControl(
+    rxControl = rxControl(cores = 4, nCoresRV = 2)
+  )
+)
+```
+
+::: callout-warning
+## Reproducibility and `nCoresRV`
+
+Results from threaded sigma sampling are not guaranteed to be numerically identical across runs if `nCoresRV > 1`, because the order in which random draws are consumed depends on thread scheduling. The default of `1` preserves exact reproducibility. Only increase `nCoresRV` if speed is critical and you can tolerate minor run-to-run variation in the last digit of estimates.
+:::
+
+### Practical guidance
+
+For a single fit on a workstation, leaving `setRxThreads()` at its auto-detected value (or setting it to the number of physical cores) is usually sufficient. The per-iteration speedup is roughly proportional to the number of subjects solved per iteration, up to the number of available cores.
+
+```{r}
+#| eval: false
+# Leave one core free for the OS; use the rest for ODE solving
+setRxThreads(parallelly::availableCores(omit = 1L))
+```
+
+## The future Framework {#sec-future-framework}
+
+The `future` package provides a unified interface for parallel and distributed computing in R. The key idea is that you write code that describes *what* to compute; separately, a **plan** decides *where and how* to compute it. Switching from sequential to parallel execution requires changing only the plan — the rest of the code is identical.
+
+```{r}
+#| eval: false
+library(future)
+library(future.apply)
+```
+
+### Plans
+
+| Plan | Description | Platform |
+|------|-------------|----------|
+| `sequential` | Runs in the current R session, one job at a time | All |
+| `multisession` | Spawns background R sessions on the same machine | All |
+| `multicore` | Forks the current session (faster startup, lower overhead) | Unix/Mac only |
+| `cluster` | Distributes across a set of R workers (local or remote) | All |
+
+For day-to-day pharmacometric work on a single workstation, `multisession` is the right default — it works on Windows, Mac, and Linux.
+
+```{r}
+#| eval: false
+# Use all but one core
+plan(multisession, workers = parallelly::availableCores(omit = 1L))
+```
+
+Always restore the original plan when you are done, or use `withr::with_something` patterns. The cleanest approach is to restore inside `on.exit()`:
+
+```{r}
+#| eval: false
+run_parallel <- function(workers = NULL) {
+  if (!is.null(workers)) {
+    oplan <- plan(multisession, workers = workers)
+    on.exit(plan(oplan), add = TRUE)
+  }
+  # ... parallel work here ...
+}
+```
+
+## future_lapply: Parallel Map {#sec-future-lapply}
+
+`future.apply::future_lapply()` is a drop-in replacement for `lapply()` that distributes iterations across workers under the active plan. It accepts the same arguments as `lapply()` plus a handful of `future.*` options.
+
+```{r}
+#| eval: false
+library(future.apply)
+
+# Sequential
+results <- lapply(1:8, slow_function)
+
+# Parallel — identical code, different plan
+plan(multisession, workers = 4)
+results <- future_lapply(1:8, slow_function, future.seed = TRUE)
+plan(sequential)
+```
+
+The `future.seed = TRUE` argument ensures that each worker gets a statistically independent, reproducible random-number stream. Always set it when your function calls `rnorm()`, `sample()`, `rxSolve()`, or any other function that uses R's RNG.
+
+### Other future.apply functions
+
+| Function | Equivalent base | Returns |
+|----------|----------------|---------|
+| `future_lapply()` | `lapply()` | list |
+| `future_sapply()` | `sapply()` | simplified vector/matrix |
+| `future_map()` | `purrr::map()` | list |
+| `future_replicate()` | `replicate()` | simplified vector/matrix |
+
+## Parallelising Multiple Model Fits {#sec-parallel-fits}
+
+A common workflow fits several candidate models and compares them by AIC or likelihood ratio test. Each fit is independent, making this a natural parallel job.
+
+```{r}
+#| eval: false
+library(nlmixr2)
+
+# Define candidate models
+models <- list(
+  one_cmt_add = function() {
+    ini({ tka <- 1.5; tcl <- 2; tv <- 30
+          eta.cl ~ 0.09; eta.v ~ 0.04; add.err <- 1 })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <- ka * depot - (cl/v) * central
+      cp <- central / v
+      cp ~ add(add.err)
+    })
+  },
+  one_cmt_prop = function() {
+    ini({ tka <- 1.5; tcl <- 2; tv <- 30
+          eta.cl ~ 0.09; eta.v ~ 0.04; prop.err <- 0.1 })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <- ka * depot - (cl/v) * central
+      cp <- central / v
+      cp ~ prop(prop.err)
+    })
+  },
+  two_cmt_prop = function() {
+    ini({ tka <- 1.5; tcl <- 2; tv <- 30; tq <- 1; tvp <- 20
+          eta.cl ~ 0.09; eta.v ~ 0.04; prop.err <- 0.1 })
+    model({
+      ka <- exp(tka); cl <- exp(tcl + eta.cl)
+      v  <- exp(tv  + eta.v); q <- exp(tq); vp <- exp(tvp)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <- ka * depot - (cl/v) * central - q/v * central + q/vp * periph
+      d/dt(periph)  <- q/v * central - q/vp * periph
+      cp <- central / v
+      cp ~ prop(prop.err)
+    })
+  }
+)
+
+plan(multisession, workers = 3)
+
+fits <- future_lapply(models, function(mod) {
+  nlmixr(mod, theo_sd, est = "focei")
+}, future.seed = TRUE,
+   future.packages = "nlmixr2")
+
+plan(sequential)
+
+# Compare by AIC
+aics <- sapply(fits, AIC)
+aics[order(aics)]
+```
+
+### Parallelism in `runSCM()` and `runBootstrap()`
+
+The automated workflows in `nlmixr2extra` use the same `future` approach internally. `runSCM()` fits multiple candidate covariate models at each forward or backward selection step, and `runBootstrap()` refits the model to many subject-level bootstrap resamples. These candidate fits or bootstrap replicates are independent, so they can be distributed across `future` workers.
+
+Both functions expose this through a `workers` argument:
+
+```{r}
+#| eval: false
+library(nlmixr2extra)
+
+# Parallel candidate model fits during stepwise covariate modelling
+scm <- runSCM(
+  fit      = fit_warf_base,
+  data     = warf,
+  pairsVec = list(
+    list(var = "CL", covar = "wt"),
+    list(var = "V",  covar = "wt")
+  ),
+  workers  = 4L
+)
+
+# Parallel bootstrap replicates
+boot_result <- runBootstrap(fit_warf_wt, nboot = 200, workers = 4L)
+```
+
+The same worker guidance applies: each worker is a separate R process that must load the installed package versions it needs, and each worker may also use `rxode2` threads inside its own model fit. Avoid multiplying both levels of parallelism too aggressively. For example, four `future` workers with four `rxode2` threads each can try to use sixteen CPU threads at once. For large SCM or bootstrap runs, it is often better to use several `future` workers and keep ODE-solver threading modest.
+
+::: callout-important
+## Packages on workers
+
+`multisession` workers start as bare R sessions. Any package your function uses must be passed via `future.packages`, or loaded inside the function itself. `nlmixr2` and `rxode2` are not automatically available on workers.
+
+```{r}
+#| eval: false
+# Option 1: future.packages argument
+future_lapply(jobs, fit_fn, future.packages = c("nlmixr2", "dplyr"))
+
+# Option 2: load inside the function
+future_lapply(jobs, function(x) {
+  library(nlmixr2)
+  nlmixr(...)
+})
+```
+:::
+
+## Parallelising Simulations {#sec-parallel-sims}
+
+Simulating under many dosing scenarios or for many virtual populations scales naturally with `future_lapply()`. Each scenario produces an independent result.
+
+```{r}
+#| eval: false
+doses <- c(50, 100, 200, 400, 800)
+
+plan(multisession, workers = parallelly::availableCores(omit = 1L))
+
+sim_results <- future_lapply(doses, function(dose) {
+  ev <- et(amt = dose, ii = 24, addl = 6) +
+        et(seq(0, 168, by = 1))
+  sim <- rxSolve(fit, ev, nSub = 500, sigma = FALSE)
+  sim$dose <- dose
+  sim
+}, future.seed = TRUE,
+   future.packages = c("nlmixr2", "rxode2"))
+
+plan(sequential)
+
+library(dplyr)
+all_sims <- bind_rows(sim_results)
+```
+
+## Progress Reporting {#sec-progress}
+
+Long-running parallel jobs benefit from a progress bar. The `progressr` package integrates cleanly with `future_lapply()`.
+
+```{r}
+#| eval: false
+library(progressr)
+
+# Enable a progress bar for this session
+handlers(global = TRUE)
+handlers("cli")   # or "txtprogressbar", "rstudio", etc.
+
+plan(multisession, workers = 4)
+
+with_progress({
+  p <- progressor(along = doses)
+
+  sim_results <- future_lapply(doses, function(dose) {
+    p(message = sprintf("dose = %g mg", dose))
+    ev  <- et(amt = dose, ii = 24, addl = 6) + et(seq(0, 168, by = 1))
+    sim <- rxSolve(fit, ev, nSub = 500, sigma = FALSE)
+    sim$dose <- dose
+    sim
+  }, future.seed = TRUE,
+     future.packages = c("nlmixr2", "rxode2"))
+})
+
+plan(sequential)
+```
+
+## Error Handling in Parallel Jobs {#sec-parallel-errors}
+
+A single failure in a `future_lapply()` call stops the entire job and discards all completed results. For long runs it is better to catch errors per iteration and continue:
+
+```{r}
+#| eval: false
+safe_fit <- function(mod, data) {
+  tryCatch(
+    nlmixr(mod, data, est = "focei"),
+    error = function(e) {
+      message("Fit failed: ", conditionMessage(e))
+      NULL
+    }
+  )
+}
+
+plan(multisession, workers = 4)
+
+fits <- future_lapply(models, safe_fit,
+                      data = theo_sd,
+                      future.seed = TRUE,
+                      future.packages = "nlmixr2")
+
+plan(sequential)
+
+# Identify failures
+failed <- sapply(fits, is.null)
+message(sum(failed), " fit(s) failed out of ", length(fits))
+
+# Work only with successes
+fits_ok <- fits[!failed]
+```
+
+## Reproducibility {#sec-parallel-reproducibility}
+
+`future.seed = TRUE` uses L'Ecuyer-CMRG streams to give each worker a statistically independent RNG stream that is fully determined by the session seed. Setting a seed before the call makes the entire parallel run reproducible:
+
+```{r}
+#| eval: false
+set.seed(42)
+
+plan(multisession, workers = 4)
+
+results <- future_lapply(1:100, function(i) {
+  rxSolve(fit, ev, nSub = 50, sigma = FALSE)
+}, future.seed = TRUE,
+   future.packages = c("nlmixr2", "rxode2"))
+
+plan(sequential)
+```
+
+Running this twice with the same `set.seed()` call produces identical results regardless of how many workers are used.
+
+::: callout-warning
+## Avoid `future.seed = FALSE`
+
+Setting `future.seed = FALSE` disables safe parallel RNG and will produce a warning if any worker uses the RNG. This risks correlated random streams across workers, which invalidates simulations and bootstrap analyses. Always use `future.seed = TRUE` (or a specific integer seed).
+:::
+
+## Choosing the Number of Workers {#sec-n-workers}
+
+More workers is not always faster. Each `multisession` worker is a full R process; spawning it takes time, and each one consumes memory.
+
+```{r}
+#| eval: false
+library(parallelly)
+
+# Total logical cores
+availableCores()
+
+# Recommended default: leave one core free for the OS and main session
+availableCores(omit = 1L)
+```
+
+**Guidelines:**
+
+- For CPU-bound jobs (ODE solving, optimisation): one worker per physical core is optimal. Hyperthreading cores rarely help for numerical work.
+- For jobs with heavy memory use (large datasets, many subjects): reduce workers to stay within available RAM. A rough check: `object.size(data) * n_workers` should be well under total RAM.
+- For very short jobs (< 1 s each): the worker startup overhead (~0.5–2 s per worker) dominates. Use sequential or reduce worker count.
+
+```{r}
+#| eval: false
+# Rule of thumb for nlmixr2 fitting jobs
+n_workers <- min(
+  parallelly::availableCores(omit = 1L),   # don't starve the OS
+  length(jobs)                              # no point spawning more workers than jobs
+)
+
+plan(multisession, workers = n_workers)
+```
+
+## Encapsulating Parallel Logic {#sec-parallel-encapsulate}
+
+For reusable workflows, wrap the plan management and parallel call together. The pattern below accepts a `workers` argument with the same semantics used throughout `nlmixr2extra` (`NULL` = keep current plan, `"auto"` = detect cores, integer = explicit count):
+
+```{r}
+#| eval: false
+run_with_workers <- function(jobs, fn, workers = NULL, ...) {
+  # Resolve worker count
+  if (identical(workers, "auto")) {
+    workers <- parallelly::availableCores(omit = 1L)
+  }
+
+  # Set plan, restore on exit
+  if (!is.null(workers)) {
+    oplan <- plan(multisession, workers = as.integer(workers))
+    on.exit(plan(oplan), add = TRUE)
+  }
+
+  future_lapply(jobs, fn, ...,
+                future.seed = TRUE,
+                future.packages = "nlmixr2")
+}
+
+# Usage
+fits <- run_with_workers(models, safe_fit, data = theo_sd, workers = "auto")
+```
+
+## Summary {#sec-parallel-summary}
+
+| Concept | Recommendation |
+|---------|---------------|
+| Framework | `future` + `future.apply` — portable across platforms |
+| Plan | `multisession` for local multi-core work |
+| Map function | `future_lapply()` — drop-in replacement for `lapply()` |
+| RNG | Always `future.seed = TRUE` |
+| Packages | Pass via `future.packages` or load inside function |
+| Errors | Wrap per-iteration work in `tryCatch()` |
+| Progress | `progressr::with_progress()` + `progressor()` |
+| Workers | `parallelly::availableCores(omit = 1L)` as default |
+| Plan cleanup | `on.exit(plan(oplan), add = TRUE)` |
+
+The `future` framework requires minimal changes to existing sequential code — typically adding a `plan()` call and replacing `lapply()` with `future_lapply()`. Everything else — error handling, progress reporting, reproducibility — follows the same patterns regardless of whether the job runs on two cores or two hundred.

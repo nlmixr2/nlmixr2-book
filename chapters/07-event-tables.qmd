@@ -1,16 +1,24 @@
 # Event Tables {#sec-event-tables}
 
-Event tables are the foundation of `rxode2` simulations. They specify when and how events occur: dosing, observations, resets, and other interventions. This chapter covers everything you need to create flexible, complex dosing regimens. We've touched on this idea already in some of the examples in previous chapters, but now we'll have a closer look.
+Event tables are the foundation of `rxode2` simulations. They specify when and how events occur: dosing, observations, resets, and other interventions. @sec-rxode2-intro introduced the `et()` function and a basic multi-dose regimen; this chapter covers the full event table API — dosing routes, steady-state records, time-varying covariates, lag times, duration-based dosing, and complex sampling designs.
 
 ## What are Event Tables?
 
-`rxode2`, like NONMEM and other pharmacometric tools in common use, uses an "events" paradigm. An **event table** is a data structure that tells `rxode2` when to administer doses, when to observe the system, when to reset compartments and when to change parameters.
+An **event table** is a data structure that tells `rxode2` when to administer doses, when to observe the system, when to reset compartments, and when to change parameters. Events are built with `et()` and combined using `%>%` or `+`.
 
 ::: callout-note
 ## Event Tables vs Data
 
 Event tables are for simulations, predicting new data from a model. For parameter estimation, you'll use dose records and observed data in NONMEM-analogous format. Understanding event tables, however, is crucial, because `nlmixr2` internally converts your data to event tables during fitting.
 :::
+
+```{r}
+#| label: setup
+#| include: false
+library(rxode2)
+library(units)
+library(ggplot2)
+```
 
 ## Basic Event Tables
 
@@ -21,8 +29,6 @@ Let's start at the beginning: with doses. If there are no doses, there is nothin
 Let's add a single dose of 100 mg to the system. If not otherwise specified, `rxode2` puts it into compartment 1 at time 0.
 
 ```{r}
-library(rxode2)
-
 # 100 mg dose at time 0
 ev <- et(amt = 100)
 print(ev)
@@ -157,6 +163,20 @@ ev <- et(amt = 100, ii = 24, ss = 1) %>%          # Load to SS
       et(amt = 50, time = 24, ii = 24, addl = 6)  # Lower maintenance
 ```
 
+### Steady State with Non-Uniform Regimens (`ss=2`)
+
+`ss=1` assumes a uniform repeating regimen and solves analytically to steady state. For non-uniform regimens (e.g. a morning dose different from an evening dose), use `ss=2`: rxode2 saves the current compartment states, resets and solves to steady state, then adds back the saved states using superposition. Each dose in the staggered regimen should carry `ss=2`.
+
+```{r}
+#| eval: false
+# Staggered regimen: 10000 mg q24h (morning) + 15000 mg q24h offset by 12 h
+ev <- et(amt = 10000, ii = 24, ss = 1) %>%           # morning dose → SS
+      et(time = 12, amt = 15000, ii = 24, ss = 2) %>% # evening dose → SS superposition
+      et(time = 24, amt = 10000, ii = 24, addl = 3) %>%
+      et(time = 36, amt = 15000, ii = 24, addl = 3) %>%
+      et(seq(0, 64, length.out = 200))
+```
+
 ## Compartments
 
 Doses and observations can be targeted on any available model compartment. Compartments can be identified by number of by name (we recommend using names, so it's clearer).
@@ -241,8 +261,6 @@ ev <- et(amt = 1000, rate = 500, time = 0) %>%   # 2h infusion
 We can define covariates for our simulation population very easily, by using the `iCov` dataset, as in this example:
 
 ```{r individual-covariates}
-library(rxode2)
-
 mod <- function() {
   ini({
     TKA   <- 0.294
@@ -312,9 +330,6 @@ Sys.setenv(RSTUDIO_CONSOLE_WIDTH=80)
 Time-varying covariates, like clock time in a circadian rhythm model, can also be used. Extending the indirect response model above (by using piping, which we'll discuss a bit later on), we can do the following:
 
 ```{r}
-library(rxode2)
-library(units)
-
 mod2 <- mod %>%
   model(d/dt(eff) <-  Kin - Kout*(1-C2/(EC50+C2))*eff) %>%
   model(-Kin) %>%
@@ -381,7 +396,7 @@ Let's recap the variable names that can be included in an event table.
 ## Event Table Fields
 
 | Data Item | Meaning | Notes |
-|----------------|----------------|-----------------------------------------|
+|------------------|------------------|-----------------------------------|
 | `id` | Individual identifier | Can be a integer, factor, character, or numeric value. |
 | `time` | Individual time | Numeric. |
 | `amt` | dose amount | Positive for doses; zero or `NA` for observations. |
@@ -393,30 +408,59 @@ Let's recap the variable names that can be included in an event table.
 | `ss` | Steady state flag | 0=non-steady-state; 1=steady-state; 2=steady-state + prior states. |
 | `ii` | Interdose interval | Interval between doses (used in combination with `addl`). |
 | `addl` | Number of additional doses | Used in combination with `ii`. |
+| `cens` | Censoring indicator | 0=not censored; 1=left-censored (BLQ); -1=right-censored. |
+| `limit` | Censoring boundary | The quantification limit paired with `cens`. Ignored when `cens=0`. |
 :::
 
 ### Resetting Compartments
 
-It is sometimes necessary to reset compartments to their starting values. We can do this by specifying a reset event (`evid=3`). To add a dose at the same time, use `evid=4`.
+`evid=3` resets **all** compartments to their initial values (the `cmt` argument is ignored). Use this when a washout or a protocol discontinuation should return the system to its baseline state.
 
 ```{r}
 #| eval: false
-# Reset a compartment to zero
+# Reset all compartments to initial values at day 3
 ev <- et(amt = 100, ii = 24, addl = 6) %>%
-      et(time = 72, evid = 3, cmt = 1)  # Reset depot at day 3
+      et(time = 72, evid = 3)
+```
 
+To reset and then immediately give a new dose in the same record, use `evid=4`:
+
+```{r}
+#| eval: false
+# Reset all compartments then give a new 100 mg dose at day 3
+ev <- et(amt = 100, ii = 24, addl = 6) %>%
+      et(time = 72, amt = 100, evid = 4, cmt = "depot")
 ```
 
 ### Turning Off a Compartment
 
-If we need to turn off a compartment (preventing inputs and outputs), we can use a negative compartment number or `-cmt` (where `cmt` is the compartment name).
+`evid=2` with a **negative** compartment name (prefix the name with `"-"`) turns off that compartment — rxode2 sets its value to its initial value and blocks further inputs and outputs until it is re-enabled. A subsequent dose to that compartment automatically re-enables it. To re-enable without dosing, send an `evid=2` event with the positive compartment name.
 
 ```{r}
 #| eval: false
-# Turn off dosing compartment
+# Turn off the depot compartment at t = 6 h
 ev <- et(amt = 100, ii = 24, addl = 6) %>%
-      et(time = 72, evid = 2, cmt = -1)  # Turn off depot
+      et(time = 6, cmt = "-depot", evid = 2)
 
+# Turn off the effect compartment at t = 6 h, then re-enable at t = 12 h
+ev <- et(amt = 100, ii = 24, addl = 6) %>%
+      et(time = 6,  cmt = "-eff", evid = 2) %>%  # turn off
+      et(time = 12, cmt =  "eff", evid = 2)       # re-enable
+```
+
+### Replacing and Multiplying Compartment Values
+
+`evid=5` replaces the current amount in a compartment with the value in `amt`. `evid=6` multiplies the current amount by `amt`. Both are equivalent to the deSolve `replace` and `multiply` event types and are useful for bioavailability adjustments or mechanistic interventions.
+
+```{r}
+#| eval: false
+# Set depot amount to exactly 50 mg at t = 12 h
+ev <- et(amt = 100, ii = 24, addl = 6) %>%
+      et(time = 12, amt = 50, evid = 5, cmt = "depot")
+
+# Halve the central compartment amount at t = 12 h (e.g. dialysis)
+ev <- et(amt = 100, ii = 24, addl = 6) %>%
+      et(time = 12, amt = 0.5, evid = 6, cmt = "central")
 ```
 
 ::: callout-note
@@ -425,12 +469,12 @@ ev <- et(amt = 100, ii = 24, addl = 6) %>%
 The following event types are supported:
 
 | evid | Meaning | Use Case |
-|------------------|-------------------|-----------------------------------|
+|-------------------|--------------------|---------------------------------|
 | 0 | Observation | Sampling times |
 | 1 | Dose | Normal dosing |
-| 2 | Other event | Turn off, parameter changes |
-| 3 | Reset | Set compartment to zero |
-| 4 | Reset and dose | Reset then dose |
+| 2 | Other event | Turn off compartment (`cmt="-name"`); re-enable (`cmt="name"`) |
+| 3 | Reset | Reset **all** compartments to initial values (no dose) |
+| 4 | Reset and dose | Reset all compartments to initial values, then dose |
 | 5 | Replace | Replaces the value of a compartment with the value specified in the `amt` column |
 | 6 | Multiply | Multiplies the value in the compartment with the value specified by the `amt` column |
 | 7 | Transit or phantom event | Puts the dose in the `dose()` function and calculates time since last dose (`tad()`) without actually putting the dose in the compartment; used with the `transit()` function |
@@ -438,7 +482,7 @@ The following event types are supported:
 When returning the `rxode2` solved data-set there are a few additional event types that you may encounter, depending on the solving options,
 
 | evid | Meaning | Notes |
-|------------------|-------------------|-----------------------------------|
+|-------------------|--------------------|---------------------------------|
 | -1 | Modeled rate ends | Corresponds to `rate = -1` |
 | -2 | Modeled duration ends | Corresponds to `rate=-2` |
 | -10 | Rate-specified zero-order infusion ends | Corresponds to `rate > 0` |
@@ -447,6 +491,37 @@ When returning the `rxode2` solved data-set there are a few additional event typ
 
 These can only be accessed when solving using the switches `addDosing=TRUE` and `subsetNonmem=FALSE`. If you want to see the classic `EVID` equivalents, you can specify `addDosing=NA`.
 :::
+
+### Censored Observations (`cens` and `limit`)
+
+Analytical assays have a lower limit of quantification (LLOQ) below which concentrations cannot be measured reliably. Rather than discarding these records or substituting an arbitrary value such as LLOQ/2, rxode2 and nlmixr2 support principled handling of censored observations through two optional columns: `cens` and `limit`.
+
+`cens` is an integer censoring indicator on observation rows (`evid=0`):
+
+| `cens` | Meaning |
+|----------------------------------|--------------------------------------|
+| `0` | Not censored. `DV` is the observed value; `limit` is ignored. |
+| `1` | Left-censored (BLQ). The true value lies below `limit`; `DV` is typically set to `NA` or `0`. |
+| `-1` | Right-censored (above the upper limit). The true value lies above `limit`; `DV` is typically set to `NA`. |
+
+`limit` holds the censoring boundary — most commonly the LLOQ. rxode2 stores these values so that nlmixr2 can use them in the likelihood calculation. nlmixr2 uses the M3 method [@Beal2001] by default for left-censored data: the likelihood contribution of a BLQ record is replaced by the probability that the model prediction falls below the LLOQ, which uses all available information without imputation.
+
+```{r}
+#| eval: false
+# Dataset with a BLQ record at t = 24 h (M3 method)
+# For M3: set DV to the LLOQ on censored rows, not NA or zero
+pk_data <- data.frame(
+  ID   = c(1, 1, 1, 1),
+  TIME = c(0, 1, 6, 24),
+  DV   = c(NA, 8.2, 1.1, 0.5),  # DV = LLOQ (0.5 mg/L) for BLQ record; NA on dose row
+  AMT  = c(100, 0, 0, 0),
+  EVID = c(1, 0, 0, 0),
+  CMT  = c(1, 2, 2, 2),
+  CENS = c(0, 0, 0, 1)           # 1 = left-censored (BLQ)
+)
+```
+
+See @sec-censoring in @sec-data-structures for a full discussion of censoring methods and how to prepare datasets for M3 and M4 estimation.
 
 <!-- ## Between-Occasion Variability -->
 
@@ -630,7 +705,7 @@ ev$get.sampling()
 Besides `et()`, you can use the built-in event time functions to manipulate event tables.
 
 | Function         | Use                                                   |     |
-|------------------|-------------------|-----------------------------------|
+|-------------------|--------------------|---------------------------------|
 | `add.dosing()`   | Adds specified dose/s to the event table              |     |
 | `add.sampling()` | Adds specified observation time/s to the event table  |     |
 | `expand()`       | Expands dose records specified with `addl` and `ii`   |     |
@@ -1024,7 +1099,6 @@ data_tv_cov <- data.frame(
 sim_tv <- rxSolve(mod_cov, events = data_tv_cov, omega = omega)
 
 # Plot weight effect over time
-library(ggplot2)
 df_tv <- as.data.frame(sim_tv)
 
 ggplot(df_tv, aes(x = time / 24, y = cp)) +
@@ -1034,7 +1108,7 @@ ggplot(df_tv, aes(x = time / 24, y = cp)) +
   scale_y_continuous("Concentration (mg/L)") +
   labs(color = "Weight (kg)",
        title = "PK with Time-Varying Weight") +
-  theme_minimal()
+  theme_bw()
 ```
 
 ### Converting Event Tables to Data Frames
@@ -1244,18 +1318,9 @@ Event tables are the interface between your modeling questions and `rxode2` simu
 
 Master event tables and you can simulate virtually any dosing scenario.
 
-## Exercises
-
-Try creating event tables for these scenarios:
-
-1.  **Simple**: 500 mg PO daily for 2 weeks with weekly trough samples
-2.  **Intermediate**: Loading dose (1000 mg) followed by 500 mg BID, with intensive PK sampling on days 1 and 14
-3.  **Advanced**: Weight-based dosing (10 mg/kg) for 5 subjects of different weights, with covariate-adjusted sampling times
-4.  **Complex**: Combination therapy with two drugs on different schedules, including a dose reduction after week 2
-
 ## Next Steps
 
-Now that you can create any dosing schedule, Chapter 8 covers **solving ODEs** in detail: solver selection, tolerance settings, handling stiff systems, and troubleshooting numerical issues.
+Now that you can create any dosing schedule, @sec-solving-odes covers **solving ODEs** in detail: solver selection, tolerance settings, handling stiff systems, and troubleshooting numerical issues.
 
 ::: callout-tip
 ## Practice Makes Perfect

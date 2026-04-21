@@ -1,0 +1,732 @@
+# nlmixr2lib: Reusable Models and Model-Building Patterns {#sec-nlmixr2lib}
+
+`nlmixr2lib` is the model-library package in the nlmixr2 ecosystem. At first glance it looks like a catalog of ready-made models, and that is indeed one of its main purposes. The package includes common pharmacokinetic models, pharmacodynamic building blocks, therapeutic-area models, and literature-based models for specific drugs. But the more interesting feature is that the catalog is editable. A model returned by `nlmixr2lib` is an ordinary nlmixr2/rxode2 model object, so it can be inspected, fitted, simulated, or piped through helper functions that add random effects, change residual error models, alter absorption, replace linear effects with Emax relationships, or generate a Markov model.
+
+That makes `nlmixr2lib` useful in two different moments of a modeling project. Early in a project, it can provide a clean starting structure: a one-compartment model, a two-compartment model, an indirect response model, a tumor growth model, or a published monoclonal antibody model. Later in a project, it can reduce the amount of repetitive editing needed to compare structural alternatives. Instead of manually rewriting the same model to try transit absorption, Weibull absorption, Michaelis-Menten elimination, a different residual error model, or IIV on an additional parameter, you can express those changes as small transformations.
+
+The package is not meant to remove scientific judgement from model building. It is a library of starting points and transformations, not a claim that any particular model is appropriate for your data. A model pulled from the library should be read with the same care as a model written by hand. The value is that the implementation is consistent, scriptable, and easy to reproduce.
+
+## Installing and Loading
+
+Install `nlmixr2lib` like the other packages in the ecosystem:
+
+```{r}
+#| eval: false
+install.packages("nlmixr2lib")
+```
+
+Then load it with the core modeling packages:
+
+```{r}
+#| eval: false
+library(nlmixr2)
+library(rxode2)
+library(nlmixr2lib)
+```
+
+The development version may also be installed from the nlmixr2 project repositories when you need models or helpers that have not reached CRAN yet:
+
+```{r}
+#| eval: false
+install.packages(
+  "nlmixr2lib",
+  repos = c("https://nlmixr2.r-universe.dev", "https://cloud.r-project.org")
+)
+```
+
+## The Model Database
+
+The central object is `modeldb`, a data frame describing the models known to the package. It is generated from files under the package's `inst/modeldb` directory. Each row records the model name, description, fixed-effect parameters, dependent variable definitions, whether the model uses `linCmt()`, whether it is algebraic, expected dosing compartments, declared dependencies, and the source file.
+
+In normal work you do not need to manage the files yourself. You can list the available models by calling `modellib()` without a name:
+
+```{r}
+#| eval: false
+modellib()
+```
+
+For a more programmatic listing, use `modeldb` directly:
+
+```{r}
+#| eval: false
+modeldb[, c("name", "description", "parameters", "DV", "dosing")]
+```
+
+That table is useful when searching for a starting point. For example, the current source tree includes simple PK models such as `PK_1cmt`, `PK_2cmt`, and `PK_3cmt`; descriptive PK variants such as `PK_1cmt_des`, `PK_2cmt_des`, `PK_3cmt_des`, and `PK_2cmt_no_depot`; pharmacodynamic and indirect response templates; tumor growth inhibition models; endogenous system models; and literature-based drug models such as `Clegg_2024_nirsevimab`, `Hu_2026_clesrovimab`, `Kyhl_2016_nalmefene`, and `Xie_2019_agomelatine`.
+
+The names matter because `readModelDb()` and `modellib()` use them to retrieve models:
+
+```{r}
+#| eval: false
+pk1 <- readModelDb("PK_1cmt")
+pk2 <- readModelDb("PK_2cmt_des")
+onc <- readModelDb("oncology_xenograft_simeoni_2004")
+```
+
+`readModelDb()` returns the model function itself. `modellib()` is a convenience wrapper that can also apply common modifications while the model is being loaded:
+
+```{r}
+#| eval: false
+base_pk <- modellib(name = "PK_1cmt")
+
+pk_with_iiv <- modellib(
+  name = "PK_1cmt",
+  eta = c("ka", "vc")
+)
+
+pk_with_error <- modellib(
+  name = "PK_1cmt",
+  reserr = c("addSd", "propSd")
+)
+
+pk_ready <- modellib(
+  name = "PK_1cmt",
+  eta = c("ka", "vc"),
+  reserr = c("addSd", "propSd")
+)
+```
+
+This pattern is helpful when writing scripts that compare a family of related models. You can make the model specification part of the script rather than a separate copy-pasted function.
+
+## Fitting a Library Model
+
+Once a model is returned, it is fitted like any other nlmixr2 model. The following example uses a built-in model as the starting point and then fits it to a data frame called `pk_data`.
+
+```{r}
+#| eval: false
+model <- modellib(
+  name = "PK_1cmt",
+  eta = c("ka", "vc"),
+  reserr = c("addSd", "propSd")
+)
+
+fit <- nlmixr2(
+  model,
+  data = pk_data,
+  est = "focei",
+  control = foceiControl(print = 0)
+)
+
+print(fit)
+plot(fit)
+```
+
+The important point is that `nlmixr2lib` does not create a separate fitting workflow. It creates or modifies the model, then hands the result back to the standard nlmixr2 machinery. Diagnostics, VPCs, simulations, bootstraps, and reporting therefore work the same way as they do for hand-written models.
+
+## Adding Random Effects and Residual Error
+
+Two of the most common model edits are adding IIV and changing the residual error model. `addEta()` adds random effects to requested parameters. By default, it uses the package's parameter-naming rules to create the ETA names.
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt") |>
+  addEta("ka")
+
+readModelDb("PK_1cmt") |>
+  addEta(c("ka", "vc"))
+```
+
+The residual error helper is `addResErr()`. It accepts additive standard deviation, proportional standard deviation, and log-normal standard deviation forms:
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt") |>
+  addResErr("addSd")
+
+readModelDb("PK_1cmt") |>
+  addResErr("lnormSd")
+
+readModelDb("PK_1cmt") |>
+  addResErr(c("addSd", "propSd"))
+```
+
+For multiple-endpoint models, `addResErr()` can be applied to a specific endpoint:
+
+```{r}
+#| eval: false
+readModelDb("some_multiple_endpoint_model") |>
+  addResErr("addSd", endpoint = "tumor")
+```
+
+The actual endpoint name must match the dependent variable used in the model. In practice, inspect the model or the `modeldb$DV` column first.
+
+## Naming Conventions
+
+When `nlmixr2lib` creates names, it needs a convention for joining pieces such as a property and a compartment. The package supports several styles: default, snake case, camel case, dot-separated names, and no separator. These helpers are small, but they matter in larger projects because they keep generated parameter names predictable.
+
+```{r}
+#| eval: false
+defaultCombine("f", "depot")
+snakeCombine("f", "depot")
+camelCombine("f", "depot")
+dotCombine("f", "depot")
+blankCombine("f", "depot")
+
+combinePaste2("f", "depot", combineType = "snake")
+combinePaste2("f", "depot", combineType = "dot")
+```
+
+You can change the package default with `setCombineType()`:
+
+```{r}
+#| eval: false
+setCombineType("snake")
+defaultCombine("f", "depot")
+
+setCombineType("camel")
+defaultCombine("f", "depot")
+```
+
+This default affects names created by higher-level helpers. For example, `addEta()` has an `etaCombineType` argument, and package options can also be used when you want a consistent convention across a project.
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt") |>
+  addEta("ka", etaCombineType = "snake")
+
+options(nlmixr2lib.etaCombineType = "camel")
+```
+
+## Compartment Properties
+
+rxode2 supports compartment properties such as bioavailability, lag time, modeled duration, modeled rate, and initial compartment value. `nlmixr2lib` wraps these through `addCmtProp()` and a set of convenience functions.
+
+```{r}
+#| eval: false
+readModelDb("PK_3cmt_des") |>
+  addCmtProp("f", "depot")
+
+readModelDb("PK_3cmt_des") |>
+  addBioavailability("depot")
+
+readModelDb("PK_3cmt_des") |>
+  addLag("depot")
+
+readModelDb("PK_3cmt_des") |>
+  addDur("depot")
+
+readModelDb("PK_3cmt_des") |>
+  addRate("depot")
+
+readModelDb("PK_3cmt_des") |>
+  addIni("depot")
+```
+
+These helpers are most useful when the structural model is right but the administration process needs to be tested. A common sequence is to start with a simple extravascular model, then compare lag time, bioavailability, duration, and rate variants while keeping the rest of the model unchanged.
+
+## Absorption Models
+
+`addDepot()` converts an intravenous or infusion model to first-order extravascular absorption by adding a depot compartment. `removeDepot()` performs the opposite conversion when a model already contains first-order absorption.
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addDepot()
+
+readModelDb("PK_1cmt_des") |>
+  removeDepot()
+```
+
+Transit absorption is handled by `addTransit()` and `removeTransit()`. The implementation treats the original depot as the first point in the absorption chain, then adds the requested number of transit compartments before drug reaches the central compartment.
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt_des") |>
+  addTransit(3)
+
+readModelDb("PK_1cmt_des") |>
+  addTransit(4) |>
+  removeTransit(3)
+
+readModelDb("PK_1cmt_des") |>
+  addTransit(4) |>
+  removeTransit()
+```
+
+For a smoother flexible absorption profile, `addWeibullAbs()` changes first-order absorption to a Weibull absorption model:
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt_des") |>
+  addWeibullAbs()
+```
+
+Together, these functions make absorption model comparison more compact. The modeling question remains the same: does the data support a more complex absorption process? The advantage is that the variants can be generated with explicit, reproducible calls.
+
+## PK Parameterizations and Elimination
+
+`pkTrans()` changes the parameterization of common PK models. It can convert clearance-style models into rate constant, steady-state volume, A/B ratio, k21, or macro-constant forms depending on the number of compartments.
+
+```{r}
+#| eval: false
+# Three-compartment transformations
+readModelDb("PK_3cmt_des") |>
+  pkTrans("k")
+
+readModelDb("PK_3cmt_des") |>
+  pkTrans("k21")
+
+readModelDb("PK_3cmt_des") |>
+  pkTrans("alpha")
+
+# Two-compartment transformations
+readModelDb("PK_2cmt_des") |>
+  pkTrans("k")
+
+readModelDb("PK_2cmt_des") |>
+  pkTrans("vss")
+
+readModelDb("PK_2cmt_des") |>
+  pkTrans("aob")
+
+readModelDb("PK_2cmt_des") |>
+  pkTrans("k21")
+
+readModelDb("PK_2cmt_des") |>
+  pkTrans("alpha")
+
+# One-compartment transformations
+readModelDb("PK_1cmt_des") |>
+  pkTrans("k")
+
+readModelDb("PK_1cmt_des") |>
+  pkTrans("alpha")
+```
+
+Because `pkTrans()` is a model transformation, it can be combined with other structural changes:
+
+```{r}
+#| eval: false
+readModelDb("PK_3cmt_des") |>
+  removeDepot() |>
+  pkTrans("k")
+```
+
+For nonlinear elimination, `convertMM()` replaces linear elimination with Michaelis-Menten elimination:
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt_des") |>
+  convertMM()
+
+readModelDb("PK_2cmt_des") |>
+  convertMM()
+
+readModelDb("PK_3cmt_des") |>
+  convertMM()
+
+readModelDb("PK_3cmt_des") |>
+  removeDepot() |>
+  convertMM()
+```
+
+When you need to rebuild a parameterization manually, `removeLinesAndInis()` and `addLogEstimates()` provide lower-level building blocks. For example, the following removes an existing set of PK expressions and initial estimates, then adds log-scale estimates for the replacement variables:
+
+```{r}
+#| eval: false
+readModelDb("PK_3cmt_des") |>
+  removeLinesAndInis(c("kel", "k12", "k21", "k13", "k31", "vc")) |>
+  addLogEstimates(c("kel", "k12", "k21", "k13", "k31", "vc"))
+```
+
+Named character vectors can be used to label the parameters:
+
+```{r}
+#| eval: false
+readModelDb("PK_3cmt_des") |>
+  removeLinesAndInis(c("kel", "k12", "k21", "k13", "k31", "vc")) |>
+  addLogEstimates(c(
+    kel = "elimination",
+    k12 = "k12 constant",
+    k21 = "k21 constant",
+    k13 = "k13 constant",
+    k31 = "k31 constant",
+    vc = "volume of central compartment"
+  ))
+```
+
+## Direct and Effect-Compartment PD Models
+
+The PD helper functions are built around a simple idea: add a linear effect first, then transform that linear effect into a more realistic functional form if needed.
+
+`addDirectLin()` adds a direct linear effect with baseline equal to zero:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin()
+```
+
+The linear direct effect can then be converted to Emax, Emax-Hill, quadratic, or log-linear forms:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertEmax()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertEmaxHill()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertQuad()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertLogLin()
+```
+
+`addEffectCmtLin()` adds an effect compartment driven by the central concentration:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addEffectCmtLin()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addEffectCmtLin() |>
+  convertEmaxHill() |>
+  addBaselineConst()
+```
+
+This staged approach is very practical. You can start with a minimal direct or delayed effect, then alter only the effect relationship while leaving the PK component untouched.
+
+## Indirect Response Models
+
+Indirect response models can be generated in two levels. `addIndirectLin()` adds a linear indirect response model and is primarily a convenient intermediate representation. It can represent stimulation or inhibition of input or output:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(stim = "in")
+
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(stim = "out")
+
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(inhib = "in")
+
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(inhib = "out")
+```
+
+From there, the same conversion functions can be used:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(stim = "in") |>
+  convertEmax()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(stim = "in") |>
+  convertEmaxHill()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(stim = "out") |>
+  convertQuad()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirectLin(stim = "out") |>
+  convertLogLin()
+```
+
+`addIndirect()` creates the more typical indirect response forms directly. It can add Emax or Imax relationships and, with `hill = TRUE`, a Hill coefficient:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirect(stim = "in", hill = TRUE)
+
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirect(inhib = "out", imax = 1)
+```
+
+Some indirect response models are easier to interpret when baseline response is estimated directly as `R0` rather than through `kin` and `kout`. `convertKinR0()` performs this change:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addIndirect(stim = "in") |>
+  convertKinR0()
+```
+
+## Baseline Models
+
+Direct and effect-compartment PD models often start with a zero baseline because that makes the structural addition simple. `nlmixr2lib` then lets you add a baseline form explicitly. `addBaselineConst()` adds an estimated constant baseline:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertQuad() |>
+  addBaselineConst()
+```
+
+`addBaselineLin()` adds a baseline with a linear time component:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertQuad() |>
+  addBaselineLin()
+```
+
+`addBaselineExp()` and `addBaseline1exp()` add exponential baseline forms:
+
+```{r}
+#| eval: false
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertQuad() |>
+  addBaselineExp()
+
+readModelDb("PK_2cmt_no_depot") |>
+  addDirectLin() |>
+  convertQuad() |>
+  addBaseline1exp()
+```
+
+These functions are especially helpful for PD endpoints with meaningful pre-treatment values, drift, disease progression, or adaptation over time.
+
+## Therapeutic-Area and Literature Models
+
+The model database is not limited to generic PK/PD building blocks. It also includes therapeutic-area and literature models. Oncology models, for example, include tumor growth inhibition structures such as `oncology_xenograft_simeoni_2004`, based on the xenograft tumor growth model of @simeoni_predictive_2004, and `oncology_sdm_lobo_2002`, based on the delayed signal-transduction model of @lobo_pharmacodynamic_2002. The oncology directory also includes variants of saturated and non-saturated tumor growth models for exploring alternative tumor growth assumptions.
+
+Endogenous system models provide another class of reusable examples. The `igg_kim_2006` model implements a simplified mechanism-based model of FcRn-mediated IgG and albumin recycling [@kim_kinetics_2007], while `phenylalanine_charbonneau_2021` is based on a mechanistic phenylalanine model developed for healthy volunteers and patients with phenylketonuria [@charbonneau_development_2021].
+
+Specific-drug examples include biologics and small molecules drawn from the literature. The antibody examples include nirsevimab in preterm and term infants [@clegg_population_2024] and clesrovimab in preterm and full-term infants [@hu_population_2026]. Small-molecule examples include the semiphysiological agomelatine and metabolite model of @xie_semiphysiological_2019. These references matter because the model code is only one part of the model: the publication provides the data context, covariate definitions, assumptions, and limitations that should be reviewed before reuse.
+
+Load these models the same way:
+
+```{r}
+#| eval: false
+simeoni <- readModelDb("oncology_xenograft_simeoni_2004")
+igg <- readModelDb("igg_kim_2006")
+nirsevimab <- readModelDb("Clegg_2024_nirsevimab")
+clesrovimab <- readModelDb("Hu_2026_clesrovimab")
+agomelatine <- readModelDb("Xie_2019_agomelatine")
+```
+
+Some models have dedicated update helpers. The Simeoni xenograft model, for example, can be updated to use a different number of damaged-cell transit compartments:
+
+```{r}
+#| eval: false
+readModelDb("oncology_xenograft_simeoni_2004") |>
+  updateOncologyXenograftSimeoni2004(ncmt = 5)
+```
+
+For literature models, always review the embedded metadata, assumptions, dosing units, and source publication before use. A model copied from the literature can be an excellent benchmark or simulation engine, but it is not automatically validated for a new compound, species, matrix, or study design.
+
+## Markov Models
+
+The development version of `nlmixr2lib` includes helpers for Markov modeling. These functions create transition matrices, prepare one-hot encoded datasets, generate an nlmixr2 model template, and convert simulated probabilities back into discrete states.
+
+Start with data that contains previous and current states. Ordered factors are recommended because they make the generated model easier to read:
+
+```{r}
+#| eval: false
+d_markov <- rbind(
+  data.frame(
+    ID = 1,
+    TIME = 0:4,
+    previous = c("none", "mild", "moderate", "mild", "mild"),
+    current = c("mild", "moderate", "mild", "mild", "none")
+  ),
+  data.frame(
+    ID = 2,
+    TIME = 0:4,
+    previous = c("none", "moderate", "moderate", "none", "none"),
+    current = c("moderate", "moderate", "none", "none", "none")
+  )
+)
+
+state_levels <- c("none", "mild", "moderate")
+d_markov$previous <- factor(d_markov$previous, levels = state_levels)
+d_markov$current <- factor(d_markov$current, levels = state_levels)
+```
+
+Create the transition matrix:
+
+```{r}
+#| eval: false
+createMarkovTransitionMatrix(
+  colPrev = d_markov$previous,
+  colCur = d_markov$current
+)
+```
+
+Prepare the estimation dataset by adding one-hot columns:
+
+```{r}
+#| eval: false
+d_markov <- createMarkovModelDataset(
+  d_markov,
+  colPrev = "previous",
+  colCur = "current"
+)
+
+d_markov$DV <- 0
+```
+
+Generate the model code:
+
+```{r}
+#| eval: false
+markov_code <- createMarkovModel(
+  colPrev = d_markov$previous,
+  colCur = d_markov$current
+)
+
+cat(markov_code)
+markov_model <- eval(str2lang(markov_code))
+```
+
+Fit it with nlmixr2 and simulate state probabilities:
+
+```{r}
+#| eval: false
+fit_markov <- nlmixr2(
+  markov_model,
+  data = d_markov,
+  est = "focei",
+  control = foceiControl(print = 0)
+)
+
+sim_prob <- nlmixr2(
+  fit_markov,
+  est = "rxSolve",
+  control = list(nStud = 5)
+)
+```
+
+Finally, convert the simulated probabilities back into realized state histories:
+
+```{r}
+#| eval: false
+sim_state <- simMarkov(
+  sim_prob,
+  states = fit_markov$markovStates,
+  initialState = "none",
+  colPrev = "previous",
+  colCur = "current"
+)
+```
+
+The generated model is still regular nlmixr2 code. After creating it, you can edit it, add covariate relationships, or combine it with other model components. That is the advantage of generating code instead of hiding the model inside a black-box fitting function.
+
+## Building a Custom Model Library
+
+The model database can be extended. `addDirToModelDb()` reads a directory of model files and builds or extends a model database. `addFileToModelDb()` does the same for one file. These functions are most useful for teams that want a project-specific or organization-specific model library with the same conventions as `nlmixr2lib`.
+
+```{r}
+#| eval: false
+project_modeldb <- addDirToModelDb(
+  dir = "inst/modeldb",
+  modeldb = data.frame()
+)
+
+project_modeldb <- addFileToModelDb(
+  dir = "inst/modeldb",
+  file = "my_project_model.R",
+  modeldb = project_modeldb
+)
+```
+
+The package's own source describes the conventions expected for these files. The model name should match the file name, and the file should evaluate to a function containing a usual `ini()` block and `model()` block. The first lines inside the function may define metadata such as `description`, `reference`, `depends`, `dosing`, and `units`. That metadata becomes part of the model database and helps users choose and interpret models.
+
+```{r}
+#| eval: false
+my_project_model <- function() {
+  description <- "Two-compartment project model with first-order absorption"
+  reference <- "Internal project model library, version 1"
+  dosing <- c("depot", "central")
+  units <- list(dosing = "mg", time = "h")
+
+  ini({
+    lka <- log(1)
+    lcl <- log(5)
+    lvc <- log(50)
+    lq <- log(10)
+    lvp <- log(100)
+    propSd <- 0.2
+  })
+  model({
+    ka <- exp(lka)
+    cl <- exp(lcl)
+    vc <- exp(lvc)
+    q <- exp(lq)
+    vp <- exp(lvp)
+
+    Cc <- linCmt()
+    Cc ~ prop(propSd)
+  })
+}
+```
+
+For shared libraries, the useful discipline is to treat models like package code. Give them stable names, document the source, record assumptions, write tests, and prefer small update helpers over untracked manual edits.
+
+## Low-Level Model Editing
+
+Most users should start with the higher-level functions, but the package also includes low-level helpers. `searchReplace()` replaces text within a model function. It can be useful for small, deliberate substitutions, especially in generated or library models.
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt") |>
+  searchReplace(find = "Cc", replace = "conc")
+```
+
+Use this carefully. Search-and-replace is powerful precisely because it does not understand the scientific intent of the model. For structural changes, prefer the semantic helpers such as `addDepot()`, `addTransit()`, `convertMM()`, `addIndirect()`, or `addResErr()` when one exists.
+
+`nlmixr2lib` also reexports several assertion and transform helpers from rxode2, including functions that validate rxode2 UI objects, compartment names, parameter values, and variable names, plus `logit()` and `expit()`. These are mainly useful when writing your own package functions that manipulate models.
+
+## A Practical Model-Building Pattern
+
+A script that uses `nlmixr2lib` effectively usually has a simple structure: load a base model, transform it, fit it, and save the result under a name that describes the transformation. The code below sketches that style.
+
+```{r}
+#| eval: false
+library(nlmixr2)
+library(nlmixr2lib)
+
+model_pk_base <- readModelDb("PK_2cmt_des")
+
+model_pk_iiv <- model_pk_base |>
+  addEta(c("ka", "cl", "vc")) |>
+  addResErr(c("addSd", "propSd"))
+
+model_pk_transit <- model_pk_iiv |>
+  addTransit(3)
+
+model_pk_mm <- model_pk_iiv |>
+  convertMM()
+
+model_pkpd <- model_pk_iiv |>
+  addEffectCmtLin() |>
+  convertEmaxHill() |>
+  addBaselineConst()
+
+fit_pk_iiv <- nlmixr2(model_pk_iiv, pk_data, est = "focei")
+fit_pk_transit <- nlmixr2(model_pk_transit, pk_data, est = "focei")
+fit_pk_mm <- nlmixr2(model_pk_mm, pk_data, est = "focei")
+fit_pkpd <- nlmixr2(model_pkpd, pkpd_data, est = "focei")
+```
+
+That example is deliberately explicit. It is better to see the modeling decisions in the script than to hide them behind a clever abstraction. The point of `nlmixr2lib` is not to make model building automatic; it is to make repeated, well-understood edits less error-prone.
+
+## When to Use nlmixr2lib
+
+Use `nlmixr2lib` when you want a well-formed starting model, when you are comparing standard structural variants, when a project uses repeated model families, or when a team wants a shared catalog of approved templates. It is also useful for teaching because students can start from working models and then inspect how the model changes as helpers are applied.
+
+Write a model by hand when the structure is genuinely novel, when the assumptions are too project-specific for a generic helper, or when a transformation would obscure the scientific reasoning. Even then, `nlmixr2lib` can still be useful as a reference for naming conventions and model organization.
+
+The healthiest workflow is a hybrid one. Use the library to get moving, use the helper functions for reproducible edits, then read the resulting model. The final model is still yours to understand, diagnose, defend, and report.
+
+## Summary
+
+`nlmixr2lib` gives the nlmixr2 ecosystem a reusable layer above raw model syntax. It provides a curated model database through `modeldb`, `modellib()`, and `readModelDb()`; common modifiers such as `addEta()`, `addResErr()`, `addDepot()`, `addTransit()`, `addWeibullAbs()`, `pkTrans()`, and `convertMM()`; PD construction tools including direct, effect-compartment, indirect-response, baseline, and effect-shape helpers; therapeutic-area and literature models; Markov model generators; and extension points for custom model libraries.
+
+The package is most valuable when its outputs remain visible. Treat its functions as readable model-building steps, not as magic. If each transformation corresponds to a modeling question, `nlmixr2lib` becomes a tidy way to compare assumptions while staying inside the standard nlmixr2 workflow.

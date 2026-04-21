@@ -1,0 +1,375 @@
+# Simulating from Fitted Models {#sec-simulating-from-fits}
+
+A fitted `nlmixr2` model is more than a table of parameter estimates — it is a fully specified probabilistic model that can generate predictions for any dosing scenario, any patient population, or any combination of covariates. This chapter covers the mechanics of simulation from a fitted model object: using population parameters, propagating between-subject variability, incorporating parameter uncertainty, and predicting for specific individuals using empirical Bayes estimates.
+
+## Why Simulate from a Fit? {#sec-why-simulate-from-fit}
+
+After fitting, you have:
+
+- **Fixed-effect estimates** ($\hat{\theta}$): population typical values
+- **Variance-covariance matrix of $\hat{\theta}$** (`fit$thetaMat`): uncertainty in the estimates
+- **Omega matrix** (`fit$omega`): between-subject variability structure
+- **Individual EBEs** (`fit$eta`): subject-specific random effects from the observed data
+
+Simulating from the fit uses all of these consistently. The alternative — hardcoding parameters into a new model function — discards the covariance structure and makes it easy to introduce transcription errors.
+
+## The Basic Workflow {#sec-sim-basic-workflow}
+
+Pass the fit object directly to `rxSolve()`. `nlmixr2` extracts $\hat{\theta}$, $\hat{\Omega}$, and the residual error parameters automatically.
+
+```{r}
+#| eval: false
+library(nlmixr2)
+
+# 1. Fit the model
+one_cmt <- function() {
+  ini({
+    tka  <- log(1.5)
+    tcl  <- log(2.0)
+    tv   <- log(30)
+    eta.ka ~ 0.2
+    eta.cl ~ 0.09
+    eta.v  ~ 0.04
+    prop.err <- 0.15
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv  + eta.v)
+    d/dt(depot)   <- -ka * depot
+    d/dt(central) <- ka * depot - (cl / v) * central
+    cp <- central / v
+    cp ~ prop(prop.err)
+  })
+}
+
+fit <- nlmixr(one_cmt, theo_sd, est = "focei")
+```
+
+```{r}
+#| eval: false
+# 2. Define a new dosing scenario
+ev_new <- et(amt = 320, ii = 12, addl = 9) %>%
+  et(seq(0, 120, by = 0.5))
+
+# 3. Simulate 500 virtual subjects from the fitted model
+sim <- rxSolve(fit, ev_new, nSub = 500)
+
+head(sim)
+```
+
+`rxSolve()` samples a new set of ETAs from $\hat{\Omega}$ and residual noise from $\hat{\Sigma}$ for each virtual subject. The result is a data frame with one row per subject per time point.
+
+## Population vs. Individual Predictions {#sec-pop-vs-ind}
+
+### Population Predictions (no BSV)
+
+Set `nSub = 1` and `omega = FALSE` (or pass a zero omega) to obtain the typical-subject prediction with no between-subject variability:
+
+```{r}
+#| eval: false
+# Typical subject: ETAs all fixed at zero
+sim_typical <- rxSolve(fit, ev_new, nSub = 1,
+                       omega = FALSE,
+                       sigma = FALSE)   # also suppress residual noise
+```
+
+This is equivalent to evaluating the model at $\eta = 0$ — the PRED line in NONMEM output.
+
+### Population Simulation (with BSV)
+
+The default `rxSolve(fit, ev, nSub = N)` call samples ETAs from $\hat{\Omega}$, producing the full population distribution of individual trajectories:
+
+```{r}
+#| eval: false
+sim_pop <- rxSolve(fit, ev_new, nSub = 1000)
+
+# Summarise predicted concentration distribution over time
+library(dplyr)
+
+sim_summary <- sim_pop %>%
+  group_by(time) %>%
+  summarise(
+    p05 = quantile(cp, 0.05),
+    p50 = quantile(cp, 0.50),
+    p95 = quantile(cp, 0.95),
+    .groups = "drop"
+  )
+```
+
+```{r}
+#| eval: false
+#| label: fig-pop-sim
+#| fig-cap: "Simulated population concentration-time profile (500 subjects, 320 mg BID). Ribbon: 5th–95th percentile; line: median."
+library(ggplot2)
+
+ggplot(sim_summary, aes(x = time)) +
+  geom_ribbon(aes(ymin = p05, ymax = p95), alpha = 0.2) +
+  geom_line(aes(y = p50), linewidth = 0.9) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
+```
+
+## Simulating New Dosing Scenarios {#sec-new-scenarios}
+
+One of the most common uses of post-fit simulation is comparing exposures under alternative dosing regimens. Construct a separate event table for each scenario and call `rxSolve()` once per scenario.
+
+```{r}
+#| eval: false
+scenarios <- list(
+  "160 mg QD"  = et(amt = 160, ii = 24, addl = 4) %>% et(seq(0, 120, 0.5)),
+  "320 mg QD"  = et(amt = 320, ii = 24, addl = 4) %>% et(seq(0, 120, 0.5)),
+  "160 mg BID" = et(amt = 160, ii = 12, addl = 9) %>% et(seq(0, 120, 0.5))
+)
+
+sim_scenarios <- lapply(names(scenarios), function(nm) {
+  rxSolve(fit, scenarios[[nm]], nSub = 500) %>%
+    mutate(scenario = nm)
+}) %>%
+  bind_rows()
+```
+
+```{r}
+#| eval: false
+#| label: fig-scenarios
+#| fig-cap: "Median predicted concentration-time profiles under three dosing scenarios."
+sim_scenarios %>%
+  group_by(scenario, time) %>%
+  summarise(p50 = median(cp), .groups = "drop") %>%
+  ggplot(aes(x = time, y = p50, colour = scenario)) +
+  geom_line(linewidth = 0.8) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", colour = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+## Incorporating Parameter Uncertainty {#sec-param-uncertainty}
+
+The estimates $\hat{\theta}$ are themselves uncertain. To propagate this uncertainty into simulations, use the variance-covariance matrix of the fixed effects (`fit$thetaMat`) via the `thetaMat` and `nStud` arguments.
+
+`rxSolve()` draws `nStud` parameter vectors from a multivariate normal distribution centred on $\hat{\theta}$ with covariance `thetaMat`, then for each study simulates `nSub` subjects from $\hat{\Omega}$:
+
+```{r}
+#| eval: false
+# 200 studies × 200 subjects per study = 40 000 simulated profiles
+sim_uncertainty <- rxSolve(
+  fit, ev_new,
+  thetaMat = fit$thetaMat,
+  nStud    = 200,
+  nSub     = 200
+)
+```
+
+The result has a `sim.id` column (study index) and an `id` column (subject within study). Summarise in two steps: first within-study percentiles, then across-study percentiles:
+
+```{r}
+#| eval: false
+# Step 1: within-study median at each time
+within_study <- sim_uncertainty %>%
+  group_by(sim.id, time) %>%
+  summarise(p50 = median(cp), .groups = "drop")
+
+# Step 2: uncertainty band across studies
+across_study <- within_study %>%
+  group_by(time) %>%
+  summarise(
+    lo  = quantile(p50, 0.025),
+    mid = quantile(p50, 0.500),
+    hi  = quantile(p50, 0.975),
+    .groups = "drop"
+  )
+```
+
+```{r}
+#| eval: false
+#| label: fig-uncertainty
+#| fig-cap: "Predicted median concentration with 95% confidence interval from parameter uncertainty (200 simulated studies)."
+ggplot(across_study, aes(x = time)) +
+  geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.25) +
+  geom_line(aes(y = mid), linewidth = 0.9) +
+  labs(x = "Time (h)", y = "Predicted median concentration (mg/L)") +
+  theme_bw()
+```
+
+::: callout-note
+## BSV vs. parameter uncertainty
+
+Between-subject variability (`omega`) and parameter uncertainty (`thetaMat`) are different sources of variation and should be presented separately or combined deliberately:
+
+- BSV quantifies how much individual exposures spread around the population typical value in the *current* population.
+- Parameter uncertainty quantifies how well the typical value itself is estimated from the study data.
+
+For regulatory submissions, both are usually propagated; for internal dose selection, BSV alone is often sufficient.
+:::
+
+## Simulating with Covariates {#sec-sim-covariates}
+
+When the model contains covariate effects, pass a data frame of covariate values to `rxSolve()` via the `params` argument (or as a data frame with an `id` column). `nlmixr2` applies the covariate relationships from the `model()` block to each simulated subject.
+
+```{r}
+#| eval: false
+# Define a covariate population: weight from 50–100 kg
+set.seed(42)
+n <- 500
+cov_pop <- data.frame(
+  id = seq_len(n),
+  WT = rnorm(n, mean = 70, sd = 15)
+)
+cov_pop$WT <- pmax(cov_pop$WT, 40)   # floor at 40 kg
+
+# The fitted model must contain e.g. cl <- exp(tcl) * (WT/70)^0.75 * exp(eta.cl)
+sim_cov <- rxSolve(fit, ev_new, params = cov_pop, nSub = n)
+```
+
+Plotting exposure against the covariate from the simulation reveals the covariate's impact on the exposure distribution:
+
+```{r}
+#| eval: false
+# AUC on day 1 per simulated subject
+auc_cov <- sim_cov %>%
+  filter(time <= 24) %>%
+  group_by(sim.id) %>%
+  summarise(
+    auc = mean(cp),          # proportional to true AUC for uniform time grid
+    wt  = first(WT),
+    .groups = "drop"
+  )
+```
+
+## EBE-Based Individual Simulation {#sec-ebe-simulation}
+
+Empirical Bayes estimates (EBEs, or post-hoc ETAs) are individual-specific random effects estimated during fitting. Use them to simulate the trajectories of the actual study subjects under a new dosing regimen.
+
+```{r}
+#| eval: false
+# Extract EBEs from the fit
+# EBEs are stored in fit$eta; the id column matches the original data
+ebe_params <- fit$eta
+head(ebe_params)
+```
+
+```{r}
+#| eval: false
+# Simulate individuals on a new regimen using their own EBEs
+ev_q12 <- et(amt = 160, ii = 12, addl = 13) %>%
+  et(seq(0, 168, by = 0.5))
+
+sim_ebe <- rxSolve(fit, ev_q12, params = ebe_params)
+```
+
+Because `params` now contains fixed EBEs rather than sampled ones, `rxSolve()` sets $\eta = 0$ from $\hat{\Omega}$ and instead uses the supplied values directly. Each simulated subject's trajectory reflects their own estimated pharmacokinetic characteristics.
+
+```{r}
+#| eval: false
+#| label: fig-ebe-spaghetti
+#| fig-cap: "Individual concentration-time profiles under a new 160 mg BID regimen, predicted using EBEs from the original study data."
+ggplot(sim_ebe, aes(x = time, y = cp, group = sim.id)) +
+  geom_line(alpha = 0.3, linewidth = 0.4) +
+  scale_y_log10() +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
+```
+
+## Predicting Observations vs. Smooth Curves {#sec-obs-vs-smooth}
+
+By default, `rxSolve()` adds residual noise to each prediction (simulated observations). To obtain smooth predicted curves without residual scatter, set `sigma = FALSE`:
+
+```{r}
+#| eval: false
+# Smooth individual predictions (no residual noise)
+sim_smooth <- rxSolve(fit, ev_new, nSub = 200, sigma = FALSE)
+
+# Observations (residual noise included — use for VPC)
+sim_obs <- rxSolve(fit, ev_new, nSub = 200)
+```
+
+Use smooth predictions for plotting concentration-time profiles and for computing exposure metrics (AUC, $C_{\max}$, $C_{\min}$). Use simulated observations (with noise) when generating visual predictive checks (VPC), because the observed data also contains residual noise.
+
+## Computing Exposure Metrics {#sec-exposure-metrics}
+
+`rxSolve()` output is a regular data frame; compute any exposure metric with standard `dplyr` operations.
+
+```{r}
+#| eval: false
+# AUC(0-24), Cmax, and Ctrough at steady state (Day 5, interval 4)
+metrics <- sim_smooth %>%
+  filter(time >= 96, time <= 120) %>%           # Day 5 (96–120 h)
+  group_by(sim.id) %>%
+  summarise(
+    auc_ss  = mean(cp) * (120 - 96),            # trapezoidal approximation
+    cmax_ss = max(cp),
+    ctrough = cp[which.min(abs(time - 120))],
+    .groups = "drop"
+  )
+
+metrics %>%
+  summarise(
+    across(everything(),
+           list(median = median,
+                p05    = ~quantile(.x, 0.05),
+                p95    = ~quantile(.x, 0.95)))
+  )
+```
+
+## Visual Predictive Check {#sec-sim-vpc}
+
+A VPC overlays the distribution of simulated observations on the observed data to assess model adequacy. The standard approach generates a prediction interval at each time point from many simulated replicates of the original study design:
+
+```{r}
+#| eval: false
+# Simulate the original study design
+ev_original <- as.et(theo_sd)    # convert observed data event structure
+
+sim_vpc <- rxSolve(fit, ev_original, nSub = 500)
+
+# Percentile bands from simulations
+vpc_bands <- sim_vpc %>%
+  group_by(time) %>%
+  summarise(
+    lo  = quantile(cp, 0.05),
+    mid = quantile(cp, 0.50),
+    hi  = quantile(cp, 0.95),
+    .groups = "drop"
+  )
+```
+
+```{r}
+#| eval: false
+#| label: fig-vpc
+#| fig-cap: "Visual predictive check: simulated 5th/50th/95th percentile bands overlaid on observed theophylline concentrations."
+obs <- theo_sd %>% filter(EVID == 0)
+
+ggplot() +
+  geom_ribbon(data = vpc_bands,
+              aes(x = time, ymin = lo, ymax = hi), alpha = 0.2) +
+  geom_line(data = vpc_bands,
+            aes(x = time, y = mid), linewidth = 0.9) +
+  geom_point(data = obs,
+             aes(x = TIME, y = DV), size = 1.2, alpha = 0.6) +
+  labs(x = "Time (h)", y = "Theophylline (mg/L)") +
+  theme_bw()
+```
+
+::: callout-tip
+## vpc and tidyvpc packages
+
+The `vpc` and `tidyvpc` packages automate stratified VPCs, binning, and confidence interval calculation around the percentile bands. They accept `nlmixr2` fit objects directly and are the recommended approach for publication-quality VPCs.
+:::
+
+## Summary {#sec-sim-summary}
+
+| Goal | Key argument(s) |
+|------|----------------|
+| Population distribution | `rxSolve(fit, ev, nSub = N)` |
+| Typical subject only | `rxSolve(fit, ev, nSub = 1, omega = FALSE, sigma = FALSE)` |
+| Propagate parameter uncertainty | Add `thetaMat = fit$thetaMat, nStud = M` |
+| Specific covariate profile | `params = data.frame(id = ..., WT = ..., ...)` |
+| EBE-based individual prediction | `params = fit$eta` |
+| Smooth curves (no noise) | `sigma = FALSE` |
+| Simulated observations for VPC | Default (sigma included) |
+
+Simulating directly from the fit object ensures that all parameters, covariance structures, and covariate relationships are used consistently. The event table defines *what* to simulate; the fit object defines *how*.
+
+## Next Steps
+
+The simulation workflow covered here assumes a continuous endpoint. Not all endpoints are continuous: clinical trials routinely collect categorical responses (adverse event grades, responder status), count outcomes (number of events per interval), and time-to-event endpoints (dropout, disease progression). @sec-categorical-count-data covers model specification, estimation, and simulation for categorical and count data, and @sec-tte covers survival and repeated time-to-event models. The same fit-object simulation pattern applies in both chapters, with adaptations for the discrete or hazard-based nature of the endpoint.

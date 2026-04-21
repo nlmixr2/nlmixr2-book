@@ -1,22 +1,10 @@
 # Model Specification in nlmixr2 {#sec-model-specification}
 
-In this chapter, we dive deep into the art and science of specifying pharmacometric models in nlmixr2. You've seen a basic model in @sec-nlmixr2-introduction—now we'll explore the full capabilities of the nlmixr2 model specification syntax.
+@sec-nlmixr2-intro introduced the `nlmixr2` model function and walked through a first fit of the theophylline data. This chapter examines the model specification language in full: the `ini()` and `model()` blocks, the complete range of residual error structures, covariate effects, and the advanced features that allow `nlmixr2` models to handle complex pharmacometric scenarios. Because `nlmixr2` uses `rxode2` as its solver engine, the `model()` block syntax is the same language covered in @sec-rxode2-syntax, @sec-event-tables, @sec-solving-odes, and @sec-model-types — this chapter focuses on the estimation-specific additions and on how those familiar `rxode2` constructs embed into the `nlmixr2` function structure.
 
-## Learning Objectives
+## The Two-Block Structure {#sec-two-blocks}
 
-By the end of this chapter, you will be able to:
-
--   Write complete nlmixr2 models using the three-block structure
--   Specify initial estimates and bounds for parameters
--   Define complex variance-covariance structures with `lotri`
--   Implement various residual error models
--   Add covariates to structural models
--   Use special nlmixr2 syntax features and operators
--   Avoid common specification pitfalls
-
-## The Three-Block Structure {#sec-three-blocks}
-
-Every nlmixr2 model follows a consistent three-block structure:
+Every `nlmixr2` model is a plain R function containing two required blocks:
 
 ``` r
 my_model <- function() {
@@ -29,112 +17,106 @@ my_model <- function() {
 }
 ```
 
-This structure mirrors the mathematical components of a mixed-effects model:
-
-1.  **`ini()` block**: Defines the **fixed effects** (typical values, θ) and **random effects** (variance-covariance, Ω and Σ)
-2.  **`model()` block**: Defines the **structural model** (pharmacokinetic/pharmacodynamic equations) and **observation model** (how data relates to predictions)
-
-Let's explore each block in detail.
+The `ini()` block defines the statistical model: fixed effects (typical population values, θ), random effects (between-subject variance-covariance, Ω), and residual error parameters (Σ). The `model()` block defines the structural model — the PK/PD equations in the same `rxode2` syntax covered in @sec-rxode2-syntax through @sec-model-types, plus the observation model that links model predictions to the measured data.
 
 ## The `ini()` Block: Initial Estimates {#sec-ini-block}
 
 ### Fixed Effects
 
-Fixed effects represent typical population parameters. Specify them with simple assignments:
+Fixed effects represent population-typical parameter values and are specified with simple `<-` assignments. It is conventional to prefix typical values with `t` (or `tv`) to distinguish them from individual parameters:
 
 ``` r
 ini({
-  # Typical clearance (L/h)
-  tcl <- 1.0
-
-  # Typical volume (L)
-  tv <- 20
-
-  # Typical absorption rate constant (1/h)
-  tka <- 0.5
+  tcl <- 1.0    # Typical clearance (L/h)
+  tv  <- 20     # Typical volume (L)
+  tka <- 0.5    # Typical absorption rate constant (1/h)
 })
 ```
 
-::: callout-tip
-## Naming Convention
+The values supplied here are starting points for the optimiser. The result of fitting will replace them with estimates based on the data.
 
-Use `t` prefix for typical values (e.g., `tcl`, `tv`, `tka`). This makes it clear these are population parameters, not individual parameters.
-:::
+### Parameter Labels
+
+Labels give parameters human-readable descriptions in model summaries and reports. They are metadata: changing a label does not change the model equations, initial estimates, bounds, or the fitted parameter values. As described in the `rxode2` [`ini()` reference](https://nlmixr2.github.io/rxode2/reference/ini.html), labels can be supplied explicitly with `label()` immediately after the parameter declaration:
+
+``` r
+ini({
+  tcl <- log(2.7); label("Typical clearance (L/h)")
+  tv  <- log(31);  label("Typical volume (L)")
+  tka <- log(1.5); label("Typical absorption rate constant (1/h)")
+
+  eta.cl ~ 0.09
+  eta.v  ~ 0.04
+  add.sd <- 0.7; label("Additive residual error SD")
+})
+```
+
+Inline comments after parameter declarations can also be used as labels:
+
+``` r
+ini({
+  tcl <- log(2.7)  # Typical clearance (L/h)
+  tv  <- log(31)   # Typical volume (L)
+  tka <- log(1.5)  # Typical absorption rate constant (1/h)
+})
+```
+
+This comment-based form is convenient while writing models interactively, but it depends on the model source being available with the comments intact. If a model is created programmatically, passed through a pipe, saved without source references, or evaluated in a non-interactive setting, `nlmixr2`/`rxode2` may not be able to recover labels from `#` comments. Use `label()` when the label should be preserved reliably in downstream output, shared model files, or automated workflows.
+
+Labels can also be updated through `ini()` without changing the numeric estimate:
+
+``` r
+one_compartment |>
+  ini(tka <- label("Absorption rate constant, Ka (1/h)"))
+```
 
 ### Adding Bounds
 
-You can constrain parameters using the `c()` syntax with lower and upper bounds:
+Parameters can be constrained with `c(lower, initial, upper)` syntax:
 
 ``` r
 ini({
-  # CL must be positive
-  tcl <- c(0, 1.0, Inf)
-
-  # V between 5 and 100 L
-  tv <- c(5, 20, 100)
-
-  # Ka between 0.1 and 5 h⁻¹
-  tka <- c(0.1, 0.5, 5)
+  tcl <- c(0, 1.0, Inf)     # CL must be positive
+  tv  <- c(5, 20, 100)      # V between 5 and 100 L
+  tka <- c(0.1, 0.5, 5)     # Ka between 0.1 and 5 h⁻¹
 })
 ```
 
-The syntax is: `parameter <- c(lower, initial, upper)`
-
-::: callout-warning
-## When to Use Bounds
-
-Bounds can help with convergence but can also cause problems:
-
--   **Use bounds** when parameters have clear biological constraints (e.g., clearance \> 0)
--   **Avoid tight bounds** that might prevent the optimizer from finding the true value
--   **Don't use bounds** as a substitute for model reparameterization
-:::
+Bounds are essential when parameters have clear biological constraints (for example, CL and V parameters should never be ≤0), but excessively tight bounds can prevent the optimiser from finding the true value. They should not substitute for proper model reparameterisation: if a parameter estimate keeps hitting a boundary, the better solution is sometimes to choose a different parameterisation, simplify the model, check that you're fitting the right one, and check you're using the right units.
 
 ### Fixed Parameters
 
-To fix a parameter (not estimate it), use the `fix` argument:
+To make a parameter constant rather than estimating it, use the `fix()` wrapper:
 
 ``` r
 ini({
   tcl <- 1.0
-  tv <- 20
-  tka <- fix(0.5)  # Fix Ka, don't estimate
+  tv  <- 20
+  tka <- fix(0.5)    # Fix Ka to 0.5; not estimated
 })
 ```
 
-This is useful for:
-
--   Fixing parameters informed by literature
--   Sequential estimation approaches
--   Troubleshooting convergence issues
+Fixing parameters is useful when a value is well-established from the literature, when implementing sequential estimation, when troubleshooting convergence by temporarily reducing the number of free parameters, or when the data don't support estimating it (for example, if you have little to no data in the absorption phase of a PK dataset).
 
 ### Between-Subject Variability (BSV)
 
-BSV parameters use the `~` operator with variance values:
+BSV parameters use the `~` operator with variance values (not standard deviations or coefficients of variation). The parameterisation options are described in @sec-syntax-bsv.
 
 ``` r
 ini({
-  # Fixed effects
   tcl <- 1.0
   tv <- 20
 
-  # BSV - diagonal omega matrix
-  eta.cl ~ 0.1   # 10% CV on CL
-  eta.v ~ 0.15   # 15% CV on V
+  eta.cl ~ 0.1    # Variance on log(CL)
+  eta.v ~ 0.15    # Variance on log(V)
 })
 ```
 
-The value represents **variance** (not standard deviation or CV). For exponential models:
-
--   Variance of 0.01 ≈ 10% CV
--   Variance of 0.04 ≈ 20% CV
--   Variance of 0.09 ≈ 30% CV
-
-The relationship: $\text{CV} \approx \sqrt{\omega^2}$ for small variances.
+For exponential parameterisations, the approximate conversion from variance (ω²) to CV% is ω ≈ CV/100 for small CV, or more precisely $\text{CV} \approx \sqrt{e^{\omega^2} - 1} \times 100$. As a quick reference: a variance of 0.01 gives roughly 10% CV, 0.04 gives roughly 20%, and 0.09 gives roughly 30%. The `lotri` package (introduced in @sec-rxode2-ecosystem and discussed in the simulation context in @sec-bsv-correlated; syntax reference at @sec-syntax-lotri) provides the lower-triangular syntax for correlated random effects.
 
 ### Correlated Random Effects
 
-Use the `lotri` package syntax for correlations:
+When between-subject variability on two or more parameters is expected to be correlated, the `lotri` syntax specifies the full variance-covariance block:
 
 ``` r
 ini({
@@ -142,66 +124,60 @@ ini({
   tv <- 20
   tka <- 0.5
 
-  # Correlated BSV between CL and V
-  eta.cl + eta.v ~ c(0.1,      # Var(eta.cl)
+  # CL and V correlated; Ka independent
+  eta.cl + eta.v ~ c(0.1,       # Var(eta.cl)
                      0.01,      # Cov(eta.cl, eta.v)
                      0.15)      # Var(eta.v)
 
-  # Uncorrelated BSV on Ka
   eta.ka ~ 0.2
 })
 ```
 
-The `lotri` syntax follows lower-triangular matrix notation:
+The pattern extends naturally to three or more correlated parameters:
 
 ``` r
-# General pattern for 3 correlated parameters
 eta.1 + eta.2 + eta.3 ~ c(var1,
                            cov12, var2,
                            cov13, cov23, var3)
 ```
 
-::: callout-note
-## Omega Blocks
+Separate `~` declarations define independent omega blocks. This structure - multiple blocks, each internally correlated - allows the modeller to specify which parameters share variability without imposing a fully correlated omega matrix, which would be result in overparameterization for most datasets.
 
-Correlated random effects create "blocks" in the omega matrix. Separate blocks are independent:
+### Inter-Occasion Variability (IOV)
+
+When data span multiple occasions (repeated study visits, sequential treatment periods, fed/fasted crossover arms, and the like) parameters may shift from one occasion to the next within the same individual. This inter-occasion variability (IOV, also called BOV) is declared in `ini()` alongside BSV using the same `~` syntax, but the corresponding `iov.*` random effects are drawn fresh for each individual–occasion combination rather than held fixed across a subject's entire profile (see @sec-syntax-iov for the full `rxode2` syntax and dataset requirements):
 
 ``` r
 ini({
-  # Block 1: CL and V correlated
-  eta.cl + eta.v ~ c(0.1, 0.01, 0.15)
+  tcl <- 1.0
+  tv  <- 20
 
-  # Block 2: Ka and F1 correlated
-  eta.ka + eta.f1 ~ c(0.2, 0.05, 0.1)
+  eta.cl ~ 0.09   # BSV on CL
+  eta.v  ~ 0.04   # BSV on V
 
-  # These blocks are independent of each other
+  iov.cl ~ 0.04   # IOV on CL (typically smaller than BSV)
+  iov.v  ~ 0.01   # IOV on V
 })
 ```
-:::
+
+IOV variance is typically smaller than BSV for the same parameter. Failing to include IOV when occasions are present inflates the BSV estimate, because the optimiser attributes occasion-level shifts to persistent between-subject differences.
 
 ### Residual Error (Sigma)
 
-Residual error parameters follow the same syntax as BSV:
+Residual error parameters are specified with `<-` assignments, following the same conventions as fixed effects. Common naming patterns include `add.sd` or `add.err` for additive error and `prop.sd` or `prop.err` for proportional error:
 
 ``` r
 ini({
-  # Fixed and random effects...
+  # Fixed and random effects ...
 
-  # Residual error
-  add.sd <- 0.1    # Additive error SD
-  prop.sd <- 0.15  # Proportional error SD
+  add.sd <- 0.1     # Additive error SD
+  prop.sd <- 0.15   # Proportional error SD
 })
 ```
 
-Common naming conventions:
-
--   `add.sd` or `add.err`: Additive error
--   `prop.sd` or `prop.err`: Proportional error
--   `cp.sd`: Concentration error
-
 ### Complete `ini()` Example
 
-Here's a full example for a 2-compartment model:
+A full `ini()` block for a two-compartment model with correlated BSV and a combined error model:
 
 ``` r
 ini({
@@ -212,83 +188,74 @@ ini({
   tv2 <- c(0, 30, 1000)    # Peripheral volume (L)
 
   # Correlated BSV on disposition parameters
-  eta.cl + eta.v1 + eta.q ~ c(0.09,           # Var(eta.cl) = 30% CV
-                               0.01, 0.04,     # Cov, Var(eta.v1) = 20% CV
+  eta.cl + eta.v1 + eta.q ~ c(0.09,               # Var(eta.cl) ≈ 30% CV
+                               0.01, 0.04,         # Cov, Var(eta.v1) ≈ 20% CV
                                0.005, 0.01, 0.04)  # Covs, Var(eta.q)
 
   # Uncorrelated BSV on V2
   eta.v2 ~ 0.09
 
-  # Proportional error
-  prop.sd <- c(0, 0.15, 1)
+  # Combined error
+  add.sd <- 0.5
+  prop.sd <- 0.15
 })
 ```
+
+### Choosing Good Initial Estimates {#sec-initial-estimates}
+
+Initial estimates are starting points for the optimiser, but they matter more than this description implies. A nonlinear mixed-effects model has a complex, high-dimensional likelihood surface. The optimiser follows the gradient from the starting point, so a poor starting point can lead it to a local mminimum rather than the global one, produce slow or failed convergence, or result in estimates that are numerically correct but biologically absurd. The further the starting values are from the truth, the more likely any of these outcomes become.
+
+Often, reliable initial estimates come from previous analyses of the same or similar compounds. Published population PK models are an obvious source: a monoclonal antibody with typical clearance around 0.2–0.5 L/day, volume around 3–5 L, and 30–50% BSV on CL suggests a very different `ini()` block than a small-molecule oral drug. Literature values may not be identical to what the current dataset will produce, but they get the optimiser close enough to find the right region of parameter space.
+
+Several practical pointers:
+
+**Scale of fixed effects.** Because PK parameters are often estimated on the log scale (i.e., `tcl <- log(2.5)` rather than `tcl <- 2.5`), the starting value is the log of the expected typical value. A clearance of around 2–3 L/h could start at `tcl <- log(2.5)`; a volume of 20 L at `tv <- log(20)`. A rough order-of-magnitude estimate is usually sufficient — starting at log(10) when the true answer is log(3) is far less damaging than starting at log(1000). (If you're applying the log transformation in the model, the of course you can give the initial estimates on the normal scale.)
+
+**BSV initial values.** For most PK parameters, between-subject variability of 20–50% CV is biologically plausible. The variance (ω²) corresponding to 30% CV is approximately 0.09; for 50% CV it is approximately 0.25. Starting all BSV parameters at 0.09 is a reasonable default if no better information is available. Very small starting values (e.g. ω² = 0.001) can cause SAEM or FOCE to underestimate variability because the random effects are given little room to move early in estimation.
+
+**Residual error.** A rough visual inspection of the data is enough to set residual error initial values. Plot a few concentration-time profiles and estimate the typical scatter around what a plausible model prediction might look like. For a proportional error model, a starting CV of 15–25% (i.e., `prop.sd <- 0.15` to `0.25`) covers most PK datasets. For additive error, the starting value should be in the same units as the dependent variable and of the same order as the observed scatter.
+
+**The data themselves.** Non-compartmental analysis (NCA) provides direct empirical summaries of the data (AUC, Cmax, half-life, Vss, CL) without assuming any structural model. These summaries translate directly into starting values: the NCA-derived median CL is a sensible starting point for `tcl`, the median apparent volume for `tv`, and so on. The `PKNCA` package automates this process for standard PK studies and can generate initial estimates for a population PK model from a rich dataset. We'll go into more detail in a later chapter.
 
 ## The `model()` Block: Structural Model {#sec-model-block}
 
-The `model()` block contains:
-
-1.  Individual parameter definitions (applying ETAs)
-2.  Structural model equations (ODEs, algebraic)
-3.  Observation model (linking predictions to data)
+The `model()` block contains three elements: individual parameter definitions (applying ETAs to typical values), the structural model equations (ODEs and algebraic variables), and the observation model linking predictions to data.
 
 ### Individual Parameters
 
-Transform typical values to individual values using ETAs:
+Typical values from the `ini()` block are combined with individual random effects to yield subject-specific parameters. The choice of transformation determines the statistical distribution of the parameters across subjects.
+
+Exponential parameterisation guarantees positive values and implies log-normal inter-individual variability:
 
 ``` r
 model({
-  # Individual parameters - exponential parameterization
   CL <- exp(tcl + eta.cl)
   V <- exp(tv + eta.v)
-
-  # Alternative: additive parameterization
-  # CL <- tcl + eta.cl
-  # V <- tv + eta.v
 })
 ```
 
-**Exponential vs. Additive Parameterization:**
+Additive parameterisation implies normally distributed variability and is appropriate for parameters that can take negative values, such as effect sizes or slopes:
 
-| Aspect             | Exponential (`exp(θ + η)`) | Additive (`θ + η`)       |
-|--------------------|----------------------------|--------------------------|
-| **Guarantees**     | Always positive            | Can be negative          |
-| **Interpretation** | η is log-normal            | η is normal              |
-| **Variability**    | Proportional to parameter  | Constant across values   |
-| **Common for**     | PK parameters (CL, V, Ka)  | Effect sizes, slopes     |
-| **CV calculation** | Direct from variance       | Depends on typical value |
+``` r
+model({
+  CL <- tcl + eta.cl    # Can be negative — use with care for PK parameters
+  V <- tv + eta.v
+})
+```
 
-::: callout-tip
-## When to Use Each
+| Aspect | Exponential (`exp(θ + η)`) | Additive (`θ + η`) |
+|--------------------|---------------------------|-------------------------|
+| **Guarantees** | Always positive | Can be negative |
+| **Interpretation** | η is log-normal | η is normal |
+| **Variability** | Proportional to parameter | Constant across values |
+| **Common for** | PK parameters (CL, V, Ka) | Effect sizes, slopes, baselines |
+| **CV calculation** | Direct from variance | Depends on typical value |
 
--   **Use exponential** for parameters that must be positive (most PK parameters)
--   **Use additive** for parameters that can be negative (baseline effects, Emax in inhibition)
--   **Use logit** for parameters bounded 0-1 (bioavailability)
-:::
+Use exponential parameterisation for parameters that must be positive (most PK parameters), additive for parameters that can be negative (baselines, inhibitory effects), and logit for parameters bounded between 0 and 1 (bioavailability). @sec-syntax-lognormal discusses these parameterisations in the `rxode2` simulation context; the principle is identical here.
 
 ### Structural Model Equations
 
-#### Simple PK Models
-
-For models without ODEs, use algebraic equations:
-
-``` r
-model({
-  CL <- exp(tcl + eta.cl)
-  V <- exp(tv + eta.v)
-
-  # One-compartment IV bolus
-  ke <- CL / V
-  Cp <- A1 / V * exp(-ke * t)
-
-  # Observation model
-  Cp ~ prop(prop.sd)
-})
-```
-
-#### ODE-Based Models
-
-For compartmental models, use `d/dt()` notation (see @sec-solving-odes):
+The `model()` block ODE syntax is exactly the `rxode2` syntax covered in @sec-syntax-odes. For most pharmacometric models, compartmental ODEs are written with `d/dt()` notation:
 
 ``` r
 model({
@@ -296,31 +263,21 @@ model({
   V <- exp(tv + eta.v)
   Ka <- exp(tka + eta.ka)
 
-  # Differential equations
   d/dt(depot) = -Ka * depot
   d/dt(central) = Ka * depot - (CL / V) * central
 
-  # Concentration
   Cp = central / V
-
-  # Observation model
   Cp ~ prop(prop.sd)
 })
 ```
 
-**Compartment naming:**
+Compartment names (`depot`, `central`, `peripheral`, `effect`, or generic `A1`, `A2`, `A3`) must be consistent throughout the model and must match any `cmt` specifications in the data file.
 
--   Use descriptive names: `depot`, `central`, `peripheral`, `effect`
--   Or generic names: `A1`, `A2`, `A3`
--   Names must match event table `cmt` specifications
-
-#### PD Models
-
-Add PD equations after PK:
+For PK/PD models, PD equations follow the PK block and reference the same concentration variable:
 
 ``` r
 model({
-  # PK parameters and equations...
+  # PK equations ...
   Cp = central / V
 
   # PD parameters
@@ -331,140 +288,277 @@ model({
   # Emax model
   Effect = E0 + Emax * Cp / (EC50 + Cp)
 
-  # Observation models
+  # Separate observation models for each endpoint
   Cp ~ add(add.sd)
   Effect ~ prop(prop.sd)
 })
 ```
 
+### Using solved systems
+
+Recall that we covered the convenience function `linCmt()` in our discussion of model specification in rxode2 back in @sec-lincmt. In the nlmixr2 estimation context, `linCmt()` serves as both the structural model and the observation model declaration:
+
+```{r}
+#| eval: false
+
+one_cmt_oral <- function() {
+  ini({
+    tcl     <- log(5)
+    tv      <- log(50)
+    tka     <- log(1.5)
+    eta.cl  ~ 0.09
+    eta.v   ~ 0.04
+    eta.ka  ~ 0.25
+    prop.sd <- 0.15
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V  <- exp(tv  + eta.v)
+    ka <- exp(tka + eta.ka)
+    linCmt() ~ prop(prop.sd)
+  })
+}
+
+fit <- nlmixr(one_cmt_oral, data, est = "focei",
+              control = foceiControl(print = 0))
+```
+
+The `linCmt() ~ prop(prop.sd)` line simultaneously specifies the compartmental structure (inferred from `CL`, `V`, `ka`) and the residual error model. The same syntax is valid with all estimation methods: FOCEI, SAEM, and Laplace.
+
+When the model also has explicit PD ODEs, `linCmt()` appears twice: once as a variable assignment in the model equations and once in the observation line:
+
+```{r}
+#| eval: false
+
+pkpd_model <- function() {
+  ini({
+    tcl     <- log(5)
+    tv      <- log(50)
+    tka     <- log(1.5)
+    tkeo    <- log(0.3)
+    temax   <- log(100)
+    tec50   <- log(10)
+    eta.cl  ~ 0.09
+    eta.v   ~ 0.04
+    prop.sd.pk <- 0.15
+    add.sd.pd  <- 5
+  })
+  model({
+    CL  <- exp(tcl + eta.cl)
+    V   <- exp(tv  + eta.v)
+    ka  <- exp(tka)
+    keo <- exp(tkeo)
+    Emax <- exp(temax)
+    EC50 <- exp(tec50)
+
+    cp <- linCmt()           # PK — analytical
+    d/dt(effect) <- keo * (cp - effect)
+    E <- Emax * effect / (EC50 + effect)
+
+    cp ~ prop(prop.sd.pk)    # PK observation model
+    E  ~ add(add.sd.pd)      # PD observation model
+  })
+}
+```
+
 ### Covariate Models {#sec-covariates}
 
-Incorporate covariates to explain between-subject variability:
+@sec-syntax-covariates and @sec-variability covered covariate implementation in detail for simulation — the same expressions apply directly inside `nlmixr2` model functions, with covariate parameters defined in `ini()` and estimated alongside the structural parameters.
 
-#### Continuous Covariates
+Continuous covariates are incorporated by modifying the individual parameter expression. Always centre continuous covariates around a clinically meaningful reference value: this makes the typical parameter value interpretable (it corresponds to the reference individual) and improves numerical stability during estimation.
 
 ``` r
 model({
-  # Weight effect on clearance (allometric scaling)
-  CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl)
+  # Allometric scaling of clearance (70 kg reference)
+  CL <- exp(tcl + eta.cl) * (WT / 70)^dCLdWT
 
-  # Creatinine clearance effect on CL (linear)
-  CL <- exp(tcl + dCLdCRCL * (CRCL - 100) + eta.cl)
-
-  # Age effect on volume (power model)
-  V <- exp(tv + dVdAGE * log(AGE / 40) + eta.v)
+  # Renal function effect (100 mL/min reference)
+  CL <- exp(tcl + eta.cl) *
+        (WT / 70)^dCLdWT *
+        (CRCL / 100)^dCLdCRCL
 })
 ```
 
-Where `dCLdWT`, `dCLdCRCL`, etc. are fixed effects defined in `ini()`:
+where `dCLdWT` and `dCLdCRCL` are estimated (or fixed) parameters defined in `ini()`:
 
 ``` r
 ini({
   tcl <- 1.0
-  dCLdWT <- fix(0.75)  # Often fixed for allometry
-  dCLdCRCL <- 0.5      # Estimate renal function effect
+  dCLdWT <- fix(0.75)    # Allometric exponent; often fixed
+  dCLdCRCL <- 0.5        # Renal function effect; estimated
 })
 ```
 
-#### Categorical Covariates
+Categorical covariates are represented in the dataset as indicator (dummy) columns — one numeric column per non-reference level, equal to 1 for that level and 0 otherwise. The reference category needs no column; it is implicit when all indicators are zero. A binary variable requires one column; a variable with *k* levels requires *k* − 1 columns (see @sec-syntax-covariates for simulation examples). Use these columns directly in the model expression:
 
 ``` r
 model({
-  # Sex effect on volume (males as reference)
-  sexEffect <- ifelse(SEX == 1, 0, dVdSEX)  # SEX: 1=male, 2=female
-  V <- exp(tv + sexEffect + eta.v)
+  # Sex effect on volume (males as reference; SEX_F = 1 for female, 0 for male)
+  V <- exp(tv + dVdSEX * SEX_F + eta.v)
 
-  # Alternatively, using multiplication
-  V <- exp(tv + eta.v) * (1 + dVdSEX * (SEX == 2))
+  # Three-level genotype (NM reference; IS_PM = 1, IS_UM = 1 as indicators)
+  CL <- exp(tcl + dCLdPM * IS_PM + dCLdUM * IS_UM + eta.cl)
 })
 ```
 
-#### Multiple Covariates
-
-Build up effects systematically:
+Multiple covariate effects can be built up systematically, which aids readability and debugging:
 
 ``` r
 model({
-  # Clearance with multiple covariates
-  CL_typ <- exp(tcl)  # Typical CL for reference individual
-
-  # Size effect (70 kg reference)
-  CL_typ <- CL_typ * (WT / 70)^0.75
-
-  # Renal function effect (100 mL/min reference)
-  CL_typ <- CL_typ * (CRCL / 100)^dCLdCRCL
-
-  # Disease state effect (0 = healthy)
-  CL_typ <- CL_typ * exp(dCLdDISEASE * DISEASE)
-
-  # Individual clearance
-  CL <- CL_typ * exp(eta.cl)
+  CL_typ <- exp(tcl)                             # Reference individual
+  CL_typ <- CL_typ * (WT / 70)^0.75              # Size effect
+  CL_typ <- CL_typ * (CRCL / 100)^dCLdCRCL       # Renal function
+  CL_typ <- CL_typ * exp(dCLdDISEASE * DISEASE)  # Disease state
+  CL <- CL_typ * exp(eta.cl)                     # Individual
 })
 ```
+
+This step-by-step style is readable, but as discussed in the next section, it can prevent the model parser from detecting the full mu-referencing structure. For SAEM-based estimation, the single-expression form is preferable.
+
+### Mu-Referencing {#sec-mu-referencing}
+
+Mu-referencing describes a structural property of how individual parameters are written that directly governs how efficiently SAEM can update fixed effects. A model is mu-referenced with respect to a given ETA when that ETA appears additively alongside a population mean — its *mu* — that is a deterministic function of fixed effects and covariates only. Understanding this property is one of the most practically important aspects of model specification for stochastic estimation.
+
+#### Concept
+
+For a log-normally distributed clearance, and including an allometric effect of weight, the individual clearance is:
+
+$$\log(\text{CL}_i) = \underbrace{\theta_\text{CL} + \theta_\text{WT} \cdot \log\!\left(\frac{\text{WT}_i}{70}\right)}_{\mu_i(\theta, x_i)} + \eta_i$$
+
+The term $\mu_i$ is the population mean of $\log(\text{CL}_i)$ for individual $i$, determined by the fixed effects $\theta$ and the individual's covariates. The ETA enters additively on the log scale. This is the mu-referencing condition. In model syntax, it appears as:
+
+``` r
+model({
+  CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl)
+  #     └───────────── μᵢ ──────────────┘  └─ηᵢ┘
+})
+```
+
+#### Why SAEM Needs It
+
+SAEM alternates between a simulation step that samples individual parameters from their conditional distribution and a maximisation step that updates the fixed effects. When an ETA is mu-referenced, the M-step update for the linked fixed effects has a closed-form analytical solution: the update is a simple function of the empirical means of the individual conditional expectations, requiring no numerical optimisation per iteration. This is what makes SAEM fast.
+
+When an ETA is not mu-referenced, the M-step cannot exploit this closed form. Each iteration requires a separate numerical optimisation, which is substantially slower and less stable. In practice, a model with non-mu-referenced etas may converge to a different or inferior solution and take several times longer than an equivalent mu-referenced model.
+
+FOCEI and Laplace maximise the marginal likelihood numerically regardless of parameterisation, so mu-referencing does not affect their correctness. It can, however, improve numerical conditioning and the accuracy of the covariance matrix even for gradient-based methods, so it's a good idea to use mu-referencing wherever you can.
+
+#### Writing Mu-Referenced Models
+
+The practical rule is to include all fixed-effect and covariate terms that contribute to the population mean of an ETA inside the same transformation expression as that ETA:
+
+``` r
+# Mu-referenced — all terms additive on log scale inside exp()
+model({
+  CL <- exp(tcl + dCLdWT * log(WT / 70) + dCLdCRCL * log(CRCL / 100) + eta.cl)
+  V  <- exp(tv  + dVdSEX * SEX_F        + eta.v)  # SEX_F = 1 for female, 0 for male (reference)
+})
+
+# NOT mu-referenced — eta is on linear scale while covariate is multiplicative
+model({
+  CL <- (tcl + eta.cl) * (WT / 70)^dCLdWT
+  #      └── no transformation, so eta is on a different scale
+})
+```
+
+A common source of confusion: the expressions `exp(tcl + eta.cl) * (WT / 70)^dCLdWT` and `exp(tcl + eta.cl + dCLdWT * log(WT / 70))` are mathematically identical, and they compute the same value for every individual. However, whether the model parser successfully identifies the mu structure depends on the form it sees. When the covariate factor is written as a separate multiplier outside the `exp()`, the parser must perform additional symbolic simplification to recognise the equivalence. Writing everything inside a single `exp()` guarantees unambiguous detection and is best practice.
+
+The step-by-step build-up style from the previous section:
+
+``` r
+# May not be detected as mu-referenced — parser must trace through
+# multiple assignment steps to reconstruct the mu
+CL_typ <- exp(tcl)
+CL_typ <- CL_typ * (WT / 70)^0.75
+CL_typ <- CL_typ * (CRCL / 100)^dCLdCRCL
+CL <- CL_typ * exp(eta.cl)
+```
+
+The equivalent single-expression form is preferred for SAEM:
+
+``` r
+# ✓  Unambiguously mu-referenced
+CL <- exp(tcl + 0.75 * log(WT / 70) + dCLdCRCL * log(CRCL / 100) + eta.cl)
+```
+
+When multiple covariates act on the same parameter, include all of them together:
+
+``` r
+model({
+  CL <- exp(tcl
+            + dCLdWT   * log(WT   / 70)
+            + dCLdCRCL * log(CRCL / 100)
+            + dCLdSEX  * SEX_F           # SEX_F = 1 for female, 0 for male (reference)
+            + eta.cl)
+})
+```
+
+For additive (normally distributed) parameterisations, the same principle applies on the linear scale:
+
+``` r
+model({
+  # baseline is normally distributed; all terms additive with eta.baseline
+  baseline <- tbaseline + dBaselineByGroup * GROUP + eta.baseline
+})
+```
+
+#### Checking Mu-Referencing in nlmixr2
+
+When fitting with SAEM, nlmixr2 analyses the model before estimation begins and reports which ETAs are detected as mu-referenced:
+
+``` r
+fit <- nlmixr(my_model, data, est = "saem",
+              control = saemControl(print = 0))
+```
+
+The fitting output includes a line such as:
+
+```         
+Calculating Mu-Referencing ...
+```
+
+followed by the detected mu expressions. If an ETA is not detected as mu-referenced, it is sampled using a Metropolis-Hastings step in the simulation phase rather than a Gibbs conditional draw, and a note appears in the output. When this occurs for a primary PK parameter, revising the model expression to achieve mu-referencing (by rewriting separate multiplicative factors as additive terms inside a single `exp()`) can substantially reduce run time.
 
 ::: callout-tip
-## Covariate Centering
-
-Always center continuous covariates around a reference value:
-
--   Makes typical value interpretable (value at reference)
--   Improves numerical stability
--   Separates typical value from covariate effects
-
-``` r
-# Good: centered
-CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl)
-
-# Bad: not centered
-CL <- exp(tcl + dCLdWT * log(WT) + eta.cl)  # tcl now uninterpretable
-```
+The warfarin model in @sec-complete-examples is written with explicit mu-referencing: `cl <- exp(lcl + eta.cl + ALLC * log(wt / 70))`. This style should be used for any model that will be estimated with SAEM. (Ideally, mu-referencing should be used for all estimation methods, for it is not essential.)
 :::
 
 ### Special Model Operators
 
 #### Time-Varying Parameters
 
-Reference the current time with `t` (or `time`):
+The current time is accessible via `t` (or `time`) and can be used directly in model equations — for example, to describe circadian variation in clearance or time-dependent maturation:
 
 ``` r
 model({
-  # Circadian variation in clearance
+  # Circadian variation
   CL <- exp(tcl + eta.cl) * (1 + amp * cos(2 * pi * t / 24))
 
-  # Time-dependent maturation
+  # Maturation function
   CL <- exp(tcl + eta.cl) * t / (tm50 + t)
 })
 ```
 
 #### Conditional Logic
 
-Use standard R conditional operators:
+Standard R conditional expressions work inside `model()`, as described in @sec-syntax-conditionals:
 
 ``` r
 model({
-  # Different absorption for fed vs. fasted
+  # Fed vs. fasted absorption
   Ka <- ifelse(FOOD == 1,
                exp(tka_fed + eta.ka),
                exp(tka_fasted + eta.ka))
-
-  # Dose-dependent bioavailability
-  F1 <- ifelse(AMT > 100, 0.7, 1.0)
 })
 ```
 
 #### Cumulative Exposure
 
-Track cumulative AUC or dose:
+A running AUC variable is defined as a state variable with its own differential equation, as in the simulation context:
 
 ``` r
 model({
-  CL <- exp(tcl + eta.cl)
-  V <- exp(tv + eta.v)
-
   d/dt(central) = -CL / V * central
-
-  # Track cumulative AUC
-  d/dt(AUC) = central / V
+  d/dt(AUC)     = central / V    # Integrates concentration over time
 
   Cp = central / V
   Cp ~ prop(prop.sd)
@@ -473,259 +567,266 @@ model({
 
 ### Observation Models {#sec-observation-models}
 
-The observation model links predictions to data using the `~` operator.
-
-#### Error Model Types
+The observation model is specified with the `~` operator, linking the model-predicted quantity to the measured data. @sec-syntax-residual describes the mathematical forms of each error type; here they appear in the estimation context.
 
 ``` r
-# Additive error
-Cp ~ add(add.sd)
-
-# Proportional error
-Cp ~ prop(prop.sd)
-
-# Combined additive + proportional
-Cp ~ add(add.sd) + prop(prop.sd)
-
-# Power error
-Cp ~ pow(pow.sd)
+Cp ~ add(add.sd)                       # Additive error
+Cp ~ prop(prop.sd)                     # Proportional error
+Cp ~ add(add.sd) + prop(prop.sd)       # Combined
+Cp ~ pow(pow.sd)                       # Power error
 ```
 
-Mathematical representations:
-
-| Syntax | Mathematical Model | When to Use |
-|------------------|--------------------------------|----------------------|
+| Syntax | Mathematical model | When to use |
+|-------------------|--------------------------------|----------------------|
 | `add(sd)` | $Y = F + \varepsilon$, $\varepsilon \sim N(0, \sigma^2)$ | Constant error across concentrations |
-| `prop(sd)` | $Y = F \cdot (1 + \varepsilon)$, $\varepsilon \sim N(0, \sigma^2)$ | Error proportional to concentration |
-| `add(sd1) + prop(sd2)` | $Y = F + \varepsilon_1 + F \cdot \varepsilon_2$ | Both constant and proportional error |
-| `pow(sd)` | $Y = F + F^\lambda \cdot \varepsilon$ | Heteroscedastic error with power relationship |
+| `prop(sd)` | $Y = F \cdot (1 + \varepsilon)$ | Error proportional to concentration |
+| `add(sd1) + prop(sd2)` | Combined; see below | Most PK data |
+| `pow(sd)` | $Y = F + F^\lambda \cdot \varepsilon$ | Heteroscedastic with power relationship |
 
-#### Multiple Endpoints
+When combining additive and proportional components, `nlmixr2` supports two formulations that differ in how the components are combined — @sec-rxode2-syntax describes both in detail. The default (`combined2`) combines the components on the variance scale:
 
-Specify different error models for different endpoints:
+$$Y = F + \sqrt{a^2 + b^2 F^2} \cdot \varepsilon$$
+
+``` r
+Cp ~ add(add.sd) + prop(prop.sd)       # combined2 — default
+```
+
+The alternative (`combined1`) combines on the standard deviation scale:
+
+$$Y = F + (a + b \cdot F) \cdot \varepsilon$$
+
+``` r
+Cp ~ add(add.sd) + prop(prop.sd) + combined1()   # combined1
+```
+
+`combined2` is generally preferred for its better statistical properties. The distinction matters when comparing models across tools: Monolix uses `combined2` by default while NONMEM's `SIGMA` formulation corresponds to `combined1`. Use `combined1()` explicitly when replicating a NONMEM model to ensure the error structure is comparable.
+
+### Multiple Endpoints {#sec-multiple-endpoints}
+
+Many pharmacometric models describe more than one measured endpoint: a PK/PD model might fit concentration and biomarker response simultaneously, a parent-metabolite model might fit both analytes, or a safety model might fit drug exposure and an adverse-event marker together. In `nlmixr2`, each observed endpoint is linked to the data by its own observation line in the `model()` block, as described in the `nlmixr2` article on [working with multiple endpoints](https://nlmixr2.org/articles/multiple-endpoints.html):
 
 ``` r
 model({
-  # PK/PD model equations...
+  # PK prediction
+  cp = central / V
 
-  # Observation models
-  Cp ~ prop(prop.sd.pk)       # PK data: proportional
-  Effect ~ add(add.sd.pd)     # PD data: additive
+  # PD prediction
+  effect(0) = E0
+  d/dt(effect) = kin * (1 - Emax * cp / (EC50 + cp)) - kout * effect
+
+  cp ~ prop(prop.sd.pk) + add(add.sd.pk)  # PK observations
+  effect ~ add(add.sd.pd)                 # PD observations
 })
 ```
 
-In your data, use `DVID` or `CMT` to distinguish endpoints:
+The `~` operator is the key: every line of the form `prediction ~ error_model` declares an endpoint that can be matched to observation rows in the data. Each endpoint can have its own residual error model and residual error parameters, so concentration might use a combined proportional-plus-additive error while a PD endpoint uses an additive error on the response scale.
+
+The data must tell `nlmixr2` which observation rows belong to which endpoint. This is usually done with a `DVID` column, a `CMT` column, or both. The values can be numeric or named. For the model above, concentration observations might have `DVID = "cp"` and response observations might have `DVID = "effect"`:
 
 ``` r
-# Data structure
-#   ID  TIME  DV   DVID  EVID
-#   1   0     NA   1     1     # Dose
-#   1   1     2.5  1     0     # PK observation (DVID=1)
-#   1   1     75   2     0     # PD observation (DVID=2)
+head(pkpd_data[, c("ID", "TIME", "EVID", "DVID", "DV")])
+#>   ID TIME EVID   DVID    DV
+#> 1  1  0.5    0     cp   4.2
+#> 2  1  1.0    0     cp   7.8
+#> 3  1  1.0    0 effect  92.1
+#> 4  1  2.0    0     cp   6.3
+#> 5  1  2.0    0 effect  88.7
 ```
 
-#### Censored Data (BLQ)
+When both `CMT` and `DVID` are present, `CMT` is used for event information such as dosing, and `DVID` is used to identify observation endpoints. In other words, a dose row still needs to point to the dosing compartment, while an observation row needs to identify which prediction is being compared with `DV`. For observation rows, `CMT` should either match the endpoint information or use a simple placeholder such as `0` or `1` so that `DVID` can supply the endpoint mapping. This separation is especially helpful when a prediction is an algebraic variable rather than a state variable; for example, `cp = central / V` is an output calculated from the `central` compartment, not a compartment that can receive a dose.
 
-Handle below limit of quantification (BLQ) data:
+By default, `nlmixr2` infers endpoint mappings from the observation lines. You can inspect the parsed mapping before fitting:
+
+``` r
+ui <- nlmixr(pkpd_model)
+ui$multipleEndpoint
+```
+
+This table reports the model variable and the corresponding `cmt`/`dvid` values that `nlmixr2` expects in the dataset. Inspecting it is a useful sanity check before running a long fit.
+
+Sometimes the default mapping is not quite the one you want. The `|` operator lets you explicitly associate an observation endpoint with a compartment or data label. For example, if `cp` should be treated as the observation associated with the `central` compartment, write:
+
+``` r
+cp ~ prop(prop.sd.pk) + add(add.sd.pk) | central
+```
+
+Similarly, if the dataset uses `DVID = "pca"` for a pharmacodynamic endpoint whose model prediction is called `effect`, you can map the model prediction to the data label:
+
+``` r
+effect ~ add(add.sd.pd) | pca
+```
+
+This means the internal model variable can keep a descriptive mathematical name while the dataset keeps the endpoint labels used in the source data. The practical workflow is: write one observation line per endpoint, make the dataset's `DVID`/`CMT` values explicit, inspect `ui$multipleEndpoint`, and use `|` when the automatic mapping needs to be made more specific.
+
+If you prefer to use only `CMT` for endpoint mapping, set `options(rxode2.combine.dvid = FALSE)` before parsing or fitting the model. The default combined `DVID`/`CMT` behaviour is usually the most convenient for long-format PK/PD data because it separates dose routing from observation-type labels.
+
+For below-limit-of-quantification (BLQ) data, the M3 method handles censored observations directly in the likelihood:
 
 ``` r
 model({
   Cp = central / V
-
-  # M3 method for BLQ
   Cp ~ prop(prop.sd) + lnorm(lloq = 0.1)
 })
 ```
 
-Or in data preprocessing:
-
-``` r
-# Replace BLQ with LLOQ/2
-data$DV[data$DV < 0.1] <- 0.05
-
-# Or use censoring column
-data$CENS <- ifelse(data$DV < 0.1, 1, 0)
-```
-
 ## Complete Model Examples {#sec-complete-examples}
 
-### Example 1: Two-Compartment Model with Covariates
+### Example 1: One-Compartment Oral Model (Theophylline)
 
-``` r
-twocpt_cov_model <- function() {
+The theophylline dataset (`theo_sd`) ships with `nlmixr2data` and is the standard benchmark for nlmixr2 workflows. It contains 132 observations from 12 subjects following a single oral dose, with plasma concentration measured over 24 hours. The one-compartment model with first-order absorption is the natural structural choice.
+
+```{r}
+#| label: ex1-theophylline
+#| cache: true
+
+one_compartment <- function() {
   ini({
-    # Fixed effects (typical values for 70kg male, CrCL=100)
-    tcl <- log(5)      # Central clearance (L/h)
-    tv1 <- log(20)     # Central volume (L)
-    tq <- log(2)       # Intercompartmental clearance (L/h)
-    tv2 <- log(30)     # Peripheral volume (L)
-
-    # Covariate effects
-    dCLdWT <- fix(0.75)      # Allometric scaling (fixed)
-    dV1dWT <- fix(1.0)       # Allometric scaling (fixed)
-    dCLdCRCL <- 0.8          # Renal function effect
-    dCLdSEX <- -0.2          # Sex effect (female vs male)
-
-    # Between-subject variability
-    eta.cl + eta.v1 ~ c(0.09,         # Var(CL)
-                        0.01, 0.04)    # Cov(CL,V1), Var(V1)
-    eta.q ~ 0.09
-    eta.v2 ~ 0.09
-
-    # Residual error (combined)
-    add.sd <- 0.5
-    prop.sd <- 0.15
+    tka <- 0.45; label("Ka")
+    tcl <- 1;    label("Cl")
+    tv  <- 3.45; label("V")
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v  ~ 0.1
+    add.sd <- 0.7
   })
-
   model({
-    # Individual parameters with covariates
-    CL <- exp(tcl + eta.cl) *
-          (WT / 70)^dCLdWT *
-          (CRCL / 100)^dCLdCRCL *
-          exp(dCLdSEX * (SEX == 2))  # Female effect
-
-    V1 <- exp(tv1 + eta.v1) * (WT / 70)^dV1dWT
-    Q <- exp(tq + eta.q)
-    V2 <- exp(tv2 + eta.v2)
-
-    # Two-compartment model
-    d/dt(central) = -(CL / V1) * central - (Q / V1) * central + (Q / V2) * peripheral
-    d/dt(peripheral) = (Q / V1) * central - (Q / V2) * peripheral
-
-    # Concentration
-    Cp = central / V1
-
-    # Observation model
-    Cp ~ add(add.sd) + prop(prop.sd)
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv  + eta.v)
+    d/dt(depot)  = -ka * depot
+    d/dt(center) =  ka * depot - cl / v * center
+    cp = center / v
+    cp ~ add(add.sd)
   })
 }
 
-# Fit the model
-fit <- nlmixr(twocpt_cov_model, data, est = "focei")
+fit1 <- nlmixr(one_compartment, theo_sd, est = "focei",
+               control = foceiControl(print = 0, outerOpt="bobyqa"))
+print(fit1)
 ```
 
-### Example 2: PKPD Model (Emax with Effect Compartment)
+FOCEi converges happily on this dataset, although it reports a number of minor issues with the fit (it is a very small dataset, so this is not really unexpected; we have used `outerOpt="bobyqa"`, a handy derivative-free optimization alternative to the default, to get around this to some extent). Population estimates place typical absorption rate Ka around 1.6 h⁻¹, clearance around 2.7 L/h, and volume around 32 L, consistent with published theophylline pharmacokinetics. Between-subject variability is largest for Ka (ω² ≈ 0.4), reflecting the well-known variability in absorption across subjects. The additive residual error of roughly 0.7 mg/L captures the unexplained within-subject variability. The small objective function value and the modest shrinkage values are what we would hope for in an appropriate model for these data.
 
-``` r
-pkpd_emax_model <- function() {
+### Example 2: One-Compartment Transit Model with Allometric Covariates (Warfarin)
+
+The `warfarin` dataset from `nlmixr2data` contains single-dose oral warfarin PK and PD data from 32 subjects, including weight (`wt`) as a covariate. The dataset distinguishes observation types via a `dvid` column: `"cp"` for warfarin concentration and `"pca"` for the pharmacodynamic prothrombin complex activity response. For a PK-only model, we subset to the `"cp"` rows.
+
+This example uses a one-transit-compartment absorption model with allometric scaling on clearance and volume. Weight exponents are fixed at theoretical values (0.75 for CL, 1.0 for V), so only the baseline typical values and BSV are estimated. SAEM is a natural choice for this type of model: it does not require the objective function gradient and tends to be more robust when BSV is large.
+
+```{r}
+#| label: ex2-warfarin-allo
+#| cache: true
+
+pk_data <- warfarin[warfarin$dvid == "cp", ]
+
+one_comp_transit_allo <- function() {
   ini({
-    # PK parameters
-    tcl <- log(5)
-    tv <- log(20)
-    tka <- log(0.5)
-
-    eta.cl ~ 0.09
-    eta.v ~ 0.04
-    eta.ka ~ 0.25
-
-    # PD parameters
-    te0 <- log(100)      # Baseline response
-    temax <- log(50)     # Maximum effect
-    tec50 <- log(2)      # EC50 (concentration for 50% effect)
-    tkeo <- log(0.1)     # Effect compartment equilibration rate
-
-    eta.e0 ~ 0.01
-    eta.emax ~ 0.16
-    eta.ec50 ~ 0.09
-
-    # Residual errors
-    prop.sd.pk <- 0.15
-    add.sd.pd <- 5
+    lktr     <- log(1.15)  # log transit rate (/h)
+    lcl      <- log(0.15)  # log Cl (L/h) at 70 kg
+    lv       <- log(8)     # log V (L) at 70 kg
+    ALLC     <- fix(0.75)  # allometric exponent on CL (fixed)
+    ALLV     <- fix(1.00)  # allometric exponent on V (fixed)
+    prop.err <- 0.15
+    add.err  <- 0.6
+    eta.ktr  ~ 0.5
+    eta.cl   ~ 0.3
+    eta.v    ~ 0.3
   })
-
   model({
-    # PK parameters
-    CL <- exp(tcl + eta.cl)
-    V <- exp(tv + eta.v)
-    Ka <- exp(tka + eta.ka)
-
-    # PD parameters
-    E0 <- exp(te0 + eta.e0)
-    Emax <- exp(temax + eta.emax)
-    EC50 <- exp(tec50 + eta.ec50)
-    Keo <- exp(tkeo)
-
-    # PK model
-    d/dt(depot) = -Ka * depot
-    d/dt(central) = Ka * depot - (CL / V) * central
-    d/dt(effect) = Keo * (central / V - effect)
-
-    # Concentrations
-    Cp = central / V
-    Ce = effect
-
-    # PD model (Emax)
-    Effect = E0 + Emax * Ce / (EC50 + Ce)
-
-    # Observation models
-    Cp ~ prop(prop.sd.pk)
-    Effect ~ add(add.sd.pd)
+    cl  <- exp(lcl  + eta.cl  + ALLC * log(wt / 70))
+    v   <- exp(lv   + eta.v   + ALLV * log(wt / 70))
+    ktr <- exp(lktr + eta.ktr)
+    d/dt(depot)   = -ktr * depot
+    d/dt(trans)   =  ktr * depot - ktr * trans
+    d/dt(central) =  ktr * trans - (cl / v) * central
+    cp = central / v
+    cp ~ prop(prop.err) + add(add.err)
   })
 }
+
+fit2 <- nlmixr(one_comp_transit_allo, pk_data, est = "saem",
+               control = saemControl(print = 0))
+print(fit2)
 ```
 
-### Example 3: Parent-Metabolite Model
+SAEM estimates typical clearance around 0.13–0.15 L/h and volume around 7–9 L at the reference weight of 70 kg, consistent with published warfarin pharmacokinetics. The transit rate constant ktr governs the absorption lag; BSV on ktr is the largest source of inter-individual variability, reflecting heterogeneous absorption across subjects. The combined proportional and additive residual error captures both the relative measurement imprecision at higher concentrations and the floor noise at low concentrations. Because the allometric exponents are fixed at theoretical values, the model estimates only the weight-normalised typical values — a common and defensible approach when the dataset is insufficient to estimate the exponents precisely.
 
-``` r
-parent_metabolite_model <- function() {
+### Example 3: Myelosuppression Model
+
+The Friberg myelosuppression model is a semi-mechanistic pharmacodynamic model for chemotherapy-induced neutropenia [@Friberg2002]. It describes drug-driven suppression of a proliferating cell compartment, followed by a chain of three transit maturation compartments leading to the observed circulating cell count. A feedback term from the circulating count back to the proliferating compartment captures the body's homeostatic response to cell depletion.
+
+The `wbcSim` dataset from `nlmixr2data` contains simulated WBC time-course data together with subject-specific PK parameters (`CLI`, `V1I`, `V2I`) stored as columns in the dataset. These represent empirical Bayes estimates from a previously fitted two-compartment PK model, so the drug concentration is driven entirely by subject-level PK - only the four myelosuppression parameters are estimated from the WBC observations. This sequential (PK then PD) approach is common in oncology PK/PD modelling and illustrates how individual post-hoc estimates can be passed into a structural model as dataset covariates.
+
+If you run this, get some coffee first! It will take a few minutes.
+
+```{r}
+#| label: ex3-myelosuppression
+#| cache: true
+
+wbc_model <- function() {
   ini({
-    # Parent PK
-    tcl_p <- log(10)      # Parent clearance (L/h)
-    tv_p <- log(30)       # Parent volume (L)
-    tka <- log(1.0)       # Absorption rate
-    tfm <- 0.3            # Fraction metabolized (0-1)
-
-    # Metabolite PK
-    tcl_m <- log(5)       # Metabolite clearance (L/h)
-    tv_m <- log(50)       # Metabolite volume (L)
-
-    # BSV
-    eta.cl.p ~ 0.09
-    eta.v.p ~ 0.04
-    eta.ka ~ 0.16
-    eta.fm ~ 0.04
-    eta.cl.m ~ 0.09
-    eta.v.m ~ 0.04
-
-    # Residual error
-    prop.sd <- 0.15
+    log_CIRC0 <- log(7.21)   # Baseline circulating cells (10^9/L)
+    log_MTT   <- log(124)    # Mean transit time (h)
+    log_SLOPU <- log(28.9)   # Drug sensitivity slope
+    log_GAMMA <- log(0.239)  # Feedback exponent
+    eta.CIRC0 ~ 0.1
+    eta.MTT   ~ 0.03
+    eta.SLOPU ~ 0.2
+    prop.err  <- 10
   })
-
   model({
-    # Individual parameters
-    CL_p <- exp(tcl_p + eta.cl.p)
-    V_p <- exp(tv_p + eta.v.p)
-    Ka <- exp(tka + eta.ka)
+    CIRC0 = exp(log_CIRC0 + eta.CIRC0)
+    MTT   = exp(log_MTT   + eta.MTT)
+    SLOPU = exp(log_SLOPU + eta.SLOPU)
+    GAMMA = exp(log_GAMMA)
 
-    # Fraction metabolized (logit transform for 0-1 bound)
-    Fm <- exp(tfm + eta.fm) / (1 + exp(tfm + eta.fm))
+    # Individual PK parameters from dataset columns
+    CL = CLI
+    V1 = V1I
+    V2 = V2I
+    Q  = 204
 
-    CL_m <- exp(tcl_m + eta.cl.m)
-    V_m <- exp(tv_m + eta.v.m)
+    CONC  = centr / V1
+    NN    = 3
+    KTR   = (NN + 1) / MTT
+    EDRUG = 1 - SLOPU * CONC
+    FDBK  = (CIRC0 / circ)^GAMMA
 
-    # Differential equations
-    d/dt(depot) = -Ka * depot
-    d/dt(parent) = Ka * depot - (CL_p / V_p) * parent
-    d/dt(metabolite) = Fm * (CL_p / V_p) * parent - (CL_m / V_m) * metabolite
+    prol(0) = CIRC0
+    tr1(0)  = CIRC0
+    tr2(0)  = CIRC0
+    tr3(0)  = CIRC0
+    circ(0) = CIRC0
 
-    # Concentrations
-    Cp_parent = parent / V_p
-    Cp_metab = metabolite / V_m
+    d/dt(centr)  =  periph * Q/V2 - centr * (CL/V1 + Q/V1)
+    d/dt(periph) =  centr  * Q/V1 - periph * Q/V2
+    d/dt(prol)   =  KTR * prol * EDRUG * FDBK - KTR * prol
+    d/dt(tr1)    =  KTR * prol - KTR * tr1
+    d/dt(tr2)    =  KTR * tr1  - KTR * tr2
+    d/dt(tr3)    =  KTR * tr2  - KTR * tr3
+    d/dt(circ)   =  KTR * tr3  - KTR * circ
 
-    # Observation models (use DVID to distinguish)
-    Cp_parent ~ prop(prop.sd)
-    Cp_metab ~ prop(prop.sd)
+    CIRC = circ
+    CIRC ~ prop(prop.err)
   })
 }
+
+# number of first-phase and EM steps has been reduced for time purposes
+fit3 <- nlmixr(wbc_model, wbcSim, est = "saem",
+               control = saemControl(print = 50, nBurn=50, nEm=100))
+print(fit3)
 ```
+
+The four estimated parameters - baseline cell count (CIRC0), mean transit time (MTT), drug sensitivity slope (SLOPU), and feedback exponent (GAMMA) — are all estimated with good precision. CIRC0 reflects the equilibrium WBC count in the absence of treatment; MTT captures the maturation delay from proliferating progenitors to circulating cells; SLOPU quantifies the drug's inhibitory potency on the proliferating pool; and GAMMA governs how strongly the feedback signal stimulates proliferation as cells are depleted. Setting initial conditions of all WBC compartments to CIRC0 enforces steady state at the start of dosing, a standard assumption for chemotherapy naïve patients.
 
 ## Advanced Specification Features {#sec-advanced-features}
 
 ### Model Piping and Modification
 
-nlmixr2 models can be modified using piping:
+`nlmixr2` models can be modified without rewriting the entire function, using pipe-based model editing. This is particularly useful for covariate model building, where you iteratively add one covariate at a time to a base model:
 
-``` r
+```{r}
+#| eval: true
 # Base model
 base_model <- function() {
   ini({
@@ -744,20 +845,21 @@ base_model <- function() {
   })
 }
 
-# Add covariate without rewriting entire model
+# Add weight covariate without rewriting
 cov_model <- base_model %>%
   model(CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl)) %>%
   ini(dCLdWT = 0.75)
 ```
 
+The `model()` pipe replaces the named expression in the model block; `ini()` adds or updates a parameter.
+
 ### Using R Functions in Models
 
-You can define helper functions:
+Helper functions defined in the global environment can be called from within `model()`:
 
-``` r
-# Function to calculate renal clearance
+```{r}
+#| eval: true
 calc_renal_cl <- function(CrCL, WT, AGE, is_female) {
-  # Cockcroft-Gault equation
   cl_cr <- (140 - AGE) * WT / (72 * CrCL)
   if (is_female) cl_cr <- cl_cr * 0.85
   return(cl_cr)
@@ -767,232 +869,257 @@ my_model <- function() {
   ini({
     tcl <- 1.0
     dCLdRENAL <- 0.8
-    # ... other parameters
   })
   model({
-    # Calculate individual renal function
-    renal_cl <- calc_renal_cl(CRCL, WT, AGE, SEX == 2)
-
-    # Apply to clearance
+    renal_cl <- calc_renal_cl(CRCL, WT, AGE, SEX_F)  # SEX_F = 1 for female, 0 for male (reference)
     CL <- exp(tcl + dCLdRENAL * log(renal_cl / 100) + eta.cl)
-
-    # ... rest of model
   })
 }
 ```
 
 ### Parameter Transformations
 
-Common transformations for bounded parameters:
+The full range of `rxode2` transformations is available in `nlmixr2` model functions:
 
 ``` r
 model({
-  # Logit transformation (0 to 1)
-  F1_logit <- tF1 + eta.f1
-  F1 <- exp(F1_logit) / (1 + exp(F1_logit))
-  # Equivalent: F1 <- plogis(tF1 + eta.f1)
+  # Logit (0 to 1) — equivalent to plogis()
+  F1 <- exp(tF1 + eta.f1) / (1 + exp(tF1 + eta.f1))
 
-  # Probit transformation (0 to 1)
+  # Probit (0 to 1)
   F1 <- pnorm(tF1 + eta.f1)
 
-  # Log transformation (positive)
+  # Log (positive)
   CL <- exp(tcl + eta.cl)
 
-  # Sqrt transformation (positive, less skewed than log)
+  # Square root (positive, less skewed than log)
   V <- (tv + eta.v)^2
 })
 ```
 
-### Dynamic Compartments
+### Transit Compartment Models
 
-Handle varying number of transit compartments:
+Chains of transit compartments can be written explicitly as a sequence of ODEs, as @sec-model-types demonstrates for the simulation case:
 
-``` r
-model({
-  # Transit compartment model
-  ktr <- exp(tktr + eta.ktr)
-  n_transit <- 5  # Number of transit compartments
+```{r}
+#| eval: true
+transit_explicit <- function() {
+  ini({
+    tcl   <- log(5)
+    tv    <- log(50)
+    tktr  <- log(1)
+    eta.cl  ~ 0.1
+    eta.v   ~ 0.1
+    eta.ktr ~ 0.1
+    prop.sd <- 0.15
+  })
+  model({
+    CL  <- exp(tcl  + eta.cl)
+    V   <- exp(tv   + eta.v)
+    ktr <- exp(tktr + eta.ktr)
 
-  # Using a loop-like approach
-  d/dt(depot) = -ktr * depot
-  d/dt(transit1) = ktr * depot - ktr * transit1
-  d/dt(transit2) = ktr * transit1 - ktr * transit2
-  d/dt(transit3) = ktr * transit2 - ktr * transit3
-  d/dt(transit4) = ktr * transit3 - ktr * transit4
-  d/dt(transit5) = ktr * transit4 - ktr * transit5
-  d/dt(central) = ktr * transit5 - (CL / V) * central
-})
+    d/dt(depot)    = -ktr * depot
+    d/dt(transit1) = ktr * depot    - ktr * transit1
+    d/dt(transit2) = ktr * transit1 - ktr * transit2
+    d/dt(transit3) = ktr * transit2 - ktr * transit3
+    d/dt(transit4) = ktr * transit3 - ktr * transit4
+    d/dt(transit5) = ktr * transit4 - ktr * transit5
+    d/dt(central)  = ktr * transit5 - (CL / V) * central
+    Cp = central / V
+    Cp ~ prop(prop.sd)
+  })
+}
+```
+
+For Savic-type transit models, `rxode2` provides the `transit(n, mtt, bio)` function, which avoids writing out the full ODE chain and allows the number of transit compartments `n` to be estimated as a continuous parameter. The dose must be given with `evid = 7` in the event table, which places it in the phantom transit depot without adding it to any model compartment (@sec-event-tables covers `evid = 7`; @sec-model-types shows a worked simulation example):
+
+```{r}
+#| eval: true
+my_model <- function() {
+  ini({
+    cl   <- 15      # L/h
+    vc   <- 40      # L
+    ka   <- 1.5     # 1/h
+    mtt  <- 1.75    # mean transit time (h)
+    n    <- 3       # number of transit compartments
+    bio  <- 1
+    prop.sd <- 0.15
+  })
+  model({
+    k   <- cl / vc
+    ktr <- (n + 1) / mtt
+    d/dt(depot)   <- transit(n, mtt, bio) - ka * depot
+    d/dt(central) <- ka * depot - k * central
+    Cp = central / vc
+    Cp ~ prop(prop.sd)
+  })
+}
+
+# Event table: evid=7 sends the dose to the phantom transit depot
+ev <- et(amt = 100, evid = 7) %>% et(seq(0, 24, by = 0.5))
 ```
 
 ## Common Specification Errors {#sec-specification-errors}
 
-### Error 1: Mismatched Parameter Names
+The errors below are specific to the estimation context. General `rxode2` syntax errors are covered in @sec-syntax-errors.
+
+### Mismatched Parameter Names
+
+The name declared in `ini()` must match exactly what is used in `model()`:
 
 ``` r
-# Wrong: ETA name doesn't match
-ini({
-  tcl <- 1.0
-  eta.clearance ~ 0.1  # Name: eta.clearance
+# Wrong
+ini({ 
+    ...
+    eta.clearance ~ 0.1
+    ...
 })
 model({
-  CL <- exp(tcl + eta.cl)  # Using: eta.cl (doesn't exist!)
-})
+    ...
+    CL <- exp(tcl + eta.cl)
+    ...
+})   # eta.cl not declared
 
-# Correct: Names must match
-ini({
-  tcl <- 1.0
-  eta.cl ~ 0.1
+# Correct
+ini({ 
+    ...
+    eta.cl ~ 0.1
+    ...
 })
 model({
-  CL <- exp(tcl + eta.cl)
+    ...
+    CL <- exp(tcl + eta.cl) 
+    ...
 })
 ```
 
-### Error 2: Using Assignment vs. Equality in Observations
+### Using `=` Instead of `~` for Observations
+
+The `~` operator links a prediction to the data; `=` assigns an algebraic value:
 
 ``` r
-# Wrong: Using = instead of ~
-model({
-  Cp = central / V
-  Cp = prop(prop.sd)  # Wrong operator!
-})
+# Wrong
+model({ 
+    ...
+    Cp = prop(prop.sd) 
+})    # = is assignment, not an observation model
 
-# Correct: Use ~ for observation models
-model({
-  Cp = central / V
-  Cp ~ prop(prop.sd)
+# Correct
+model({ 
+    ...
+    Cp ~ prop(prop.sd) 
 })
 ```
 
-### Error 3: Undefined Compartments
+### Compartment Name Mismatch
+
+ODE compartment names and references in algebraic expressions must match:
 
 ``` r
-# Wrong: Compartment name mismatch
+# Wrong: "cent" in ODE, "central" in Cp expression
 model({
-  d/dt(depot) = -Ka * depot
-  d/dt(cent) = Ka * depot - (CL / V) * cent  # "cent"
-
-  Cp = central / V  # "central" - doesn't match!
+  ...
+  d/dt(cent) = Ka * depot - (CL / V) * cent
+  Cp = central / V    # "central" undefined
+  ...
 })
 
-# Correct: Consistent names
+# Correct
 model({
-  d/dt(depot) = -Ka * depot
+  ...
   d/dt(central) = Ka * depot - (CL / V) * central
-
   Cp = central / V
+  ...
 })
 ```
 
-### Error 4: Forgetting Observation Model
+### Missing Observation Model
+
+Every `nlmixr2` model must close with a `~` line linking at least one prediction to the data:
 
 ``` r
-# Wrong: No observation model specified
+# Wrong: no observation model
 model({
-  CL <- exp(tcl + eta.cl)
-  V <- exp(tv + eta.v)
+  ...
   d/dt(central) = -(CL / V) * central
   Cp = central / V
-  # Missing: Cp ~ ...
+  # nlmixr2 does not know which variable to compare against DV
+  ...
 })
 
-# Correct: Always include observation model
+# Correct
 model({
-  CL <- exp(tcl + eta.cl)
-  V <- exp(tv + eta.v)
+  ...
   d/dt(central) = -(CL / V) * central
   Cp = central / V
   Cp ~ prop(prop.sd)
+  ...
 })
 ```
 
-### Error 5: Incorrect Variance Values
+### Uncentered Covariates
+
+An uncentered covariate makes the typical value uninterpretable at the reference condition and can cause estimation instability:
 
 ``` r
-# Wrong: Using CV instead of variance
-ini({
-  eta.cl ~ 0.3  # Thinking "30% CV"
+# Problematic: tcl has no clear interpretation
+model({ 
+    ...
+    CL <- exp(tcl + dCLdWT * WT + eta.cl) 
+    ...
 })
 
-# Correct: Use variance (CV^2 for small CV)
-ini({
-  eta.cl ~ 0.09  # 30% CV ≈ 0.3^2 = 0.09
-})
-```
-
-### Error 6: Uncentered Covariates
-
-``` r
-# Problematic: Uncentered covariate
-model({
-  CL <- exp(tcl + dCLdWT * WT + eta.cl)
-  # tcl is now uninterpretable and estimation may be unstable
-})
-
-# Better: Center covariates
-model({
-  CL <- exp(tcl + dCLdWT * (WT - 70) + eta.cl)
-  # Or: CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl)
+# Better: 70 kg as reference, tcl = log(CL) for 70 kg patient
+model({ 
+    ...
+    CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl) 
+    ...
 })
 ```
 
 ## Model Validation and Testing {#sec-model-testing}
 
-Before fitting, validate your model specification:
+### Test via Simulation
 
-### 1. Test Simulation
+Before estimating, simulate from the model with the initial parameter values to confirm the equations produce physiologically plausible concentrations:
 
 ``` r
-# Create test model
-test_model <- twocpt_cov_model
-
-# Create simple event table
 ev <- et(amt = 1000, ii = 24, addl = 2) %>%
       et(seq(0, 72, by = 1))
 
-# Create test dataset
-test_data <- data.frame(
-  ID = 1,
-  WT = 70,
-  CRCL = 100,
-  SEX = 1
-)
+test_data <- data.frame(ID = 1, WT = 70, CRCL = 100, SEX = 1)
 
-# Try to simulate (will catch specification errors)
-sim <- try(rxSolve(test_model, ev, test_data))
+sim <- try(rxSolve(twocpt_cov_model, ev, test_data))
 
 if (!inherits(sim, "try-error")) {
   plot(sim, Cp)
   message("Model specification appears valid")
 } else {
-  message("Model specification error:")
   print(sim)
 }
 ```
 
-### 2. Check Initial Estimates
+Because `nlmixr2` uses `rxode2` internally, `rxSolve()` can evaluate any `nlmixr2` model function directly, making pre-fit simulation a practical validation step.
 
-Run a zero-iteration fit:
+### Check Initial Estimates
+
+A zero-iteration fit evaluates the objective function at the starting values without running the optimiser. If the result is finite, the initial estimates are numerically valid:
 
 ``` r
-# Get objective function at initial estimates
 fit_init <- nlmixr(my_model, data, est = "focei",
-                    control = list(maxOuterIterations = 0))
+                   control = list(maxOuterIterations = 0))
 
-print(fit_init$objf)  # Should be finite
+print(fit_init$objf)    # Should be a finite number
 ```
 
-### 3. Validate Parameter Bounds
+### Validate Bounds
 
-Ensure initial estimates are within bounds:
+Ensure initial values fall strictly within any specified bounds:
 
 ``` r
 ini({
-  # Bad: initial outside bounds
-  tcl <- c(1, 10, 5)  # Initial (10) > upper (5)!
-
-  # Good: initial within bounds
-  tcl <- c(1, 3, 5)
+  tcl <- c(1, 10, 5)    # Bug: initial (10) exceeds upper bound (5)
+  tcl <- c(1,  3, 5)    # Correct
 })
 ```
 
@@ -1000,28 +1127,32 @@ ini({
 
 ### Naming Conventions
 
-| Type              | Convention             | Examples                     |
-|-------------------|------------------------|------------------------------|
-| Typical values    | `t` prefix             | `tcl`, `tv`, `tka`           |
-| ETAs              | `eta.` prefix          | `eta.cl`, `eta.v`            |
-| Individual params | Uppercase              | `CL`, `V`, `Ka`              |
-| Covariate effects | `dParamdCov`           | `dCLdWT`, `dVdAGE`           |
-| Residual error    | `.sd` or `.err` suffix | `prop.sd`, `add.err`         |
-| Compartments      | Lowercase descriptive  | `depot`, `central`, `effect` |
+A pharmacometric model typically contains a dozen or more named quantities: typical values, individual parameters, ETAs, covariate effects, compartments, and error terms. Without a consistent naming scheme, a model that seemed clear when you wrote it becomes hard to read a week later and nearly uninterpretable when a colleague or reviewer encounters it for the first time. Consistent names also make errors visible: if `eta.cl` appears in the `model()` block but only `eta.clearance` was declared in `ini()`, the mismatch is immediately obvious rather than buried in an error message.
 
-### Code Organization
+The conventions below reflect common practice in the `nlmixr2` community and in population PK/PD modelling more broadly. They are not enforced by the software - you can name parameters anything you like - but following them makes your models readable by anyone familiar with the field, simplifies debugging, and eases the inevitable task of explaining your model to a non-specialist reviewer.
 
-Structure your model blocks clearly:
+| Type              | Convention            | Examples                     |
+|-------------------|-----------------------|------------------------------|
+| Typical values    | `t` or `tv` prefix    | `tcl`, `tv`, `tka`           |
+| ETAs              | `eta.` prefix         | `eta.cl`, `eta.v`            |
+| Individual params | Uppercase             | `CL`, `V`, `Ka`              |
+| Covariate effects | `dParamdCov`          | `dCLdWT`, `dVdAGE`           |
+| Residual error    | `.err` suffix         | `prop.err`, `add.err`        |
+| Compartments      | Lowercase descriptive | `depot`, `central`, `effect` |
+
+### Code Organisation
+
+Structured comments within blocks improve readability, and help people who review your code to no end. Use comments for sectioning and local explanation, and use `label()` for parameter descriptions that should travel with the model object.
 
 ``` r
 my_model <- function() {
   ini({
     # ---- Fixed Effects ----
-    tcl <- 1.0
-    tv <- 20
+    tcl <- 1.0; label("Typical clearance (L/h)")
+    tv <- 20;   label("Typical volume (L)")
 
     # ---- Covariate Effects ----
-    dCLdWT <- 0.75
+    dCLdWT <- 0.75; label("Weight effect on clearance")
 
     # ---- Between-Subject Variability ----
     eta.cl + eta.v ~ c(0.09, 0.01, 0.04)
@@ -1045,97 +1176,10 @@ my_model <- function() {
 }
 ```
 
-### Documentation
-
-Document complex models with comments:
-
-``` r
-my_model <- function() {
-  ini({
-    # Clearance (L/h) - typical value for 70kg male
-    tcl <- log(5)  # log-scale for positivity
-
-    # Weight effect on CL - allometric scaling exponent
-    # Literature: typically 0.75 for metabolic processes
-    dCLdWT <- fix(0.75)
-
-    # BSV on CL (variance) - approximately 30% CV
-    eta.cl ~ 0.09
-  })
-
-  model({
-    # Apply allometric scaling: CL ∝ (WT/70)^0.75
-    CL <- exp(tcl + eta.cl) * (WT / 70)^dCLdWT
-
-    # Rest of model...
-  })
-}
-```
-
 ## Summary
 
-Model specification in nlmixr2 follows a clear structure:
+`nlmixr2` model specification centres on two blocks. The `ini()` block collects everything the optimiser needs as a starting point: typical values for fixed effects (with optional bounds and the ability to fix parameters), variance-covariance structure for between-subject variability using `lotri` notation, and initial values for residual error parameters. The `model()` block contains the same ODE and algebraic equations used in `rxode2` simulation, plus individual parameter definitions that combine typical values with ETAs, and observation model declarations using the `~` operator. Multiple endpoints are implemented by adding one observation line per endpoint and mapping observation records to those endpoints with `DVID`, `CMT`, or an explicit `|` mapping.
 
-1.  **`ini()` block** defines fixed effects (typical values, covariate effects) and random effects (between-subject variability, residual error)
-2.  **`model()` block** implements the structural model (PK/PD equations) and observation model (error structure)
-3.  **Individual parameters** are created by applying ETAs to typical values, usually with exponential transformation
-4.  **Covariates** explain variability and should be centered
-5.  **Observation models** link predictions to data using the `~` operator
+The estimation-specific additions relative to `rxode2` simulation are minimal: the `ini()` block, the observation model line, and the wrapping function structure. Everything else — ODE syntax, conditional logic, covariate expressions, parameter transformations, compartment definitions — is the same language described in Part II. The best way to verify a new model specification is to simulate from it first using `rxSolve()` before committing to a potentially slow fitting run.
 
-Key principles:
-
--   Use descriptive, consistent naming conventions
--   Always center continuous covariates
--   Choose appropriate transformations (exponential for positive parameters)
--   Test models through simulation before estimation
--   Validate that initial estimates are reasonable
--   Document complex models with comments
-
-In the next chapter (@sec-estimation-methods), we'll explore how nlmixr2 estimates these model parameters from data using various algorithms.
-
-## Exercises
-
-1.  **Basic Model**: Write a one-compartment oral model with first-order absorption and elimination. Include BSV on all three parameters and combined additive + proportional error.
-
-2.  **Add Covariates**: Extend Exercise 1 to include:
-
-    -   Allometric scaling of CL and V by weight
-    -   Effect of creatinine clearance on CL
-    -   Sex effect on V
-
-3.  **PKPD Model**: Specify an indirect response model (type II: drug stimulates response production) combined with one-compartment PK.
-
-4.  **Error Models**: Create a model with two observation types (parent and metabolite) using different error models (proportional for parent, combined for metabolite).
-
-5.  **Debugging**: Identify and fix the errors in this model:
-
-``` r
-broken_model <- function() {
-  ini({
-    tcl <- c(0, 1.0)  # Missing upper bound
-    tv <- 20
-    eta.clearance ~ 0.3  # Name issue
-    eta.volume ~ 0.15
-    prop.sd <- 0.15
-  })
-  model({
-    CL <- exp(tcl + eta.cl)
-    V <- exp(tv + eta.volume)
-
-    d/dt(depot) = -Ka * depot  # Ka undefined
-    d/dt(cent) = Ka * depot - (CL / V) * cent
-
-    Cp = central / V  # Compartment name mismatch
-    Cp = prop(prop.sd)  # Wrong operator
-  })
-}
-```
-
-6.  **Advanced**: Implement a model with time-varying clearance (maturation function) and bioavailability that depends on dose amount.
-
-## Further Reading
-
--   rxode2 syntax reference: `?rxode2::rxode2`
--   lotri package for variance structures: `?lotri::lotri`
--   nlmixr2 estimation: `?nlmixr2::nlmixr2`
--   Model modification: `vignette("modelPiping", package = "nlmixr2")`
+Models, though, are nothing without data, and the next chapter looks at this topic in detail.

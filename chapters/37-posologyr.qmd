@@ -1,0 +1,674 @@
+# Bayesian Dose Individualization with posologyr {#sec-posologyr}
+
+`posologyr` brings Bayesian dose individualization into the rxode2 and nlmixr2 ecosystem. Its purpose is deliberately clinical: combine a prior population PK or PK-PD model with a patient's covariates, dosing history, and therapeutic drug monitoring (TDM) concentrations, then use the resulting individual profile to choose a dose, dosing time, interval, route, or exposure target. The package was validated against NONMEM-style MAP Bayesian estimation in simulated scenarios and is designed around ordinary event records and rxode2 model solving [@posologyrpaper].
+
+The package is useful at two different moments. Before any concentration has been measured, it can simulate or use the typical individual predicted by the population model to choose an initial regimen. After TDM is available, it can estimate individual parameters using maximum a posteriori Bayesian estimation, sampling-importance-resampling, or MCMC, and then optimize the next regimen from the updated individual profile. That makes it a natural companion to the modelling chapters in this book: an nlmixr2 or rxode2 model can move from model development into bedside-style dose selection without leaving R.
+
+```{r}
+#| label: setup-posologyr
+#| include: false
+#| message: false
+#| warning: false
+
+suppressPackageStartupMessages({
+  library(posologyr)
+  library(rxode2)
+  library(knitr)
+})
+
+rxode2::setRxThreads(2L)
+set.seed(20260419)
+```
+
+## Models and Patient Records
+
+The most convenient `posologyr` model is an rxode2/nlmixr2-style function with an `ini()` block and a `model()` block. Fixed effects, ETA variances, and residual-error parameters are declared in `ini()`. The structural model, covariate model, individual parameters, and residual-error model are declared in `model()`. The model below is a two-compartment gentamicin model with creatinine clearance and weight as covariates, adapted from the package's introductory example.
+
+```{r}
+#| label: posologyr-gentamicin-model
+
+mod_gentamicin_Xuan2003 <- function() {
+  ini({
+    THETA_Cl  = 0.047
+    THETA_V   = 0.28
+    THETA_k12 = 0.092
+    THETA_k21 = 0.071
+    ETA_Cl  ~ 0.084
+    ETA_V   ~ 0.003
+    ETA_k12 ~ 0.398
+    ETA_k21 ~ 0.342
+    add_sd  <- 0.230
+    prop_sd <- 0.237
+  })
+  model({
+    TVl   = THETA_Cl * ClCr
+    TVV   = THETA_V * WT
+    TVk12 = THETA_k12
+    TVk21 = THETA_k21
+    Cl    = TVl * exp(ETA_Cl)
+    V     = TVV * exp(ETA_V)
+    k12   = TVk12 * exp(ETA_k12)
+    k21   = TVk21 * exp(ETA_k21)
+
+    ke = Cl / V
+    Cc = centr / V
+
+    d/dt(centr)  = -ke * centr - k12 * centr + k21 * periph
+    d/dt(periph) = k12 * centr - k21 * periph
+
+    Cc ~ add(add_sd) + prop(prop_sd) + combined1()
+  })
+}
+```
+
+Patient data use the same event-record idea as rxode2 and NONMEM-style datasets. `TIME`, `AMT`, `EVID`, and `DV` describe doses and observations. `DUR` describes an infusion duration. Any covariate used in the model, such as `ClCr` or `WT`, must be present and named consistently. For a dose row, `DV` is usually `NA`; for an observation row, `EVID` is `0`.
+
+```{r}
+#| label: posologyr-gentamicin-data
+
+gent_patient <- data.frame(
+  ID = 1,
+  TIME = c(0, 1, 11),
+  DV = c(NA, 9, 2),
+  AMT = c(180, 0, 0),
+  DUR = c(0.5, NA, NA),
+  EVID = c(1, 0, 0),
+  ClCr = 38,
+  WT = 63
+)
+
+kable(gent_patient)
+```
+
+## MAP Estimation from TDM
+
+The standard a posteriori workflow begins with `poso_estim_map()`. It estimates the individual's ETAs by balancing the fit to the observed concentrations against the prior ETA distribution. The result contains the ETA estimates and, when requested, a solved rxode2 object for the individual profile.
+
+```{r}
+#| label: posologyr-map
+
+gent_map <- poso_estim_map(
+  dat = gent_patient,
+  prior_model = mod_gentamicin_Xuan2003,
+  return_ofv = TRUE
+)
+
+gent_map_summary <- data.frame(
+  parameter = names(gent_map$eta),
+  eta = round(as.numeric(gent_map$eta), 4),
+  row.names = NULL
+)
+
+kable(gent_map_summary)
+gent_map$ofv
+```
+
+The solved model can be treated like other rxode2 output. This is useful because dose individualization is rarely just a number; the modeller often wants to inspect the predicted concentration-time profile and overlay the measured concentrations.
+
+```{r}
+#| label: posologyr-map-profile
+
+profile_preview <- as.data.frame(gent_map$model)
+profile_preview <- profile_preview[profile_preview$time %in% c(0, 1, 11), c("time", "Cc")]
+
+kable(profile_preview)
+```
+
+## A Posteriori Dose Selection
+
+The main dose-selection functions differ by target. `poso_time_cmin()` finds the time required for the concentration to fall to a trough target. `poso_dose_conc()` finds a dose that gives a target concentration at a selected time. `poso_inter_cmin()` finds an interval that consistently reaches a trough target under repeated dosing.
+
+For aminoglycosides, a common decision is to delay the next dose until the concentration falls below a trough threshold, then choose the next dose to reach a peak target. With `tdm = TRUE`, the functions first estimate the individual profile by MAP from the observed TDM data.
+
+```{r}
+#| label: posologyr-aposteriori-targets
+
+time_to_trough <- poso_time_cmin(
+  dat = gent_patient,
+  prior_model = mod_gentamicin_Xuan2003,
+  tdm = TRUE,
+  target_cmin = 0.5
+)
+
+next_peak_dose <- poso_dose_conc(
+  dat = gent_patient,
+  prior_model = mod_gentamicin_Xuan2003,
+  tdm = TRUE,
+  target_conc = 12,
+  duration = 0.5,
+  time_dose = 48,
+  time_c = 49
+)
+
+data.frame(
+  decision = c("hours until Cmin 0.5", "dose for 12 mg/L at 49 h"),
+  estimate = round(c(time_to_trough$time, next_peak_dose$dose), 1)
+)
+```
+
+The same functions can be used before TDM is available. In that a priori setting, the patient record contains covariates but no observed drug concentrations, and the decision is based on the prior model. The amikacin example below selects an initial dose for a target peak concentration and then estimates the time needed to reach a trough target.
+
+```{r}
+#| label: posologyr-amikacin-model
+
+mod_amikacin_Burdet2015 <- function() {
+  ini({
+    THETA_Cl = 4.3
+    THETA_Vc = 15.9
+    THETA_Vp = 21.4
+    THETA_Q = 12.1
+    ETA_Cl + ETA_Vc + ETA_Vp + ETA_Q ~ c(
+      0.1,
+      0.01, 0.05,
+      0.01, 0.02, 0.2,
+      -0.06, 0.004, 0.003, 0.08
+    )
+    add_sd <- 0.2
+    prop_sd <- 0.1
+  })
+  model({
+    TVCl = THETA_Cl * (CLCREAT4H / 82)^0.7
+    TVVc = THETA_Vc * (TBW / 78)^0.9 * (PoverF / 169)^0.4
+    TVVp = THETA_Vp
+    TVQ = THETA_Q
+    Cl = TVCl * exp(ETA_Cl)
+    Vc = TVVc * exp(ETA_Vc)
+    Vp = TVVp * exp(ETA_Vp)
+    Q = TVQ * exp(ETA_Q)
+    ke = Cl / Vc
+    k12 = Q / Vc
+    k21 = Q / Vp
+    Cc = centr / Vc
+
+    d/dt(centr) = -ke * centr - k12 * centr + k21 * periph
+    d/dt(periph) = k12 * centr - k21 * periph
+
+    Cc ~ add(add_sd) + prop(prop_sd) + combined1()
+  })
+}
+
+amikacin_prior_patient <- data.frame(
+  ID = 1,
+  TIME = 0,
+  DV = 0,
+  EVID = 0,
+  AMT = 0,
+  CLCREAT4H = 50,
+  TBW = 62,
+  PoverF = 169
+)
+```
+
+```{r}
+#| label: posologyr-apriori-targets
+
+amikacin_initial_dose <- poso_dose_conc(
+  dat = amikacin_prior_patient,
+  prior_model = mod_amikacin_Burdet2015,
+  time_c = 1,
+  duration = 0.5,
+  target_conc = 80
+)
+
+amikacin_initial_interval <- poso_time_cmin(
+  dat = amikacin_prior_patient,
+  prior_model = mod_amikacin_Burdet2015,
+  dose = amikacin_initial_dose$dose,
+  duration = 0.5,
+  target_cmin = 2.5
+)
+
+amikacin_steady_interval <- poso_inter_cmin(
+  dat = amikacin_prior_patient,
+  prior_model = mod_amikacin_Burdet2015,
+  dose = round(amikacin_initial_dose$dose),
+  duration = 0.5,
+  target_cmin = 2.5,
+  starting_interval = 24,
+  add_dose = 3
+)
+
+data.frame(
+  quantity = c("initial dose", "single-dose time to trough", "repeated-dose interval"),
+  value = round(c(
+    amikacin_initial_dose$dose,
+    amikacin_initial_interval$time,
+    amikacin_steady_interval$interval
+  ), 1)
+)
+```
+
+In practice, the exact numerical dose from an optimizer is translated into an administrable dose, and the interval is translated into a feasible medication schedule. The model should be rerun after rounding if the rounding is clinically meaningful.
+
+## Prior and Posterior Distributions
+
+Point estimates are convenient, but a dosing decision may need an uncertainty statement. `poso_simu_pop()` samples from the prior distribution of ETAs. `poso_estim_sir()` estimates a posterior distribution by sequential importance resampling. `poso_estim_mcmc()` estimates a posterior distribution by MCMC. These are especially useful when the decision should target a percentile rather than a single typical profile.
+
+The following examples deliberately use small simulation sizes so the chapter renders quickly. They demonstrate the mechanics, not a recommended clinical sample size.
+
+```{r}
+#| label: posologyr-distribution-estimation
+
+prior_draws <- poso_simu_pop(
+  dat = gent_patient,
+  prior_model = mod_gentamicin_Xuan2003,
+  n_simul = 20,
+  return_model = FALSE
+)
+
+sir_draws <- poso_estim_sir(
+  dat = gent_patient,
+  prior_model = mod_gentamicin_Xuan2003,
+  n_sample = 100,
+  n_resample = 20,
+  return_model = FALSE
+)
+
+mcmc_draws <- poso_estim_mcmc(
+  dat = gent_patient,
+  prior_model = mod_gentamicin_Xuan2003,
+  burn_in = 2,
+  n_iter = 8,
+  n_chains = 2,
+  return_model = FALSE
+)
+
+data.frame(
+  method = c("prior simulation", "SIR posterior", "MCMC posterior"),
+  rows = c(nrow(prior_draws$eta), nrow(sir_draws$eta), nrow(mcmc_draws$eta)),
+  mean_eta_cl = round(c(
+    mean(prior_draws$eta$ETA_Cl),
+    mean(sir_draws$eta$ETA_Cl),
+    mean(mcmc_draws$eta$ETA_Cl)
+  ), 3)
+)
+```
+
+The dose optimizers can use distributional estimates through `estim_method` and `p`. For example, `estim_method = "sir"`, `p = 0.9`, and `greater_than = TRUE` asks for a dose where 90% of the simulated concentrations exceed the target. The same pattern is available for concentration, AUC, and trough-time targets. In real use, the number of particles, resamples, iterations, and chains should be chosen for the clinical decision being supported.
+
+## AUC-Based Dosing
+
+`poso_dose_auc()` targets exposure rather than a single concentration. The model must contain an `AUC` state, usually by adding `d/dt(AUC) = Cc`. The example below uses a vancomycin model with a 24-hour AUC target.
+
+```{r}
+#| label: posologyr-vanco-model
+
+mod_vancomycin_Goti2018 <- function() {
+  ini({
+    THETA_Cl <- 4.5
+    THETA_Vc <- 58.4
+    THETA_Vp <- 38.4
+    THETA_Q <- 6.5
+    ETA_Cl ~ 0.147
+    ETA_Vc ~ 0.510
+    ETA_Vp ~ 0.282
+    add.sd <- 3.4
+    prop.sd <- 0.227
+  })
+  model({
+    TVCl = THETA_Cl * (CLCREAT / 120)^0.8 * (0.7^DIAL)
+    TVVc = THETA_Vc * (WT / 70) * (0.5^DIAL)
+    TVVp = THETA_Vp
+    TVQ = THETA_Q
+    Cl = TVCl * exp(ETA_Cl)
+    Vc = TVVc * exp(ETA_Vc)
+    Vp = TVVp * exp(ETA_Vp)
+    Q = TVQ
+    ke = Cl / Vc
+    k12 = Q / Vc
+    k21 = Q / Vp
+    Cc = centr / Vc
+
+    d/dt(centr) = -ke * centr - k12 * centr + k21 * periph
+    d/dt(periph) = k12 * centr - k21 * periph
+    d/dt(AUC) = Cc
+
+    Cc ~ add(add.sd) + prop(prop.sd) + combined1()
+  })
+}
+
+vanco_patient <- data.frame(
+  ID = 1,
+  TIME = c(0, 13, 24.2, 48),
+  DV = c(NA, 12, NA, 9.5),
+  AMT = c(2000, 0, 1000, 0),
+  DUR = c(2, NA, 2, NA),
+  EVID = c(1, 0, 1, 0),
+  CLCREAT = 65,
+  WT = 70,
+  DIAL = 0
+)
+```
+
+```{r}
+#| label: posologyr-auc-dosing
+
+vanco_map <- poso_estim_map(
+  dat = vanco_patient,
+  prior_model = mod_vancomycin_Goti2018
+)
+
+auc_0_24 <- vanco_map$model$AUC[which(vanco_map$model$time == 24)]
+
+next_auc_dose <- poso_dose_auc(
+  dat = vanco_patient,
+  prior_model = mod_vancomycin_Goti2018,
+  tdm = TRUE,
+  time_auc = 24,
+  time_dose = 48,
+  duration = 2,
+  target_auc = 400
+)
+
+maintenance_auc_dose <- poso_dose_auc(
+  dat = vanco_patient,
+  prior_model = mod_vancomycin_Goti2018,
+  time_auc = 24,
+  starting_time = 24 * 4,
+  interdose_interval = 24,
+  add_dose = 5,
+  duration = 2,
+  target_auc = 400
+)
+
+data.frame(
+  quantity = c("observed-regimen AUC 0-24", "next TDM-informed dose", "maintenance dose"),
+  value = round(c(auc_0_24, next_auc_dose$dose, maintenance_auc_dose$dose), 1)
+)
+```
+
+The distinction between the next dose and a maintenance regimen matters. With `tdm = TRUE`, the target AUC starts at `time_dose`, after the patient's observed history. For a maintenance regimen, `starting_time`, `interdose_interval`, and `add_dose` describe repeated future dosing long enough to approximate the intended regimen.
+
+## Route and Compartment Selection
+
+The `cmt_dose` argument controls where the optimized dose enters the model. This is needed when a model supports more than one route, such as an intravenous dose into the central compartment and an oral dose into an absorption compartment. The same ganciclovir model can therefore be used for both injectable ganciclovir and oral valganciclovir.
+
+```{r}
+#| label: posologyr-route-model
+
+mod_ganciclovir_Caldes2009 <- function() {
+  ini({
+    THETA_cl <- 7.49
+    THETA_v1 <- 31.90
+    THETA_cld <- 10.20
+    THETA_v2 <- 32.0
+    THETA_ka <- 0.895
+    THETA_baf <- 0.825
+    ETA_cl ~ 0.107
+    ETA_v1 ~ 0.227
+    ETA_ka ~ 0.464
+    ETA_baf ~ 0.049
+    add.sd <- 0.465
+    prop.sd <- 0.143
+  })
+  model({
+    TVcl = THETA_cl * (ClCr / 57)
+    TVv1 = THETA_v1
+    TVcld = THETA_cld
+    TVv2 = THETA_v2
+    TVka = THETA_ka
+    TVbaf = THETA_baf
+    cl = TVcl * exp(ETA_cl)
+    v1 = TVv1 * exp(ETA_v1)
+    cld = TVcld
+    v2 = TVv2
+    ka = TVka * exp(ETA_ka)
+    baf = TVbaf * exp(ETA_baf)
+    k10 = cl / v1
+    k12 = cld / v1
+    k21 = cld / v2
+    Cc = centr / v1
+
+    d/dt(depot) = -ka * depot
+    d/dt(centr) = ka * depot - k10 * centr - k12 * centr + k21 * periph
+    d/dt(periph) = k12 * centr - k21 * periph
+    d/dt(AUC) = Cc
+
+    f(depot) = baf
+    alag(depot) = 0.382
+
+    Cc ~ add(add.sd) + prop(prop.sd) + combined1()
+  })
+}
+
+ganciclovir_patient <- data.frame(
+  ID = 1,
+  TIME = c(0, 121, 122, 126, 144),
+  DV = c(NA, 10.8, 5.8, 3.3, NA),
+  ADDL = c(5, 0, 0, 0, 0),
+  II = c(24, 0, 0, 0, 0),
+  EVID = c(1, 0, 0, 0, 1),
+  CMT = c("centr", NA, NA, NA, "centr"),
+  AMT = c(250, 0, 0, 0, 0),
+  DUR = c(0.5, NA, NA, NA, NA),
+  ClCr = 25
+)
+```
+
+```{r}
+#| label: posologyr-route-dosing
+
+iv_ganciclovir <- poso_dose_auc(
+  ganciclovir_patient,
+  mod_ganciclovir_Caldes2009,
+  tdm = TRUE,
+  time_dose = 145,
+  duration = 1,
+  time_auc = 24,
+  target_auc = 50,
+  cmt_dose = "centr"
+)
+
+oral_ganciclovir <- poso_dose_auc(
+  ganciclovir_patient,
+  mod_ganciclovir_Caldes2009,
+  tdm = TRUE,
+  time_dose = 145,
+  time_auc = 24,
+  target_auc = 50,
+  cmt_dose = "depot"
+)
+
+data.frame(
+  route = c("intravenous central dose", "oral depot dose"),
+  dose = round(c(iv_ganciclovir$dose, oral_ganciclovir$dose), 1)
+)
+```
+
+The numerical values here are model-scale doses. When a published model uses a chemical conversion, as in the valganciclovir-to-ganciclovir conversion discussed in the posologyr route article, that conversion still has to be applied before writing an orderable clinical dose.
+
+## Replacing Future Events
+
+`poso_replace_et()` is a post-processing helper. It takes a target solved model, a prior model, and a new rxode2 event table, then resolves the individual profile under the new event schedule. This is useful after MAP estimation: estimate the individual from observed data, then quickly simulate a candidate regimen without re-estimating ETAs.
+
+```{r}
+#| label: posologyr-replace-et
+
+future_event_table <- et(time = seq(0, 60, by = 6)) |>
+  et(amt = 240, time = 48, dur = 0.5) |>
+  as.data.frame()
+
+future_profile <- poso_replace_et(
+  target_model = gent_map$model,
+  prior_model = mod_gentamicin_Xuan2003,
+  event_table = future_event_table
+)
+
+future_profile_summary <- as.data.frame(future_profile)
+future_profile_summary <- tail(future_profile_summary[, c("time", "Cc")], 4)
+
+kable(future_profile_summary)
+```
+
+## Classic posologyr Models
+
+Although rxode2-style model functions are usually the best fit for this book, `posologyr` still supports its older list-based model format. A classic model list contains the compiled `ppk_model`, an `error_model` function, fixed effects in `theta`, random-effect variances in `omega`, residual-error parameters in `sigma`, and the names of required `covariates`. This structure is useful when importing or assembling a model from components rather than writing a single nlmixr2-style function.
+
+```{r}
+#| label: posologyr-classic-model
+
+classic_vanco <- list(
+  ppk_model = rxode2::rxode({
+    TVCl = THETA_Cl * (CLCREAT / 120)^0.8 * (0.7^DIAL)
+    TVVc = THETA_Vc * (WT / 70) * (0.5^DIAL)
+    TVVp = THETA_Vp
+    TVQ = THETA_Q
+    Cl = TVCl * exp(ETA_Cl)
+    Vc = TVVc * exp(ETA_Vc)
+    Vp = TVVp * exp(ETA_Vp)
+    Q = TVQ
+    ke = Cl / Vc
+    k12 = Q / Vc
+    k21 = Q / Vp
+    Cc = centr / Vc
+    d/dt(centr) = -ke * centr - k12 * centr + k21 * periph
+    d/dt(periph) = k12 * centr - k21 * periph
+    d/dt(AUC) = Cc
+  }),
+  error_model = function(f, sigma) {
+    sqrt(sigma[1]^2 + (sigma[2]^2) * f^2)
+  },
+  theta = c(THETA_Cl = 4.5, THETA_Vc = 58.4, THETA_Vp = 38.4, THETA_Q = 6.5),
+  omega = lotri::lotri({
+    ETA_Cl + ETA_Vc + ETA_Vp ~ c(
+      0.147,
+      0, 0.510,
+      0, 0, 0.282
+    )
+  }),
+  sigma = c(additive_a = 3.4, proportional_b = 0.227),
+  covariates = c("CLCREAT", "WT", "DIAL")
+)
+
+classic_map <- poso_estim_map(
+  dat = vanco_patient,
+  prior_model = classic_vanco,
+  return_model = FALSE
+)
+
+data.frame(
+  parameter = names(classic_map$eta),
+  eta = round(as.numeric(classic_map$eta), 3),
+  row.names = NULL
+)
+```
+
+The list format makes scale explicit. `omega` is a variance-covariance matrix, not a vector of standard deviations. The residual-error function returns the residual standard deviation as a function of the prediction and `sigma`.
+
+## Multiple Endpoints
+
+Multiple-endpoint models are supported by matching endpoint names across the model, the patient record, and the residual-error declarations. In an rxode2/nlmixr2-style model, each endpoint has its own residual model, such as `cp ~ ...` and `pca ~ ...`. In the dataset, `DVID` selects which endpoint each observation belongs to.
+
+```{r}
+#| label: posologyr-multiple-endpoint-model
+
+mod_warfarin_pkpd <- function() {
+  ini({
+    THETA_ktr = 0.106
+    THETA_ka = -0.087
+    THETA_cl = -2.03
+    THETA_v = 2.07
+    THETA_emax = 3.4
+    THETA_ec50 = 0.00724
+    THETA_kout = -2.9
+    THETA_e0 = 4.57
+    ETA_ktr ~ 1.024695
+    ETA_ka ~ 0.9518403
+    ETA_cl ~ 0.5300943
+    ETA_v ~ 0.4785394
+    ETA_emax ~ 0.7134424
+    ETA_ec50 ~ 0.7204165
+    ETA_kout ~ 0.3563706
+    ETA_e0 ~ 0.2660827
+    cp.sd <- 0.144
+    cp.prop.sd <- 0.15
+    pca.sd <- 3.91
+  })
+  model({
+    ktr = exp(THETA_ktr + ETA_ktr)
+    ka = exp(THETA_ka + ETA_ka)
+    cl = exp(THETA_cl + ETA_cl)
+    v = exp(THETA_v + ETA_v)
+    emax = expit(THETA_emax + ETA_emax)
+    ec50 = exp(THETA_ec50 + ETA_ec50)
+    kout = exp(THETA_kout + ETA_kout)
+    e0 = exp(THETA_e0 + ETA_e0)
+
+    DCP = center / v
+    PD = 1 - emax * DCP / (ec50 + DCP)
+    effect(0) = e0
+    kin = e0 * kout
+
+    d/dt(depot) = -ktr * depot
+    d/dt(gut) = ktr * depot - ka * gut
+    d/dt(center) = ka * gut - cl / v * center
+    d/dt(effect) = kin * PD - kout * effect
+
+    cp = center / v
+    pca = effect
+
+    cp ~ add(cp.sd) + prop(cp.prop.sd)
+    pca ~ add(pca.sd)
+  })
+}
+
+warf_01 <- data.frame(
+  ID = 1,
+  TIME = c(0, 1, 3, 6, 24, 24, 36, 36, 48, 48, 72, 72, 144),
+  DV = c(0, 1.9, 6.6, 10.8, 5.6, 44, 4, 27, 2.7, 28, 0.8, 31, 71),
+  DVID = c("cp", "cp", "cp", "cp", "cp", "pca", "cp", "pca", "cp", "pca", "cp", "pca", "pca"),
+  EVID = c(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+  AMT = c(100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+)
+```
+
+```{r}
+#| label: posologyr-multiple-endpoint-map
+
+warfarin_map <- poso_estim_map(
+  dat = warf_01,
+  prior_model = mod_warfarin_pkpd,
+  return_model = FALSE
+)
+
+data.frame(
+  parameter = names(warfarin_map$eta),
+  eta = round(as.numeric(warfarin_map$eta), 3),
+  row.names = NULL
+)
+```
+
+The endpoint argument in `poso_dose_conc()` determines which model output is targeted. That is most intuitive for concentration endpoints, but the same mechanism can be used for any named endpoint in the solved model when the dose is being optimized against a value at a specified time.
+
+```{r}
+#| label: posologyr-multiple-endpoint-target
+
+warfarin_pca_target <- poso_dose_conc(
+  dat = warf_01,
+  prior_model = mod_warfarin_pkpd,
+  tdm = TRUE,
+  endpoint = "pca",
+  time_dose = 150,
+  time_c = 180,
+  target_conc = 40
+)
+
+round(warfarin_pca_target$dose, 1)
+```
+
+## Choosing the Right Workflow
+
+The most common `posologyr` workflow is compact:
+
+1. Write or import a population model in rxode2/nlmixr2 syntax.
+2. Assemble an individual event record with doses, observations, and covariates.
+3. Use `poso_estim_map()` after TDM, or `poso_simu_pop()` before TDM when uncertainty matters.
+4. Select the optimizer that matches the clinical target: concentration, AUC, trough time, or trough interval.
+5. Re-simulate rounded regimens with `poso_replace_et()` or the solved rxode2 model.
+6. Document the target, model source, covariates, TDM times, dosing assumptions, and any rounding or route conversions.
+
+The package gives the computation, not the clinical decision by itself. A dose recommendation should still be assessed against assay quality, timing accuracy, renal trajectory, route conversions, infusion feasibility, toxicity constraints, and local therapeutic targets. Within those limits, `posologyr` is a practical bridge from population pharmacometric models to individualized regimen design.
+
+## Further Reading
+
+The posologyr site provides worked articles for population models, patient data, a priori dosing, a posteriori dosing, AUC-based dosing, route-of-administration handling, multiple endpoints, and classic list-based models. The package reference documents the core functions: `poso_estim_map()`, `poso_estim_sir()`, `poso_estim_mcmc()`, `poso_simu_pop()`, `poso_dose_conc()`, `poso_dose_auc()`, `poso_time_cmin()`, `poso_inter_cmin()`, and `poso_replace_et()`.

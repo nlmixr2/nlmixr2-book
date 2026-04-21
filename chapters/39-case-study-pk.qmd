@@ -1,0 +1,635 @@
+# Case Study: Population Pharmacokinetics {#sec-case-study-pk}
+
+This chapter brings together the modelling workflow used throughout the book in a compact population PK case study. The data are the single-dose theophylline dataset distributed with `xgxr`, formatted for nlmixr2. Theophylline is a useful teaching example because the expected structural model is familiar: first-order oral absorption, one-compartment disposition, and first-order elimination. That simplicity lets us focus on the workflow rather than on a complicated drug.
+
+The point of the chapter is not to declare a final clinical model for theophylline. It is to show the shape of a reproducible analysis: audit the data, explore the profiles with `xgxr`, fit a population PK model, inspect standard diagnostics, perform simulation-based checks, and translate the fitted model into interpretable exposure summaries. The exploratory graphics follow the approach in @sec-exploratory-analysis, and the diagnostic interpretation follows @sec-model-diagnostics and the framework of @Nguyen2017.
+
+```{r}
+#| label: setup-case-study-pk
+#| include: false
+#| message: false
+#| warning: false
+
+suppressPackageStartupMessages({
+  # dplyr handles data manipulation.
+  library(dplyr)
+  # ggplot2 is the base plotting system used by xgxr and custom diagnostics.
+  library(ggplot2)
+  # knitr::kable() prints compact tables in the rendered book.
+  library(knitr)
+  # nlmixr2 provides the population estimation engine.
+  library(nlmixr2)
+  # rxode2 solves ODE models for simulation and prediction.
+  library(rxode2)
+  # xgxr provides PMx-oriented exploratory graphics.
+  library(xgxr)
+})
+
+# Apply the xgxr pharmacometrics plotting theme globally.
+xgx_theme_set()
+
+# Keep stochastic examples reproducible.
+set.seed(20260419)
+```
+
+## Study Question
+
+The analysis begins with a pragmatic question: can a simple population PK model describe the observed theophylline concentration-time profiles, and does baseline weight explain enough of the variability in clearance and volume to include as a covariate?
+
+The dataset contains 12 individuals. Each individual receives a single oral dose and has serial plasma concentrations collected over approximately 24 hours. Baseline body weight is available for each individual. This is a rich, small dataset, so it is well suited to illustrating a full workflow in a book chapter. In a larger clinical programme, the same steps would be repeated with more formal data standards, a longer model development log, and more extensive qualification.
+
+## Data Preparation
+
+The `xgxr::nlmixr_theo_sd` dataset is nearly ready for nlmixr2. Dose rows use `EVID = 101`, so the first step maps any positive event identifier to a standard dose event (`EVID = 1`). Dose rows are marked with `MDV = 1`, observation rows with `MDV = 0`, and dose-row `DV` values are set to `NA`.
+
+```{r}
+#| label: pk-case-prepare-data
+
+# Start from the xgxr version of the theophylline single-dose data.
+theo_raw <- xgxr::nlmixr_theo_sd
+
+# Convert to a conventional nlmixr2 event format.
+theo_data <- theo_raw |>
+  mutate(
+    # Any positive EVID in this dataset is a dosing event.
+    EVID = ifelse(EVID > 0, 1L, 0L),
+    # Dosing records should not contribute to the likelihood.
+    MDV = ifelse(EVID == 1L, 1L, 0L),
+    # Concentration is missing on dose rows.
+    DV = ifelse(EVID == 1L, NA_real_, DV),
+    # Dose into depot, observe from central concentration.
+    CMT = ifelse(EVID == 1L, 1L, 2L)
+  ) |>
+  arrange(ID, TIME, EVID)
+
+# Show the first records so readers can see doses and observations together.
+kable(head(theo_data, 14))
+```
+
+The first data audit should be tabular and boring. Count subjects, observations, dose rows, and the observed concentration range before plotting. These summaries catch a surprising number of problems: missing dose rows, unexpected negative concentrations, or a different number of subjects than expected.
+
+```{r}
+#| label: pk-case-data-audit
+
+# Separate observations from dose records for summaries and plotting.
+theo_obs <- theo_data |>
+  filter(EVID == 0, MDV == 0)
+
+# Derive subject-level dosing information for labels and exploratory grouping.
+subject_dose <- theo_data |>
+  filter(EVID == 1) |>
+  group_by(ID) |>
+  summarise(
+    dose = first(AMT),
+    wt = first(WT),
+    dose_per_kg = dose / wt,
+    .groups = "drop"
+  )
+
+# Join subject-level dose information back to observation records.
+theo_obs <- theo_obs |>
+  left_join(subject_dose, by = "ID") |>
+  mutate(
+    # Tertiles are only for exploratory grouping in this small example.
+    dose_group = cut(
+      dose,
+      breaks = quantile(dose, probs = seq(0, 1, length.out = 4)),
+      include.lowest = TRUE,
+      labels = c("lower dose", "middle dose", "higher dose")
+    )
+  )
+
+data.frame(
+  n_subjects = n_distinct(theo_data$ID),
+  n_doses = sum(theo_data$EVID == 1),
+  n_observations = nrow(theo_obs),
+  time_min = min(theo_obs$TIME),
+  time_max = max(theo_obs$TIME),
+  dv_min = min(theo_obs$DV, na.rm = TRUE),
+  dv_max = max(theo_obs$DV, na.rm = TRUE)
+) |>
+  kable(digits = 2)
+```
+
+## Exploratory Analysis with xgxr
+
+Exploratory analysis should answer practical modelling questions before estimation begins. Are all subjects dosed once? Are the sampling times aligned? Is the concentration-time shape compatible with a one-compartment oral model? Is there an obvious relationship between body weight and exposure? The `xgxr` package is useful here because it wraps common PK graphics in readable scales and pharmacometric conventions.
+
+The data map shows dose and observation records by subject. In this dataset, all subjects have a dose at time zero and a similar sampling schedule afterward. In a real study, this plot often reveals missing doses, unexpected observation windows, or records assigned to the wrong compartment.
+
+```{r}
+#| label: pk-case-data-map
+#| fig-cap: "Dose and concentration observation records by subject."
+
+# Classify records so doses and observations have different symbols.
+data_map <- theo_data |>
+  mutate(
+    event_type = ifelse(EVID == 1, "Dose", "PK observation"),
+    event_type = factor(event_type, levels = c("Dose", "PK observation")),
+    ID_f = factor(ID, levels = sort(unique(ID))),
+    # Offset points slightly so dose and observation symbols at time zero separate.
+    y_pos = as.numeric(ID_f) + ifelse(event_type == "Dose", -0.15, 0.15)
+  )
+
+# Build horizontal subject tracks.
+subject_range <- data_map |>
+  group_by(ID_f) |>
+  summarise(
+    y_mid = first(as.numeric(ID_f)),
+    t_min = min(TIME),
+    t_max = max(TIME),
+    .groups = "drop"
+  )
+
+ggplot(data_map, aes(x = TIME, y = y_pos)) +
+  geom_segment(
+    data = subject_range,
+    aes(x = t_min, xend = t_max, y = y_mid, yend = y_mid),
+    inherit.aes = FALSE,
+    colour = "grey80"
+  ) +
+  geom_point(aes(colour = event_type, shape = event_type), size = 2) +
+  scale_y_continuous(
+    breaks = seq_along(levels(data_map$ID_f)),
+    labels = levels(data_map$ID_f)
+  ) +
+  xgx_scale_x_time_units(units_dataset = "hours", units_plot = "hours") +
+  labs(x = "Time (hours)", y = "Subject", colour = "Record", shape = "Record") +
+  xgx_annotate_status("DRAFT")
+```
+
+The next plot overlays individual concentration-time profiles on a semi-log scale. A roughly log-linear terminal phase is consistent with first-order elimination. The rise to peak concentration and subsequent decline support a first-order absorption model. The scatter between individuals suggests between-subject variability, which the model will represent with ETAs.
+
+```{r}
+#| label: pk-case-individual-profiles
+#| fig-cap: "Individual theophylline concentration-time profiles."
+
+ggplot(theo_obs, aes(x = TIME, y = DV, group = ID)) +
+  geom_line(colour = "grey55", linewidth = 0.4, alpha = 0.8) +
+  geom_point(aes(colour = dose_group), size = 1.8) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = "hours", units_plot = "hours") +
+  labs(
+    x = "Time after dose (hours)",
+    y = "Theophylline concentration",
+    colour = "Dose group"
+  ) +
+  xgx_annotate_status("DRAFT")
+```
+
+Group summaries should not replace the individual profiles, but they are useful for seeing the central tendency. `xgx_geom_ci()` computes a geometric mean and confidence interval at each time point. With only 12 subjects, the intervals are descriptive rather than definitive.
+
+```{r}
+#| label: pk-case-xgxr-ci-profile
+#| fig-cap: "Geometric mean concentration-time profile with 95% confidence intervals."
+
+ggplot(theo_obs, aes(x = TIME, y = DV, group = 1)) +
+  xgx_geom_ci(conf_level = 0.95) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = "hours", units_plot = "hours") +
+  labs(x = "Time after dose (hours)", y = "Theophylline concentration") +
+  xgx_annotate_status("DRAFT")
+```
+
+Finally, inspect body weight. Because clearance and volume often scale with body size, weight is a plausible covariate before looking at the model fit. The small sample size limits what can be concluded graphically, but the weight range is wide enough that including allometric scaling is sensible.
+
+```{r}
+#| label: pk-case-weight-exploration
+#| fig-cap: "Observed exposure summaries by baseline body weight."
+
+# Compute simple noncompartmental-style summaries for exploratory plotting.
+subject_summary <- theo_obs |>
+  group_by(ID, WT, dose, dose_per_kg) |>
+  summarise(
+    cmax = max(DV),
+    tmax = TIME[which.max(DV)][1],
+    .groups = "drop"
+  )
+
+ggplot(subject_summary, aes(x = WT, y = cmax)) +
+  geom_point(aes(size = dose, colour = dose_per_kg), alpha = 0.85) +
+  geom_smooth(method = "loess", se = FALSE, linewidth = 0.7) +
+  labs(
+    x = "Baseline weight (kg)",
+    y = "Observed Cmax",
+    size = "Dose",
+    colour = "Dose / kg"
+  ) +
+  xgx_annotate_status("DRAFT")
+```
+
+## Model Specification
+
+The base model is a one-compartment oral absorption model. The dose enters a depot compartment, first-order absorption moves drug into the central compartment, and first-order elimination removes drug from the central compartment. Clearance and volume are allometrically scaled by body weight. In a larger analysis, one might compare models with and without estimated weight effects; here, allometric scaling is included because it is biologically plausible and avoids treating a 55 kg and an 86 kg subject as identical.
+
+```{r}
+#| label: pk-case-model-function
+
+theo_1cmt_model <- function() {
+  ini({
+    # Absorption rate constant, clearance, and volume are estimated on log scale.
+    tka <- log(1.2)
+    tcl <- log(0.04)
+    tv <- log(0.5)
+
+    # Between-subject variability terms.
+    eta.ka ~ 0.2
+    eta.cl ~ 0.1
+    eta.v ~ 0.1
+
+    # Proportional residual error.
+    prop.sd <- 0.15
+  })
+  model({
+    # Individual parameters with allometric weight effects.
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl) * (WT / 70)^0.75
+    v <- exp(tv + eta.v) * (WT / 70)
+
+    # Oral absorption into the central compartment.
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl * central
+
+    # Concentration and residual error model.
+    cp <- central / v
+    cp ~ prop(prop.sd)
+  })
+}
+```
+
+The model is fitted with FOCEI. For this rich, small dataset the fit runs quickly, and FOCEI directly provides standard goodness-of-fit quantities such as CWRES.
+
+```{r}
+#| label: pk-case-fit-model
+
+fit_theo <- nlmixr(
+  theo_1cmt_model,
+  theo_data,
+  est = "focei",
+  control = foceiControl(
+    # Suppress iteration printing in the rendered book.
+    print = 0,
+    # Keep the example bounded if an environment behaves unexpectedly.
+    maxOuterIterations = 20
+  )
+)
+
+# Objective function value is useful for comparing nested or related models.
+fit_theo$objf
+```
+
+## Parameter Estimates
+
+The fitted fixed effects are reported on both estimation and natural scales. `nlmixr2` provides this table directly in `parFixedDf`, including back-transformed estimates for log-scale parameters.
+
+```{r}
+#| label: pk-case-parameter-table
+
+parameter_table <- fit_theo$parFixedDf |>
+  as.data.frame() |>
+  tibble::rownames_to_column("parameter")
+
+kable(parameter_table, digits = 3)
+```
+
+The covariance matrix of random effects gives the estimated between-subject variability. It is useful to report variances for modelling and coefficients of variation for communication.
+
+```{r}
+#| label: pk-case-variability-table
+
+omega_diag <- diag(fit_theo$omega)
+
+variability_table <- data.frame(
+  eta = names(omega_diag),
+  variance = as.numeric(omega_diag),
+  cv_percent = 100 * sqrt(exp(as.numeric(omega_diag)) - 1),
+  row.names = NULL
+)
+
+kable(variability_table, digits = 3)
+```
+
+For this case study, the absorption rate constant has the largest uncertainty and highest between-subject variability. That is unsurprising because absorption is informed mainly by the early samples around the rising phase and peak.
+
+## Standard Model Diagnostics
+
+The fit object can be converted to a data frame with one row per observation. This data frame contains observations, population predictions, individual predictions, residuals, conditional weighted residuals, and individual parameter values. These are the quantities described in @sec-model-diagnostics.
+
+```{r}
+#| label: pk-case-fit-data-frame
+
+fit_df <- as.data.frame(fit_theo)
+
+# Show the diagnostic columns most often used in standard plots.
+kable(
+  head(fit_df[, c("ID", "TIME", "DV", "PRED", "IPRED", "CWRES", "WT")]),
+  digits = 3
+)
+```
+
+Population predictions (`PRED`) assess whether the fixed-effect model and covariates describe the average trend. Individual predictions (`IPRED`) assess whether the model can describe each subject after empirical Bayes estimates are included. Both plots should be inspected; a good IPRED plot cannot rescue a biased population model if the random effects are doing all the work.
+
+```{r}
+#| label: pk-case-prediction-diagnostics
+#| fig-cap: "Observed concentrations versus population and individual predictions."
+
+# Build long-format data so PRED and IPRED appear in separate facets.
+pred_long <- bind_rows(
+  fit_df |> transmute(type = "Population prediction", prediction = PRED, DV = DV),
+  fit_df |> transmute(type = "Individual prediction", prediction = IPRED, DV = DV)
+)
+
+ggplot(pred_long, aes(x = prediction, y = DV)) +
+  geom_point(alpha = 0.65) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "firebrick") +
+  geom_smooth(method = "loess", se = FALSE, linewidth = 0.7) +
+  facet_wrap(~type) +
+  labs(x = "Model prediction", y = "Observed concentration") +
+  xgx_annotate_status("DRAFT")
+```
+
+CWRES should be centred around zero without a trend over time or prediction. A fan shape versus prediction suggests residual error misspecification; a time trend suggests structural bias, such as a missing distribution phase or an absorption model that is too simple.
+
+```{r}
+#| label: pk-case-cwres-diagnostics
+#| fig-cap: "Conditional weighted residuals versus time and prediction."
+
+# Put the two residual diagnostics in long format for faceting.
+cwres_long <- bind_rows(
+  fit_df |> transmute(x_name = "Time", x_value = TIME, CWRES = CWRES),
+  fit_df |> transmute(x_name = "Population prediction", x_value = PRED, CWRES = CWRES)
+)
+
+# Reference lines: zero should be solid, +/-2 should be dashed.
+residual_reference <- data.frame(
+  yintercept = c(-2, 0, 2),
+  line_type = c("dashed", "solid", "dashed")
+)
+
+ggplot(cwres_long, aes(x = x_value, y = CWRES)) +
+  geom_hline(
+    data = residual_reference,
+    aes(yintercept = yintercept, linetype = line_type),
+    colour = "grey40"
+  ) +
+  geom_point(alpha = 0.65) +
+  geom_smooth(method = "loess", se = FALSE, linewidth = 0.7) +
+  facet_wrap(~x_name, scales = "free_x") +
+  scale_linetype_identity() +
+  labs(x = NULL, y = "CWRES") +
+  xgx_annotate_status("DRAFT")
+```
+
+Residual distributions complement the scatter plots. Under a well-specified continuous-data model, CWRES should be approximately standard normal. With only 132 observations, small deviations are not surprising; the focus is on strong skew, heavy tails, or isolated extreme observations.
+
+```{r}
+#| label: pk-case-cwres-distribution
+#| fig-cap: "CWRES histogram and normal Q-Q plot."
+
+# Histogram with a normal reference density.
+ggplot(fit_df, aes(x = CWRES)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 18, fill = "grey85", colour = "white") +
+  stat_function(fun = dnorm, colour = "firebrick", linewidth = 0.8) +
+  labs(x = "CWRES", y = "Density") +
+  xgx_annotate_status("DRAFT")
+
+# Q-Q plot against the standard normal distribution.
+ggplot(fit_df, aes(sample = CWRES)) +
+  stat_qq(alpha = 0.65) +
+  stat_qq_line(colour = "firebrick") +
+  labs(x = "Theoretical quantile", y = "Observed CWRES quantile") +
+  xgx_annotate_status("DRAFT")
+```
+
+## Individual Fits
+
+Individual fits are especially important in a small rich dataset. `augPred()` evaluates the model on a denser time grid for each subject, producing smooth population and individual prediction curves in addition to the observed concentrations.
+
+```{r}
+#| label: pk-case-augpred
+#| fig-cap: "Augmented population and individual predictions by subject."
+
+# Evaluate model predictions on a smooth grid for each individual.
+augmented <- augPred(fit_theo, length.out = 60) |>
+  as.data.frame()
+
+# The dependent variable column name is model-dependent; identify it programmatically.
+dv_col <- setdiff(names(augmented), c("id", "time", "ind", "Endpoint"))[1]
+
+# Split observed points from prediction curves.
+aug_obs <- augmented |>
+  filter(ind == "Observed")
+
+aug_pred <- augmented |>
+  filter(ind != "Observed")
+
+ggplot() +
+  geom_line(
+    data = aug_pred,
+    aes(x = time, y = .data[[dv_col]], colour = ind, linetype = ind),
+    linewidth = 0.5
+  ) +
+  geom_point(
+    data = aug_obs,
+    aes(x = time, y = .data[[dv_col]]),
+    size = 1.2
+  ) +
+  facet_wrap(~id, ncol = 4) +
+  labs(x = "Time after dose (hours)", y = "Concentration", colour = NULL, linetype = NULL) +
+  xgx_annotate_status("DRAFT")
+```
+
+These panels show the practical meaning of the ETAs. The population curve is the prediction for a typical individual with that subject's weight, while the individual curve uses that subject's empirical Bayes estimates. Large gaps between the two indicate subjects whose profiles require substantial individual deviation from the population mean.
+
+## Simulation-Based Diagnostics and VPC
+
+The standard residual diagnostics rely on a linearisation of the model. Simulation-based diagnostics compare the observed data with the full predictive distribution. `addNpde()` adds EPRED, NPD, NPDE, PD, and related columns to the fit object. The number of simulations is kept small here for rendering speed; a report-quality analysis would use more simulations.
+
+```{r}
+#| label: pk-case-add-npde
+
+# Add simulation-based diagnostic quantities to the fit object.
+fit_theo_npde <- addNpde(fit_theo, nsim = 20)
+
+npde_df <- as.data.frame(fit_theo_npde)
+
+kable(
+  head(npde_df[, c("ID", "TIME", "DV", "EPRED", "NPD", "NPDE", "PD")]),
+  digits = 3
+)
+```
+
+For graphical diagnostics, @sec-model-diagnostics recommends NPD over NPDE because the decorrelation step in NPDE can obscure time trends. In this case study, NPD versus time and NPD versus prediction should look broadly centred around zero.
+
+```{r}
+#| label: pk-case-npd-plots
+#| fig-cap: "Simulation-based NPD diagnostics."
+
+npd_long <- bind_rows(
+  npde_df |> transmute(x_name = "Time", x_value = TIME, NPD = NPD),
+  npde_df |> transmute(x_name = "Expected population prediction", x_value = EPRED, NPD = NPD)
+)
+
+ggplot(npd_long, aes(x = x_value, y = NPD)) +
+  geom_hline(
+    data = residual_reference,
+    aes(yintercept = yintercept, linetype = line_type),
+    colour = "grey40"
+  ) +
+  geom_point(alpha = 0.65) +
+  geom_smooth(method = "loess", se = FALSE, linewidth = 0.7) +
+  facet_wrap(~x_name, scales = "free_x") +
+  scale_linetype_identity() +
+  labs(x = NULL, y = "NPD") +
+  xgx_annotate_status("DRAFT")
+```
+
+The visual predictive check asks whether simulated data from the fitted model reproduce the central tendency and variability of the observed concentrations. Again, the simulation count is small for the book build.
+
+```{r}
+#| label: pk-case-vpc
+#| fig-cap: "Visual predictive check for the theophylline model."
+
+vpcPlot(
+  fit_theo,
+  n = 20,
+  log_y = TRUE
+) +
+  labs(title = "Theophylline VPC") +
+  xgx_annotate_status("DRAFT")
+```
+
+## Covariate Interpretation
+
+The fitted model uses fixed allometric effects: clearance scales with $(WT/70)^{0.75}$ and volume scales with $(WT/70)^1$. The fitted typical values can be used to show what that means over the observed weight range.
+
+```{r}
+#| label: pk-case-covariate-effects
+#| fig-cap: "Allometric effects of weight on typical clearance and volume."
+
+# Pull fixed effects onto the natural scale.
+fixed_est <- fit_theo$parFixedDf[, "Estimate"]
+typical_ka <- unname(exp(fixed_est["tka"]))
+typical_cl <- unname(exp(fixed_est["tcl"]))
+typical_v <- unname(exp(fixed_est["tv"]))
+
+# Evaluate the typical model across the observed weight range.
+weight_effects <- data.frame(
+  WT = seq(min(theo_data$WT), max(theo_data$WT), length.out = 100)
+) |>
+  mutate(
+    CL = typical_cl * (WT / 70)^0.75,
+    V = typical_v * (WT / 70)
+  )
+
+ggplot(weight_effects, aes(x = WT)) +
+  geom_line(aes(y = CL, colour = "Clearance")) +
+  geom_line(aes(y = V, colour = "Volume")) +
+  labs(x = "Weight (kg)", y = "Typical parameter value", colour = "Parameter") +
+  xgx_annotate_status("DRAFT")
+```
+
+This plot is not a covariate search. The exponents were fixed a priori. In a real analysis with a larger dataset, one might compare fixed allometry, estimated allometry, and no allometry, and then examine residual ETA-covariate relationships after each model.
+
+```{r}
+#| label: pk-case-eta-covariate-check
+#| fig-cap: "Empirical Bayes estimates versus baseline weight."
+
+# Extract empirical Bayes estimates and merge them with subject covariates.
+eta_df <- as.data.frame(fit_theo$eta) |>
+  mutate(ID = as.integer(as.character(ID))) |>
+  left_join(subject_dose |> select(ID, wt), by = "ID")
+
+# Inspect whether remaining ETAs show an obvious residual weight trend.
+eta_long <- bind_rows(
+  eta_df |> transmute(ID, wt, eta = "eta.ka", value = eta.ka),
+  eta_df |> transmute(ID, wt, eta = "eta.cl", value = eta.cl),
+  eta_df |> transmute(ID, wt, eta = "eta.v", value = eta.v)
+)
+
+ggplot(eta_long, aes(x = wt, y = value)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_point(alpha = 0.8) +
+  geom_smooth(method = "loess", se = FALSE, linewidth = 0.7) +
+  facet_wrap(~eta, scales = "free_y") +
+  labs(x = "Weight (kg)", y = "Empirical Bayes estimate") +
+  xgx_annotate_status("DRAFT")
+```
+
+ETA-covariate plots are individual-based diagnostics, so shrinkage matters. If shrinkage is high, EBEs are pulled toward zero and these plots can falsely suggest that no covariate relationship remains. In this fit, the shrinkage values in `parFixedDf` are small for clearance and volume, so the plots are still useful as a qualitative check.
+
+## Exposure Simulations
+
+Finally, use the fitted fixed effects to simulate typical concentration profiles for several weights after a common oral dose. This is the bridge from parameter estimation to clinical interpretation. The simulation below keeps ETAs at zero and changes only body weight.
+
+```{r}
+#| label: pk-case-exposure-simulation
+#| fig-cap: "Typical concentration profiles after a common oral dose across body weights."
+
+# Define a typical-subject rxode2 simulation model.
+typical_sim_model <- rxode2({
+  d/dt(depot) <- -ka * depot
+  d/dt(central) <- ka * depot - cl * central
+  cp <- central / v
+})
+
+# Use a common oral dose and dense sampling over 24 hours.
+sim_event <- et(time = seq(0, 24, by = 0.25)) |>
+  et(amt = 5)
+
+# Simulate typical profiles for three representative weights.
+scenario_profiles <- lapply(c(55, 70, 85), function(wt) {
+  scenario_parameters <- c(
+    ka = typical_ka,
+    cl = typical_cl * (wt / 70)^0.75,
+    v = typical_v * (wt / 70)
+  )
+
+  rxSolve(typical_sim_model, sim_event, params = scenario_parameters) |>
+    as.data.frame() |>
+    mutate(WT = wt)
+})
+
+scenario_df <- bind_rows(scenario_profiles)
+
+ggplot(scenario_df, aes(x = time, y = cp, colour = factor(WT))) +
+  geom_line(linewidth = 0.8) +
+  labs(x = "Time after dose (hours)", y = "Typical concentration", colour = "Weight (kg)") +
+  xgx_annotate_status("DRAFT")
+```
+
+The same simulations can be reduced to exposure summaries. Here we compute Cmax, Tmax, and AUC from 0 to 24 hours using the trapezoidal rule.
+
+```{r}
+#| label: pk-case-exposure-summary
+
+exposure_summary <- scenario_df |>
+  group_by(WT) |>
+  summarise(
+    cmax = max(cp),
+    tmax = time[which.max(cp)][1],
+    auc_0_24 = sum(diff(time) * (head(cp, -1) + tail(cp, -1)) / 2),
+    .groups = "drop"
+  )
+
+kable(exposure_summary, digits = 3)
+```
+
+These summaries should be interpreted as typical predictions, not individual therapeutic recommendations. They ignore uncertainty in the fixed effects, between-subject variability, residual variability, adherence, and assay error. Their role in this case study is to demonstrate how a fitted model becomes a simulation engine.
+
+## Case Study Conclusions
+
+This case study illustrates a complete, executable population PK workflow:
+
+1. The data audit confirmed 12 subjects, one oral dose per subject, and rich sampling through 24 hours.
+2. `xgxr` exploratory graphics showed a plausible first-order oral absorption and elimination profile.
+3. A one-compartment oral absorption model with allometric weight scaling fit successfully with FOCEI.
+4. Standard diagnostics covered observations versus PRED/IPRED, CWRES versus time and prediction, residual distribution, and individual fits.
+5. Simulation-based diagnostics used `addNpde()` and a VPC to compare observations against the model's predictive distribution.
+6. The final model was used to simulate typical exposure differences across body weights.
+
+The broader lesson is procedural. Exploratory analysis should happen before fitting and should use raw data, not model output. Diagnostics should happen after fitting and should distinguish population-level checks from individual-level checks. Simulations should come last, after the model has passed enough checks to justify using it as a generator of future concentration profiles.
+
+## Further Reading
+
+@sec-exploratory-analysis covers `xgxr`-based exploratory graphics in more detail. @sec-model-diagnostics explains PRED, IPRED, CWRES, NPD, NPDE, VPCs, and individual fit plots. For the nlmixr2 theophylline example and the role of R as a bridge into pharmacometrics, see @Fidler2021.
