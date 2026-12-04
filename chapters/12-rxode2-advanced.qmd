@@ -2,11 +2,11 @@
 
 Chapters 5–11 introduced `rxode2`'s model language and core simulation workflow. This chapter covers the capabilities that become important as models and workflows grow in complexity, organised into three themes:
 
-1.  **Extending the model language** — user-defined functions and model piping let you build reusable, composable models
-2.  **Advanced simulation control** — adaptive event tables, output management, and performance profiling
-3.  **Ecosystem integration** — connecting `rxode2` to `dplyr`, `data.table`, `targets`, and `future`
+1.  **Extending the model language** — user-defined functions, delay differential equations, random numbers drawn inside the model, and editing models with pipes
+2.  **Advanced simulation control** — dosing decided inside the model, split doses, output management, and performance profiling
+3.  **Ecosystem integration** — connecting `rxode2` to `dplyr`, `data.table`, `targets`, and `future`, and shipping compiled models in an R package
 
-Debugging, model diagnostics, parallelization basics, and memory management are covered alongside the solver itself in @sec-debugging and @sec-performance-optimization.
+Debugging, model diagnostics, parallelization basics, and memory management are covered alongside the solver itself in @sec-debugging and @sec-rxode2-performance.
 
 ## Custom Functions in Models
 
@@ -18,7 +18,7 @@ Debugging, model diagnostics, parallelization basics, and memory management are 
 | R-to-C conversion (`rxFun()`) | Fast | Multi-threaded | Production models, estimation |
 | Direct C function (`rxFun()`) | Fastest | Multi-threaded | Maximum performance |
 
-: UDF approaches in rxode2 {#tbl-udf-approaches}
+: UDF approaches in rxode2
 
 All approaches require the function to be defined outside the `rxode2({...})` call, they can't be used inline.
 
@@ -49,9 +49,9 @@ mod <- rxode2({
   effect = Emax * sigmoid(cp, EC50, hill)
 })
 
-ev <- et(amt = 1000) %>% et(seq(0, 24, by = 0.5))
+ev <- et(amt = 1000) |> et(seq(0, 24, by = 0.5))
 sim <- rxSolve(mod, ev)
-plot(sim, effect ~ time)
+plot(sim, effect)
 ```
 
 ::: callout-warning
@@ -110,7 +110,7 @@ mod <- rxode2({
   effect = Emax * sigmoid(cp, EC50, hill)
 })
 
-ev <- et(amt = 1000) %>% et(seq(0, 24, by = 0.5))
+ev <- et(amt = 1000) |> et(seq(0, 24, by = 0.5))
 sim <- rxSolve(mod, ev)
 ```
 
@@ -119,10 +119,10 @@ sim <- rxSolve(mod, ev)
 
 Not all R functions can be converted to C. The function must:
 
--   Accept a fixed number of arguments (no `...` / varargs)
--   Take single numeric values as inputs and return a single numeric value
--   Use only basic arithmetic, `if`/`else`, and assignments - no `for` loops, `lapply`, or calls to other R packages
--   Any nested user functions must be converted to C first (call `rxFun()` on them before the outer function)
+- Accept a fixed number of arguments (no `...` / varargs)
+- Take single numeric values as inputs and return a single numeric value
+- Use only basic arithmetic, `if`/`else`, and assignments - no `for` loops, `lapply`, or calls to other R packages
+- Any nested user functions must be converted to C first (call `rxFun()` on them before the outer function)
 
 If the function contains explicit `return()` statements, `rxFun()` will still convert it to C, but optimized analytical derivatives will not be generated, and `rxode2` will fall back to numerical finite differences instead, which isn't as fast and efficient.
 :::
@@ -287,7 +287,7 @@ mod <- rxode2({
   inhibition = imax_model(cp, 0.9, 5)
 })
 
-ev <- et(amt = 1000) %>% et(seq(0, 24, by = 0.5))
+ev <- et(amt = 1000) |> et(seq(0, 24, by = 0.5))
 sim <- rxSolve(mod, ev)
 ```
 
@@ -297,332 +297,403 @@ sim <- rxSolve(mod, ev)
 Place your reusable functions in a separate R script (e.g., `pd_functions.R`) and load them with `source("pd_functions.R")` before defining your model. Call `rxFun()` on each function in the sourced script so they are compiled once and available for all subsequent models. This keeps your modeling code clean and promotes reuse across projects. It's just the right thing to do.
 :::
 
-<!-- ## Modifying Models with Pipes -->
-
-<!-- `rxode2` supports modifying models interactively using the native R pipe `|>`. Rather than rewriting a model from scratch, you can pipe an existing model through `ini()` to adjust parameters, `model()` to change equations, `rxRename()` to rename variables, and `rxAppendModel()` to combine models. This is especially useful for: -->
+## Delay Differential Equations
 
-<!-- -   Sensitivity analyses (vary one parameter at a time) -->
-<!-- -   Building hierarchical model families (simple → complex) -->
-<!-- -   Adding covariates or PD components to a base PK model -->
-<!-- -   Sharing a base model across projects and customizing per analysis -->
+Some systems respond to the value a state had some time ago rather than its current value: delayed feedback in hormone or cell-population models, for example. `delay(state, tau)` returns the value of an ODE state at time `t - tau`, which turns the model into a delay differential equation (DDE); the semantics match the `delay()` function of Monolix. The delay can be a constant, a parameter, a covariate, or any model expression. Before integration starts, the state's initial condition is used as its history.
 
-<!-- These functions operate on **UI-style models** --- models defined as an R function containing `ini({...})` and `model({...})` blocks (the same syntax used with `nlmixr2` for fitting). A minimal base model looks like this: -->
+A classic example is the delayed logistic (Hutchinson) equation, in which a population grows towards its carrying capacity `K` but crowding acts with a lag `tau`:
 
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- library(rxode2) -->
+```{r}
+#| eval: false
+library(ggplot2)
 
-<!-- one_cmt <- function() { -->
-<!--   ini({ -->
-<!--     tka <- 0.5    # log ka -->
-<!--     tcl <- 1      # log CL -->
-<!--     tv  <- 3      # log V -->
-<!--     eta.ka ~ 0.1 -->
-<!--     eta.cl ~ 0.04 -->
-<!--     eta.v  ~ 0.09 -->
-<!--   }) -->
-<!--   model({ -->
-<!--     ka <- exp(tka + eta.ka) -->
-<!--     cl <- exp(tcl + eta.cl) -->
-<!--     v  <- exp(tv  + eta.v) -->
-<!--     d/dt(depot)   = -ka * depot -->
-<!--     d/dt(central) =  ka * depot - cl/v * central -->
-<!--     cp <- central / v -->
-<!--   }) -->
-<!-- } -->
-<!-- ``` -->
-
-<!-- All examples below use `one_cmt` as the starting point. -->
+hutch <- rxode2({
+  N(0) = 2
+  d/dt(N) = r * N * (1 - delay(N, tau) / K)
+})
 
-<!-- ### Modifying Parameter Estimates with `ini()` -->
+ev <- et(seq(0, 60, by = 0.5))
 
-<!-- #### Changing values -->
+sims <- lapply(c(0.5, 2.5, 3.5), function(tau) {
+  s <- as.data.frame(rxSolve(hutch, ev, params = c(r = 0.5, K = 10, tau = tau)))
+  s$delay <- paste("tau =", tau)
+  s
+})
+
+ggplot(do.call(rbind, sims), aes(time, N)) +
+  geom_line() +
+  facet_wrap(~delay) +
+  theme_bw()
+```
+
+The lag changes the behaviour qualitatively. With `r * tau` = 0.25 the population rises smoothly to `K`; with 1.25 it overshoots and settles in damped oscillations; above π/2 (here 1.75) the oscillations no longer die out.
+
+Delayed states are interpolated from the solver's dense output, so rxode2 solves delay models along a dense path: by default it uses the dense composite method `"dop853+ros4"` and caps the step size at the smallest delay. Leave `method` at its default for these models.
 
-<!-- Pass named arguments to `ini()` to update initial estimates. Multiple parameters can be changed in a single call: -->
+## Random Numbers Inside Models
+
+`rxode2` models can draw random numbers while they are solved, with `rxnorm()`, `rxunif()`, `rxexp()`, `rxbinom()`, `rxpois()` and the other `rx*` generators (see `?rxnorm`). This is useful for stochastic events that are part of the simulated trial, such as dropout, missed doses, or categorical outcomes, without post-processing the output in R. The draws use rxode2's own generator, which seeds each subject separately, so the results do not depend on the number of cores.
 
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Update two population parameters -->
-<!-- mod <- one_cmt |> ini(tcl = 1.5, tv = 3.5) -->
+A draw is made every time its line is evaluated, so `u = rxunif()` gives a new value at every output time. To draw once per subject, make the draw inside an `if` that is only true at the start. A variable that is assigned only inside an `if` is *sticky*: instead of being reset at each evaluation, it keeps its previous value for the same subject, and is only reset when a new subject starts.
+
+```{r}
+#| eval: false
+dropout_mod <- rxode2({
+  CL = 10; V = 80
+  d/dt(central) = -CL / V * central
+  cp = central / V
+
+  # Time to dropout, drawn once per subject (exponential, mean 50 h)
+  if (t == 0) {
+    t_drop = rxexp(0.02)
+  }
+  dropped = (t > t_drop)
+})
+
+rxSetSeed(42)
+ev  <- et(id = 1:200) |> et(amt = 100) |> et(seq(0, 96, by = 24))
+sim <- rxSolve(dropout_mod, ev)
+```
+
+`t_drop` is constant within each subject, and `dropped` switches from 0 to 1 at the first output time after it.
+
+### Re-drawing Random Effects with `simeta()`
+
+In a function-style model with an `ini()` block, `simeta()` re-draws all of the current subject's random effects from omega, and `simeps()` re-draws the residual errors from sigma. Combined with a `while` loop, this gives rejection sampling, for example to truncate a distribution to a plausible range:
+
+```{r}
+#| eval: false
+wt_mod <- function() {
+  ini({
+    eta.wt ~ 0.25
+  })
+  model({
+    wt <- 70 * exp(eta.wt)
+    i <- 0
+    while ((wt < 50) || (wt > 100)) {
+      i <- i + 1
+      if (i > 100) break   # guard against an endless loop
+      simeta()
+      wt <- 70 * exp(eta.wt)
+    }
+  })
+}
+
+sim <- rxSolve(wt_mod, et(seq(0, 24, by = 4), id = 1:100), seed = 1234)
+range(sim$wt)   # all within 50-100 kg
+```
+
+::: callout-warning
+## `simeta()` in ODE models (rxode2 5.1.8)
 
-<!-- # Equivalently, use a block -->
-<!-- mod <- one_cmt |> -->
-<!--   ini({ -->
-<!--     tcl <- 1.5 -->
-<!--     tv  <- 3.5 -->
-<!--   }) -->
-<!-- ``` -->
-
-<!-- #### Fixing and unfixing parameters -->
-
-<!-- `fix()` locks a parameter to a constant so it is not estimated during fitting. `unfix` releases it: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Fix tka to its current value -->
-<!-- mod_fixed <- one_cmt |> ini(tka = fix) -->
+In the current CRAN release, rejection sampling with `simeta()` works as shown only in models without ODEs. In a model with ODEs, only the first `simeta()` call gives new values and later calls repeat it, so a subject who is still out of range after one redraw stays out of range (the `break` guard ends the loop). This is fixed in the development version of rxode2. Until then, for ODE models, draw the truncated parameters in R and pass them with `params` or `iCov`.
+:::
+
+### Reproducibility
+
+`rxSolve(..., seed = )` and `set.seed()` make a simulation reproducible: when rxode2's generator has not been seeded, its seeds are drawn from R's random number stream. Calling `rxSetSeed()` once seeds rxode2's generator directly, which also avoids the small chance that two separately seeded simulations end up with the same seed. `rxWithSeed(seed, code)` runs `code` with a given seed and then restores the previous random number state.
 
-<!-- # Fix to a specific value -->
-<!-- mod_fixed2 <- one_cmt |> ini(tka = fix(0.45)) -->
+## Modifying Models with Pipes {#sec-rxode2-piping}
 
-<!-- # Unfix, keeping the estimate that was set when fixing -->
-<!-- mod_free <- mod_fixed2 |> ini(tka = unfix) -->
-
-<!-- # Unfix and set a new estimate simultaneously -->
-<!-- mod_free2 <- mod_fixed2 |> ini(tka = unfix(0.6)) -->
-<!-- ``` -->
+Models written as a function with `ini({...})` and `model({...})` blocks (the form `nlmixr2` uses for fitting) can be changed with the native R pipe `|>` instead of being rewritten. Each step returns a new model, so a base model can be kept intact while variants are built from it for sensitivity analyses, covariate searches, or a PK model extended with a PD component.
 
-<!-- #### Adding bounds -->
+The examples below start from this one-compartment model:
+
+```{r}
+#| eval: false
+library(rxode2)
+
+one_cmt <- function() {
+  ini({
+    tka <- 0.5    # log ka
+    tcl <- 1      # log CL
+    tv  <- 3      # log V
+    eta.ka ~ 0.1
+    eta.cl ~ 0.04
+    eta.v  ~ 0.09
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv  + eta.v)
+    d/dt(depot)   = -ka * depot
+    d/dt(central) =  ka * depot - cl/v * central
+    cp <- central / v
+  })
+}
+```
+
+Every piping step prints a short message describing what it changed (for example, "change initial estimate of `tcl` to `1.5`"), which makes it easy to confirm that the change you intended is the one that was made.
+
+### Changing Initial Estimates with `ini()`
+
+Named arguments, or a block, update initial estimates; several can be changed in one call:
+
+```{r}
+#| eval: false
+mod <- one_cmt |> ini(tcl = 1.5, tv = 3.5)
+
+# The same change written as a block
+mod <- one_cmt |>
+  ini({
+    tcl <- 1.5
+    tv  <- 3.5
+  })
+```
+
+`fix` holds a parameter at a constant value during estimation, and `unfix` releases it:
+
+```{r}
+#| eval: false
+mod_fixed  <- one_cmt |> ini(tka = fix)           # fix at the current value, 0.5
+mod_fixed2 <- one_cmt |> ini(tka = fix(0.45))     # fix at a new value
+mod_free   <- mod_fixed2 |> ini(tka = unfix)      # release, keeping 0.45
+mod_free2  <- mod_fixed2 |> ini(tka = unfix(0.6)) # release with a new estimate
+```
+
+Bounds, which constrain a parameter during estimation, are given as `c(lower, estimate)` or `c(lower, estimate, upper)`:
 
-<!-- Bounds are specified as `c(lower, estimate, upper)` or `c(lower, estimate)`. Bounds are primarily used to constrain parameters during estimation: -->
+```{r}
+#| eval: false
+mod_bounded <- one_cmt |> ini(tka <- c(0, 0.5, 2))
+```
+
+Between-subject variances are changed with `~`, and a covariance between two random effects is added by giving the lower triangle of their block:
+
+```{r}
+#| eval: false
+mod_bsv <- one_cmt |> ini(eta.cl ~ 0.09, eta.v ~ 0.16)
 
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Constrain tka between 0 and 2 -->
-<!-- mod_bounded <- one_cmt |> ini(tka <- c(0, 0.5, 2)) -->
-<!-- ``` -->
-
-<!-- #### Modifying between-subject variability -->
-
-<!-- BSV variances (omega values) are updated with the `~` operator: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Change BSV for CL and V -->
-<!-- mod_bsv <- one_cmt |> ini(eta.cl ~ 0.09, eta.v ~ 0.16) -->
-
-<!-- # Add correlated BSV (full omega block) -->
-<!-- mod_corr <- one_cmt |> -->
-<!--   ini(eta.cl + eta.v ~ c(0.09, -->
-<!--                          0.01, 0.16)) -->
-<!-- ``` -->
-
-<!-- ### Modifying Model Equations with `model()` -->
-
-<!-- #### Replacing a line -->
-
-<!-- When you write a new equation for an existing variable, `model()` replaces that line automatically. Auto-detection recognizes naming conventions: variables prefixed with `tv`, `t`, `pop`, `eta`, `ppv`, etc. are classified as population parameters or BSV terms accordingly. -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Add allometric weight scaling to CL -->
-<!-- mod_wt <- one_cmt |> -->
-<!--   model(cl <- exp(tcl + eta.cl) * (wt / 70)^0.75) -->
-<!-- ``` -->
-
-<!-- Here, `wt` is detected as a covariate (new input), and `tcl` and `eta.cl` remain as before. The `cl` line in the model is replaced in-place. -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Switch from additive to proportional residual error -->
-<!-- # (assuming prop.sd is added to ini block first) -->
-<!-- mod_prop <- one_cmt |> -->
-<!--   ini(prop.sd <- 0.1) |> -->
-<!--   model(cp ~ prop(prop.sd)) -->
-<!-- ``` -->
-
-<!-- #### Removing between-subject variability -->
-
-<!-- Supply the simplified equation and `model()` drops the unused random effect automatically: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Fix absorption to the population value (remove eta.ka) -->
-<!-- mod_fixka <- one_cmt |> -->
-<!--   model(ka <- exp(tka)) -->
-<!-- ``` -->
-
-<!-- `rxode2` detects that `eta.ka` is no longer referenced, removes it from the model, and removes the corresponding entry from the `ini` block. -->
-
-<!-- #### Appending new lines -->
-
-<!-- Use `append = TRUE` to add a line at the end of the model block, or `append = <variable>` to insert it immediately after the line that defines that variable: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Append a simple Emax PD equation -->
-<!-- mod_pd <- one_cmt |> -->
-<!--   model( -->
-<!--     effect <- 100 * cp / (10 + cp), -->
-<!--     append = TRUE -->
-<!--   ) -->
-
-<!-- # Insert a cumulative AUC compartment right after cp is defined -->
-<!-- mod_auc <- one_cmt |> -->
-<!--   model( -->
-<!--     d/dt(auc) = cp, -->
-<!--     append = cp -->
-<!--   ) -->
-<!-- ``` -->
-
-<!-- #### Removing lines -->
-
-<!-- Two equivalent approaches: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Using unary minus -->
-<!-- mod_no_effect <- mod_pd |> model(-effect) -->
-
-<!-- # Using NULL assignment -->
-<!-- mod_no_effect2 <- mod_pd |> model(effect <- NULL) -->
-<!-- ``` -->
-
-<!-- #### Multi-line changes -->
-
-<!-- Pass a block with curly braces to make several changes in one call: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- mod_multi <- one_cmt |> -->
-<!--   model({ -->
-<!--     cl <- exp(tcl + eta.cl) * (wt / 70)^0.75 -->
-<!--     d/dt(auc) = cp -->
-<!--     effect <- 100 * cp / (10 + cp) -->
-<!--   }, append = cp) -->
-<!-- ``` -->
-
-<!-- ::: callout-note -->
-<!-- ## Auto-detection of parameter types -->
-
-<!-- `model()` infers whether a new symbol is a population parameter, a BSV term, or a covariate from its name. Names starting or ending with `eta`, `ppv`, `psv`, `iiv`, `bsv`, or `bpv` are treated as BSV; names starting or ending with `tv`, `t`, `pop`, `err`, `eff`, or `cov` are treated as population parameters; other new names become covariates. You can disable this behaviour with `auto = FALSE`, or configure the patterns globally with `rxSetPipingAuto()`. -->
-<!-- ::: -->
-
-<!-- ### Renaming Parameters with `rxRename()` -->
-
-<!-- `rxRename()` renames variables in both the `ini` and `model` blocks simultaneously, using `newName = oldName` syntax (consistent with `dplyr::rename()`): -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Rename population parameters to a "tv" prefix convention -->
-<!-- mod_renamed <- one_cmt |> -->
-<!--   rxRename(tvka = tka, tvcl = tcl, tvv = tv) -->
-
-<!-- # Rename a BSV term and all its references -->
-<!-- mod_bsv_renamed <- one_cmt |> -->
-<!--   rxRename(ppv.cl = eta.cl) -->
-<!-- ``` -->
-
-<!-- All occurrences in both blocks are updated, so the model remains internally consistent. -->
-
-<!-- ### Combining Models with `rxAppendModel()` -->
-
-<!-- `rxAppendModel()` merges two UI models into one. The second model's `ini` and `model` blocks are appended to the first. Variables shared between the two models (like `cp` in a PK/PD chain) act as the link: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Base PK model -->
-<!-- pk_mod <- function() { -->
-<!--   ini({ -->
-<!--     tka <- 0.5 -->
-<!--     tcl <- 1 -->
-<!--     tv  <- 3 -->
-<!--   }) -->
-<!--   model({ -->
-<!--     ka <- exp(tka) -->
-<!--     cl <- exp(tcl) -->
-<!--     v  <- exp(tv) -->
-<!--     d/dt(depot)   = -ka * depot -->
-<!--     d/dt(central) =  ka * depot - cl/v * central -->
-<!--     cp <- central / v -->
-<!--   }) -->
-<!-- } -->
-
-<!-- # PD model that consumes cp from the PK model -->
-<!-- pd_mod <- function() { -->
-<!--   ini({ -->
-<!--     temax <- log(100) -->
-<!--     tec50 <- log(10) -->
-<!--   }) -->
-<!--   model({ -->
-<!--     emax   <- exp(temax) -->
-<!--     ec50   <- exp(tec50) -->
-<!--     effect <- emax * cp / (ec50 + cp) -->
-<!--   }) -->
-<!-- } -->
-
-<!-- # Combine into a full PKPD model -->
-<!-- pkpd_mod <- rxAppendModel(pk_mod, pd_mod) -->
-<!-- ``` -->
-
-<!-- The resulting `pkpd_mod` contains all parameters and all ODEs from both models. -->
-
-<!-- ::: callout-tip -->
-<!-- If the two models have no variables in common, pass `common = FALSE` to suppress the warning about missing shared variables. -->
-<!-- ::: -->
-
-<!-- ### Chaining Multiple Modifications -->
-
-<!-- Modifications chain naturally. Each pipe step returns a modified model that feeds the next: -->
-
-<!-- ```{r} -->
-<!-- #| eval: false -->
-<!-- # Start from one_cmt, build an allometric PKPD model -->
-<!-- mod_final <- one_cmt |> -->
-<!--   # 1. Tighten BSV priors -->
-<!--   ini(eta.cl ~ 0.04, eta.v ~ 0.09) |> -->
-<!--   # 2. Add weight scaling to CL and V -->
-<!--   model({ -->
-<!--     cl <- exp(tcl + eta.cl) * (wt / 70)^0.75 -->
-<!--     v  <- exp(tv  + eta.v)  * (wt / 70) -->
-<!--   }) |> -->
-<!--   # 3. Add PD output -->
-<!--   model( -->
-<!--     effect <- 100 * cp / (10 + cp), -->
-<!--     append = TRUE -->
-<!--   ) |> -->
-<!--   # 4. Rename for clarity -->
-<!--   rxRename(tvcl = tcl, tvv = tv, tvka = tka) -->
-<!-- ``` -->
-
-<!-- ::: callout-warning -->
-<!-- ## Source code availability -->
-
-<!-- UI models rely on parsing the R source code of the model function. When running non-interactively (e.g., via `Rscript`), comment-based labels in `ini()` blocks may not be preserved, and certain display features may be limited. The model modifications themselves --- `ini()`, `model()`, `rxRename()`, `rxAppendModel()` --- all work correctly in both interactive and non-interactive contexts. -->
-<!-- ::: -->
+# Variances 0.09 and 0.16, covariance 0.01
+mod_corr <- one_cmt |>
+  ini(eta.cl + eta.v ~ c(0.09,
+                         0.01, 0.16))
+```
+
+### Changing Equations with `model()`
+
+#### Replacing a line
+
+Writing a new equation for a variable that is already defined replaces that line in place. New names in the equation are classified automatically (see the callout below), so here `wt` is added as a covariate:
+
+```{r}
+#| eval: false
+mod_wt <- one_cmt |>
+  model(cl <- exp(tcl + eta.cl) * (wt / 70)^0.75)
+```
+
+If a replacement drops a random effect, the random effect is also removed from `ini()`:
+
+```{r}
+#| eval: false
+# No between-subject variability on ka: eta.ka is removed from the model and from ini()
+mod_fixka <- one_cmt |> model(ka <- exp(tka))
+```
+
+#### Adding lines
+
+A line that defines a new variable is added with `append`: `append = TRUE` adds it at the end of the model, `append = <variable>` adds it after the line that defines that variable, and `append = NA` adds it at the start:
+
+```{r}
+#| eval: false
+# Emax effect at the end of the model
+mod_pd <- one_cmt |>
+  model(effect <- 100 * cp / (10 + cp), append = TRUE)
+
+# Elimination rate constant right after v is defined
+mod_kel <- one_cmt |>
+  model(kel <- cl / v, append = v)
+```
+
+Inside a call, ODEs must be written with `<-` (as in `model(d/dt(auc) <- cp, append = TRUE)`); `d/dt(auc) = cp` is not valid R syntax as a function argument. Inside a `{...}` block either form works.
+
+A residual error model is added the same way. Its parameter is created with a default estimate of 1, which you then set with `ini()`:
+
+```{r}
+#| eval: false
+mod_prop <- one_cmt |>
+  model(cp ~ prop(prop.sd), append = TRUE) |>
+  ini(prop.sd = 0.1)
+```
+
+The order matters: `ini()` can only change parameters that the model already uses, so calling `ini(prop.sd = 0.1)` first gives the error "cannot find parameter 'prop.sd'".
+
+#### Removing lines
+
+```{r}
+#| eval: false
+mod_no_effect  <- mod_pd |> model(-effect)          # unary minus
+mod_no_effect2 <- mod_pd |> model(effect <- NULL)   # or assign NULL
+```
+
+#### Several changes at once
+
+A block makes several changes in one call. `append` applies to every line of the block, including lines that redefine an existing variable, which then appear twice. Replace existing lines and add new ones in separate calls:
+
+```{r}
+#| eval: false
+mod_multi <- one_cmt |>
+  model(cl <- exp(tcl + eta.cl) * (wt / 70)^0.75) |>   # replace in place
+  model({
+    d/dt(auc) <- cp
+    effect <- 100 * cp / (10 + cp)
+  }, append = TRUE)                                    # add at the end
+```
+
+::: callout-note
+## How `model()` classifies new names
+
+A new name that starts or ends with `eta`, `ppv`, `iiv`, `bsv`, `bpv` or `psv` (in lower, title or upper case) becomes a between-subject random effect with variance 1. A name that starts or ends with `tv`, `t`, `pop`, `cov`, `err` or `eff` (or `TV`, `T`, `POP`) becomes a population parameter with estimate 1. Any other new name, and always `wt`, `sex`, `crcl` and `kout`, becomes a covariate. So `cov.wt * log(wt / 70)` adds the parameter `cov.wt` and the covariate `wt`. Set the new initial estimates with `ini()` afterwards.
+
+Because a single `t` counts, the rules can misfire: in `bht * log(height / 170)`, `height` ends in `t` and becomes a parameter, while a coefficient named `dcl` becomes a covariate. Check the messages, and name covariates explicitly with `cov = "height"` when needed. `model(..., auto = FALSE)` turns the classification off, so every new name becomes a covariate, and `rxSetPipingAuto()` changes the patterns.
+:::
+
+### Renaming with `rxRename()`
+
+`rxRename()` renames variables everywhere they appear in the `ini()` and `model()` blocks, using `newName = oldName` as in `dplyr::rename()`:
+
+```{r}
+#| eval: false
+mod_renamed     <- one_cmt |> rxRename(tvka = tka, tvcl = tcl, tvv = tv)
+mod_bsv_renamed <- one_cmt |> rxRename(ppv.cl = eta.cl)
+```
+
+### Combining Models with `rxAppendModel()`
+
+`rxAppendModel()` joins two models: the second model's parameters and equations are added after the first's. Variables the two share, such as `cp` in a PK/PD chain, link them:
+
+```{r}
+#| eval: false
+pk_mod <- function() {
+  ini({
+    tka <- 0.5
+    tcl <- 1
+    tv  <- 3
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl)
+    v  <- exp(tv)
+    d/dt(depot)   = -ka * depot
+    d/dt(central) =  ka * depot - cl/v * central
+    cp <- central / v
+  })
+}
+
+pd_mod <- function() {
+  ini({
+    temax <- log(100)
+    tec50 <- log(10)
+  })
+  model({
+    emax   <- exp(temax)
+    ec50   <- exp(tec50)
+    effect <- emax * cp / (ec50 + cp)
+  })
+}
+
+pkpd_mod <- rxAppendModel(pk_mod, pd_mod)
+```
+
+If the two models share no variables, `rxAppendModel()` warns; pass `common = FALSE` when that is intended.
+
+### Removing Variability and Fixing Parameters
+
+Two helpers prepare a model for a particular kind of simulation:
+
+```{r}
+#| eval: false
+# Typical-subject model: all random effects set to 0 and fixed
+# ("omega" for between-subject variability only, "sigma" for residual error only)
+typical <- zeroRe(one_cmt, "omega")
+
+# Write fixed population parameters into the equations as numbers
+fixed_pop <- one_cmt |> ini(tka = fix) |> rxFixPop()
+fixed_pop$lstExpr[[1]]   # ka <- exp(0.5 + eta.ka)
+```
+
+`zeroRe()` with no `which` argument zeroes both omega and sigma (it warns if one of them is absent). `rxFixPop()` removes the fixed parameters from `ini()`, which shortens the parameter list for estimation or display.
+
+### Extracting Lines with `modelExtract()`
+
+`modelExtract()` returns the lines of the model that define the given variables, which is handy for checking or reporting a model's structure:
+
+```{r}
+#| eval: false
+modelExtract(one_cmt, cl, v)
+#> [1] "cl <- exp(tcl + eta.cl)" "v <- exp(tv + eta.v)"
+modelExtract(one_cmt, d/dt(central))
+#> [1] "d/dt(central) = ka * depot - cl/v * central"
+```
+
+### Chaining Changes
+
+The steps combine in a single pipeline:
+
+```{r}
+#| eval: false
+mod_final <- one_cmt |>
+  # 1. New initial estimates for BSV
+  ini(eta.cl ~ 0.04, eta.v ~ 0.09) |>
+  # 2. Allometric weight scaling on CL and V (replaces both lines)
+  model({
+    cl <- exp(tcl + eta.cl) * (wt / 70)^0.75
+    v  <- exp(tv  + eta.v)  * (wt / 70)
+  }) |>
+  # 3. PD output
+  model(effect <- 100 * cp / (10 + cp), append = TRUE) |>
+  # 4. Rename population parameters
+  rxRename(tvcl = tcl, tvv = tv, tvka = tka)
+```
+
+The result is an ordinary model: `rxSolve(mod_final, ev, params = c(wt = 70), nSub = 100)` simulates from it directly, with the random effects drawn from its omega matrix.
+
+::: callout-note
+## Comment labels and `Rscript`
+
+Comments next to `ini()` parameters (such as `# log ka`) become parameter labels only when R keeps the source code, as in an interactive session. Under `Rscript` they are dropped, with an informational message. Use `label("log ka")` after the parameter if the labels must survive in batch runs. The piping functions themselves work the same in both settings.
+:::
 
 ## Advanced Event Table Techniques
 
 Event tables can go beyond fixed dosing schedules. The two patterns below are common in clinical trial simulation: adaptive dosing, where each dose is adjusted based on the patient's simulated response to prior doses; and threshold-triggered sampling, where observation time points are automatically densified around pharmacologically interesting events.
 
-### Dynamic Event Generation
+### Dosing from Inside the Model
+
+Adaptive dosing (titration, rescue doses, holding a dose) can be written directly in the model. When the model code runs at a record time, `bolus()`, `infuse()` (fixed rate), `infuseDur()` (fixed duration), `reset()`, `replace()`, `multiply()` and the general `evid_()` insert a new event into the subject's event history, and the solver continues with it. Because the decision is made during the solve, it applies to every subject of a population simulation at once and can depend on any model quantity, including random effects and covariates.
 
 ```{r}
 #| eval: false
-# Generate events based on PK feedback
-generate_adaptive_dosing <- function(target_trough, max_doses) {
-  # Start with standard dose
-  current_dose <- 100
-  events <- et(amt = current_dose, cmt = "central")
+titrate <- rxode2({
+  ka = 0.5; CL = 1.2; V = 20
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - CL / V * central
+  cp = central / V
 
-  for (dose_num in 2:max_doses) {
-    # Simulate to next dose time
-    time_next <- (dose_num - 1) * 24
-
-    sim <- rxSolve(mod, events %>% et(seq(0, time_next, by = 1)),
-                   params = c(CL = 10, V = 80))
-
-    # Check trough
-    trough <- sim$cp[sim$time == time_next]
-
-    # Adjust dose
-    if (trough < target_trough * 0.8) {
-      current_dose <- current_dose * 1.2
-    } else if (trough > target_trough * 1.2) {
-      current_dose <- current_dose * 0.8
-    }
-
-    # Add next dose
-    events <- events %>%
-      et(amt = current_dose, time = time_next, cmt = "central")
+  # Once a day, if the concentration is below 1 mg/L, give 50 mg now
+  if (t %% 24 == 0 && t > 0 && cp < 1) {
+    bolus(50, depot, 0, 0, 0)   # amt, cmt, ii, addl, ss
   }
+})
 
-  return(events)
-}
+ev  <- et(amt = 100, cmt = "depot") |> et(seq(0, 120, by = 1))
+sim <- rxSolve(titrate, ev, addDosing = TRUE)
 
-# Use adaptive dosing
-adaptive_ev <- generate_adaptive_dosing(target_trough = 10, max_doses = 7)
+# Doses added by the model appear as dosing records
+subset(as.data.frame(sim), evid == 1, c(time, amt))
 ```
+
+Here the subject receives the initial 100 mg, no dose at 24 h (the concentration is still above 1 mg/L), and 50 mg at 48, 72 and 96 h. Infusions work the same way; for example, `infuse(200, 100, central, 0, 0, 0)` starts a 200 mg infusion at 100 mg/h.
+
+::: callout-important
+## Things to know about in-model dosing
+
+- The model only makes decisions at times that are records in the event data (observations or doses), or that are added with `mtime()`. If the event table above had no records at 48–120 h, no extra doses would be given.
+- In the current CRAN release (rxode2 5.1.8), write out every argument, as in `bolus(50, depot, 0, 0, 0)`; the parser rejects calls that rely on the defaults.
+- Doses requested for a time in the past are ignored, with a warning after solving. The number of events the model can add per subject is limited by the `maxExtra` argument of `rxSolve()`.
+:::
+
+When the dosing decision needs something that only R can do (for example, a Bayesian forecast from a fitted model), you can still drive `rxSolve()` from an R loop instead: simulate up to the decision time, choose the dose, add it to the event table with `et()`, and repeat.
 
 ### Sampling Based on Model State
 
@@ -649,15 +720,32 @@ add_threshold_sampling <- function(base_events, model, threshold, params) {
     cross_times + 1
   )))
 
-  # Add to event table
-  enhanced_events <- base_events
-  for (t in sample_times) {
-    enhanced_events <- enhanced_events %>% et(t)
-  }
-
-  return(enhanced_events)
+  # Add the new sampling times to the event table in one call
+  base_events |> et(sample_times)
 }
 ```
+
+### Splitting a Dose Across Compartments
+
+Some drugs are absorbed by two parallel routes, for example a fast and a slow absorption phase. `splitBolus(source, targets...)` sends every bolus dose aimed at `source` to each of the target compartments instead. Each target receives the full amount, so use `f()` to divide the dose, and include the source compartment among the targets if part of the dose should stay there:
+
+```{r}
+#| eval: false
+m_split <- rxode2({
+  ka1 = 2; ka2 = 0.2; CL = 5; V = 50
+  splitBolus(depot, depot, depot2)   # doses to depot go to depot and depot2
+  f(depot)  = 0.6                     # 60% absorbed quickly
+  f(depot2) = 0.4                     # 40% absorbed slowly
+  d/dt(depot)   = -ka1 * depot
+  d/dt(depot2)  = -ka2 * depot2
+  d/dt(central) =  ka1 * depot + ka2 * depot2 - CL / V * central
+  cp = central / V
+})
+
+sim <- rxSolve(m_split, et(amt = 100, cmt = "depot") |> et(c(0, 1, 4, 12)))
+```
+
+At time 0, `depot` holds 60 mg and `depot2` 40 mg. Writing `splitBolus(depot, depot2)` instead would move the whole dose out of `depot`. The rewrite also applies to doses added during solving with `evid_()`.
 
 ## Advanced Output Control
 
@@ -688,9 +776,17 @@ mod_output <- rxode2({
 
   # State variable: cumulative AUC from t = 0
   d/dt(auc) = cp
+
+  # Running Cmax: a variable assigned only inside if/else is "sticky" and
+  # keeps its value between output times for the same subject
+  if (t == 0) {
+    cmax = cp
+  } else if (cp > cmax) {
+    cmax = cp
+  }
 })
 
-ev     <- et(amt = 1000) %>% et(seq(0, 48, by = 0.1))
+ev     <- et(amt = 1000) |> et(seq(0, 48, by = 0.1))
 params <- c(mic = 2)
 inits  <- c(central = 0, cum_above_mic = 0, auc = 0)
 
@@ -699,8 +795,8 @@ sim <- rxSolve(mod_output, ev, params = params, inits = inits)
 # Access derived metrics from the solved object
 final_auc       <- tail(sim$auc, 1)          # AUC(0-48); equals Dose/CL = 100 analytically
 hours_above_mic <- tail(sim$cum_above_mic, 1) # Total hours cp > MIC
-cmax            <- max(sim$cp)                # Cmax found post-hoc; not tracked in-model
-tmax            <- sim$time[which.max(sim$cp)]
+cmax            <- tail(sim$cmax, 1)          # Cmax tracked in the model
+tmax            <- sim$time[which.max(sim$cp)] # Tmax found post-hoc
 ```
 
 ### Saving Specific Time Points
@@ -712,17 +808,94 @@ For rich models or large populations, requesting only the clinically relevant ti
 # Only save output at specific times (memory efficient)
 keep_times <- c(0, 1, 2, 4, 6, 8, 12, 24, 48)
 
-ev  <- et(amt = 1000) %>% et(keep_times)
+ev  <- et(amt = 1000) |> et(keep_times)
 sim <- rxSolve(mod, ev)   # Only these times appear in output
 
-# The solver always integrates densely internally;
-# time points in the event table only control what is *written*,
-# not the step size used for accuracy.
+# The solver chooses its own internal step sizes to meet atol/rtol;
+# the observation times mainly control what is *written*, so a sparse
+# output grid does not make the solution less accurate (results can
+# differ only at the level of the solver tolerances).
 ```
+
+### Carrying Data Columns into the Output with `keep`
+
+Columns of the input data that the model does not use (a treatment arm, a study identifier, a dose group) are dropped from the output by default. Name them in `keep` to carry them through, which saves merging them back afterwards:
+
+```{r}
+#| eval: false
+dat <- data.frame(
+  id   = rep(1:2, each = 3),
+  time = rep(c(0, 1, 2), 2),
+  evid = rep(c(1, 0, 0), 2),
+  amt  = rep(c(100, NA, NA), 2),
+  ARM  = rep(c("A", "B"), each = 3),
+  CL   = rep(c(10, 5), each = 3),
+  V    = 80
+)
+
+pk  <- rxode2({ d/dt(central) = -CL / V * central; cp = central / V })
+sim <- rxSolve(pk, dat, keep = "ARM")   # ARM appears in the output
+```
+
+`keep` also works for columns of the `iCov` data frame. If rxode2 adds records to the data, the kept values are carried forward from the previous record.
+
+### Dense Output
+
+Methods that support *dense output* can take large internal steps and then interpolate the solution at each requested output time, instead of stopping at every time. Set `dense = TRUE` with a dense-capable method: `"dop853"`, `"dop5"`, `"bs"`, `"ros4"`, or the composite `"dop853+ros4"` (`rxIsDense()` checks a method). The setting is ignored for the default `liblsoda` and is not yet supported for `linCmt()` models.
+
+```{r}
+#| eval: false
+sim <- rxSolve(mod, ev, method = "dop853", dense = TRUE)
+```
+
+The gain depends on how fine the output grid is compared with the steps the solver would take anyway. For a two-compartment oral model with output every 0.05 h over a week, it was small (about 10% faster than `dop853` without dense output, with the same accuracy), so measure before relying on it.
+
+### Plotting Helpers
+
+`plot(sim, cp)` covers the common case. Three helpers from `rxode2` help with the rest:
+
+- `rxStack()` reshapes selected outputs into long format, with a `value` column and a `trt` column naming the variable, ready for faceting.
+- `geom_amt()` draws a vertical line at each dose. It needs the dosing records in the output, so solve with `addDosing = TRUE` and map the `amt` column.
+- `geom_cens()` shades censored observations, using the `cens` (and optionally `limit`) columns described in @sec-et-censoring, or `lower`/`upper` bounds.
+
+```{r}
+#| eval: false
+mod_pkpd <- rxode2({
+  ka = 1; CL = 5; V = 50; Emax = 100; EC50 = 1
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - CL / V * central
+  cp     = central / V
+  effect = Emax * cp / (EC50 + cp)
+})
+ev  <- et(amt = 100, ii = 12, addl = 3) |> et(seq(0, 60, by = 0.5))
+sim <- rxSolve(mod_pkpd, ev, addDosing = TRUE)
+
+# Concentration and effect in one faceted plot
+ggplot(rxStack(sim, c("cp", "effect")), aes(time, value)) +
+  geom_line() +
+  facet_wrap(~trt, scales = "free_y") +
+  theme_bw()
+
+# Dose markers on the concentration profile
+plot(sim, cp) + geom_amt(aes(amt = amt), col = "red", lty = 1)
+
+# Observations below a quantification limit of 0.1 mg/L
+obs <- data.frame(time = c(1, 2, 4, 8, 12, 24),
+                  cp   = c(1.5, 1.2, 0.8, 0.3, 0.1, 0.1),
+                  cens = c(0, 0, 0, 0, 1, 1))
+ggplot(obs, aes(time, cp)) +
+  geom_point() +
+  geom_cens(aes(cens = cens)) +
+  theme_bw()
+```
+
+### Exploring a Model Interactively with `rxShiny()`
+
+`rxShiny(mod, params = ..., inits = ...)` opens a Shiny app for trying out a model: it shows the ODE code in an editable text box, a box for each parameter and initial value, simple dosing controls (amount, rate, start time, number of doses and interval, target compartment), and one plot tab per compartment and calculated variable. Observed data with a `time` column can be overlaid with `data =`. Called with no model, it opens a two-compartment indirect-response example. It needs the `shiny` and `scales` packages, and ignores the `events` argument, so doses are set in the app.
 
 ## Performance Profiling
 
-When a workflow is unexpectedly slow or memory-hungry, measure before optimising — intuition about bottlenecks is often wrong. The `microbenchmark` package times expressions reliably over many repetitions; `profmem` tracks memory allocations at the R level. See @sec-performance-optimization for controlling parallel cores and for chunked-simulation strategies that reduce peak memory usage.
+When a workflow is unexpectedly slow or memory-hungry, measure before optimising — intuition about bottlenecks is often wrong. The `microbenchmark` package times expressions reliably over many repetitions; `profmem` tracks memory allocations at the R level. See @sec-rxode2-performance for controlling parallel cores and for chunked-simulation strategies that reduce peak memory usage.
 
 ### Timing Different Components
 
@@ -743,7 +916,7 @@ mod_complex <- rxode2({
   d/dt(auc) = cp          # cumulative AUC as a state variable
 })
 
-ev    <- et(amt = 1000) %>% et(seq(0, 48, by = 1))
+ev    <- et(amt = 1000) |> et(seq(0, 48, by = 1))
 omega <- lotri({eta.CL ~ 0.04; eta.V ~ 0.0225})
 
 benchmark_results <- microbenchmark::microbenchmark(
@@ -758,7 +931,17 @@ print(benchmark_results)
 
 ### Memory Profiling
 
-This example uses the `profmem` library, which needs to be installed before this code will work. 
+Before a very large simulation, `rxMemoryEstimate()` predicts how much memory `rxSolve()` will need, from the event data, the model, and the number of subjects:
+
+```{r}
+#| eval: false
+ev_df <- as.data.frame(et(amt = 100, ii = 24, addl = 6) |> et(seq(0, 168, by = 1)))
+rxMemoryEstimate(ev_df, model = mod_complex, nsim = 100000)
+```
+
+The printout breaks the total down by component. For a one-compartment model with hourly output for a week, it grows from about 11 MB for 1,000 subjects to about 1.1 GB for 100,000 subjects, which tells you in advance when to simulate in chunks (see @sec-rxode2-performance).
+
+To see what R itself allocates, use the `profmem` package, which needs to be installed before this code will work.
 
 ```{r}
 #| eval: false
@@ -778,28 +961,27 @@ print(head(mem_profile))
 
 ### `dplyr` and `tidyverse`
 
-`rxode2` is tightly integrated with the `tidyverse`, and can make use of its functionality in many ways.
+The solved object is already a data frame (with extra classes that print a summary and support `plot()` and `$` updates), so it can be passed straight to `dplyr` verbs; `as.data.frame()` drops the extra classes. To get a plain object directly, set `returnType` in `rxSolve()`: `"data.frame"`, `"tibble"`, `"data.table"` or `"matrix"` (the default, `"rxSolve"`, returns the full solved object). This skips a conversion step, which matters for large simulations.
 
 ```{r}
 #| eval: false
+library(dplyr)
+
 sim <- rxSolve(mod_complex, ev, omega = omega, nSub = 100,
                params = c(tCL = 10, tV = 80))
 
 # nSub simulations label subjects with sim.id, not id
 results <- as.data.frame(sim) |>
-  subset(time > 0) |>
-  (\(df) do.call(rbind, lapply(split(df, df$sim.id), function(s) {
-    data.frame(
-      sim.id       = s$sim.id[1],
-      auc          = sum(s$cp * c(s$time[1], diff(s$time))),
-      cmax         = max(s$cp),
-      tmax         = s$time[which.max(s$cp)]
-    )
-  })))()
-
-results$auc_category <- cut(results$auc,
+  filter(time > 0) |>
+  group_by(sim.id) |>
+  summarise(
+    auc  = auc[which.max(time)],      # AUC(0-48) from the auc state
+    cmax = max(cp),
+    tmax = time[which.max(cp)]
+  ) |>
+  mutate(auc_category = cut(auc,
                             breaks = c(0, 100, 200, 300, Inf),
-                            labels = c("Low", "Medium", "High", "Very High"))
+                            labels = c("Low", "Medium", "High", "Very High")))
 
 ggplot(results, aes(x = auc_category, y = cmax)) +
   geom_boxplot() +
@@ -812,11 +994,13 @@ For raw speed on large simulation outputs — thousands of subjects, many time p
 
 ```{r}
 #| eval: false
-dt <- data.table::as.data.table(as.data.frame(sim))
+# Ask rxSolve() for a data.table directly
+dt <- rxSolve(mod_complex, ev, omega = omega, nSub = 100,
+              params = c(tCL = 10, tV = 80), returnType = "data.table")
 
 # Fast aggregation — nSub simulations use sim.id, not id
 summary_dt <- dt[time > 0,
-                 .(auc  = sum(cp * c(time[1], diff(time))),
+                 .(auc  = auc[which.max(time)],   # AUC(0-48) from the auc state
                    cmax = max(cp),
                    cmin = min(cp)),
                  by = sim.id]
@@ -886,23 +1070,21 @@ future::plan(future::multisession, workers = 4)
 
 doses <- c(25, 50, 75, 100, 150, 200)
 
-# Plain matrix serialises cleanly to worker processes
-omega_mat <- matrix(c(0.04, 0, 0, 0.0225), nrow = 2, ncol = 2,
-                    dimnames = list(c("eta.CL", "eta.V"),
-                                    c("eta.CL", "eta.V")))
+mod_w <- rxode2({
+  CL = tCL * exp(eta.CL)
+  V  = tV  * exp(eta.V)
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+omega_w <- lotri(eta.CL ~ 0.04, eta.V ~ 0.0225)
 
+# The model and omega are sent to each worker automatically; an rxode2
+# model object is serialised with its model code and is rebuilt there
+# if its compiled library is not already loaded
 results <- future.apply::future_lapply(doses, function(dose) {
-  # rxode2 compiled model objects do not survive multisession serialisation;
-  # recompile inside the worker to get a valid model reference
-  mod_w <- rxode2({
-    CL = tCL * exp(eta.CL)
-    V  = tV  * exp(eta.V)
-    ke = CL / V
-    d/dt(central) = -ke * central
-    cp = central / V
-  })
-  ev  <- et(amt = dose, ii = 24, addl = 6) + et(seq(0, 168, by = 2))
-  sim <- as.data.frame(rxSolve(mod_w, ev, omega = omega_mat, nSub = 200,
+  ev  <- et(amt = dose, ii = 24, addl = 6) |> et(seq(0, 168, by = 2))
+  sim <- as.data.frame(rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
                                params = c(tCL = 10, tV = 80)))
   cmax_per_subj <- tapply(sim$cp, sim$sim.id, max)
   data.frame(
@@ -953,6 +1135,24 @@ create_pkpd_model <- function() {
 }
 ```
 
+### Shipping Models in a Package
+
+Once a set of models is used across projects, put them in an R package. `rxPkg()` creates a package containing compiled rxode2 models: each model becomes a package data object available under its own name once the package is loaded, and the package is set up to recompile the models against the user's installed rxode2 version. It uses the `usethis` package, which must be installed.
+
+```{r}
+#| eval: false
+pk_1cmt <- rxode2({
+  ke = CL / V
+  d/dt(central) = -ke * central
+  cp = central / V
+})
+
+# Create (and by default install) a package called myPkModels
+rxPkg(pk_1cmt, package = "myPkModels")
+```
+
+Packaged models are classic `rxode2({})` models. The package also gets skeleton documentation for each model and the `DESCRIPTION` entries it needs; edit these as for any package. To add another model to an existing package, compile it in the package directory and call `rxUse(model)`.
+
 ### 2. Testing
 
 Automated tests catch regressions when models are updated and provide confidence before large simulation runs:
@@ -962,13 +1162,13 @@ Automated tests catch regressions when models are updated and provide confidence
 test_model <- function(mod) {
   tests <- list(
     test_basic = function() {
-      ev  <- et(amt = 100) %>% et(0:24)
+      ev  <- et(amt = 100) |> et(0:24)
       sim <- rxSolve(mod, ev)
       stopifnot(all(is.finite(sim$cp)))
     },
 
     test_params = function() {
-      ev          <- et(amt = 100) %>% et(0:24)
+      ev          <- et(amt = 100) |> et(0:24)
       params_list <- list(
         c(CL = 5,  V = 40),
         c(CL = 10, V = 80),
@@ -999,16 +1199,20 @@ Documenting model functions with roxygen-style comments makes them usable as pac
 #'
 #' @description Two-compartment model with first-order elimination.
 #'
-#' @param CL Clearance (L/h)
-#' @param V1 Central volume (L)
-#' @param Q  Intercompartmental clearance (L/h)
-#' @param V2 Peripheral volume (L)
+#' @details Model parameters (supplied to `rxSolve()`):
+#' \describe{
+#'   \item{CL}{Clearance (L/h)}
+#'   \item{V1}{Central volume (L)}
+#'   \item{Q}{Intercompartmental clearance (L/h)}
+#'   \item{V2}{Peripheral volume (L)}
+#' }
 #'
 #' @return An rxode2 model object
 #'
 #' @examples
 #' mod <- create_2cmt_model()
-#' sim <- rxSolve(mod, et(amt = 1000) %>% et(0:48))
+#' sim <- rxSolve(mod, et(amt = 1000) |> et(0:48),
+#'               params = c(CL = 10, V1 = 40, Q = 5, V2 = 60))
 create_2cmt_model <- function() {
   rxode2({
     k10 = CL / V1
@@ -1025,7 +1229,7 @@ create_2cmt_model <- function() {
 
 ## Summary
 
-This chapter covered three groups of advanced rxode2 capabilities. **Extending the model language**: user-defined functions (R-based, `rxFun()` R-to-C, and direct C) encapsulate reusable logic and unlock multi-threaded execution; model piping with `ini()`, `model()`, `rxRename()`, and `rxAppendModel()` lets you build, modify, and compose models programmatically. **Advanced simulation control**: adaptive event tables and threshold-triggered sampling enable clinical-trial-realistic dosing designs; inline output variables compute PK metrics during integration; performance profiling with `microbenchmark` and `profmem` identifies bottlenecks before they become problems. **Ecosystem integration**: the tidyverse, data.table, targets, and future connect rxode2 to the broader R workflow ecosystem.
+This chapter covered three groups of advanced rxode2 capabilities. **Extending the model language**: user-defined functions (R-based, `rxFun()` R-to-C, and direct C) encapsulate reusable logic and unlock multi-threaded execution; `delay()` turns a model into a delay differential equation; random number generators, sticky variables, and `simeta()` simulate stochastic events inside the model; and `ini()`, `model()`, `rxRename()`, `rxAppendModel()`, `zeroRe()`, `rxFixPop()` and `modelExtract()` edit models without rewriting them. **Advanced simulation control**: `bolus()`, `infuse()` and related functions make dosing decisions during the solve; `splitBolus()` divides a dose between absorption pathways; threshold-triggered sampling densifies observations; inline output variables, `keep`, dense output, and `returnType` control what is computed and returned; `rxStack()`, `geom_amt()`, `geom_cens()` and `rxShiny()` help with plotting and interactive exploration; and `microbenchmark`, `rxMemoryEstimate()`, and `profmem` identify bottlenecks before they become problems. **Ecosystem integration**: the tidyverse, data.table, targets, and future connect rxode2 to the broader R workflow ecosystem, and `rxPkg()` ships compiled models in an R package.
 
 The engineering practices in the final section — modular constructor functions, automated test suites, and roxygen documentation — apply equally when models move from simulation into nlmixr2 estimation, which is the subject of Part III.
 

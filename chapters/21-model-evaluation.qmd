@@ -117,10 +117,10 @@ Note that the Wald CI is on the estimation scale while the bootstrap CI columns 
 ``` r
 # boot_result$results has columns tka.Estimate, tcl.Estimate, tv.Estimate, dCLdWT.Estimate, ...
 est_cols <- grep("\\.Estimate$", names(boot_result$results), value = TRUE)
-boot_long <- boot_result$results[, c("replicate", est_cols)] %>%
+boot_long <- boot_result$results[, c("replicate", est_cols)] |>
   pivot_longer(-replicate,
                names_to  = "parameter",
-               values_to = "estimate") %>%
+               values_to = "estimate") |>
   mutate(parameter = sub("\\.Estimate$", "", parameter))
 
 orig_df <- data.frame(
@@ -219,7 +219,7 @@ The workflow at the conceptual level is:
 1.  Fit the model in nlmixr2 using FOCEI or SAEM to obtain the population parameter estimates.
 2.  Translate the model and the fitted estimates to NONMEM format using `babelmixr2`, ensuring that the NONMEM run produces both a successful covariance step (the $\$COV$ record) and a stable objective function.
 3.  Run PsN's `sir` tool on the NONMEM output directory, supplying `nsamples` (the $M$ per iteration) and `resamples` (the $m$ output vectors). The tool handles the iterative proposal refinement and convergence diagnostics automatically.
-4.  Read the per-replicate parameter vectors from PsN's output back into R. These vectors can then be used directly for uncertainty-propagated simulation with `rxode2::rxSolve()` — supplying them as the `thetaMat` argument follows the same pattern as the parameter uncertainty simulation in @sec-simulation-workflow.
+4.  Read the per-replicate parameter vectors from PsN's output back into R. These vectors can then be used directly for uncertainty-propagated simulation with `rxode2::rxSolve()` — supplying them as the `thetaMat` argument follows the same pattern as the parameter uncertainty simulation in @sec-param-uncertainty.
 
 A scenario where this workflow is particularly compelling is a model fitted to sparse Phase I data with fewer than twenty subjects, where bootstrap success rates would be poor and the `parFixedDf` Wald CIs are the only alternative. SIR can produce well-characterised asymmetric CIs from such data in a fraction of the time bootstrap would require, provided the NONMEM covariance step converges cleanly.
 
@@ -329,7 +329,7 @@ est <- fit_train$parFixedDf[, "Estimate"]
 names(est) <- rownames(fit_train$parFixedDf)
 
 # Create a version of the model with all fixed effects locked to training values
-warf_wt_fixed <- warf_wt_cl %>%
+warf_wt_fixed <- warf_wt_cl |>
   ini(
     tka    = fix(as.numeric(est["tka"])),
     tcl    = fix(as.numeric(est["tcl"])),
@@ -466,10 +466,10 @@ cov_sub <- unique(warf[, c("id", "wt")])
 n_sub   <- nrow(cov_sub)
 
 # Event table: 7 daily doses then observe at 0 and 24 h on day 7
-ev_ppc <- et(amt = 10, ii = 24, addl = 6) %>%   # doses 1–7
-  et(time = 144) %>%                              # day 7 trough (24*6)
+ev_ppc <- et(amt = 10, ii = 24, addl = 6) |>   # doses 1–7
+  et(time = 144) |>                              # day 7 trough (24*6)
   et(time = 168)                                  # end of day 7 interval (24*7)
-ev_ppc <- ev_ppc %>% et(id = cov_sub$id)
+ev_ppc <- ev_ppc |> et(id = cov_sub$id)
 
 # Fixed effects from the covariate model
 theta <- c(
@@ -501,9 +501,9 @@ sim_list <- lapply(seq_len(K), function(k) {
   sim_k <- rxSolve(warf_ppc_mod, ev_ppc, params = params_k,
                    addDosing = FALSE, returnType = "data.frame")
   # AUC over day 7 interval = auc[168] - auc[144] per subject
-  auc_k <- sim_k %>%
-    filter(time %in% c(144, 168)) %>%
-    group_by(sim.id) %>%
+  auc_k <- sim_k |>
+    filter(time %in% c(144, 168)) |>
+    group_by(sim.id) |>
     summarise(auc24 = auc[time == 168] - auc[time == 144],
               ctrough = cp[time == 144],
               .groups = "drop")
@@ -523,15 +523,15 @@ fit_df <- as.data.frame(fit_warf_wt)
 
 # Individual predicted trough: IPRED at the last observed time per subject
 # For the warfarin data, use the observation closest to 24 h
-trough_obs <- fit_df %>%
-  group_by(ID) %>%
-  slice_min(abs(TIME - 24), n = 1) %>%
+trough_obs <- fit_df |>
+  group_by(ID) |>
+  slice_min(abs(TIME - 24), n = 1) |>
   summarise(ctrough_obs = mean(IPRED), .groups = "drop")
 
 # Individual AUC approximation: trapezoidal from IPRED
-auc_obs <- fit_df %>%
-  arrange(ID, TIME) %>%
-  group_by(ID) %>%
+auc_obs <- fit_df |>
+  arrange(ID, TIME) |>
+  group_by(ID) |>
   summarise(
     auc24_obs = sum(diff(TIME) * (head(IPRED, -1) + tail(IPRED, -1)) / 2),
     .groups = "drop"
@@ -544,8 +544,8 @@ The PPC compares two levels of summary: the distribution of individual metrics a
 
 ``` r
 # Simulated distribution of the population median AUC and Ctrough
-sim_summary <- sim_df %>%
-  group_by(rep) %>%
+sim_summary <- sim_df |>
+  group_by(rep) |>
   summarise(
     med_auc     = median(auc24,   na.rm = TRUE),
     p5_auc      = quantile(auc24,   0.05, na.rm = TRUE),
@@ -573,12 +573,12 @@ A p-value near 0.5 means the observed statistic sits near the centre of the simu
 Visualising the full simulated distribution alongside the observed statistic conveys more information than the scalar p-value alone:
 
 ``` r
-sim_summary %>%
+sim_summary |>
   pivot_longer(c(med_auc, med_ctrough),
-               names_to = "metric", values_to = "value") %>%
+               names_to = "metric", values_to = "value") |>
   mutate(metric = recode(metric,
                          med_auc     = "Median AUC (mg·h/L)",
-                         med_ctrough = "Median Ctrough (mg/L)")) %>%
+                         med_ctrough = "Median Ctrough (mg/L)")) |>
   ggplot(aes(x = value)) +
   geom_histogram(bins = 40, fill = "steelblue", colour = "white") +
   geom_vline(

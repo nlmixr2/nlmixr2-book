@@ -2,7 +2,7 @@
 
 A pharmacometric analysis that takes hours to run is not wrong, but it is expensive: slow turnaround discourages iteration, and iteration is how good models are built. This chapter collects the practical choices that make `nlmixr2` analyses faster — from solver settings and model structure through to caching and workflow design. Parallelisation at the multi-core and multi-session level is covered in @sec-parallel-computing; the focus here is on what you can do within a single fit and across a modelling workflow.
 
-## Analytical Solutions Instead of ODEs {#sec-lincmt}
+## Analytical Solutions Instead of ODEs {#sec-lincmt-performance}
 
 The single largest performance gain available in `nlmixr2` is switching from numerical ODE solving to analytical solutions for linear compartmental models. `rxode2` provides `linCmt()`, which computes the exact solution for one-, two-, and three-compartment models with first-order absorption — no ODE solver involved.
 
@@ -112,7 +112,7 @@ max(abs(fit_tight$parFixed - fit_loose$parFixed) /
       abs(fit_tight$parFixed)) * 100   # % difference; aim for < 0.1%
 ```
 
-## Mu-Referencing {#sec-mu-referencing}
+## Mu-Referencing {#sec-mu-referencing-performance}
 
 SAEM uses a stochastic EM algorithm in which parameter updates depend on computing conditional means ("mu" in the SAEM literature). When a parameter is expressed as a linear function of its ETA, `nlmixr2` can compute these means analytically — a process called **mu-referencing** — which is substantially faster and more numerically stable than numerical integration.
 
@@ -236,8 +236,8 @@ Parameters with large relative standard errors (RSE \> 50%) are poorly identifie
 fit_full <- nlmixr(my_model, data, est = "focei")
 
 # Inspect RSE
-rse <- fit_full$parFixedDf %>%
-  dplyr::mutate(RSE = `SE` / abs(Estimate) * 100) %>%
+rse <- fit_full$parFixedDf |>
+  dplyr::mutate(RSE = `SE` / abs(Estimate) * 100) |>
   dplyr::select(Parameter = names, Estimate, SE, RSE)
 print(rse)
 ```
@@ -293,7 +293,7 @@ fit_cov <- fit_or_load(
 )
 ```
 
-For project-scale caching with automatic invalidation when inputs change, see @sec-workflows-targets, which covers the `targets` package.
+For project-scale caching with automatic invalidation when inputs change, see @sec-nlmixr2targets, which covers the `targets` package.
 
 ## Subsetting Data for Development {#sec-data-subset}
 

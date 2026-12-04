@@ -6,16 +6,16 @@ This chapter guides you through installing the `nlmixr2` ecosystem on Windows, m
 
 ### Minimum Requirements
 
-`nlmixr2` runs on any modern computer capable of running R, but because it compiles ODE models to native machine code at runtime, it is more demanding than a typical statistical package. You will need R 4.0.0 or later, though 4.3.0 or newer is strongly recommended since several dependency packages have dropped support for older R versions. Memory requirements depend on the size and complexity of your models and datasets: 16 GB of RAM is a workable minimum for routine use, but 32 GB or more will be noticeably more comfortable when running large population fits or many parallel simulations. Plan for at least 2 GB of free disk space to accommodate the packages themselves along with the compilation cache that rxode2 builds the first time each model is used. A reliable internet connection is needed during the initial installation but not for day-to-day use once packages are downloaded.
+`nlmixr2` runs on any modern computer capable of running R, but because it compiles ODE models to native machine code at runtime, it is more demanding than a typical statistical package. You will need R 4.3.0 or later: `nlmixr2plot`, which `nlmixr2` installs automatically, requires it, and the rest of the core packages need at least R 4.1.0. We recommend using the current release of R, since that is where pre-compiled binary packages are most readily available. Memory requirements depend on the size and complexity of your models and datasets: 16 GB of RAM is a workable minimum for routine use, but 32 GB or more will be noticeably more comfortable when running large population fits or many parallel simulations. Plan for at least 2 GB of free disk space to accommodate the packages themselves along with the compilation cache that rxode2 builds the first time each model is used. A reliable internet connection is needed during the initial installation but not for day-to-day use once packages are downloaded.
 
 ### Compilers required
 
 Because `nlmixr2` and `rxode2` compile models to C code for performance, you need working C, C++, and Fortran compilers:
 
 | Platform | Toolchain |
-|---------------------|---------------------------------------------------|
+|----------------------|--------------------------------------------------|
 | **Windows** | [Rtools](https://cran.r-project.org/bin/windows/Rtools/) (includes gcc/g++/gfortran) |
-| **macOS** | [Xcode](https://developer.apple.com/xcode/) Command Line Tools + gfortran |
+| **macOS** | Xcode Command Line Tools + [gfortran](https://mac.r-project.org/tools/) |
 | **Linux** | build-essential + gfortran |
 
 This is the most common stumbling block for new users: without properly configured compilers, `nlmixr2` and `rxode2` will not work at all. Every platform has its own toolchain, and it is worth taking a few minutes to verify the setup using the tests in @sec-verify-installation before proceeding.
@@ -41,20 +41,23 @@ You could also opt for another frontend like [Positron](https://positron.posit.c
 
 ### Step 3: Install Rtools
 
-Rtools is a collection of compilers and build utilities that R needs to compile packages from source on Windows. The version of Rtools must match the major version of R you installed — use Rtools 4.3 for R 4.3.x, Rtools 4.4 for R 4.4.x, and so on. Mismatched versions are one of the most common causes of mysterious compilation failures on Windows, so it is worth double-checking before you proceed.
+Rtools is a collection of compilers and build utilities that R needs to compile packages from source on Windows, and that `rxode2` needs to compile every model you write. The version of Rtools must match the major version of R you installed — use Rtools 4.4 for R 4.4.x, Rtools 4.5 for R 4.5.x, and so on. Mismatched versions are one of the most common causes of mysterious compilation failures on Windows, so it is worth double-checking before you proceed.
 
-1.  Download Rtools from [CRAN](https://cran.r-project.org/bin/windows/Rtools/)
-2.  Run the installer
-3.  **Check "Add rtools to system PATH"** during installation
-4.  Verify Rtools installation:
+1.  Download the Rtools version that matches your R from [CRAN](https://cran.r-project.org/bin/windows/Rtools/)
+2.  Run the installer, keeping the default installation folder (e.g., `C:\rtools45`). Current versions of R find Rtools automatically, so there is no need to edit your `PATH`.
+3.  Restart R (or RStudio) and verify the Rtools installation:
 
 ``` r
-# Check if compiler is found
+# Check if the compilers are found
 Sys.which("gcc")
-Sys.which("gfortran")
+Sys.which("make")
 
 # Should return paths like:
-# C:\\rtools43\\x86_64-w64-mingw32.static.posix\\bin\\gcc.exe
+# C:\\rtools45\\x86_64-w64-mingw32.static.posix\\bin\\gcc.exe
+# C:\\rtools45\\usr\\bin\\make.exe
+
+# A more thorough check (install.packages("pkgbuild") first if needed)
+pkgbuild::has_build_tools(debug = TRUE)
 ```
 
 ### Step 4: Install `nlmixr2`
@@ -87,73 +90,29 @@ R --version
 
 ### Step 2: Install Xcode Command Line Tools
 
-If you haven't already, install Xcode from the App Store (it's free). Then, open Terminal and run:
+Open Terminal and run:
 
 ``` bash
 xcode-select --install
 ```
 
-Click "Install" when prompted. This provides C/C++ compilers.
+Click "Install" when prompted. This provides the C/C++ compilers (Apple `clang`) and `make`. You do not need the full Xcode application from the App Store.
 
-### Step 3: Install Gfortran
+### Step 3: Install gfortran
 
-If not already installed via the step above, you'll need to get gfortran separately.
+The Xcode Command Line Tools do not include a Fortran compiler, so you'll need to get gfortran separately. Use the build that the CRAN macOS maintainers provide for your version of R:
 
-#### For Apple Silicon (M1/M2/M3/M4):
-
-The example below gives the link to the macOS 15 Sequoia distribution, but get whichever one is appropriate for your system.
-
-``` bash
-# Download gfortran from official builds
-curl -O https://github.com/fxcoudert/gfortran-for-macOS/releases/download/14.2-sequoia/gfortran-14.2-ARM-Sequoia.dmg
-
-# Open and install
-open gfortran-14.2-ARM-Sequoia.dmg
-```
-
-#### For Intel Macs:
-
-The example below gives the link to the macOS 15 Sequoia distribution, but get whichever one is appropriate for your system.
+1.  Go to <https://mac.r-project.org/tools/> and download the gfortran installer listed for your R version (it is a universal build that works on both Apple Silicon and Intel Macs)
+2.  Open the `.pkg` file and follow the instructions. It installs into `/opt/gfortran`.
+3.  Add gfortran to your `PATH`, for example by adding this line to `~/.zshrc`:
 
 ``` bash
-# Using Homebrew (recommended)
-brew install gcc
-
-# Or download from official builds
-curl -O https://github.com/fxcoudert/gfortran-for-macOS/releases/download/14.2-sequoia/gfortran-Intel-14.2-Sequoia.dmg
-open gfortran-Intel-14.2-Sequoia.dmg
+export PATH=$PATH:/opt/gfortran/bin
 ```
 
-### Step 4: Configure R for Compilers
+R built by CRAN already knows where to find this compiler, so no `~/.R/Makevars` configuration is needed. In particular, do not point `CC`/`CXX` in `~/.R/Makevars` at a Homebrew `gcc`: R on macOS is built with Apple `clang`, and mixing compilers is a common source of build failures.
 
-Create or edit `~/.R/Makevars`:
-
-``` bash
-mkdir -p ~/.R
-touch ~/.R/Makevars
-```
-
-For **Apple Silicon**, add:
-
-``` make
-CC=/opt/homebrew/bin/gcc-13
-CXX=/opt/homebrew/bin/g++-13
-FC=/opt/homebrew/bin/gfortran-13
-FLIBS=-L/opt/homebrew/lib/gcc/13
-```
-
-For **Intel Macs**, add:
-
-``` make
-CC=/usr/local/bin/gcc-13
-CXX=/usr/local/bin/g++-13
-FC=/usr/local/bin/gfortran-13
-FLIBS=-L/usr/local/lib/gcc/13
-```
-
-Adjust the version numbers (e.g., `gcc-13`) to match whatever version Homebrew or the official installer placed on your system. Run `gcc --version` in Terminal to confirm the version string.
-
-### Step 5: Install `nlmixr2`
+### Step 4: Install `nlmixr2`
 
 In R:
 
@@ -184,7 +143,10 @@ sudo apt-get install r-base r-base-dev
 sudo apt-get install build-essential gfortran
 sudo apt-get install libcurl4-openssl-dev libssl-dev libxml2-dev
 sudo apt-get install libnlopt-dev cmake
+sudo apt-get install libgmp-dev libmpfr-dev libudunits2-dev
 ```
+
+The last line provides the libraries needed by `symengine` (which `nlmixr2est` uses for symbolic derivatives) and `units` (used by the plotting packages). On Ubuntu you can avoid most source compilation by using pre-built binaries of CRAN packages from [r2u](https://github.com/eddelbuettel/r2u) or [Posit Package Manager](https://packagemanager.posit.co/).
 
 ### Fedora/RHEL/CentOS
 
@@ -196,6 +158,7 @@ sudo dnf install R R-devel
 sudo dnf install gcc gcc-c++ gcc-gfortran
 sudo dnf install libcurl-devel openssl-devel libxml2-devel
 sudo dnf install NLopt-devel cmake
+sudo dnf install gmp-devel mpfr-devel udunits2-devel
 ```
 
 ### Install `nlmixr2` in R
@@ -220,7 +183,7 @@ Run these tests to ensure everything works:
 library(nlmixr2)
 ```
 
-You'll see a lot of output related to attached packages, and some information about conflicts between `rxode2` and `nlmixr2`, which you can safely ignore.
+Like the `tidyverse`, `nlmixr2` attaches a whole family of packages: the core packages (`rxode2`, `lotri`, `nlmixr2est`, `nlmixr2extra`, `nlmixr2plot`, `nlmixr2data`, and `nlmixr2save`) plus any optional ecosystem packages you have installed (such as `babelmixr2`, `nlmixr2lib`, or `xpose.nlmixr2`). The startup message lists the attached packages and their versions, which optional packages are not installed, and any functions that mask functions from other packages. All of this is informational and can be safely ignored; run `nlmixr2conflicts()` to see the conflicts again later.
 
 ### Test 2: Check Installation
 
@@ -228,11 +191,10 @@ You'll see a lot of output related to attached packages, and some information ab
 nlmixr2CheckInstall()
 ```
 
-You should see something like this (although it will vary by platform, and which packages in the `nlmixr2` ecosystem you have installed):
+This reports your operating system, whether the `make` command needed to compile models can be found, and whether each core and optional package is installed and up to date. On Windows it also checks your Rtools installation, which requires the `devtools` package (`install.packages("devtools")`). You should see something like this (although it will vary by platform, package versions, and which packages in the `nlmixr2` ecosystem you have installed):
 
-```         
+```
 ℹ Operating system: Windows 10 x64 build 26200
-Loading required namespace: devtools
 Found in Rtools 4.5 installation folder
 ✔ Rtools appears to be installed successfully
 ✔ The 'make' command was found:  c:\rtools45\usr\bin\make.exe
@@ -242,24 +204,35 @@ Copyright (C) 1988-2023 Free Software Foundation, Inc.
 License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>
 This is free software: you are free to change and redistribute it.
 There is NO WARRANTY, to the extent permitted by law.
-✔ The package 'rxode2' is installed and seems to be up to date, version 5.0.1
-✔ The package 'rxode2ll' is installed and seems to be up to date, version 2.0.13
-✔ The package 'lotri' is installed and seems to be up to date, version 1.0.2
-✔ The package 'nlmixr2' is installed and seems to be up to date, version 5.0.0
-✔ The package 'nlmixr2est' is installed and seems to be up to date, version 5.0.2
-✔ The package 'nlmixr2data' is installed and seems to be up to date, version 2.0.9
-✔ The package 'nlmixr2extra' is installed and seems to be up to date, version 5.0.0
-✔ The package 'nlmixr2plot' is installed and seems to be up to date, version 5.0.0
-✔ The package 'babelmixr2' is installed and seems to be up to date, version 0.1.11
-✔ The package 'ggPMX' is installed and seems to be up to date, version 1.3.2
-✔ The package 'monolix2rx' is installed and seems to be up to date, version 0.0.6
+✔ The package 'rxode2' is installed and seems to be up to date, version 5.1.8
+✔ The package 'rxode2ll' is installed and seems to be up to date, version 2.0.18
+✔ The package 'lotri' is installed and seems to be up to date, version 1.0.5
+✔ The package 'nlmixr2' is installed and seems to be up to date, version 7.0.1
+✔ The package 'nlmixr2est' is installed and seems to be up to date, version 7.2.1
+✔ The package 'nlmixr2data' is installed and seems to be up to date, version 2.0.10
+✔ The package 'nlmixr2extra' is installed and seems to be up to date, version 5.2.1
+✔ The package 'nlmixr2plot' is installed and seems to be up to date, version 5.2.1
+✖ The package 'admixr2' is not installed (it is optional for all rxode2/nlmixr2 work)
+✔ The package 'babelmixr2' is installed and seems to be up to date, version 0.1.12
+✖ The package 'FME' is not installed (it is optional for all rxode2/nlmixr2 work)
+✔ The package 'ggPMX' is installed and seems to be up to date, version 1.3.3
+✔ The package 'monolix2rx' is installed and seems to be up to date, version 0.0.7
+✖ The package 'nlmixr2auto' is not installed (it is optional for all rxode2/nlmixr2 work)
+✖ The package 'nlmixr2autoinit' is not installed (it is optional for all rxode2/nlmixr2 work)
 ✔ The package 'nlmixr2lib' is installed and seems to be up to date, version 0.3.2
-✔ The package 'nlmixr2rpt' is installed and seems to be up to date, version 0.2.2
-✔ The package 'nonmem2rx' is installed and seems to be up to date, version 0.1.9
+✔ The package 'nlmixr2rpt' is installed and seems to be up to date, version 0.2.3
+✖ The package 'nlmixr2targets' is not installed (it is optional for all rxode2/nlmixr2 work)
+✔ The package 'nonmem2rx' is installed and seems to be up to date, version 0.1.12
+✖ The package 'pmxNODE' is not installed (it is optional for all rxode2/nlmixr2 work)
+✖ The package 'PopED' is not installed (it is optional for all rxode2/nlmixr2 work)
 ✔ The package 'posologyr' is installed and seems to be up to date, version 1.2.8
 ✔ The package 'shinyMixR' is installed and seems to be up to date, version 0.5.3
-✔ The package 'xpose.nlmixr2' is installed and seems to be up to date, version 0.4.1
+✔ The package 'xpose.nlmixr2' is installed and seems to be up to date, version 0.4.2
+ℹ To install missing packages, run the following command:
+install.packages(c('admixr2', 'FME', 'nlmixr2auto', 'nlmixr2autoinit', 'nlmixr2targets', 'pmxNODE', 'PopED'))
 ```
+
+Messages marked ✖ for *optional* packages are nothing to worry about: install those packages only if you need what they do. What matters is that `make` is found and that the core packages (`rxode2`, `rxode2ll`, `lotri`, `nlmixr2`, `nlmixr2est`, `nlmixr2data`, `nlmixr2extra`, and `nlmixr2plot`) are installed. If a package is reported as out of date, updating it (see below) is usually a good idea.
 
 ### Test 3: Compile Simple Model
 
@@ -279,8 +252,9 @@ print(mod)
 ### Test 4: Run Simple Simulation
 
 ``` r
-# Create event table
-ev <- et(amt = 100, ii = 24, addl = 2)
+# Create event table: three daily doses, observed every hour for 72 hours
+ev <- et(amt = 100, ii = 24, addl = 2) |>
+  et(seq(0, 72, by = 1))
 
 # Simulate
 sim <- rxSolve(mod, ev)
@@ -332,24 +306,30 @@ Installation problems almost always fall into a small number of categories. The 
 
 ### Windows: "gcc not found"
 
-This error means R cannot locate the C compiler that Rtools provides, which typically happens because Rtools was installed without adding its executables to the system PATH — or was installed after RStudio was already open (RStudio caches the PATH at launch). Confirm the PATH with `Sys.getenv("PATH")` and look for an Rtools entry such as `C:\rtools45\usr\bin`. If it is absent, close RStudio, reinstall Rtools making sure to tick "Add rtools to system PATH", and relaunch RStudio.
+This error means R cannot locate the C compiler that Rtools provides. The usual causes are that the Rtools version does not match your R version (e.g., Rtools 4.4 with R 4.5), that Rtools was installed somewhere other than its default folder, or that Rtools was installed while R or RStudio was already open (the environment is read at launch). Check which Rtools your R expects and whether it can be found, then, if needed, install the matching Rtools in its default location and restart R or RStudio.
 
 ``` r
-# Check PATH
-Sys.getenv("PATH")
+# Which Rtools does this version of R expect?
+R.version.string
 
-# Should contain rtools. If not, reinstall Rtools and check "Add to PATH"
+# Diagnose the build tools in detail
+pkgbuild::has_build_tools(debug = TRUE)
+
+# The PATH should contain an Rtools entry such as C:\rtools45\usr\bin
+Sys.getenv("PATH")
 ```
 
 ### macOS: "gfortran not found"
 
-Unlike the C and C++ compilers bundled with Xcode, gfortran is not part of the standard Apple developer tools and must be installed separately. Run `which gfortran` in Terminal first: if the command returns nothing, follow Step 3 above to install gfortran either through Homebrew (`brew install gcc`) or from the official gfortran builds. If gfortran is present but R still cannot find it, the `~/.R/Makevars` file described in Step 4 is missing or points to the wrong version.
+Unlike the C and C++ compilers in the Xcode Command Line Tools, gfortran is not part of the standard Apple developer tools and must be installed separately. Run `ls /opt/gfortran/bin` and `which gfortran` in Terminal first: if nothing is found, follow Step 3 above to install the gfortran build from <https://mac.r-project.org/tools/> that matches your R version. If gfortran is present but R still cannot use it, check whether you have a `~/.R/Makevars` file left over from an older setup (for example, one pointing at a Homebrew `gcc-13`); such overrides are no longer needed and frequently cause this error, so try renaming the file and installing again.
 
 ``` bash
 # Check if gfortran exists
+ls /opt/gfortran/bin
 which gfortran
 
-# If not found, install via Homebrew or official builds (see Step 3)
+# Look for stale compiler overrides
+cat ~/.R/Makevars
 ```
 
 ### Linux: "compilation failed"
@@ -360,6 +340,7 @@ On Linux the most common culprit is a missing development library. Unlike Window
 # Ubuntu/Debian
 sudo apt-get install build-essential gfortran r-base-dev
 sudo apt-get install libcurl4-openssl-dev libssl-dev libxml2-dev
+sudo apt-get install cmake libgmp-dev libmpfr-dev libudunits2-dev
 
 # Also check for missing dependencies in error message
 ```
@@ -379,7 +360,7 @@ install.packages("nlmixr2")
 
 ### Compilation Hangs or Takes Forever
 
-`nlmixr2` and `rxode2` contain C++ code that takes a while to compile from source, and on some machines this can run for twenty minutes or more. The solution is to use pre-compiled binary packages from r-universe, which reduces installation time to a matter of seconds. The r-universe repository for the `nlmixr2` project builds binaries for Windows, macOS, and major Linux distributions on a continuous basis, so you will generally get the same package versions you would from CRAN but without the wait.
+`nlmixr2` and `rxode2` contain C++ code that takes a while to compile from source, and on some machines this can run for twenty minutes or more. The solution is to use pre-compiled binary packages from r-universe, which reduces installation time to a matter of seconds. The r-universe repository for the `nlmixr2` project builds binaries for Windows, macOS, and Ubuntu Linux on a continuous basis, so you will generally get the same package versions you would from CRAN but without the wait.
 
 ``` r
 # Use r-universe for pre-compiled binaries (much faster)
@@ -443,6 +424,9 @@ install.packages("nlmixr2rpt")     # Word/PowerPoint reports
 
 # Model library
 install.packages("nlmixr2lib")     # Pre-built models
+
+# Workflow management
+install.packages("nlmixr2targets") # targets integration
 ```
 
 ## Development Installation (Advanced)
@@ -454,16 +438,21 @@ For package developers or those wanting the absolute latest code:
 install.packages("remotes")
 
 # Install from GitHub (do this for all packages in order)
-remotes::install_github("nlmixr2/rxode2parse")
-remotes::install_github("nlmixr2/rxode2random")
-remotes::install_github("nlmixr2/rxode2et")
+remotes::install_github("nlmixr2/dparser-R")
+remotes::install_github("nlmixr2/lotri")
 remotes::install_github("nlmixr2/rxode2ll")
+remotes::install_github("nlmixr2/rxode2lincmt")
 remotes::install_github("nlmixr2/rxode2")
+remotes::install_github("nlmixr2/RcppTrust")
+remotes::install_github("nlmixr2/nlmixr2data")
 remotes::install_github("nlmixr2/nlmixr2est")
+remotes::install_github("nlmixr2/nlmixr2save")
 remotes::install_github("nlmixr2/nlmixr2extra")
 remotes::install_github("nlmixr2/nlmixr2plot")
 remotes::install_github("nlmixr2/nlmixr2")
 ```
+
+Older instructions also list `rxode2parse`, `rxode2random`, and `rxode2et`. These have since been merged back into `rxode2` and should no longer be installed separately.
 
 ## Choosing the Right Tools
 
@@ -509,12 +498,13 @@ install.packages(c(
 
 ### For Advanced Users
 
-Users building reproducible analysis pipelines or working across multiple modelling platforms will find the following packages valuable. `babelmixr2` allows the same model specification to be estimated in NONMEM, Monolix, or nlmixr2 with minimal changes, which is useful when you need to validate results across platforms. `nlmixr2targets` integrates with the `targets` pipeline manager to make analyses reproducible and cacheable. `nonmem2rx` and `monolix2rx` can translate existing models from those platforms into rxode2 format, which is particularly useful when inheriting legacy codebases.
+Users building reproducible analysis pipelines or working across multiple modelling platforms will find the following packages valuable. `babelmixr2` allows the same model specification to be estimated in NONMEM, Monolix, or nlmixr2 with minimal changes, which is useful when you need to validate results across platforms. `nlmixr2targets` integrates with the `targets` pipeline manager to make analyses reproducible and cacheable (see @sec-nlmixr2targets). `nonmem2rx` and `monolix2rx` can translate existing models from those platforms into rxode2 format, which is particularly useful when inheriting legacy codebases.
 
 ```{r}
 #| eval: false
 install.packages(c(
   "babelmixr2",       # Multi-platform integration
+  "nlmixr2targets",   # Workflow management
   "nonmem2rx",        # NONMEM translation
   "monolix2rx"        # Monolix translation
 ))
@@ -557,7 +547,7 @@ pkgs <- c(
   "nlmixr2extra", "nlmixr2plot", "nlmixr2data", "nlmixr2lib",
   "ggPMX", "xpose.nlmixr2",
   "babelmixr2", "nonmem2rx", "monolix2rx",
-  "shinyMixR", "nlmixr2rpt"
+  "shinyMixR", "nlmixr2rpt", "nlmixr2targets"
 )
 
 install.packages(pkgs)
@@ -576,7 +566,8 @@ One practical note when using r-universe: avoid mixing packages from different s
 
 ```{r}
 #| eval: false
-update.packages(repos = "https://nlmixr2.r-universe.dev")
+update.packages(repos = c("https://nlmixr2.r-universe.dev",
+                          "https://cloud.r-project.org"))
 ```
 
 ## Getting Help

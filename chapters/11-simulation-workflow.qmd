@@ -43,17 +43,17 @@ Simulations can answer diverse questions:
 
 The PICO framework is a useful way of structuring the question to be answered [@huang_evaluation_2006].
 
--   **P**opulation: Who are we studying? (healthy, patients, special populations)
--   **I**ntervention: What treatment? (dose, regimen, formulation)
--   **C**omparator: Compared to what? (placebo, standard dose, competitor)
--   **O**utcome: What do we measure? (AUC, Cmax, time above threshold)
+- **P**opulation: Who are we studying? (healthy, patients, special populations)
+- **I**ntervention: What treatment? (dose, regimen, formulation)
+- **C**omparator: Compared to what? (placebo, standard dose, competitor)
+- **O**utcome: What do we measure? (AUC, Cmax, time above threshold)
 
 For example...
 
--   **P**: Patients with moderate renal impairment (CrCL 30-60 mL/min)
--   **I**: 50 mg once daily
--   **C**: Standard 100 mg once daily in normal renal function
--   **O**: AUC ratio (should be \< 2-fold difference)
+- **P**: Patients with moderate renal impairment (CrCL 30-60 mL/min)
+- **I**: 50 mg once daily
+- **C**: Standard 100 mg once daily in normal renal function
+- **O**: AUC ratio (should be \< 2-fold difference)
 
 Let's run through some classical examples...
 
@@ -111,14 +111,14 @@ doses <- c(25, 50, 75, 100, 150, 200)
 
 # Dosing regimen: QD for 10 days to reach steady state; sample every 6 h
 create_regimen <- function(dose) {
-  et(amt = dose, ii = 24, addl = 9, cmt = "central") %>%
+  et(amt = dose, ii = 24, addl = 9, cmt = "central") |>
     et(seq(6, 240, by = 6))  # Observations at 6, 12, ..., 240 h
 }
 ```
 
 ### Step 4: Run Simulations
 
-Will all of our prerequisites in place, let's run the simulations! The function loops through each dose using `lapply`, running the simulation each time, and at the end extracts the trough concentration at 240 h for every simulated patient for each simulated dose level and binds them together into a single data frame for analysis.
+With all of our prerequisites in place, let's run the simulations! The function loops through each dose using `lapply`, running the simulation each time, and at the end extracts the trough concentration at 240 h for every simulated patient for each simulated dose level and binds them together into a single data frame for analysis.
 
 ```{r}
 #| eval: true
@@ -213,15 +213,15 @@ cat("% in target range:         ", round(recommended$pct_in_target, 1), "%\n")
 
 Compare QD, BID, and TID dosing for same total daily dose. Which minimizes peak-trough fluctuation while maintaining trough \> 5 mg/L?
 
-Let's run trough the whole example this time. We define the regimens to be compared, simulate 500 patients for each, extract the % fluctuation for each patient and analyzse by dose regimen, and plot the results.
+Let's run through the whole example this time. We define the regimens to be compared, simulate 500 patients for each, extract the % fluctuation for each patient and analyse by dose regimen, and plot the results. Note that an observation at the same time as a dose is reported after the dose, so for this IV bolus model the sample at 216 h is the post-dose peak.
 
 ```{r}
 #| eval: true
 # Define regimens with same total daily dose (150 mg/day)
 regimens <- list(
-  QD  = et(amt = 150, ii = 24, addl = 9,  cmt = "central") %>% et(seq(1, 240)),
-  BID = et(amt = 75,  ii = 12, addl = 19, cmt = "central") %>% et(seq(1, 240)),
-  TID = et(amt = 50,  ii = 8,  addl = 29, cmt = "central") %>% et(seq(1, 240))
+  QD  = et(amt = 150, ii = 24, addl = 9,  cmt = "central") |> et(seq(1, 240)),
+  BID = et(amt = 75,  ii = 12, addl = 19, cmt = "central") |> et(seq(1, 240)),
+  TID = et(amt = 50,  ii = 8,  addl = 29, cmt = "central") |> et(seq(1, 240))
 )
 
 # Simulate each regimen (500 subjects) and extract steady-state metrics
@@ -321,7 +321,7 @@ Unsurprisingly, the TID regimen gives the lowest % fluctuation.
 
 ### Question
 
-What dose adjustment is needed for patients with moderate renal impairment (50% reduction in clearance)?
+What dose adjustment is needed for patients with moderate renal impairment (CrCL around 50 mL/min)? With the power covariate model below, CrCL = 50 mL/min reduces clearance by about 40% ((50/100)^0.7^ ≈ 0.62).
 
 We define the models for normal and renally impaired patients, design the regimen, simulate, and analyze. We could also include renal impairment as a covariate and just use a single model, which is the more likely scenario if we're basing our simulations on an `nlmixr2` model we have developed ourselves.
 
@@ -341,7 +341,7 @@ mod_renal <- rxode2({
 
 # Individual params passed directly — etas and crcl specified per subject
 # Observe at start and end of the last dosing interval to compute AUC(216–240)
-ev_standard <- et(amt = 100, ii = 24, addl = 9, cmt = "central") %>%
+ev_standard <- et(amt = 100, ii = 24, addl = 9, cmt = "central") |>
                et(c(216, 240))
 
 set.seed(123)
@@ -389,7 +389,7 @@ cat("Suggested adjusted dose:      ", adjusted_dose, "mg\n")
 ```{r}
 #| eval: true
 # Verify: simulate adjusted dose in impaired population
-ev_adjusted  <- et(amt = adjusted_dose, ii = 24, addl = 9, cmt = "central") %>%
+ev_adjusted  <- et(amt = adjusted_dose, ii = 24, addl = 9, cmt = "central") |>
                 et(c(216, 240))
 sim_adjusted <- as.data.frame(rxSolve(mod_renal, ev_adjusted, params = pop_impaired))
 auc_adj      <- get_auc_interval(sim_adjusted)
@@ -457,7 +457,7 @@ age_groups <- list(
   adult      = pmax(rnorm(500,  70, 15), 5)
 )
 
-ev_ped <- et(amt = 100, ii = 24, addl = 9, cmt = "central") %>% et(c(216, 240))
+ev_ped <- et(amt = 100, ii = 24, addl = 9, cmt = "central") |> et(c(216, 240))
 
 # Simulate both strategies in one pass per age group
 sim_ped <- lapply(names(age_groups), function(grp) {
@@ -515,16 +515,15 @@ ggplot(comparison_age, aes(x = wt, y = auc, colour = dosing)) +
 
 The allometric scaling approach above is a simplification. The gold standard for pediatric extrapolation is physiologically-based pharmacokinetic (PBPK) modeling, which accounts for age-related changes in organ volumes and blood flows, enzyme expression and maturation (ontogeny), protein binding and renal function.
 
-This example implements a simplified whole-body PBPK model inspired by the fentanyl PBPK model from @kovar_physiologically-based_2020. The model includes multiple tissue compartments with physiologically-based blood flows and volumes, CYP3A4 metabolism with age-dependent ontogeny, and scaling of parameters based on body weight and age.
+This example implements a simplified whole-body PBPK model inspired by the fentanyl PBPK model from @kovar_physiologically-based_2020. The model includes multiple perfusion-limited tissue compartments with physiologically-based blood flows and volumes, CYP3A4 metabolism with age-dependent ontogeny, and scaling of parameters based on body weight and age. Because each subject's dose depends on their weight, the dosing records are built as a data frame with one dose per subject, so each age group is simulated in a single `rxSolve()` call.
 
 ```{r}
 #| eval: false
 # Simplified whole-body PBPK model with pediatric scaling
-# Based on Kovar et al. (2020) fentanyl PBPK model structure
+# Loosely based on the structure of Kovar et al. (2020) fentanyl PBPK model
 mod_pbpk <- rxode2({
   # ============================================
-
-# PHYSIOLOGICAL PARAMETERS (scaled by weight)
+  # PHYSIOLOGICAL PARAMETERS (scaled by weight)
   # ============================================
 
   # Reference values for 70 kg adult
@@ -532,240 +531,193 @@ mod_pbpk <- rxode2({
   CO_ref = 390         # L/h (6.5 L/min) for 70 kg adult
   CO = CO_ref * (WT / 70)^0.75
 
-  # Tissue volumes (fraction of body weight, then scaled)
-  # Based on ICRP reference values
-  Vliver_ref = 1.8     # L for 70 kg
-  Vkidney_ref = 0.31   # L for 70 kg
-  Vmuscle_ref = 28     # L for 70 kg
-  Vfat_ref = 14        # L for 70 kg
-  Vbrain_ref = 1.4     # L for 70 kg
-  Vrest_ref = 15       # L for 70 kg (richly perfused tissues)
-  Vplasma_ref = 3.0    # L for 70 kg
+  # Tissue volumes (approximate ICRP reference values for a 70 kg adult)
+  Vliver_ref  = 1.8
+  Vkidney_ref = 0.31
+  Vmuscle_ref = 28
+  Vfat_ref    = 14
+  Vbrain_ref  = 1.4
+  Vrest_ref   = 15     # remaining (richly perfused) tissues
+  Vblood_ref  = 5.3    # whole blood
 
-  # Scale volumes by body weight
-  Vliver = Vliver_ref * (WT / 70)
+  # Scale volumes in proportion to body weight
+  Vliver  = Vliver_ref  * (WT / 70)
   Vkidney = Vkidney_ref * (WT / 70)
   Vmuscle = Vmuscle_ref * (WT / 70)
-  Vfat = Vfat_ref * (WT / 70)
-  Vbrain = Vbrain_ref * (WT / 70)
-  Vrest = Vrest_ref * (WT / 70)
-  Vplasma = Vplasma_ref * (WT / 70)
+  Vfat    = Vfat_ref    * (WT / 70)
+  Vbrain  = Vbrain_ref  * (WT / 70)
+  Vrest   = Vrest_ref   * (WT / 70)
+  Vblood  = Vblood_ref  * (WT / 70)
 
-  # Blood flows (fraction of cardiac output)
-  Qliver_frac = 0.25    # 25% of CO
-  Qkidney_frac = 0.19   # 19% of CO
-  Qmuscle_frac = 0.17   # 17% of CO
-  Qfat_frac = 0.05      # 5% of CO
-  Qbrain_frac = 0.12    # 12% of CO
-  Qrest_frac = 0.22     # 22% of CO (remaining)
-
-  Qliver = CO * Qliver_frac
-  Qkidney = CO * Qkidney_frac
-  Qmuscle = CO * Qmuscle_frac
-  Qfat = CO * Qfat_frac
-  Qbrain = CO * Qbrain_frac
-  Qrest = CO * Qrest_frac
+  # Blood flows (fractions of CO; they sum to 1)
+  Qliver  = CO * 0.25
+  Qkidney = CO * 0.19
+  Qmuscle = CO * 0.17
+  Qfat    = CO * 0.05
+  Qbrain  = CO * 0.12
+  Qrest   = CO * 0.22
 
   # ============================================
   # DRUG-SPECIFIC PARAMETERS
   # ============================================
 
-  # Tissue:plasma partition coefficients (Kp)
-  # Based on Rodgers & Rowland method for lipophilic base
-  Kp_liver = 5.0
+  # Tissue:plasma partition coefficients (Kp), e.g. from the
+  # Rodgers & Rowland method for a lipophilic base
+  Kp_liver  = 5.0
   Kp_kidney = 4.0
   Kp_muscle = 2.5
-  Kp_fat = 30.0      # High for lipophilic drugs
-  Kp_brain = 8.0     # Crosses BBB
-  Kp_rest = 3.0
+  Kp_fat    = 30.0     # high for lipophilic drugs
+  Kp_brain  = 8.0
+  Kp_rest   = 3.0
 
-  # Protein binding
-  fu_adult = 0.208   # Unbound fraction in adults (20.8%)
-  # Pediatric fu increases due to lower alpha-1-acid glycoprotein
-  fu_ped_factor = 1 + 0.5 * exp(-AGE_years * 2)  # Higher fu in young children
-  fu = fu_adult * fu_ped_factor
-  fu = min(fu, 0.40)  # Cap at 40%
-
-  # Blood:plasma ratio
+  # Blood:plasma concentration ratio
   BP = 0.87
 
+  # Protein binding: lower alpha-1-acid glycoprotein in young children
+  # gives a higher unbound fraction
+  fu_adult      = 0.208
+  fu_ped_factor = 1 + 0.5 * exp(-AGE_years * 2)
+  fu = min(fu_adult * fu_ped_factor, 0.40)   # cap at 40%
+
   # ============================================
-  # ENZYME ONTOGENY (CYP3A4 maturation)
+  # ENZYME ONTOGENY
   # ============================================
 
-  # CYP3A4 ontogeny function (sigmoid maturation)
-  # Based on published ontogeny data
-  # Fmat = fraction of adult enzyme activity
-  TM50 = 0.5          # Age at 50% maturation (years)
-  Hill_mat = 2.0      # Hill coefficient for maturation
+  # CYP3A4 maturation (sigmoid), at least 10% of adult activity
+  TM50     = 0.5       # age at 50% maturation (years)
+  Hill_mat = 2.0
+  Fmat_CYP3A4 = AGE_years^Hill_mat / (TM50^Hill_mat + AGE_years^Hill_mat)
+  Fmat_CYP3A4 = max(Fmat_CYP3A4, 0.1)
 
-  # Maturation function
-  Fmat_CYP3A4 = (AGE_years^Hill_mat) / (TM50^Hill_mat + AGE_years^Hill_mat)
-  Fmat_CYP3A4 = max(Fmat_CYP3A4, 0.1)  # Minimum 10% activity (neonates)
-
-  # CYP3A7 (fetal form, decreases with age)
-  Fmat_CYP3A7 = exp(-AGE_years * 2)  # Rapid decline after birth
+  # CYP3A7 (fetal form) declines rapidly after birth
+  Fmat_CYP3A7 = exp(-AGE_years * 2)
 
   # ============================================
   # CLEARANCE PARAMETERS
   # ============================================
 
-  # Intrinsic clearance (scaled by liver volume and enzyme maturation)
-  CLint_ref = 150     # L/h reference intrinsic clearance
-
-  # Total hepatic intrinsic clearance with ontogeny
+  # Unbound intrinsic hepatic clearance, scaled by liver size and ontogeny
+  CLint_ref = 150      # L/h for a 70 kg adult
   CLint = CLint_ref * (Vliver / Vliver_ref) *
-          (0.7 * Fmat_CYP3A4 + 0.3 * Fmat_CYP3A7)  # Weighted contribution
+          (0.7 * Fmat_CYP3A4 + 0.3 * Fmat_CYP3A7)
 
-  # Well-stirred model for hepatic clearance
-  CLhep = Qliver * fu * CLint / (Qliver + fu * CLint)
+  # Hepatic blood clearance implied by the well-stirred model (for reporting;
+  # the ODEs below produce it from CLint and the liver blood flow)
+  CLhep = Qliver * fu * CLint / BP / (Qliver + fu * CLint / BP)
 
-  # Renal clearance (GFR-based, also matures)
-  GFR_adult = 7.5     # L/h (125 mL/min)
-  # GFR maturation
-  GFR_mat = 0.5 + 0.5 * (1 - exp(-AGE_years * 3))  # Matures by ~1 year
-  GFR = GFR_adult * (WT / 70)^0.75 * GFR_mat
-  CLrenal = GFR * fu * 0.07  # ~7% renal excretion
+  # Renal clearance: glomerular filtration of unbound drug
+  GFR_adult = 7.5      # L/h (125 mL/min)
+  GFR_mat   = 0.5 + 0.5 * (1 - exp(-AGE_years * 3))   # matures by ~1 year
+  GFR       = GFR_adult * (WT / 70)^0.75 * GFR_mat
+  CLrenal   = GFR * fu   # plasma clearance
 
   # ============================================
-  # DIFFERENTIAL EQUATIONS
+  # DIFFERENTIAL EQUATIONS (amounts; blood concentrations)
   # ============================================
 
-  # Venous concentrations from tissues
-  Cv_liver = Aliver / (Vliver * Kp_liver / fu)
-  Cv_kidney = Akidney / (Vkidney * Kp_kidney / fu)
-  Cv_muscle = Amuscle / (Vmuscle * Kp_muscle / fu)
-  Cv_fat = Afat / (Vfat * Kp_fat / fu)
-  Cv_brain = Abrain / (Vbrain * Kp_brain / fu)
-  Cv_rest = Arest / (Vrest * Kp_rest / fu)
+  # Arterial blood concentration
+  Cart = Ablood / Vblood
 
-  # Mixed venous blood concentration
+  # Venous blood leaving each perfusion-limited tissue
+  # (tissue:blood partition coefficient = Kp / BP)
+  Cv_liver  = Aliver  / (Vliver  * Kp_liver  / BP)
+  Cv_kidney = Akidney / (Vkidney * Kp_kidney / BP)
+  Cv_muscle = Amuscle / (Vmuscle * Kp_muscle / BP)
+  Cv_fat    = Afat    / (Vfat    * Kp_fat    / BP)
+  Cv_brain  = Abrain  / (Vbrain  * Kp_brain  / BP)
+  Cv_rest   = Arest   / (Vrest   * Kp_rest   / BP)
+
+  # Mixed venous blood returning to the heart
   Cv_mixed = (Qliver * Cv_liver + Qkidney * Cv_kidney +
               Qmuscle * Cv_muscle + Qfat * Cv_fat +
               Qbrain * Cv_brain + Qrest * Cv_rest) / CO
 
-  # Arterial concentration (venous equilibrium model)
-  Cart = Aplasma / Vplasma
+  d/dt(Ablood) = CO * (Cv_mixed - Cart)
 
-  # Tissue ODEs
-  d/dt(Aplasma) = (Qliver * Cv_liver + Qkidney * Cv_kidney +
-                   Qmuscle * Cv_muscle + Qfat * Cv_fat +
-                   Qbrain * Cv_brain + Qrest * Cv_rest) -
-                   CO * Cart
-
-  d/dt(Aliver) = Qliver * (Cart - Cv_liver) - CLhep * Cv_liver
-  d/dt(Akidney) = Qkidney * (Cart - Cv_kidney) - CLrenal * Cv_kidney
+  # Elimination acts on the unbound plasma concentration:
+  # liver (well-stirred) on the blood leaving the liver, kidney on arterial blood
+  d/dt(Aliver)  = Qliver  * (Cart - Cv_liver)  - CLint   * fu * Cv_liver / BP
+  d/dt(Akidney) = Qkidney * (Cart - Cv_kidney) - CLrenal * Cart / BP
   d/dt(Amuscle) = Qmuscle * (Cart - Cv_muscle)
-  d/dt(Afat) = Qfat * (Cart - Cv_fat)
-  d/dt(Abrain) = Qbrain * (Cart - Cv_brain)
-  d/dt(Arest) = Qrest * (Cart - Cv_rest)
+  d/dt(Afat)    = Qfat    * (Cart - Cv_fat)
+  d/dt(Abrain)  = Qbrain  * (Cart - Cv_brain)
+  d/dt(Arest)   = Qrest   * (Cart - Cv_rest)
 
-  # Output plasma concentration
-  Cp = Aplasma / Vplasma
+  # Plasma concentration
+  Cp = Cart / BP
 
   d/dt(auc) = Cp
 
   # Total amount in body
-  Atotal = Aplasma + Aliver + Akidney + Amuscle + Afat + Abrain + Arest
+  Atotal = Ablood + Aliver + Akidney + Amuscle + Afat + Abrain + Arest
 })
 
 # ============================================
 # DEFINE PEDIATRIC POPULATIONS
 # ============================================
 
-# Population characteristics by age group
-# Based on CDC growth charts
+set.seed(42)
+
+# Population characteristics by age group (approximate weights for age)
 peds_populations <- list(
-  preterm_neonate = list(
-    n = 200,
-    age_years = runif(200, 0, 0.08),      # 0-1 month (premature)
-    wt_mean = 1.5, wt_sd = 0.3            # ~1.5 kg
-  ),
-  term_neonate = list(
-    n = 200,
-    age_years = runif(200, 0, 0.08),      # 0-1 month
-    wt_mean = 3.5, wt_sd = 0.5            # ~3.5 kg
-  ),
-  infant = list(
-    n = 200,
-    age_years = runif(200, 0.5, 1),       # 6-12 months
-    wt_mean = 9, wt_sd = 1.5              # ~9 kg
-  ),
-  toddler = list(
-    n = 200,
-    age_years = runif(200, 2, 4),         # 2-4 years
-    wt_mean = 14, wt_sd = 2               # ~14 kg
-  ),
-  child = list(
-    n = 200,
-    age_years = runif(200, 6, 10),        # 6-10 years
-    wt_mean = 28, wt_sd = 5               # ~28 kg
-  ),
-  adolescent = list(
-    n = 200,
-    age_years = runif(200, 12, 16),       # 12-16 years
-    wt_mean = 55, wt_sd = 10              # ~55 kg
-  ),
-  adult = list(
-    n = 200,
-    age_years = runif(200, 25, 45),       # 25-45 years
-    wt_mean = 70, wt_sd = 12              # ~70 kg
-  )
+  preterm_neonate = list(n = 200, age_years = runif(200, 0, 0.08),   # 0-1 month (premature)
+                         wt_mean = 1.5, wt_sd = 0.3),
+  term_neonate    = list(n = 200, age_years = runif(200, 0, 0.08),   # 0-1 month
+                         wt_mean = 3.5, wt_sd = 0.5),
+  infant          = list(n = 200, age_years = runif(200, 0.5, 1),    # 6-12 months
+                         wt_mean = 9,   wt_sd = 1.5),
+  toddler         = list(n = 200, age_years = runif(200, 2, 4),      # 2-4 years
+                         wt_mean = 14,  wt_sd = 2),
+  child           = list(n = 200, age_years = runif(200, 6, 10),     # 6-10 years
+                         wt_mean = 28,  wt_sd = 5),
+  adolescent      = list(n = 200, age_years = runif(200, 12, 16),    # 12-16 years
+                         wt_mean = 55,  wt_sd = 10),
+  adult           = list(n = 200, age_years = runif(200, 25, 45),    # 25-45 years
+                         wt_mean = 70,  wt_sd = 12)
 )
 
 # ============================================
 # SIMULATE ACROSS POPULATIONS
 # ============================================
 
-set.seed(42)
-
-# Function to simulate one population
+# Simulate one population in a single rxSolve() call: each subject's
+# weight-based dose goes in its own dosing record of the event data
 simulate_population <- function(pop_name, pop_data, dose_mcg_kg) {
-
-  n <- pop_data$n
-  ages <- pop_data$age_years
-  wts <- pmax(rnorm(n, pop_data$wt_mean, pop_data$wt_sd), 0.5)
-
-  # Create parameter data frame
-  params <- data.frame(
-    id = 1:n,
-    WT = wts,
-    AGE_years = ages
+  n    <- pop_data$n
+  covs <- data.frame(
+    id        = 1:n,
+    WT        = pmax(rnorm(n, pop_data$wt_mean, pop_data$wt_sd), 0.5),
+    AGE_years = pop_data$age_years
   )
 
-  # Individual doses (mcg/kg)
-  doses <- dose_mcg_kg * params$WT
+  # IV infusion over 2 minutes, then observations every 0.1 h for 8 h
+  doses <- data.frame(id = 1:n, time = 0, evid = 1, cmt = "Ablood",
+                      amt = dose_mcg_kg * covs$WT, dur = 2 / 60)
+  obs   <- expand.grid(id = 1:n, time = seq(0, 8, by = 0.1))
+  obs$evid <- 0; obs$cmt <- "Ablood"; obs$amt <- NA; obs$dur <- NA
+  ev <- rbind(doses, obs)
+  ev <- ev[order(ev$id, ev$time, -ev$evid), ]
 
-  # Simulate each subject (different doses require individual sims)
-  results <- lapply(1:n, function(i) {
-    # Event table: IV bolus over 2 minutes
-    ev <- et(amt = doses[i], rate = doses[i] / (2/60), cmt = "Aplasma") %>%
-          et(seq(0, 8, by = 0.1))  # 8 hours, fine time grid
+  df <- as.data.frame(rxSolve(mod_pbpk, ev, iCov = covs))
 
-    # Simulate
-    sim <- rxSolve(mod_pbpk, ev, params = params[i, ])
-
-    # Extract key metrics
-    df <- as.data.frame(sim)
-
+  # Per-subject exposure metrics
+  do.call(rbind, lapply(split(df, df$id), function(s) {
+    i <- s$id[1]
     data.frame(
-      id = i,
+      id         = i,
       population = pop_name,
-      age_years = params$AGE_years[i],
-      wt = params$WT[i],
-      dose_total = doses[i],
-      cmax = max(df$Cp, na.rm = TRUE),
-      auc = df$auc[df$time==8],  
-      tmax = df$time[which.max(df$Cp)]
+      age_years  = covs$AGE_years[i],
+      wt         = covs$WT[i],
+      dose_total = dose_mcg_kg * covs$WT[i],
+      cmax       = max(s$Cp),
+      auc        = s$auc[s$time == 8],      # AUC(0-8 h)
+      tmax       = s$time[which.max(s$Cp)]
     )
-  })
-
-  do.call(rbind, results)
+  }))
 }
 
-# Simulate all populations with 10 mcg/kg dose
+# Simulate all populations with a 10 mcg/kg dose
 results_pbpk <- lapply(names(peds_populations), function(pop_name) {
-  cat("Simulating:", pop_name, "...\n")
   simulate_population(pop_name, peds_populations[[pop_name]], dose_mcg_kg = 10)
 })
 
@@ -808,7 +760,7 @@ ggplot(all_results_pbpk, aes(x = population, y = auc, fill = population)) +
   geom_hline(yintercept = median(all_results_pbpk$auc[all_results_pbpk$population == "adult"]),
              linetype = "dashed", colour = "firebrick") +
   scale_x_discrete("Population") +
-  scale_y_continuous("AUC (ng·h/mL)") +
+  scale_y_continuous("AUC(0–8 h) (ng·h/mL)") +
   theme_bw() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1),
         legend.position = "none")
@@ -827,7 +779,7 @@ ggplot(all_results_pbpk, aes(x = age_years, y = auc, colour = population)) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "loess", se = FALSE) +
   scale_x_log10("Age (years, log scale)") +
-  scale_y_continuous("AUC (ng·h/mL)") +
+  scale_y_continuous("AUC(0–8 h) (ng·h/mL)") +
   theme_bw()
 
 # AUC vs Weight relationship
@@ -835,7 +787,7 @@ ggplot(all_results_pbpk, aes(x = wt, y = auc, colour = population)) +
   geom_point(alpha = 0.5) +
   geom_smooth(method = "loess", se = FALSE) +
   scale_x_continuous("Body weight (kg)") +
-  scale_y_continuous("AUC (ng·h/mL)") +
+  scale_y_continuous("AUC(0–8 h) (ng·h/mL)") +
   theme_bw()
 
 # ============================================
@@ -866,6 +818,8 @@ print(dose_adjustments)
 3.  **Organ Development**: Liver size relative to body weight is proportionally larger in infants, while fat mass is lower. These affect both distribution and clearance.
 
 4.  **The PBPK approach** captures these age-dependent physiological changes mechanistically, providing more accurate predictions than simple allometric scaling, especially in neonates and infants where the assumptions of allometry may not hold.
+
+The simplified model above is for illustration only. It scales every organ volume in proportion to body weight, so it does not capture point 3, and with its illustrative parameters the higher unbound fraction and the larger per-kilogram blood flow and GFR in young children largely offset the lower CYP3A4 activity, so per-kilogram clearance ends up similar across ages. A real pediatric extrapolation uses age-specific organ volumes, flows and validated ontogeny functions, as in dedicated PBPK platforms such as PK-Sim.
 :::
 
 The PBPK model structure illustrated here is based on @kovar_physiologically-based_2020, which developed a whole-body PBPK model for fentanyl that successfully predicted plasma concentrations in adults and was extrapolated to pediatric populations including preterm neonates.
@@ -897,15 +851,12 @@ params_control <- data.frame(
   eta.CL    = rnorm(500, 0, sqrt(0.09)),
   eta.V     = rnorm(500, 0, sqrt(0.04))
 )
-params_ddi <- data.frame(
-  id        = 1:500,
-  inhibitor = 1,
-  eta.CL    = rnorm(500, 0, sqrt(0.09)),
-  eta.V     = rnorm(500, 0, sqrt(0.04))
-)
+# Same subjects with and without the inhibitor (crossover-style DDI study)
+params_ddi <- params_control
+params_ddi$inhibitor <- 1
 
 # Observe at the boundaries of the last dosing interval for AUC(216–240)
-ev_ddi <- et(amt = 100, ii = 24, addl = 9, cmt = "central") %>%
+ev_ddi <- et(amt = 100, ii = 24, addl = 9, cmt = "central") |>
           et(c(216, 240))
 
 sim_ctrl_df <- as.data.frame(rxSolve(mod_ddi, ev_ddi, params = params_control))
@@ -938,7 +889,7 @@ cat("  Cmax:", round(gmr_cmax, 2), "\n")
 
 ```{r}
 #| label: fig-ddi-auc
-#| fig-cap: "Steady-state AUC(0–24) distributions for control and CYP3A4-inhibited conditions (500 simulated subjects each). The inhibitor reduces clearance by 70%, approximately tripling exposure."
+#| fig-cap: "Steady-state AUC(0–24) distributions for control and CYP3A4-inhibited conditions (500 simulated subjects each). The same subjects are simulated with and without the inhibitor; reducing clearance by 70% increases AUC 1/0.3 ≈ 3.3-fold in every subject."
 #| eval: true
 metrics_control$scenario <- "Control"
 metrics_ddi$scenario     <- "With inhibitor"
@@ -977,7 +928,7 @@ mod_trial <- rxode2({
   cp = central / V
 })
 
-ev_trial <- et(amt = 100, cmt = "central") %>% et(c(1, 48))
+ev_trial <- et(amt = 100, cmt = "central") |> et(c(1, 48))
 
 # Simulate one trial: two independent groups, t-test on AUC(0-48)
 simulate_trial <- function(n_per_group, auc_ratio, bsv_omega) {
@@ -1080,7 +1031,7 @@ thetaMat <- lotri(tCL ~ (0.15)^2,
                   tV  ~ (3)^2)
 
 # Event table: 7 days of once-daily 100 mg dosing
-ev_pu <- et(amt = 100, ii = 24, addl = 6) %>%
+ev_pu <- et(amt = 100, ii = 24, addl = 6) |>
          et(seq(0, 168, by = 4))
 ```
 
@@ -1089,9 +1040,9 @@ ev_pu <- et(amt = 100, ii = 24, addl = 6) %>%
 
 In a real workflow `thetaMat` comes directly from the fitting software:
 
--   **nlmixr2**: `fit$parFixedDf` contains the standard errors; the full variance-covariance matrix is accessible via the NONMEM-style output or can be constructed from the Hessian.
--   **NONMEM**: the `.cov` file contains the full variance-covariance matrix.
--   **If unavailable**: a conservative approximation is to assume independent parameters and use `(RSE × estimate)^2` for each diagonal entry, where RSE (relative standard error) is typically 10–30% for well-estimated parameters.
+- **nlmixr2**: `vcov(fit)` (also `fit$cov`) returns the variance-covariance matrix of the fixed effects, and `fit$parFixedDf` lists their standard errors.
+- **NONMEM**: the `.cov` file contains the full variance-covariance matrix.
+- **If unavailable**: a conservative approximation is to assume independent parameters and use `(RSE × estimate)^2` for each diagonal entry, where RSE (relative standard error) is typically 10–30% for well-estimated parameters.
 :::
 
 ### Step 2: Simulate with parameter uncertainty
@@ -1114,7 +1065,7 @@ sim_pu <- rxSolve(
 )
 ```
 
-`dfSub` and `dfObs` control how much the Ω and Σ matrices themselves are allowed to vary between studies (via scaled Wishart/chi-squared sampling). Set them to the number of subjects and observations, respectively, from the original model fit. Larger values make the omega/sigma uncertainty smaller; setting them to `Inf` keeps omega/sigma fixed at their point estimates.
+`dfSub` and `dfObs` control how much the Ω and Σ matrices themselves are allowed to vary between studies (each study draws them from a scaled inverse-Wishart or inverse chi-squared distribution). Set them to the number of subjects and observations, respectively, from the original model fit. Larger values make the omega/sigma uncertainty smaller; the default, `0`, keeps omega/sigma fixed at their point estimates (`Inf` is not accepted). This model has no `sigma`, so `dfObs` has no effect here.
 
 ### Step 3: Compute and plot prediction intervals
 
@@ -1181,7 +1132,7 @@ ggplot(plot_df2, aes(x = time, fill = source, colour = source)) +
   theme(panel.grid.minor = element_blank(), legend.position = "bottom")
 ```
 
-The outer ribbon (BSV + parameter uncertainty) is wider because it incorporates uncertainty about *where* the population mean sits, not just how individuals spread around it. For a well-powered study (large `dfSub`) the two intervals converge; for a small study they can diverge substantially.
+The outer ribbon (BSV + parameter uncertainty) is wider because it incorporates uncertainty about *where* the population mean sits, not just how individuals spread around it. When the original study was large, the parameter uncertainty (`thetaMat`, and the omega uncertainty set by `dfSub`) is small and the two intervals converge; for a small study they can diverge substantially.
 
 ### Step 5: Advanced: constrained sampling with `rxSimThetaOmega()`
 
@@ -1212,7 +1163,7 @@ par_df_ok <- par_df[par_df$tCL > 0.1 & par_df$tCL < 2.0 &
 cat("Retained", nrow(par_df_ok), "of", nrow(par_df), "parameter draws\n")
 
 # Simulate from the filtered parameter set
-sim_filtered <- rxSolve(mod_pu, ev_pu, par_df_ok)
+sim_filtered <- rxSolve(mod_pu, ev_pu, params = par_df_ok)
 
 # Compute 90% PI from the filtered simulation
 df_filt <- as.data.frame(sim_filtered)
@@ -1224,6 +1175,39 @@ cat("Filtered PI at Day 7 trough — 5th/50th/95th:","\n")
 round(pi_filt[pi_filt$time == 168, c("lo", "med", "hi")], 2)
 ```
 
+### Step 6: Your own study draws and subjects with `rxCbindStudyIndividual()`
+
+`nStud` and `thetaMat` draw the study-level parameters for you, from a multivariate normal distribution. Sometimes the draws come from elsewhere: the parameter sets of a bootstrap (@sec-bootstrap), the posterior draws of a Bayesian fit, or draws you have filtered as in Step 5. And sometimes the subjects need covariates of their own. `rxCbindStudyIndividual()` pairs the two: given one row per study and a table of individuals whose number of rows is a multiple of the number of studies, it gives each consecutive block of individuals one study's parameters.
+
+```{r}
+#| eval: true
+set.seed(2024)
+
+# Same model, with clearance scaled by weight
+mod_pu_wt <- rxode2({
+  CL <- tCL * (WT / 70)^0.75 * exp(eta.CL)
+  V  <- tV  * exp(eta.V)
+  ke <- CL / V
+  d/dt(central) = -ke * central
+  cp <- central / V
+})
+
+# 50 study-level parameter sets (here from thetaMat; bootstrap
+# estimates could be used instead)
+study_pars <- rxRmvn(50, theta, thetaMat)
+
+# 50 studies x 40 subjects, each subject with its own weight
+indiv <- data.frame(WT = pmin(pmax(rnorm(50 * 40, 70, 15), 40), 120))
+
+pars <- rxCbindStudyIndividual(study_pars, indiv)
+head(pars, 3)   # tCL and tV repeat within a study; WT varies by subject
+
+# One subject per row of pars; omega adds the between-subject variability
+sim_cbind <- rxSolve(mod_pu_wt, ev_pu, params = pars, omega = omega,
+                     nSub = 40, nStud = 50)
+```
+
+`nSub` and `nStud` must match the layout of `pars` (40 subjects in each of 50 studies); without them, `rxSolve()` stops with "input parameter data.frame does not match the number of studies". `omega` still draws a new set of random effects for each subject, and `sim_cbind$params` shows the parameters each subject received.
 
 ### Summary
 
@@ -1234,6 +1218,7 @@ round(pi_filt[pi_filt$time == 168, c("lo", "med", "hi")], 2)
 | `nSub` | Subjects per virtual study; each draws etas from the sampled omega |
 | `dfSub` | Degrees of freedom for omega scaling (≈ number of subjects in the fit) |
 | `dfObs` | Degrees of freedom for sigma scaling (≈ number of observations in the fit) |
+| `rxCbindStudyIndividual()` | Pairs your own study-level parameter sets with a table of individuals (covariates); simulate with matching `nSub` and `nStud` |
 | `quantile()` on `as.data.frame(sim)$cp` | Computes empirical prediction-interval percentiles directly from the solved object |
 | `rxSimThetaOmega()` | Generates the parameter table so draws can be inspected or filtered |
 
@@ -1293,10 +1278,10 @@ cat(sprintf("t½  median (range): %.1f (%.1f–%.1f) h\n",
             max(log(2)    * ebe_params$V / ebe_params$CL)))
 
 # Single dose: sample densely for 5 half-lives (5 × ~23 h ≈ 120 h)
-ev_sd8 <- et(amt = dose, cmt = "depot") %>% et(seq(0, 120, by = 0.5))
+ev_sd8 <- et(amt = dose, cmt = "depot") |> et(seq(0, 120, by = 0.5))
 
 # Steady state: 7 once-daily doses; dense sampling throughout
-ev_ss8 <- et(amt = dose, ii = 24, addl = 6, cmt = "depot") %>%
+ev_ss8 <- et(amt = dose, ii = 24, addl = 6, cmt = "depot") |>
           et(seq(0, 168, by = 0.5))
 ```
 
@@ -1310,7 +1295,7 @@ sim_ss8 <- as.data.frame(rxSolve(mod_ebe, ev_ss8, params = ebe_params))
 
 ### Step 4: Derive Exposure Metrics
 
-Day 1 AUC(0–24h) and Day 7 AUC_ss are both derived numerically from the running `auc` state variable. Because the terminal half-life (~23 h) is close to the dosing interval, a substantial fraction of drug remains uneliminated at 24 h after a single dose, so AUC(0–24h) will be noticeably lower than the steady-state AUC — this is the expected accumulation. As an internal check, we also verify that the analytical AUC(0–∞) = Dose/CL agrees with the numerically integrated AUC_ss, which must be true for any linear model.
+Day 1 AUC(0–24h) and Day 7 AUC_ss are both derived numerically from the running `auc` state variable. Because the terminal half-life (\~23 h) is close to the dosing interval, a substantial fraction of drug remains uneliminated at 24 h after a single dose, so AUC(0–24h) will be noticeably lower than the steady-state AUC — this is the expected accumulation. As an internal check, we also verify that the analytical AUC(0–∞) = Dose/CL agrees with the numerically integrated AUC_ss, which must be true for any linear model.
 
 ```{r}
 #| eval: true
@@ -1384,7 +1369,11 @@ pi_ss8 <- do.call(rbind, lapply(sort(unique(sim_ss8$time)), function(t) {
   data.frame(time = t, lo = q[1], med = q[2], hi = q[3])
 }))
 
-ggplot(sim_ss8, aes(x = time / 24, y = cp, group = sim.id)) +
+# Drop t = 0 (concentration 0) for the log scale
+sim_ss8_pos <- sim_ss8[sim_ss8$time > 0, ]
+pi_ss8      <- pi_ss8[pi_ss8$time > 0, ]
+
+ggplot(sim_ss8_pos, aes(x = time / 24, y = cp, group = sim.id)) +
   geom_ribbon(data = pi_ss8,
               aes(x = time / 24, ymin = lo, ymax = hi, group = NULL),
               fill = "steelblue", alpha = 0.15, inherit.aes = FALSE) +
@@ -1453,14 +1442,23 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 <!-- The simulation uses the following population parameters, representing a plausible oral hypoglycaemic agent: -->
 
 <!-- | Parameter | Value | Source | -->
+
 <!-- |-----------|-------|---------| -->
+
 <!-- | $E_{\max}$ | 40 mg/dL | Maximum FPG reduction | -->
+
 <!-- | $\text{ED}_{50}$ | 30 mg | Dose for half-maximal effect | -->
+
 <!-- | $\text{ED}_{80}$ | 120 mg | Target dose (= 4 × ED50) | -->
+
 <!-- | BSV on $E_{\max}$ | 35% CV (log-normal) | Between-subject variability | -->
+
 <!-- | Residual SD ($\sigma$) | 15 mg/dL | Within-subject error | -->
+
 <!-- | SE($E_{\max}$) | 5 mg/dL | Parameter uncertainty | -->
+
 <!-- | SE($\text{ED}_{50}$) | 8 mg | Parameter uncertainty | -->
+
 <!-- | $r(E_{\max}, \text{ED}_{50})$ | 0.4 | Correlation of estimates | -->
 
 <!-- A simulated trial is declared **successful** if the ED80 estimated from fitting the Emax model to the trial data falls within the interval \[60, 180\] mg — i.e., within ±50% of the true value of 120 mg. The primary output for each scenario is the percentage of 1000 simulated trials that are successful. -->
@@ -1470,17 +1468,29 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 <!-- All eleven scenarios use the same fixed patient pool of approximately 100 subjects. Scenarios 1–8 use equal group sizes and differ only in the number of dose groups and the dose values selected, illustrating two distinct classes of design failure: choosing doses that do not span the relevant region of the dose-response curve, and over-splitting a limited patient pool. Scenarios 9–11 use the same doses as the optimal design but with unequal allocation driven by a clinician's prior belief about where the effective dose lies — which may or may not be correct. -->
 
 <!-- | # | Label | Doses (mg) | n per group | Total N | Design issue | -->
+
 <!-- |---|-------|------------|-------------|---------|--------------| -->
+
 <!-- | 1 | Optimal | 0, 10, 30, 100, 300 | 20 | 100 | Reference: doses span the full curve from below ED50 to above ED90 | -->
+
 <!-- | 2 | Range too low | 0, 2, 5, 10, 20 | 20 | 100 | All active doses below ED80; plateau never sampled | -->
+
 <!-- | 3 | Range too high | 0, 100, 160, 240, 320 | 20 | 100 | All active doses at or above ED80; ascending phase not sampled | -->
+
 <!-- | 4 | Clustered near ED50 | 0, 20, 30, 40, 60 | 20 | 100 | Doses span a narrow band; neither floor nor ceiling well characterised | -->
+
 <!-- | 5 | Too few dose levels | 0, 30, 300 | 33 | 99 | Only 2 active doses; Emax model under-constrained | -->
+
 <!-- | 6 | Gap in key region | 0, 10, 100, 300 | 25 | 100 | Large gap between 10 and 100 mg straddles the entire ascending phase | -->
+
 <!-- | 7 | Too many arms | 0, 10, 30, 60, 100, 200, 300 | 14 | 98 | Seven arms spread 98 patients thin; imprecision in each group mean | -->
+
 <!-- | 8 | Extremes only | 0, 10, 300 | 33 | 99 | Only lowest and highest dose tested; curve shape entirely unsampled | -->
+
 <!-- | 9 | Clinician biased low | 0, 10, 30, 100, 300 | 10, 40, 30, 15, 5 | 100 | Prior: ED50 ≈ 10 mg; most patients at doses below the true ED50 | -->
+
 <!-- | 10 | Clinician biased mid | 0, 10, 30, 100, 300 | 10, 10, 55, 15, 10 | 100 | Prior: ED50 ≈ 30 mg (near correct); concentrated at the true ED50 but extremes thin | -->
+
 <!-- | 11 | Clinician biased high | 0, 10, 30, 100, 300 | 10, 5, 10, 55, 20 | 100 | Prior: ED50 ≈ 100 mg; most patients at doses above the true ED80 | -->
 
 <!-- Scenarios 1–4 hold the number of dose groups constant at five while varying dose placement; scenarios 5 and 8 reduce the number of groups (and increase n per group accordingly); scenarios 6 and 7 examine the effect of gaps or over-splitting within a fixed total N. Scenarios 9–11 share the optimal dose set but demonstrate that unbalanced allocation driven by a strong but potentially mistaken prior belief can substantially alter the probability of success. -->
@@ -1496,95 +1506,171 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 <!-- Parameter uncertainty is propagated by drawing ($E_0$, $E_{\max}$, $ED_{50}$) from a multivariate normal prior before each simulated trial, representing residual uncertainty from preclinical and Phase I data. -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: true -->
+
 <!-- # True population parameters -->
+
 <!-- theta_true9 <- c(E0 = 8, Emax = 40, ED50 = 30) -->
+
 <!-- omega_Emax9 <- sqrt(0.12)   # BSV on Emax (~35% CV, log-normal) -->
+
 <!-- sigma9      <- 15            # Residual SD (mg/dL) -->
 
 <!-- # Parameter uncertainty covariance matrix -->
+
 <!-- # SE(E0) = 2, SE(Emax) = 5, SE(ED50) = 8, corr(Emax, ED50) = 0.4 -->
+
 <!-- theta_vcov9 <- matrix( -->
+
 <!--   c( 4,  0,  0, -->
+
 <!--      0, 25, 16, -->
+
 <!--      0, 16, 64), -->
+
 <!--   nrow = 3, byrow = TRUE, -->
+
 <!--   dimnames = list(c("E0","Emax","ED50"), c("E0","Emax","ED50")) -->
+
 <!-- ) -->
 
 <!-- # Eleven scenarios: each a list with label, dose vector, and n-per-group vector -->
+
 <!-- scenarios9 <- list( -->
+
 <!--   # Equal-allocation designs (N ≈ 100) -->
+
 <!--   list(label = "1. Optimal",           doses = c(0,  10,  30, 100, 300), n = rep(20, 5)), -->
+
 <!--   list(label = "2. Range too low",     doses = c(0,   2,   5,  10,  20), n = rep(20, 5)), -->
+
 <!--   list(label = "3. Range too high",    doses = c(0, 100, 160, 240, 320), n = rep(20, 5)), -->
+
 <!--   list(label = "4. Clustered",         doses = c(0,  20,  30,  40,  60), n = rep(20, 5)), -->
+
 <!--   list(label = "5. Too few levels",    doses = c(0,  30, 300),           n = rep(33, 3)), -->
+
 <!--   list(label = "6. Gap in key region", doses = c(0,  10, 100, 300),      n = rep(25, 4)), -->
+
 <!--   list(label = "7. Too many arms",     doses = c(0,  10,  30,  60, 100, 200, 300), -->
+
 <!--                                        n = rep(14, 7)), -->
+
 <!--   list(label = "8. Extremes only",     doses = c(0,  10, 300),           n = rep(33, 3)), -->
+
 <!--   # Unbalanced allocation — clinician prior (all use the optimal dose set) -->
+
 <!--   list(label = "9. Biased low",        doses = c(0,  10,  30, 100, 300), -->
+
 <!--                                        n = c(10, 40, 30, 15,  5)),   # prior: ED50 ~ 10 mg -->
+
 <!--   list(label = "10. Biased mid",       doses = c(0,  10,  30, 100, 300), -->
+
 <!--                                        n = c(10, 10, 55, 15, 10)),   # prior: ED50 ~ 30 mg -->
+
 <!--   list(label = "11. Biased high",      doses = c(0,  10,  30, 100, 300), -->
+
 <!--                                        n = c(10,  5, 10, 55, 20))    # prior: ED50 ~ 100 mg -->
+
 <!-- ) -->
+
 <!-- ``` -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: true -->
+
 <!-- # Simulate one trial: fit Emax model to dose-level means; return estimated ED80 -->
+
 <!-- simulate_dr9 <- function(doses, n_per_group, -->
+
 <!--                          E0_true, Emax_true, ED50_true, -->
+
 <!--                          omega_Emax, sigma) { -->
+
 <!--   patient_doses <- rep(doses, n_per_group) -->
+
 <!--   n_total       <- length(patient_doses) -->
 
 <!--   # Individual Emax with log-normal BSV -->
+
 <!--   Emax_i <- Emax_true * exp(rnorm(n_total, 0, omega_Emax)) -->
+
 <!--   mu     <- E0_true + Emax_i * patient_doses / (ED50_true + patient_doses) -->
+
 <!--   change <- mu + rnorm(n_total, 0, sigma) -->
 
 <!--   # Aggregate to dose-level means; fit weighted NLS -->
+
 <!--   df     <- data.frame(dose = patient_doses, change = change) -->
+
 <!--   dmeans <- aggregate(change ~ dose, data = df, FUN = mean) -->
+
 <!--   dmeans$n <- as.integer(table(patient_doses)) -->
 
 <!--   fit <- tryCatch( -->
+
 <!--     nls(change ~ E0 + Emax * dose / (ED50 + dose), -->
+
 <!--         data    = dmeans, -->
+
 <!--         weights = n, -->
+
 <!--         start   = list(E0 = 5, Emax = 25, ED50 = 40), -->
+
 <!--         control = nls.control(maxiter = 200, warnOnly = TRUE)), -->
+
 <!--     error = function(e) NULL -->
+
 <!--   ) -->
+
 <!--   if (is.null(fit)) return(NA_real_) -->
+
 <!--   cf <- coef(fit) -->
+
 <!--   if (cf["ED50"] <= 0 || cf["Emax"] <= 0) return(NA_real_) -->
+
 <!--   as.numeric(4 * cf["ED50"])   # ED80 = 4 * ED50 for the Emax model -->
+
 <!-- } -->
 
 <!-- # Run n_trials for one scenario, sampling true parameters from the prior each trial -->
+
 <!-- run_scenario9 <- function(sc, n_trials = 1000) { -->
+
 <!--   ed80_vec <- replicate(n_trials, { -->
+
 <!--     theta_s <- MASS::mvrnorm(1, mu = theta_true9, Sigma = theta_vcov9) -->
+
 <!--     E0_s    <- max(theta_s["E0"],   0.5) -->
+
 <!--     Emax_s  <- max(theta_s["Emax"], 1.0) -->
+
 <!--     ED50_s  <- max(theta_s["ED50"], 1.0) -->
+
 <!--     simulate_dr9(sc$doses, sc$n, E0_s, Emax_s, ED50_s, omega_Emax9, sigma9) -->
+
 <!--   }) -->
+
 <!--   valid   <- !is.na(ed80_vec) -->
+
 <!--   success <- valid & ed80_vec >= 60 & ed80_vec <= 180 -->
+
 <!--   list( -->
+
 <!--     label         = sc$label, -->
+
 <!--     ed80          = ed80_vec, -->
+
 <!--     pct_success   = round(100 * mean(success), 1), -->
+
 <!--     pct_converged = round(100 * mean(valid),   1) -->
+
 <!--   ) -->
+
 <!-- } -->
+
 <!-- ``` -->
 
 <!-- ### Step 2: Run All Scenarios -->
@@ -1592,69 +1678,119 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 <!-- Each scenario runs 1000 simulated trials. The random seed is fixed before the loop so results are reproducible; within each trial a new parameter set is drawn from the prior, so the seed governs the full Monte Carlo sequence. -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: true -->
+
 <!-- set.seed(2024) -->
 
 <!-- # this will take a long time! get some coffee -->
+
 <!-- results9 <- lapply(scenarios9, run_scenario9, n_trials = 1000) -->
 
 <!-- # Summary table -->
+
 <!-- summary9 <- do.call(rbind, lapply(results9, function(r) { -->
+
 <!--   data.frame( -->
+
 <!--     Scenario      = r$label, -->
+
 <!--     Success       = r$pct_success, -->
+
 <!--     Converged     = r$pct_converged, -->
+
 <!--     check.names   = FALSE -->
+
 <!--   ) -->
+
 <!-- })) -->
+
 <!-- names(summary9)[2:3] <- c("% Success", "% Converged") -->
+
 <!-- print(summary9, row.names = FALSE) -->
+
 <!-- ``` -->
 
 <!-- The **% Success** column is the primary output: the fraction of simulated trials in which the fitted Emax model returned an ED80 estimate in the target window \[60, 180\] mg. **% Converged** shows model fitting reliability — a low convergence rate is itself a red flag, indicating that the design provides insufficient information to estimate all three parameters. -->
 
 <!-- ```{r} -->
+
 <!-- #| label: fig-dr-success -->
+
 <!-- #| fig-cap: "Probability of successfully identifying the target dose (ED80 estimate in [60, 180] mg) across 1000 simulated Phase II trials for each of the eleven dose-selection scenarios. All scenarios use approximately 100 patients. The optimal design (scenario 1) ought to provide the highest success rate; designs with doses outside the informative range or with too few dose levels perform substantially worse." -->
+
 <!-- #| eval: true -->
+
 <!-- scen_levels <- sapply(scenarios9, `[[`, "label") -->
+
 <!-- summary9$scenario <- factor(summary9$Scenario, levels = rev(scen_levels)) -->
 
 <!-- ggplot(summary9, aes(x = `% Success`, y = scenario)) + -->
+
 <!--   geom_segment(aes(x = 0, xend = `% Success`, yend = scenario), -->
+
 <!--                colour = "grey70", linewidth = 0.8) + -->
+
 <!--   geom_point(aes(colour = `% Success`), size = 4) + -->
+
 <!--   scale_colour_gradient(low = "firebrick", high = "steelblue3", guide = "none") + -->
+
 <!--   scale_x_continuous("Trials with ED80 estimate in [60, 180] mg (%)", -->
+
 <!--                      limits = c(0, 100), breaks = seq(0, 100, 20)) + -->
+
 <!--   scale_y_discrete(NULL) + -->
+
 <!--   theme_bw() + -->
+
 <!--   theme(panel.grid.minor = element_blank()) -->
+
 <!-- ``` -->
 
 <!-- ```{r} -->
+
 <!-- #| label: fig-dr-ed80 -->
+
 <!-- #| fig-cap: "Distribution of estimated ED80 values across 1000 simulated trials for each scenario. The green band marks the success window [60, 180] mg; the dashed red line is the true ED80 of 120 mg. Estimates beyond 600 mg (common when the dose range is too low and the plateau is never sampled) are excluded from the display. A wide or off-centre distribution explains a low success rate even when convergence is high." -->
+
 <!-- #| eval: true -->
+
 <!-- # Build long format; exclude NA and cap display at 600 mg -->
+
 <!-- ed80_long9 <- do.call(rbind, lapply(results9, function(r) { -->
+
 <!--   data.frame(scenario = r$label, ed80 = r$ed80) -->
+
 <!-- })) -->
+
 <!-- ed80_long9 <- ed80_long9[!is.na(ed80_long9$ed80) & ed80_long9$ed80 <= 600, ] -->
+
 <!-- ed80_long9$scenario <- factor(ed80_long9$scenario, levels = rev(scen_levels)) -->
 
 <!-- ggplot(ed80_long9, aes(x = ed80, y = scenario)) + -->
+
 <!--   annotate("rect", xmin = 60, xmax = 180, ymin = -Inf, ymax = Inf, -->
+
 <!--            fill = "#2ca25f", alpha = 0.12) + -->
+
 <!--   geom_vline(xintercept = 120, colour = "firebrick", -->
+
 <!--              linetype = "dashed", linewidth = 0.7) + -->
+
 <!--   geom_boxplot(fill = "steelblue", colour = "steelblue4", -->
+
 <!--                alpha = 0.5, outlier.size = 0.5, outlier.alpha = 0.3, -->
+
 <!--                width = 0.6) + -->
+
 <!--   scale_x_continuous("Estimated ED80 (mg)", breaks = seq(0, 600, 120)) + -->
+
 <!--   scale_y_discrete(NULL) + -->
+
 <!--   theme_bw() + -->
+
 <!--   theme(panel.grid.minor = element_blank()) -->
+
 <!-- ``` -->
 
 <!-- ### Step 3: Dose-Response Curves Across Scenarios -->
@@ -1662,107 +1798,197 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 <!-- The success-rate and ED80-distribution summaries capture what the model outputs, but they do not show *why* a design succeeds or fails. Plotting the full dose-response curve recovered from each simulated trial — and summarising the 1 000 curves as a median with a 95% uncertainty band — reveals whether the fitted model is biased (systematically wrong) or merely imprecise (wide but centred on the truth), and where along the dose range the uncertainty is largest. -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: true -->
+
 <!-- # Variant of simulate_dr9 that returns the three fitted parameters -->
+
 <!-- simulate_params9 <- function(doses, n_per_group, -->
+
 <!--                               E0_true, Emax_true, ED50_true, -->
+
 <!--                               omega_Emax, sigma) { -->
+
 <!--   na_out <- c(E0 = NA_real_, Emax = NA_real_, ED50 = NA_real_) -->
+
 <!--   patient_doses <- rep(doses, n_per_group) -->
+
 <!--   n_total       <- length(patient_doses) -->
+
 <!--   Emax_i <- Emax_true * exp(rnorm(n_total, 0, omega_Emax)) -->
+
 <!--   mu     <- E0_true + Emax_i * patient_doses / (ED50_true + patient_doses) -->
+
 <!--   change <- mu + rnorm(n_total, 0, sigma) -->
+
 <!--   df     <- data.frame(dose = patient_doses, change = change) -->
+
 <!--   dmeans <- aggregate(change ~ dose, data = df, FUN = mean) -->
+
 <!--   dmeans$n <- as.integer(table(patient_doses)) -->
+
 <!--   fit <- tryCatch( -->
+
 <!--     nls(change ~ E0 + Emax * dose / (ED50 + dose), -->
+
 <!--         data    = dmeans, -->
+
 <!--         weights = n, -->
+
 <!--         start   = list(E0 = 5, Emax = 25, ED50 = 40), -->
+
 <!--         control = nls.control(maxiter = 200, warnOnly = TRUE)), -->
+
 <!--     error = function(e) NULL -->
+
 <!--   ) -->
+
 <!--   if (is.null(fit)) return(na_out) -->
+
 <!--   cf <- coef(fit) -->
+
 <!--   if (cf["ED50"] <= 0 || cf["Emax"] <= 0) return(na_out) -->
+
 <!--   c(E0 = cf["E0"], Emax = cf["Emax"], ED50 = cf["ED50"]) -->
+
 <!-- } -->
+
 <!-- ``` -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: true -->
+
 <!-- dose_grid9 <- seq(0, 320, length.out = 200) -->
 
 <!-- # For each scenario: collect 1000 parameter sets, evaluate curves, compute quantiles -->
+
 <!-- # get some coffee -->
 
 <!-- set.seed(2024) -->
+
 <!-- curve_ci9 <- do.call(rbind, lapply(seq_along(scenarios9), function(k) { -->
+
 <!--   sc   <- scenarios9[[k]] -->
+
 <!--   pmat <- t(replicate(1000, { -->
+
 <!--     theta_s <- MASS::mvrnorm(1, mu = theta_true9, Sigma = theta_vcov9) -->
+
 <!--     simulate_params9(sc$doses, sc$n, -->
+
 <!--                      max(theta_s["E0"],   0.5), -->
+
 <!--                      max(theta_s["Emax"], 1.0), -->
+
 <!--                      max(theta_s["ED50"], 1.0), -->
+
 <!--                      omega_Emax9, sigma9) -->
+
 <!--   })) -->
+
 <!--   # t(replicate()) does not always preserve names; set them explicitly -->
+
 <!--   colnames(pmat) <- c("E0", "Emax", "ED50") -->
+
 <!--   pmat_ok <- pmat[complete.cases(pmat), , drop = FALSE] -->
+
 <!--   if (nrow(pmat_ok) == 0) return(NULL) -->
+
 <!--   do.call(rbind, lapply(dose_grid9, function(d) { -->
+
 <!--     pred <- pmat_ok[, "E0"] + pmat_ok[, "Emax"] * d / -->
+
 <!--             (pmat_ok[, "ED50"] + d) -->
+
 <!--     q <- quantile(pred, c(0.025, 0.50, 0.975), na.rm = TRUE) -->
+
 <!--     data.frame(scenario = sc$label, dose = d, -->
+
 <!--                lo = q[1], med = q[2], hi = q[3]) -->
+
 <!--   })) -->
+
 <!-- })) -->
+
 <!-- curve_ci9$scenario <- factor(curve_ci9$scenario, levels = scen_levels) -->
 
 <!-- # True population curve -->
+
 <!-- true_curve9 <- data.frame( -->
+
 <!--   dose     = dose_grid9, -->
+
 <!--   response = theta_true9["E0"] + -->
+
 <!--              theta_true9["Emax"] * dose_grid9 / -->
+
 <!--              (theta_true9["ED50"] + dose_grid9) -->
+
 <!-- ) -->
 
 <!-- # Dose-level markers for each scenario -->
+
 <!-- dose_marks9 <- do.call(rbind, lapply(scenarios9, function(sc) { -->
+
 <!--   data.frame(scenario = factor(sc$label, levels = scen_levels), -->
+
 <!--              dose     = sc$doses) -->
+
 <!-- })) -->
+
 <!-- ``` -->
 
 <!-- ```{r} -->
+
 <!-- #| label: fig-dr-curves -->
+
 <!-- #| fig-cap: "Median fitted dose-response curve (blue line) and 95% uncertainty band (shaded) across 1 000 simulated trials for each of the eleven design scenarios. The dashed red line is the true population curve; dotted vertical lines mark the doses tested in each scenario. The uncertainty band reflects both within-trial estimation noise and between-trial parameter uncertainty. CI bands that extend outside the displayed range (y clipped at 70 mg/dL) are most pronounced in scenarios where the dose range is misspecified." -->
+
 <!-- #| fig-height: 9 -->
+
 <!-- #| eval: true -->
+
 <!-- ggplot(curve_ci9, aes(x = dose, y = med)) + -->
+
 <!--   geom_ribbon(aes(ymin = lo, ymax = hi), -->
+
 <!--               fill = "steelblue", alpha = 0.20) + -->
+
 <!--   geom_line(data = true_curve9, -->
+
 <!--             aes(x = dose, y = response), -->
+
 <!--             colour = "firebrick", linetype = "dashed", -->
+
 <!--             linewidth = 0.6, inherit.aes = FALSE) + -->
+
 <!--   geom_vline(data = dose_marks9, -->
+
 <!--              aes(xintercept = dose), -->
+
 <!--              colour = "grey40", linetype = "dotted", -->
+
 <!--              linewidth = 0.4) + -->
+
 <!--   geom_line(colour = "steelblue", linewidth = 0.8) + -->
+
 <!--   facet_wrap(~scenario, ncol = 4) + -->
+
 <!--   coord_cartesian(ylim = c(-5, 70)) + -->
+
 <!--   scale_x_continuous("Dose (mg)", breaks = c(0, 100, 200, 300)) + -->
+
 <!--   scale_y_continuous("FPG reduction from baseline (mg/dL)") + -->
+
 <!--   theme_bw() + -->
+
 <!--   theme(panel.grid.minor  = element_blank(), -->
+
 <!--         strip.background  = element_blank(), -->
+
 <!--         strip.text        = element_text(size = 8)) -->
+
 <!-- ``` -->
 
 <!-- ### Summary -->
@@ -1770,11 +1996,17 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 <!-- The two figures together tell a coherent story about Phase II dose-selection risk: -->
 
 <!-- - **Scenario 1 (Optimal)** achieves the best success rate of any equal-allocation design, yet it still falls below 70%. With only 100 patients spread across five arms (20 per group), there is simply too little information to estimate three parameters with the precision needed to place the ED80 reliably within a ±50% window. This is not a failure of the dose selection — it reflects the fundamental difficulty of characterising a nonlinear dose-response curve in a small Phase II trial. -->
+
 <!-- - **The paradox of scenario 5** (0, 30, 300 mg, n = 33): despite having only two active dose groups and therefore zero residual degrees of freedom for assessing model fit, this design outperforms the five-arm optimal design. The reason is two-fold. First, with 33 patients per arm instead of 20, each dose-group mean is estimated with a standard error roughly 30% smaller, which propagates directly to tighter estimates of ED50 and hence ED80. Second, the three doses happen to be exceptionally well-placed: 0 mg anchors the placebo response, 30 mg falls exactly at the true ED50 (the most sensitive point on the curve for estimating that parameter), and 300 mg is 10-fold above the ED50 and close to the Emax plateau. The lesson is that dose placement and precision per group trade off against the number of groups: a smaller number of well-chosen, well-powered doses can outperform a larger number of underpowered ones. -->
+
 <!-- - **Scenarios 2 and 3** fail for opposite reasons: doses confined below the plateau mean the fitting cannot distinguish ED50 from Emax (estimates drift to very large values), while doses confined above the ED80 compress the information into the flat tail of the curve. -->
+
 <!-- - **Scenario 8** (extremes only: 0, 10, 300 mg) is also parameter-saturated, but unlike scenario 5 the 10 mg dose is far below the ED50 and provides little information about the curve's inflection; the ED50 must be inferred by extrapolation between a near-zero effect and a near-maximal one. -->
+
 <!-- - **Scenario 7** (seven arms, 14 patients each) demonstrates that spreading a fixed patient pool too thinly can waste the advantage of good dose coverage: each group mean is imprecise, widening the distribution of ED80 estimates. -->
+
 <!-- - **Scenarios 9–11** share the optimal dose set and the same total N but differ only in where the patients are concentrated. Scenario 10 (biased towards the true ED50) performs comparably to or even better than the balanced optimal design, because high precision at the most informative part of the curve partially compensates for thinner coverage at the extremes. Scenario 9 (biased towards doses below the true ED50) performs worse despite good dose coverage at low doses, because the plateau is anchored by very few patients. Scenario 11 (biased high, reflecting a clinician who believes the drug is less potent than it is) suffers from the mirror-image problem: the ascending phase is poorly anchored and the ED50 — and hence ED80 — is hard to recover. -->
+
 <!-- - The inclusion of a placebo effect ($E_0 = 8$ mg/dL) is not cosmetic: it adds a third parameter to the estimation problem, removing one degree of freedom from every design and making parameter-saturated designs especially vulnerable. -->
 
 <!-- ### How Many Patients Are Needed for 80% Success? -->
@@ -1782,45 +2014,77 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 <!-- Given that the optimal five-arm equal-allocation design achieves less than 70% success with 100 patients, a natural follow-up question is how large the trial would need to be to reach an 80% success criterion. The simulation below re-runs the optimal design across a range of total sample sizes, keeping the dose set (0, 10, 30, 100, 300 mg) and equal allocation fixed. -->
 
 <!-- ```{r} -->
+
 <!-- #| eval: true -->
+
 <!-- set.seed(2025) -->
+
 <!-- n_seq9   <- seq(100, 500, by = 50) -->
 
 <!-- # put on the coffee -->
+
 <!-- success9 <- sapply(n_seq9, function(n_tot) { -->
+
 <!--   n_arm <- n_tot %/% 5 -->
+
 <!--   sc    <- list(doses = c(0, 10, 30, 100, 300), n = rep(n_arm, 5)) -->
+
 <!--   run_scenario9(sc, n_trials = 1000)$pct_success -->
+
 <!-- }) -->
 
 <!-- n80_9 <- n_seq9[which(success9 >= 80)[1]] -->
+
 <!-- cat(sprintf( -->
+
 <!--   "Optimal design: ~%d patients (%d per arm) needed for 80%% success.\n", -->
+
 <!--   n80_9, n80_9 %/% 5 -->
+
 <!-- )) -->
+
 <!-- ``` -->
 
 <!-- ```{r} -->
+
 <!-- #| label: fig-dr-n80 -->
+
 <!-- #| fig-cap: "Probability of successfully identifying the ED80 (estimate within [60, 180] mg) as a function of total sample size for the optimal five-arm equal-allocation design (0, 10, 30, 100, 300 mg). The dashed red line marks the 80% success threshold. Parameter uncertainty and between-subject variability are propagated through all 1 000 simulated trials at each sample size." -->
+
 <!-- #| eval: true -->
+
 <!-- n80_df9 <- data.frame(n = n_seq9, success = success9) -->
 
 <!-- ggplot(n80_df9, aes(x = n, y = success)) + -->
+
 <!--   geom_hline(yintercept = 80, colour = "firebrick", -->
+
 <!--              linetype = "dashed", linewidth = 0.7) + -->
+
 <!--   geom_line(colour = "steelblue", linewidth = 1.0) + -->
+
 <!--   geom_point(colour = "steelblue", size = 2.5) + -->
+
 <!--   annotate("text", x = max(n_seq9), y = 81.5, -->
+
 <!--            label = "80% target", colour = "firebrick", -->
+
 <!--            hjust = 1, size = 3.2) + -->
+
 <!--   scale_x_continuous("Total N (5 equal arms)", -->
+
 <!--                      breaks = n_seq9) + -->
+
 <!--   scale_y_continuous("% Trials with ED80 in [60, 180] mg", -->
+
 <!--                      limits = c(0, 100), breaks = seq(0, 100, 20)) + -->
+
 <!--   theme_bw() + -->
+
 <!--   theme(panel.grid.minor = element_blank(), -->
+
 <!--         axis.text.x = element_text(angle = 45, hjust = 1)) -->
+
 <!-- ``` -->
 
 <!-- The required sample size reflects the combined effect of between-subject variability, residual error, parameter uncertainty, and the need to estimate three model parameters simultaneously. Even with a well-designed trial, achieving high confidence in the ED80 requires a considerably larger investment than is typical for an early Phase II study, reinforcing the value of using simulation to set realistic expectations before committing to a trial size. -->
@@ -1837,7 +2101,7 @@ A good simulation plan mirrors the PICO framework introduced at the start of thi
 
 ### 2. Document All Inputs and Outputs
 
-Every object that enters the simulation — the model, the variability matrices, the event tables, the random seed — should be recorded alongside the results. This makes the work reproducible by a colleague or a reviewer months or years later, and it makes it straightforward to update the analysis when new data become available. In practice this means using `set.seed()` consistently, saving the key R objects (model, omega, results) to an `.RData` or `.rds` file, and capturing `sessionInfo()` so the exact package versions are known. The examples throughout this chapter set an explicit seed before every `rxSolve()` call for exactly this reason.
+Every object that enters the simulation — the model, the variability matrices, the event tables, the random seed — should be recorded alongside the results. This makes the work reproducible by a colleague or a reviewer months or years later, and it makes it straightforward to update the analysis when new data become available. In practice this means using `set.seed()` consistently, saving the key R objects (model, omega, results) to an `.RData` or `.rds` file, and capturing `sessionInfo()` so the exact package versions are known. The examples throughout this chapter set an explicit seed before their random simulations for exactly this reason.
 
 ### 3. Validate the Simulation Code
 
@@ -1854,4 +2118,3 @@ Simulation output is only useful if it can be understood by the decision-maker. 
 ## Next Steps
 
 @sec-rxode2-advanced covers **advanced rxode2 features**: custom functions, special compartments, parallel processing optimization, and integration with other R packages for complex workflows.
-

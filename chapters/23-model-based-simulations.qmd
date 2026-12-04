@@ -49,7 +49,7 @@ fit <- nlmixr(one_cmt, theo_sd, est = "focei")
 ```{r}
 #| eval: false
 # 2. Define a new dosing scenario
-ev_new <- et(amt = 320, ii = 12, addl = 9) %>%
+ev_new <- et(amt = 320, ii = 12, addl = 9) |>
   et(seq(0, 120, by = 0.5))
 
 # 3. Simulate 500 virtual subjects from the fitted model
@@ -87,8 +87,8 @@ sim_pop <- rxSolve(fit, ev_new, nSub = 1000)
 # Summarise predicted concentration distribution over time
 library(dplyr)
 
-sim_summary <- sim_pop %>%
-  group_by(time) %>%
+sim_summary <- sim_pop |>
+  group_by(time) |>
   summarise(
     p05 = quantile(cp, 0.05),
     p50 = quantile(cp, 0.50),
@@ -117,15 +117,15 @@ One of the most common uses of post-fit simulation is comparing exposures under 
 ```{r}
 #| eval: false
 scenarios <- list(
-  "160 mg QD"  = et(amt = 160, ii = 24, addl = 4) %>% et(seq(0, 120, 0.5)),
-  "320 mg QD"  = et(amt = 320, ii = 24, addl = 4) %>% et(seq(0, 120, 0.5)),
-  "160 mg BID" = et(amt = 160, ii = 12, addl = 9) %>% et(seq(0, 120, 0.5))
+  "160 mg QD"  = et(amt = 160, ii = 24, addl = 4) |> et(seq(0, 120, 0.5)),
+  "320 mg QD"  = et(amt = 320, ii = 24, addl = 4) |> et(seq(0, 120, 0.5)),
+  "160 mg BID" = et(amt = 160, ii = 12, addl = 9) |> et(seq(0, 120, 0.5))
 )
 
 sim_scenarios <- lapply(names(scenarios), function(nm) {
-  rxSolve(fit, scenarios[[nm]], nSub = 500) %>%
+  rxSolve(fit, scenarios[[nm]], nSub = 500) |>
     mutate(scenario = nm)
-}) %>%
+}) |>
   bind_rows()
 ```
 
@@ -133,9 +133,9 @@ sim_scenarios <- lapply(names(scenarios), function(nm) {
 #| eval: false
 #| label: fig-scenarios
 #| fig-cap: "Median predicted concentration-time profiles under three dosing scenarios."
-sim_scenarios %>%
-  group_by(scenario, time) %>%
-  summarise(p50 = median(cp), .groups = "drop") %>%
+sim_scenarios |>
+  group_by(scenario, time) |>
+  summarise(p50 = median(cp), .groups = "drop") |>
   ggplot(aes(x = time, y = p50, colour = scenario)) +
   geom_line(linewidth = 0.8) +
   labs(x = "Time (h)", y = "Concentration (mg/L)", colour = NULL) +
@@ -165,13 +165,13 @@ The result has a `sim.id` column (study index) and an `id` column (subject withi
 ```{r}
 #| eval: false
 # Step 1: within-study median at each time
-within_study <- sim_uncertainty %>%
-  group_by(sim.id, time) %>%
+within_study <- sim_uncertainty |>
+  group_by(sim.id, time) |>
   summarise(p50 = median(cp), .groups = "drop")
 
 # Step 2: uncertainty band across studies
-across_study <- within_study %>%
-  group_by(time) %>%
+across_study <- within_study |>
+  group_by(time) |>
   summarise(
     lo  = quantile(p50, 0.025),
     mid = quantile(p50, 0.500),
@@ -226,9 +226,9 @@ Plotting exposure against the covariate from the simulation reveals the covariat
 ```{r}
 #| eval: false
 # AUC on day 1 per simulated subject
-auc_cov <- sim_cov %>%
-  filter(time <= 24) %>%
-  group_by(sim.id) %>%
+auc_cov <- sim_cov |>
+  filter(time <= 24) |>
+  group_by(sim.id) |>
   summarise(
     auc = mean(cp),          # proportional to true AUC for uniform time grid
     wt  = first(WT),
@@ -251,7 +251,7 @@ head(ebe_params)
 ```{r}
 #| eval: false
 # Simulate individuals on a new regimen using their own EBEs
-ev_q12 <- et(amt = 160, ii = 12, addl = 13) %>%
+ev_q12 <- et(amt = 160, ii = 12, addl = 13) |>
   et(seq(0, 168, by = 0.5))
 
 sim_ebe <- rxSolve(fit, ev_q12, params = ebe_params)
@@ -292,9 +292,9 @@ Use smooth predictions for plotting concentration-time profiles and for computin
 ```{r}
 #| eval: false
 # AUC(0-24), Cmax, and Ctrough at steady state (Day 5, interval 4)
-metrics <- sim_smooth %>%
-  filter(time >= 96, time <= 120) %>%           # Day 5 (96–120 h)
-  group_by(sim.id) %>%
+metrics <- sim_smooth |>
+  filter(time >= 96, time <= 120) |>           # Day 5 (96–120 h)
+  group_by(sim.id) |>
   summarise(
     auc_ss  = mean(cp) * (120 - 96),            # trapezoidal approximation
     cmax_ss = max(cp),
@@ -302,7 +302,7 @@ metrics <- sim_smooth %>%
     .groups = "drop"
   )
 
-metrics %>%
+metrics |>
   summarise(
     across(everything(),
            list(median = median,
@@ -323,8 +323,8 @@ ev_original <- as.et(theo_sd)    # convert observed data event structure
 sim_vpc <- rxSolve(fit, ev_original, nSub = 500)
 
 # Percentile bands from simulations
-vpc_bands <- sim_vpc %>%
-  group_by(time) %>%
+vpc_bands <- sim_vpc |>
+  group_by(time) |>
   summarise(
     lo  = quantile(cp, 0.05),
     mid = quantile(cp, 0.50),
@@ -337,7 +337,7 @@ vpc_bands <- sim_vpc %>%
 #| eval: false
 #| label: fig-vpc
 #| fig-cap: "Visual predictive check: simulated 5th/50th/95th percentile bands overlaid on observed theophylline concentrations."
-obs <- theo_sd %>% filter(EVID == 0)
+obs <- theo_sd |> filter(EVID == 0)
 
 ggplot() +
   geom_ribbon(data = vpc_bands,

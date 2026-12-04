@@ -17,17 +17,17 @@ The first step is to isolate the PK concentration observations from active dose 
 
 ```{r}
 #| eval: true
-pk_data <- case1_pkpd %>%
+pk_data <- case1_pkpd |>
   filter(EVID == 0, CMT == 2, TRTACT != "Placebo")
 
 # Ordered treatment factors (low-to-high and high-to-low by dose)
-trtact_levels <- pk_data %>%
-  distinct(TRTACT, DOSE) %>%
-  arrange(DOSE) %>%
-  pull(TRTACT) %>%
+trtact_levels <- pk_data |>
+  distinct(TRTACT, DOSE) |>
+  arrange(DOSE) |>
+  pull(TRTACT) |>
   as.character()
 
-pk_data <- pk_data %>%
+pk_data <- pk_data |>
   mutate(
     TRTACT_low2high = factor(TRTACT, levels = trtact_levels),
     TRTACT_high2low = factor(TRTACT, levels = rev(trtact_levels))
@@ -43,8 +43,8 @@ Before plotting, verify a few structural features of the dataset: dose groups pr
 
 ```{r}
 #| eval: true
-pk_data %>%
-  group_by(TRTACT_low2high, DOSE) %>%
+pk_data |>
+  group_by(TRTACT_low2high, DOSE) |>
   summarise(
     n_subjects   = n_distinct(ID),
     n_obs        = n(),
@@ -63,7 +63,7 @@ The key steps are to classify each record by event type, order subjects in a mea
 ```{r}
 #| eval: true
 # Classify each record by event type
-data_map <- case1_pkpd %>%
+data_map <- case1_pkpd |>
   mutate(
     event_type = case_when(
       EVID == 1 ~ "Dose",
@@ -76,24 +76,24 @@ data_map <- case1_pkpd %>%
   )
 
 # Exclude placebo (no PK data), order by dose then ID, keep first 20
-subject_order <- data_map %>%
-  filter(TRTACT != "Placebo") %>%
-  distinct(ID, DOSE) %>%
-  arrange(DOSE, ID) %>%
+subject_order <- data_map |>
+  filter(TRTACT != "Placebo") |>
+  distinct(ID, DOSE) |>
+  arrange(DOSE, ID) |>
   pull(ID)
 
-data_map <- data_map %>%
-  filter(ID %in% subject_order[1:20]) %>%
+data_map <- data_map |>
+  filter(ID %in% subject_order[1:20]) |>
   mutate(ID_f = factor(ID, levels = subject_order[1:20]))
 
 # Small fixed y-offset per event type so symbols do not overlap
 y_offsets <- c("Dose" = -0.25, "PK observation" = 0, "PD observation" = 0.25)
-data_map <- data_map %>%
+data_map <- data_map |>
   mutate(y_pos = as.numeric(ID_f) + y_offsets[as.character(event_type)])
 
 # Compute the time span of each subject for the background track
-subject_range <- data_map %>%
-  group_by(ID_f) %>%
+subject_range <- data_map |>
+  group_by(ID_f) |>
   summarise(y_mid = first(as.numeric(ID_f)),
             t_min = min(TIME), t_max = max(TIME), .groups = "drop")
 
@@ -163,8 +163,8 @@ When intensive PK sampling is restricted to a few specific days in a long study,
 
 ```{r}
 #| eval: true
-pk_zoom <- pk_data %>%
-  filter(PROFDAY %in% c(1, 85)) %>%
+pk_zoom <- pk_data |>
+  filter(PROFDAY %in% c(1, 85)) |>
   mutate(day_label = factor(paste0("Day ", PROFDAY),
                             levels = c("Day 1", "Day 85")))
 
@@ -276,11 +276,11 @@ Comparing mean curves computed with and without censored records reveals the mag
 
 ```{r}
 #| eval: true
-pk_zoom_cens <- pk_zoom %>%
+pk_zoom_cens <- pk_zoom |>
   mutate(blq = factor(ifelse(CENS == 1, "Including BLQ", "BLQ excluded"),
-                      levels = c("Including BLQ", "BLQ excluded"))) %>%
-  bind_rows(pk_zoom %>%
-              filter(CENS == 0) %>%
+                      levels = c("Including BLQ", "BLQ excluded"))) |>
+  bind_rows(pk_zoom |>
+              filter(CENS == 0) |>
               mutate(blq = factor("BLQ excluded",
                                   levels = c("Including BLQ", "BLQ excluded"))))
 
@@ -308,9 +308,9 @@ Covariate relationships are most efficiently spotted during exploratory analysis
 ```{r}
 #| eval: true
 # Reduce to one row per subject at baseline
-subject_data <- pk_data %>%
-  group_by(ID) %>%
-  slice(1) %>%
+subject_data <- pk_data |>
+  group_by(ID) |>
+  slice(1) |>
   ungroup()
 
 dgr_table(
@@ -332,8 +332,8 @@ The example below splits subjects into quartiles of baseline body weight, with q
 ```{r}
 #| eval: true
 # One row per subject (guards against multiple WEIGHTB values per ID)
-wt_per_subject <- pk_zoom %>%
-  group_by(ID) %>%
+wt_per_subject <- pk_zoom |>
+  group_by(ID) |>
   summarise(WEIGHTB = first(WEIGHTB), .groups = "drop")
 
 wt_breaks <- quantile(wt_per_subject$WEIGHTB, probs = c(0, 0.25, 0.5, 0.75, 1))
@@ -343,12 +343,12 @@ wt_labels <- paste0(
   round(wt_breaks[1:4]), "–", round(wt_breaks[2:5]), " kg)"
 )
 
-wt_per_subject <- wt_per_subject %>%
+wt_per_subject <- wt_per_subject |>
   mutate(weight_q = cut(WEIGHTB, breaks = wt_breaks,
                         labels = wt_labels, include.lowest = TRUE))
 
-pk_zoom_wt <- pk_zoom %>%
-  left_join(wt_per_subject %>% select(ID, weight_q), by = "ID")
+pk_zoom_wt <- pk_zoom |>
+  left_join(wt_per_subject |> select(ID, weight_q), by = "ID")
 
 ggplot(pk_zoom_wt,
        aes(x      = PROFTIME,
@@ -389,19 +389,19 @@ The most direct visual screen is a box plot of concentrations at each nominal ti
 
 ```{r}
 #| eval: true
-pk_box <- pk_data %>%
-  filter(CENS == 0, PROFDAY %in% c(1, 85)) %>%
+pk_box <- pk_data |>
+  filter(CENS == 0, PROFDAY %in% c(1, 85)) |>
   mutate(day_label = factor(paste0("Day ", PROFDAY),
                             levels = c("Day 1", "Day 85")))
 
 # Identify outliers (outside 1.5 × IQR) per time × dose × day stratum
-pk_box <- pk_box %>%
-  group_by(TRTACT_low2high, day_label, PROFTIME) %>%
+pk_box <- pk_box |>
+  group_by(TRTACT_low2high, day_label, PROFTIME) |>
   mutate(
     q1         = quantile(LIDV, 0.25),
     q3         = quantile(LIDV, 0.75),
     is_outlier = LIDV < q1 - 1.5 * (q3 - q1) | LIDV > q3 + 1.5 * (q3 - q1)
-  ) %>%
+  ) |>
   ungroup()
 
 ggplot(pk_box, aes(x = factor(PROFTIME), y = LIDV)) +
@@ -428,19 +428,19 @@ A complementary numerical screen flags observations that differ from the median 
 
 ```{r}
 #| eval: true
-outlier_flag <- pk_data %>%
-  filter(CENS == 0) %>%
-  group_by(DOSE, NOMTIME) %>%
+outlier_flag <- pk_data |>
+  filter(CENS == 0) |>
+  group_by(DOSE, NOMTIME) |>
   mutate(
     median_conc = median(LIDV),
     fold_diff   = LIDV / median_conc
-  ) %>%
-  ungroup() %>%
+  ) |>
+  ungroup() |>
   mutate(flagged = fold_diff > 5 | fold_diff < 1 / 5)
 
-outlier_flag %>%
-  filter(flagged) %>%
-  select(ID, NOMTIME, DOSE, LIDV, median_conc, fold_diff) %>%
+outlier_flag |>
+  filter(flagged) |>
+  select(ID, NOMTIME, DOSE, LIDV, median_conc, fold_diff) |>
   arrange(desc(fold_diff))
 ```
 
@@ -448,8 +448,8 @@ Once flagged, plot those observations in context so that their relationship to s
 
 ```{r}
 #| eval: true
-outlier_zoom <- outlier_flag %>%
-  filter(PROFDAY %in% c(1, 85)) %>%
+outlier_zoom <- outlier_flag |>
+  filter(PROFDAY %in% c(1, 85)) |>
   mutate(day_label = factor(paste0("Day ", PROFDAY),
                             levels = c("Day 1", "Day 85")))
 

@@ -26,12 +26,12 @@ graph TD
 ::: callout-note
 ## Terminology
 
--   **BSV** = Between-Subject Variability
--   **IIV** = Inter-Individual Variability (same as BSV)
--   **IOV** = Inter-Occasion Variability
--   **BOV** = Between-Occasion Variability (same as IOV)
--   **RUV** = Residual Unexplained Variability
--   **RV** = Residual Variability (same as RUV)
+- **BSV** = Between-Subject Variability
+- **IIV** = Inter-Individual Variability (same as BSV)
+- **IOV** = Inter-Occasion Variability
+- **BOV** = Between-Occasion Variability (same as IOV)
+- **RUV** = Residual Unexplained Variability
+- **RV** = Residual Variability (same as RUV)
 
 We'll use BSV, IOV, and RUV in this book.
 :::
@@ -46,7 +46,7 @@ The standard pharmacometric approach parameterises each individual parameter as 
 
 $$P_i = P_{\text{typ}} \cdot e^{\eta_i}, \quad \eta_i \sim N(0, \omega^2)$$
 
-where $P_{\text{typ}}$ is the population typical value and $\omega^2$ is the variance declared via `~` in the model block or omega matrix.
+where $P_{\text{typ}}$ is the population typical value and $\omega^2$ is the variance of $\eta$: declared with `~` in the `ini()` block of a function-style model, or supplied as the `omega` matrix to `rxSolve()` for a classic `rxode2({})` model, as in the examples below.
 
 ```{r}
 #| label: setup
@@ -85,7 +85,7 @@ omega <- lotri({
 })
 
 # Simulate
-ev <- et(amt = 100, ii = 24, addl = 6) %>%
+ev <- et(amt = 100, ii = 24, addl = 6) |>
       et(seq(0, 168, by = 2))
 
 set.seed(42)
@@ -95,7 +95,7 @@ sim <- rxSolve(mod, ev, omega = omega, nSub = 500)
 ```{r}
 #| eval: true
 #| fig-height: 5
-#| fig-cap: "Population concentration-time profiles for 100 simulated subjects receiving 100 mg oral doses every 24 h for 7 days (log-normal BSV on CL, V, and ka). Thin blue lines are individual profiles; the dark line is the median across subjects at each time point."
+#| fig-cap: "Population concentration-time profiles for 500 simulated subjects receiving 100 mg oral doses every 24 h for 7 days (log-normal BSV on CL, V, and ka). Thin blue lines are individual profiles; the dark line is the median across subjects at each time point."
 sim_df <- as.data.frame(sim)
 
 ggplot(sim_df, aes(x = time, y = cp, group = sim.id)) +
@@ -104,7 +104,7 @@ ggplot(sim_df, aes(x = time, y = cp, group = sim.id)) +
                colour = "#0D47A1", linewidth = 1.1) +
   labs(x = "Time (h)", y = "Concentration (mg/L)",
        title = "Population Simulation: Log-Normal BSV",
-       subtitle = "100 subjects, 100 mg oral qd, 7 doses | bold line = median") +
+       subtitle = "500 subjects, 100 mg oral qd, 7 doses | bold line = median") +
   theme_bw()
 ```
 
@@ -136,7 +136,7 @@ ggplot(params_long, aes(x = value, fill = parameter)) +
   scale_fill_manual(values = c("#2196F3", "#FF9800", "#4CAF50")) +
   labs(x = NULL, y = "Count",
        title = "Between-Subject Variability in PK Parameters",
-       subtitle = "\u03c9\u00b2: CL = 0.16 (~20% CV), V = 0.16 (~15% CV), ka = 0.25 (~50% CV)") +
+       subtitle = "\u03c9\u00b2: CL = 0.16 (~42% CV), V = 0.16 (~42% CV), ka = 0.25 (~53% CV)") +
   theme_bw() +
   theme(legend.position = "none",
         strip.text      = element_text(face = "bold"))
@@ -151,10 +151,12 @@ The omega matrix contains **variances** on the log-scale:
 | 0.01  | 0.1      | \~10%                | Low variability                        |
 | 0.04  | 0.2      | \~20%                | Typical for well-controlled parameters |
 | 0.09  | 0.3      | \~30%                | Moderate variability                   |
-| 0.25  | 0.5      | \~50%                | High variability                       |
-| 1.0   | 1.0      | \~100%               | Very high variability                  |
+| 0.25  | 0.5      | \~53%                | High variability                       |
+| 1.0   | 1.0      | \~131%               | Very high variability                  |
 
-You can obtain %CV as follows: $$CV\% \approx 100 \times \sqrt{e^{\omega^2} - 1}$$
+You can obtain %CV as follows: $$CV\% = 100 \times \sqrt{e^{\omega^2} - 1}$$
+
+For small variances (up to about 0.1) the CV is close to $\omega$ itself (the SD on the log scale), which is where the common shortcut "ω² = 0.09 is 30% CV" comes from; for larger variances the shortcut underestimates the CV.
 
 ```{r}
 #| eval: false
@@ -213,7 +215,7 @@ sim_add <- rxSolve(mod_additive, ev_add, omega = omega_add, nSub = 500)
 ```{r}
 #| eval: true
 #| fig-height: 5
-#| fig-cap: "Population response-time profiles for 100 simulated subjects under additive BSV. Each subject has a unique slope and intercept drawn from normal distributions centred on the typical values. Thin lines are individuals; the bold line is the median."
+#| fig-cap: "Population response-time profiles for 500 simulated subjects under additive BSV. Each subject has a unique slope and intercept drawn from normal distributions centred on the typical values. Thin lines are individuals; the bold line is the median."
 sim_add_df <- as.data.frame(sim_add)
 
 ggplot(sim_add_df, aes(x = time, y = response, group = sim.id)) +
@@ -229,7 +231,7 @@ ggplot(sim_add_df, aes(x = time, y = response, group = sim.id)) +
 ```{r}
 #| eval: true
 #| fig-height: 4
-#| fig-cap: "Distribution of individual slope and intercept values across 100 simulated subjects. The symmetric, bell-shaped histograms are characteristic of additive (normal) BSV: unlike log-normal parameters, there are no long tails. Vertical dashed lines mark the typical (median) value for each parameter."
+#| fig-cap: "Distribution of individual slope and intercept values across 500 simulated subjects. The symmetric, bell-shaped histograms are characteristic of additive (normal) BSV: unlike log-normal parameters, there are no long tails. Vertical dashed lines mark the typical (median) value for each parameter."
 params_add_df <- sim_add_df[!duplicated(sim_add_df$sim.id), c("sim.id", "slope", "intercept")]
 
 params_add_long <- data.frame(
@@ -251,7 +253,7 @@ ggplot(params_add_long, aes(x = value, fill = parameter)) +
   scale_fill_manual(values = c("#FF9800", "#F44336")) +
   labs(x = NULL, y = "Count",
        title = "Between-Subject Variability in Additive Parameters",
-       subtitle = "\u03c9\u00b2: slope = 0.01 (SD ~0.10), intercept = 0.25 (SD ~0.50)") +
+       subtitle = "\u03c9\u00b2: slope = 0.15 (SD ~0.39), intercept = 0.25 (SD 0.50)") +
   theme_bw() +
   theme(legend.position = "none",
         strip.text      = element_text(face = "bold"))
@@ -287,20 +289,20 @@ omega <- lotri({
 
 **Exponential (log-normal)**:
 
--   Ensures positive values
--   More stable numerically
--   Standard in pharmacometrics (usually most appropriate for biological parameters)
+- Ensures positive values
+- More stable numerically
+- Standard in pharmacometrics (usually most appropriate for biological parameters)
 
 **Proportional**:
 
--   Can give negative values
--   Less common
--   Use only when appropriate
+- Can give negative values
+- Less common
+- Use only when appropriate
 
 **Additive**:
 
--   Can give any value
--   Use for slopes, intercepts, baseline values and suchlike
+- Can give any value
+- Use for slopes, intercepts, baseline values and suchlike
 :::
 
 ### Correlated Random Effects {#sec-bsv-correlated}
@@ -370,7 +372,7 @@ omega_mixed <- lotri({
 ```{r}
 #| eval: true
 #| fig-height: 5
-#| fig-cap: "Scatter plots of simulated random effects under three omega structures, for the CL–V pair (top row) and CL–ka pair (bottom row). Under the full block, both pairs show a tilted, correlated cloud. The diagonal structure produces independent circular clouds for all pairs. The mixed structure correlates CL with V but leaves ka independent, so only the top-right panel differs from the full block."
+#| fig-cap: "Scatter plots of simulated random effects under three omega structures, for the CL–V pair (top row) and CL–ka pair (bottom row). Under the full block, both pairs show a tilted, correlated cloud. The diagonal structure produces independent circular clouds for all pairs. The mixed structure correlates CL with V but leaves ka independent, so only the bottom-right panel (CL–ka) differs from the full block."
 
 set.seed(42)
 n <- 500
@@ -425,7 +427,8 @@ mod_mixed <- rxode2({
 
   # Fixed parameters (no BSV)
   ka = tka  # Fixed for all subjects
-  F = 0.7   # Fixed bioavailability
+  Fbio = 0.7          # Fixed bioavailability
+  f(depot) = Fbio     # applied to doses into depot
 
   ke = CL / V
   d/dt(depot) = -ka * depot
@@ -510,15 +513,15 @@ Since IOV is of somewhat limited usefulness with simulations, we will not cover 
 
 <!-- # Three occasions: doses at t = 0, 168, 336 h -->
 
-<!-- ev_occ <- et(id = 1:50, amt = 100) %>% -->
+<!-- ev_occ <- et(id = 1:50, amt = 100) |> -->
 
-<!--           et(seq(0, 24, by = 2)) %>% -->
+<!--           et(seq(0, 24, by = 2)) |> -->
 
-<!--           et(amt = 100, time = 168) %>% -->
+<!--           et(amt = 100, time = 168) |> -->
 
-<!--           et(seq(168, 192, by = 2)) %>% -->
+<!--           et(seq(168, 192, by = 2)) |> -->
 
-<!--           et(amt = 100, time = 336) %>% -->
+<!--           et(amt = 100, time = 336) |> -->
 
 <!--           et(seq(336, 360, by = 2)) -->
 
@@ -612,10 +615,10 @@ Covariates represent measurable patient characteristics that influence pharmacok
 
 Covariates help explain variability and guide dosing decisions. Examples include:
 
--   **Reduce unexplained BSV**: Weight explains V and CL differences
--   **Identify special populations**: Renal impairment reduces CL
--   **Personalize dosing**: Adjust doses based on patient characteristics
--   **Clinical trial simulation**: Represent realistic populations
+- **Reduce unexplained BSV**: Weight explains V and CL differences
+- **Identify special populations**: Renal impairment reduces CL
+- **Personalize dosing**: Adjust doses based on patient characteristics
+- **Clinical trial simulation**: Represent realistic populations
 
 ### Basic Covariate Implementation
 
@@ -646,7 +649,7 @@ omega_cov <- lotri({
 
 set.seed(42)
 
-# Method 2: Use iCov with different weights per subject
+# Give each subject its own weight with iCov
 # IMPORTANT: When using iCov, the event table must include subject IDs
 cov_example <- data.frame(
   id = 1:100,
@@ -655,8 +658,8 @@ cov_example <- data.frame(
 cov_example$WT <- pmax(40, pmin(120, cov_example$WT))
 
 # Create event table with IDs for iCov
-ev_icov <- et(id = 1:100) %>%
-           et(amt = 100) %>%
+ev_icov <- et(id = 1:100) |>
+           et(amt = 100) |>
            et(seq(0, 24, by = 2))
 
 sim_icov <- rxSolve(mod_cov, ev_icov,
@@ -683,7 +686,7 @@ ggplot(sim_icov_df, aes(x = time, y = cp, group = id, colour = wt_group)) +
                       name = "Weight\nquartile") +
   labs(x = "Time (h)", y = "Concentration (mg/L)",
        title = "Weight Effect on PK Profiles",
-       subtitle = "Allometric scaling: CL \u221d (WT/70)\u2070\u207b\u2077\u2075, V \u221d (WT/70)\u00b9") +
+       subtitle = "Allometric scaling: CL \u221d (WT/70)^0.75, V \u221d (WT/70)\u00b9") +
   theme_bw()
 ```
 
@@ -703,7 +706,7 @@ ggplot(params_cov, aes(x = WT, y = CL)) +
             colour = "#C62828", linewidth = 1) +
   labs(x = "Body weight (kg)", y = "Clearance (L/h)",
        title = "Allometric Scaling: CL vs Body Weight",
-       subtitle = "Red line = expected CL \u221d (WT/70)\u2070\u207b\u2077\u2075 (no BSV); dots include residual BSV (\u03c9\u00b2 = 0.02)") +
+       subtitle = "Red line = expected CL \u221d (WT/70)^0.75 (no BSV); dots include residual BSV (\u03c9\u00b2 = 0.02)") +
   theme_bw()
 ```
 
@@ -740,6 +743,8 @@ head(cov_data)
 3.  Have one row per subject in `iCov`
 4.  Use column names in `iCov` that match covariate names in the model
 
+The subjects simulated are the IDs in the event table, not the rows of `iCov`, and `rxode2` does not warn when the two disagree. If the event table has no IDs, only the first row of `iCov` is used and you get a single subject; if it has fewer IDs than `iCov` has rows, the extra rows are ignored.
+
 ```{r}
 #| eval: true
 # Model with multiple covariates
@@ -762,8 +767,8 @@ mod_multi_cov <- rxode2({
 })
 
 # Create event table with subject IDs
-ev_multi <- et(id = 1:n_subjects) %>%
-            et(amt = 100) %>%
+ev_multi <- et(id = 1:n_subjects) |>
+            et(amt = 100) |>
             et(seq(0, 24, by = 2))
 
 # Simulate with individual covariates
@@ -832,108 +837,111 @@ ggplot(params_multi, aes(x = CRCL, y = CL, colour = wt_group)) +
   theme_bw()
 ```
 
+### Resampling Covariates from Observed Data
+
+Drawing covariates from a normal distribution, as above, is quick but can produce combinations that never occur in real patients, and it assumes a distribution shape. An alternative is to reuse the covariates of real subjects. `rxSolve(..., resample = TRUE)` does this during the solve: each subject in the data receives the covariate values of a subject drawn at random, with replacement, from the same data.
+
+The example below builds 320 virtual subjects whose weights come from the 32 subjects of the warfarin study in `nlmixr2data`. The covariate column starts as ten copies of the observed weights, and `resample = TRUE` then draws a new weight for each subject from that pool. Because the covariates must be in the event data, the design is built as a data frame rather than with `iCov`.
+
+```{r}
+#| eval: true
+library(nlmixr2data)
+
+# Observed covariate pool: one weight per warfarin subject
+pool <- unique(warfarin[, c("id", "wt")])
+
+n  <- 320
+vp <- data.frame(id = 1:n, WT = rep(pool$wt, length.out = n))
+
+# 100 mg dose, samples every 2 h to 24 h, with WT on every row
+dose  <- data.frame(id = vp$id, time = 0, evid = 1, amt = 100)
+obs   <- expand.grid(id = vp$id, time = seq(2, 24, by = 2))
+obs$evid <- 0
+obs$amt  <- 0
+ev_vp <- merge(rbind(dose, obs), vp, by = "id")
+ev_vp <- ev_vp[order(ev_vp$id, ev_vp$time, -ev_vp$evid), ]
+
+sim_rs <- rxSolve(mod_cov, ev_vp, omega = omega_cov,
+                  resample = TRUE, seed = 42)
+
+wt_rs <- as.data.frame(sim_rs)
+wt_rs <- wt_rs$WT[!duplicated(wt_rs$id)]
+summary(wt_rs)
+length(unique(wt_rs))   # only weights that occur in the pool
+```
+
+Every simulated weight is one that was actually observed, so the simulated population stays within the observed range and keeps the shape of the observed distribution. A different `seed` gives a different draw, which is how replicate trials get a different covariate mix each time.
+
+With several covariates, `resampleID = TRUE` (the default) draws whole subjects, so covariates that go together, such as weight, age and sex, stay together. `resampleID = FALSE` draws each covariate independently, which breaks those correlations and is rarely what you want. `resample` also accepts a character vector naming the covariates to resample, such as `resample = "WT"`; the others keep their values from the data.
+
 ### Event Tables with Time-Varying Covariates
 
-Some covariates change over time (e.g., weight during growth, creatinine clearance during disease progression). Event tables can include time-varying covariate information.
+Some covariates change over time (e.g., weight during growth, creatinine clearance during disease progression). A time-varying covariate must be a **column of the event data**, with a value on every row. `iCov` cannot do this, because it holds one value per subject. Nor can `et()`: it silently drops arguments it does not recognise, so `et(time = 24, WT = 72)` produces an observation record with no `WT` at all.
 
-#### Method 1: Using `add.dosing()` and Covariate Rows
+#### Method 1: Add a Covariate Column to an Event Table
 
-```{r}
-#| eval: false
-# Create event table with time-varying weight
-# Each subject can have different weight trajectories
-
-# Subject 1: Weight increases over time
-ev_tv1 <- et(amt = 100, time = 0) %>%
-          et(time = 0, WT = 70) %>%      # Initial weight
-          et(seq(0, 168, by = 12)) %>%
-          et(time = 84, WT = 72) %>%     # Weight at day 3.5
-          et(time = 168, WT = 75)        # Weight at day 7
-
-# Subject 2: Stable weight
-ev_tv2 <- et(amt = 100, time = 0) %>%
-          et(time = 0, WT = 85) %>%
-          et(seq(0, 168, by = 12))
-
-# Combine for multiple subjects
-ev_list <- list(ev_tv1, ev_tv2)
-
-sim_tv <- rxSolve(mod_cov, ev_list, omega = omega)
-```
-
-#### Method 2: Complete Event Table Data Frame
-
-For complex scenarios, construct the event table as a data frame:
+Build the dosing and sampling schedule with `et()`, convert it to a data frame, and add the covariate column:
 
 ```{r}
 #| eval: false
-# Detailed event table with time-varying covariates
-library(dplyr)
+# Subject 1 gains weight during the week; subject 2 is stable at 85 kg
+ev_tv <- et(id = 1:2) |>
+         et(amt = 100, ii = 24, addl = 6) |>
+         et(seq(0, 168, by = 12)) |>
+         as.data.frame()
 
-# Create dosing events
-dose_events <- data.frame(
-  id = rep(1:10, each = 7),
-  time = rep(seq(0, 144, by = 24), 10),
-  evid = 1,      # Dose event
-  amt = 100,
-  cmt = 1
-)
+ev_tv$WT <- ifelse(ev_tv$id == 2, 85,
+            ifelse(ev_tv$time >= 168, 75,
+            ifelse(ev_tv$time >= 84,  72, 70)))
 
-# Create sampling events
-sample_times <- c(0, 2, 4, 8, 12, 24)
-sample_events <- expand.grid(
-  id = 1:10,
-  offset = sample_times
-) %>%
-  left_join(
-    data.frame(id = 1:10,
-               dose_day = rep(seq(0, 144, by = 24), each = 10)[1:10]),
-    by = "id"
-  ) %>%
-  mutate(
-    time = dose_day + offset,
-    evid = 0,  # Observation
-    amt = 0,
-    cmt = 2
-  ) %>%
-  select(id, time, evid, amt, cmt)
-
-# Time-varying weight (changes every 48 hours)
-weight_events <- expand.grid(
-  id = 1:10,
-  time = seq(0, 168, by = 48)
-) %>%
-  mutate(
-    evid = 2,     # Covariate event (evid=2 for rxode2)
-    WT = rnorm(n(), mean = 70 + id * 2, sd = 5),
-    amt = 0,
-    cmt = 0
-  )
-
-# Combine all events
-ev_complete <- bind_rows(dose_events, sample_events, weight_events) %>%
-  arrange(id, time, desc(evid)) %>%
-  as.data.frame()
-
-sim_complete <- rxSolve(mod_cov, ev_complete, omega = omega)
+sim_tv <- rxSolve(mod_cov, ev_tv, omega = omega_cov)
 ```
+
+#### Method 2: Complete Event Data Frame
+
+For more complex scenarios, construct the whole dataset as a data frame. Here weight is measured at clinic visits at 60 and 120 h, which fall between doses and samples, so covariate-only rows (`evid = 2`) record when the change happens:
+
+```{r}
+#| eval: false
+set.seed(10)
+n_id    <- 10
+wt_base <- round(rnorm(n_id, mean = 70, sd = 10))
+
+# Once-daily doses for 7 days
+dose_events <- expand.grid(id = 1:n_id, time = seq(0, 144, by = 24))
+dose_events$evid <- 1
+dose_events$amt  <- 100
+
+# Samples every 6 h
+sample_events <- expand.grid(id = 1:n_id, time = seq(2, 168, by = 6))
+sample_events$evid <- 0
+sample_events$amt  <- NA
+
+# Covariate-only records at the weight visits
+weight_events <- expand.grid(id = 1:n_id, time = c(60, 120))
+weight_events$evid <- 2
+weight_events$amt  <- NA
+
+ev_complete <- rbind(dose_events, sample_events, weight_events)
+
+# Every row carries the weight in effect at that time (+1.5 kg per visit)
+ev_complete$WT <- wt_base[ev_complete$id] +
+  1.5 * (ev_complete$time >= 60) + 1.5 * (ev_complete$time >= 120)
+
+ev_complete <- ev_complete[order(ev_complete$id, ev_complete$time), ]
+
+sim_complete <- rxSolve(mod_cov, ev_complete, omega = omega_cov)
+```
+
+Without the `evid = 2` rows the new weight would take effect at the first sample after the visit (62 h) instead of at 60 h. The `evid = 2` rows also appear in the solved output alongside the observations.
 
 ::: callout-note
-## Event ID (evid) Values
+## How rxode2 Uses Time-Varying Covariates
 
-In `rxode2` event tables:
-
--   `evid = 0`: Observation record (no dose)
--   `evid = 1`: Dosing event
--   `evid = 2`: Other event type (can be used for covariate updates)
--   `evid = 3`: Reset event (reset compartments)
--   `evid = 4`: Reset and dose
-
-For time-varying covariates, you can:
-
-1.  Include covariate columns in any event row
-2.  Use `evid = 2` for covariate-only update rows
-3.  Let `rxode2` carry forward covariate values between updates
+- `evid = 0` rows are observations, `evid = 1` doses, `evid = 2` "other" records (no dose, no observation), `evid = 3` resets the system and `evid = 4` resets and doses. Any of them can carry covariate values.
+- Between records, the covariate is interpolated according to `covsInterpolation` in `rxSolve()`: `"locf"` (last observation carried forward, the default), `"nocb"` (next observation carried backward, as NONMEM does), `"linear"` or `"midpoint"`. A single covariate can be set inside the model with `locf(WT)`, `nocb(WT)`, `linear(WT)` or `midpoint(WT)`.
+- A missing (`NA`) covariate value is filled in from neighbouring records of the same subject; it is safer to supply every value explicitly.
+- Constant covariates can still come from `iCov` in the same solve; for example, `SEX` in `iCov` and time-varying `WT` in the event data.
 :::
 
 ### Common Covariate Relationships
@@ -967,7 +975,7 @@ Typical allometric exponents are 0.75 for clearance components and 1.00 for volu
 ```{r}
 #| eval: true
 #| fig-height: 3.5
-#| fig-cap: "Allometric scaling of CL and V across the typical adult weight range. CL scales with a 3/4-power exponent, producing a concave-upward curve; V scales linearly. Both are normalised to 1.0 at the reference weight of 70 kg (dashed line). A 40 kg subject has roughly 65% of the reference CL, while a 120 kg subject has about 145%."
+#| fig-cap: "Allometric scaling of CL and V across the typical adult weight range. CL scales with a 3/4-power exponent, producing a curve that flattens as weight increases (concave); V scales linearly. Both are normalised to 1.0 at the reference weight of 70 kg (dashed line). A 40 kg subject has roughly 65% of the reference CL, while a 120 kg subject has about 150%."
 
 wt_range <- seq(30, 140, by = 0.5)
 allo_df <- rbind(
@@ -1018,8 +1026,8 @@ cov_renal <- data.frame(
 
 
 # Event table with IDs for the 4 groups
-ev_renal <- et(id = 1:4) %>%
-            et(amt = 100) %>%
+ev_renal <- et(id = 1:4) |>
+            et(amt = 100) |>
             et(seq(0, 24, by = 2))
 
 set.seed(42)
@@ -1030,7 +1038,7 @@ sim_renal <- rxSolve(mod_renal, ev_renal,
 ```{r}
 #| eval: true
 #| fig-height: 4
-#| fig-cap: "PK profiles for four renal function groups (one representative subject each) after a single 100 mg dose. As CRCL declines from normal (100) to severe impairment (30 mL/min), the renal component of clearance falls proportionally, raising and prolonging exposure. At CRCL = 30, peak concentration is approximately doubled and the drug persists roughly twice as long."
+#| fig-cap: "PK profiles for four renal function groups (one representative subject each) after a single 100 mg dose. As CRCL declines from normal (100) to severe impairment (30 mL/min), the renal component of clearance falls proportionally, raising and prolonging exposure. Peak concentration is the same in all groups because V is unchanged; at CRCL = 30, total CL falls from 22 to 11.5 L/h, so AUC and half-life roughly double."
 
 sim_renal_df <- as.data.frame(sim_renal)
 sim_renal_df <- merge(sim_renal_df, cov_renal[, c("id", "group")], by = "id")
@@ -1078,8 +1086,8 @@ cov_sex <- data.frame(
 )
 
 # Event table with IDs
-ev_sex <- et(id = 1:100) %>%
-          et(amt = 100) %>%
+ev_sex <- et(id = 1:100) |>
+          et(amt = 100) |>
           et(seq(0, 24, by = 2))
 
 sim_sex <- rxSolve(mod_sex, ev_sex,
@@ -1146,8 +1154,8 @@ cov_gt <- data.frame(
 )
 
 # Event table with IDs
-ev_gt <- et(id = 1:300) %>%
-         et(amt = 100) %>%
+ev_gt <- et(id = 1:300) |>
+         et(amt = 100) |>
          et(seq(0, 24, by = 2))
 
 sim_gt <- rxSolve(mod_genotype, ev_gt,
@@ -1227,7 +1235,7 @@ ggplot(shapes_df, aes(x = WT, y = CL)) +
   facet_wrap(~Model, ncol = 2) +
   labs(x = "Body weight (kg)", y = "CL (L/h)",
        title = "Continuous Covariate Parameterisations",
-       subtitle = "Reference: 70 kg (dashed), CL\u209b\u2091\u2091 = 10 L/h (dotted)") +
+       subtitle = "Reference: 70 kg (dashed), reference CL = 10 L/h (dotted)") +
   theme_bw() +
   theme(strip.text = element_text(face = "bold"))
 ```
@@ -1302,7 +1310,7 @@ The standard choice for body-size covariates. Allometric theory predicts θ = 0.
 
 A piecewise-linear model in which the covariate has no effect on one side of a breakpoint and a linear effect on the other. A typical application is renal function: clearance is unaffected when CRCL is above a threshold, then declines proportionally below it.
 
-$$\text{CL}_i = \text{CL}_\text{ref}\!\left(1 + \theta\max\!\left(\text{WT}_\text{bp} - \text{WT}_i,\,0\right)\right)\exp(\eta_i)$$
+$$\text{CL}_i = \text{CL}_\text{ref}\!\left(1 + \theta\max\!\left(\text{WT}_i - \text{WT}_\text{bp},\,0\right)\right)\exp(\eta_i)$$
 
 ```{r}
 #| eval: true
@@ -1310,7 +1318,7 @@ mod_hockey_cov <- rxode2({
   tCL      = 10
   tV       = 80
   theta_WT = 0.008   # slope on the active side of the breakpoint
-  WT_bp    = 70      # breakpoint; no effect above this weight
+  WT_bp    = 70      # breakpoint; no effect below this weight
   CL = tCL * (1 + theta_WT * max(WT - WT_bp, 0)) * exp(eta.CL)
   V  = tV  * exp(eta.V)
   ke = CL / V
@@ -1319,7 +1327,7 @@ mod_hockey_cov <- rxode2({
 })
 ```
 
-Useful when there is a clinically meaningful threshold and biological plausibility supports no effect in the "normal" range. The direction of the inequality in `max()` determines whether the active region is above or below the breakpoint.
+Useful when there is a clinically meaningful threshold and biological plausibility supports no effect in the "normal" range. The order of the terms in `max()` determines whether the active region is above or below the breakpoint: `max(WT - WT_bp, 0)` acts above it (as here and in the figure), while `max(CRCL_bp - CRCL, 0)` with a negative slope would act below it, as in the renal example.
 
 #### Categorical Covariates
 
@@ -1355,8 +1363,8 @@ cov_hepatic <- data.frame(
   group = c("Normal", "Mild (\u221210%)", "Moderate (\u221235%)", "Severe (\u221260%)")
 )
 
-ev_hepatic <- et(id = 1:4) %>%
-              et(amt = 100) %>%
+ev_hepatic <- et(id = 1:4) |>
+              et(amt = 100) |>
               et(seq(0, 24, by = 0.5))
 
 set.seed(42)
@@ -1368,7 +1376,7 @@ sim_hepatic <- rxSolve(mod_hepatic, ev_hepatic,
 ```{r}
 #| eval: true
 #| fig-height: 4
-#| fig-cap: "PK profiles for four hepatic function categories after a single 100 mg dose. The log-scale parameterisation multiplies the reference CL by exp(θ_k) for each non-reference category. Severe impairment (60% reduced CL) approximately doubles peak concentration and halves the elimination rate relative to normal function."
+#| fig-cap: "PK profiles for four hepatic function categories after a single 100 mg dose. The log-scale parameterisation multiplies the reference CL by exp(θ_k) for each non-reference category. Severe impairment (60% reduced CL) leaves the peak unchanged, because V is unaffected, but lowers the elimination rate constant to 40% of normal, so half-life and AUC are 2.5 times higher. Each group is one subject with BSV, so the curves also differ slightly by chance."
 
 sim_hep_df <- as.data.frame(sim_hepatic)
 sim_hep_df <- merge(sim_hep_df, cov_hepatic[, c("id", "group")], by = "id")
@@ -1415,11 +1423,11 @@ When in doubt, start with the power model for size covariates and the exponentia
     # In iCov: must have columns named WT, CRCL
     ```
 
-2.  **ID Matching**: `id` column in `iCov` must be present and unique
+2.  **ID Matching**: `id` column in `iCov` must be present and unique, and match the IDs in the event table
 
     ``` r
-    # iCov determines number of subjects (no need for nSub)
-    # iCov should have id = 1:n where n is number of subjects
+    # The event table's IDs determine the number of subjects (no nSub)
+    ev <- et(id = 1:nrow(cov_data)) |> et(amt = 100) |> et(seq(0, 24, by = 2))
     ```
 
 3.  **Missing Values**: Avoid NA values in covariates
@@ -1463,7 +1471,7 @@ n_ped <- 60
 cov_pediatric <- data.frame(
   id = 1:n_ped,
   AGE = runif(n_ped, min = 2, max = 18)
-) %>%
+) |>
   mutate(
     # Weight based on age (approximate)
     WT = case_when(
@@ -1494,8 +1502,8 @@ mod_pediatric <- rxode2({
 })
 
 # Event table with IDs
-ev_ped <- et(id = 1:n_ped) %>%
-          et(amt = 100) %>%
+ev_ped <- et(id = 1:n_ped) |>
+          et(amt = 100) |>
           et(seq(0, 24, by = 2))
 
 omega_ped <- lotri({
@@ -1508,8 +1516,8 @@ sim_ped <- rxSolve(mod_pediatric, ev_ped,
                    iCov = cov_pediatric)
 
 # Visualize maturation effect
-df_ped <- as.data.frame(sim_ped) %>%
-  filter(time == 0) %>%
+df_ped <- as.data.frame(sim_ped) |>
+  filter(time == 0) |>
   mutate(
     CL_per_kg = CL / WT,
     Mat = AGE^3 / (0.5^3 + AGE^3)
@@ -1529,24 +1537,23 @@ Three main approaches for including covariates:
 1.  **Fixed covariates via `iCov`**: One value per subject
 
     ``` r
-    ev <- et(id = 1:n) %>% et(amt = 100) %>% et(seq(0, 24))
+    ev <- et(id = 1:n) |> et(amt = 100) |> et(seq(0, 24))
     rxSolve(model, ev, iCov = covariate_df)
     ```
 
-2.  **Time-varying via event table columns**: Changes at specific times
+2.  **Time-varying via a column of the event data**: A value on every row (`et()` ignores covariate arguments, so add the column to a data frame)
 
     ``` r
-    events <- et(amt = 100, time = 0, WT = 70) %>%
-              et(time = 24, WT = 72)
+    events <- as.data.frame(et(amt = 100) |> et(seq(0, 48, by = 4)))
+    events$WT <- ifelse(events$time >= 24, 72, 70)
+    rxSolve(model, events)
     ```
 
-3.  **Combined approach**: Use `iCov` for baseline, event table for changes
+3.  **Combined approach**: `iCov` for constant covariates, event data for time-varying ones
 
     ``` r
-    # Baseline in iCov
-    iCov <- data.frame(id = 1:10, WT_baseline = 70)
-    # Changes in event table
-    events <- et(amt = 100) %>% et(time = 48, WT = 75)
+    # events: data frame with id, time, evid, amt and a time-varying WT column
+    rxSolve(model, events, iCov = data.frame(id = 1:10, SEX = rep(0:1, 5)))
     ```
 
 ## Residual Unexplained Variability (RUV)
@@ -1557,7 +1564,7 @@ RUV represents all unexplained variability: measurement error, model misspecific
 
 In an nlmixr2 model, residual error is declared in the `model({})` block using a tilde (`~`) expression. The left-hand side names the predicted variable (matching the DV in your dataset); the right-hand side specifies the error distribution. Variance parameters must be initialised in the `ini({})` block:
 
-```r
+``` r
 one_cmt_model <- function() {
   ini({
     tcl   <- 10; tv <- 20
@@ -1577,21 +1584,21 @@ one_cmt_model <- function() {
 The table below lists the core error model types. The full catalogue — including log, Box-Cox, and Student-*t* variants — is accessible via `?rxResidualError`.
 
 | Model | nlmixr2 tilde syntax | Notes |
-|---|---|---|
+|------------------------|------------------------|------------------------|
 | Additive | `cp ~ add(add.err)` | Constant SD |
 | Proportional | `cp ~ prop(prop.err)` | SD ∝ F |
 | Combined | `cp ~ add(add.err) + prop(prop.err)` | Uses global `addProp` option |
 | Combined (`combined1`) | `cp ~ add(add.err) + prop(prop.err) + combined1()` | SD = σ_add + σ_prop·F |
 | Combined (`combined2`) | `cp ~ add(add.err) + prop(prop.err) + combined2()` | SD = √(σ²_add + (σ_prop·F)²) |
-| Power | `cp ~ pow(pow.sd, lam)` | SD = σ·F^λ |
+| Power | `cp ~ pow(pow.sd, lam)` | SD = σ·F\^λ |
 | Log-normal | `cp ~ lnorm(log.err)` | Log-scale additive |
 
 For the combined add+prop model, nlmixr2 supports two variance formulations:
 
-- **combined1** (default): $\text{Var}(Y \mid F) = (\sigma_\text{add} + \sigma_\text{prop} \cdot F)^2$ — SD rises linearly from a non-zero floor
-- **combined2**: $\text{Var}(Y \mid F) = \sigma_\text{add}^2 + (\sigma_\text{prop} \cdot F)^2$ — quadratic combination; the NONMEM default
+- **combined2** (default): $\text{Var}(Y \mid F) = \sigma_\text{add}^2 + (\sigma_\text{prop} \cdot F)^2$ — the variances add; this is the usual NONMEM form
+- **combined1**: $\text{Var}(Y \mid F) = (\sigma_\text{add} + \sigma_\text{prop} \cdot F)^2$ — the standard deviations add, so SD rises linearly from a non-zero floor
 
-The global default is `combined1`, which can be changed via `rxControl(addProp = 2)` or `foceiControl(addProp = 2)`. Appending `combined1()` or `combined2()` to the tilde expression overrides the global setting for that endpoint.
+The global default is `combined2`, which can be changed in the estimation control, e.g. `foceiControl(addProp = "combined1")` or `saemControl(addProp = "combined1")`. Appending `combined1()` or `combined2()` to the tilde expression overrides the global setting for that endpoint.
 
 The remainder of this section uses rxSolve simulations to illustrate how each error model shapes the distribution of observations around the true profile.
 
@@ -1600,7 +1607,7 @@ The remainder of this section uses rxSolve simulations to illustrate how each er
 # Shared setup: fast elimination (t½ ≈ 1.4 h) gives a wide concentration
 # range (5 → 0.25 mg/L over 6 h), making error-model differences visible.
 omega_ruv <- lotri({ eta.CL ~ 0.04; eta.V ~ 0.0225 })
-ev_ruv    <- et(amt = 100, cmt = "central") %>% et(seq(0.1, 6, by = 0.1))
+ev_ruv    <- et(amt = 100, cmt = "central") |> et(seq(0.1, 6, by = 0.1))
 ```
 
 ### Additive Error Model
@@ -1665,7 +1672,7 @@ Proportional residual error is often what we would need for wider concentration 
 
 Floor at low concentrations, proportional at high concentrations. This is often the best choice.
 
-nlmixr2 syntax: `cp ~ add(add.err) + prop(prop.err)` (combined1 default); append `+ combined2()` for the quadratic form.
+nlmixr2 syntax: `cp ~ add(add.err) + prop(prop.err)` (combined2 by default); append `+ combined1()` to add the standard deviations instead.
 
 The two combined formulations differ in how the additive and proportional components interact:
 
@@ -1673,7 +1680,7 @@ $$\text{combined1:} \quad \text{Var}(Y_{ij} \mid F_{ij}) = (\sigma_\text{add} + 
 
 $$\text{combined2:} \quad \text{Var}(Y_{ij} \mid F_{ij}) = \sigma_\text{add}^2 + (\sigma_\text{prop} \cdot F_{ij})^2$$
 
-The rxSolve simulation below uses the quadratic form (combined2), expressed explicitly as $Y = F(1 + \epsilon_\text{prop}) + \epsilon_\text{add}$:
+The rxSolve simulation below uses the default form (combined2), expressed explicitly as $Y = F(1 + \epsilon_\text{prop}) + \epsilon_\text{add}$:
 
 ```{r}
 #| eval: true
@@ -1808,7 +1815,7 @@ Typical ranges from literature:
 | Volume (V)          | 15-30%      | 0.02-0.09     |
 | Absorption (ka)     | 30-60%      | 0.09-0.30     |
 | Bioavailability (F) | 20-40%      | 0.04-0.15     |
-| EC50, IC50          | 30-100%     | 0.09-1.0      |
+| EC50, IC50          | 30-100%     | 0.09-0.69     |
 | Emax                | 20-50%      | 0.04-0.22     |
 
 ::: callout-tip
@@ -1818,9 +1825,9 @@ If you don't have model fit already, a CV of 30% (omega = 0.09) for unknown para
 
 Typical IIV values for less variable drugs might be:
 
--   CL: 25-30% CV
--   V: 20-25% CV
--   ka: 40-50% CV
+- CL: 25-30% CV
+- V: 20-25% CV
+- ka: 40-50% CV
 
 For more variable PK, CL can get as high as 40-60% CV. Some parameters can reach 100% CV, especially ka.
 :::
@@ -1857,7 +1864,7 @@ mod_full <- rxode2({
 })
 
 # Phase 1 study: dense sampling, 12 subjects
-ev_rich <- et(amt = 100, cmt = "depot") %>%
+ev_rich <- et(amt = 100, cmt = "depot") |>
            et(c(0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 24))
 
 # Moderate BSV
@@ -1907,7 +1914,7 @@ ggplot(sim_rich_df, aes(x = time, y = cp, group = sim.id, colour = factor(sim.id
 #| eval: true
 # Phase 3 study: sparse sampling, 200 subjects
 # Continuous output for smooth profiles; sparse observations at t = 2, 12, 168 h
-ev_sparse <- et(amt = 100, cmt = "depot", ii = 24, addl = 6) %>%
+ev_sparse <- et(amt = 100, cmt = "depot", ii = 24, addl = 6) |>
              et(seq(0.5, 168, by = 0.5))
 
 # Higher BSV (diverse population)
@@ -1977,7 +1984,7 @@ mod_be <- rxode2({
 })
 
 # Single-dose rich-sampling event table (healthy volunteer design)
-ev_be <- et(amt = 100, cmt = "depot") %>%
+ev_be <- et(amt = 100, cmt = "depot") |>
          et(seq(0.5, 24, by = 0.5))
 
 # Low BSV (healthy volunteers); IIV on F added
@@ -2005,7 +2012,7 @@ sim_test <- rxSolve(mod_be, ev_be, omega = omega_be, sigma = sigma_be,
 
 ```{r}
 #| label: fig-scenario3-be
-#| fig-cap: "Bioequivalence crossover simulation (12 subjects). The same seed produces matched subjects in both panels, so each colour represents the same individual under the reference (F = 1.00) and test (F = 0.85) formulations. IIV on F means some subjects absorb the test formulation closer to the reference than others, illustrated by the varying separation between same-coloured profiles."
+#| fig-cap: "Bioequivalence crossover simulation (12 subjects). The same seed produces matched subjects in both panels, so each colour represents the same individual under the reference (F = 1.00) and test (F = 0.85) formulations. Because the seed is the same, each subject has identical random effects (including eta.F) in both periods, so every test profile is exactly 85% of that subject's reference profile; IIV on F spreads subjects apart but does not change the test/reference ratio. A realistic crossover would add within-subject variability between periods (see IOV above)."
 #| eval: true
 sim_ref_df  <- as.data.frame(sim_ref)
 sim_test_df <- as.data.frame(sim_test)
@@ -2036,7 +2043,7 @@ ggplot(sim_be_all, aes(x = time, y = cp,
 ```{r}
 #| eval: true
 # 100-subject population simulation re-using mod_full from Scenario 1
-ev_pop <- et(amt = 100, cmt = "depot") %>%
+ev_pop <- et(amt = 100, cmt = "depot") |>
           et(seq(0.25, 24, by = 0.25))
 
 omega_pop <- lotri({
@@ -2083,7 +2090,7 @@ ggplot(sim_pop_df, aes(x = time, y = cp)) +
 
 ```{r}
 #| label: fig-indiv-profiles
-#| fig-cap: "First 16 individual profiles from the population simulation. Lines show the true structural concentration (cp); points show observed concentrations (cpobs) with additive and proportional noise. Subject-to-subject differences in peak timing and height reflect IIV on ka, while differences in the terminal elimination slope reflect IIV on CL."
+#| fig-cap: "First 16 individual profiles from the population simulation. Lines show the true structural concentration (cp); points show observed concentrations (cpobs) with additive and proportional noise. Differences in peak timing reflect IIV on ka, differences in peak height mainly IIV on V, and differences in the terminal slope (CL/V) IIV on CL and V."
 #| eval: true
 ids_show <- sort(unique(sim_pop_df$sim.id))[1:16]
 indiv_df <- sim_pop_df[sim_pop_df$sim.id %in% ids_show, ]
@@ -2159,7 +2166,8 @@ summary(sim$cpobs)
 quantile(sim$cpobs, c(0.01, 0.05, 0.5, 0.95, 0.99))
 
 # Check for unrealistic values
-any(sim$cpobs < 0)  # Should be FALSE
+any(sim$cpobs < 0)    # can be TRUE with an additive error component:
+                      # decide how to handle these (e.g. treat as below LLOQ)
 any(is.na(sim$cpobs))
 ```
 
@@ -2179,13 +2187,14 @@ any(is.na(sim$cpobs))
 ```{r}
 #| eval: false
 # Test different variability levels
-omega_low <- lotri({eta.CL ~ 0.02; eta.V ~ 0.01})
-omega_mid <- lotri({eta.CL ~ 0.04; eta.V ~ 0.0225})
-omega_high <- lotri({eta.CL ~ 0.09; eta.V ~ 0.04})
+# (mod_full, ev_pop and sigma_pop from the sections above)
+omega_low  <- lotri({eta.ka ~ 0.09; eta.CL ~ 0.02; eta.V ~ 0.01})
+omega_mid  <- lotri({eta.ka ~ 0.09; eta.CL ~ 0.04; eta.V ~ 0.0225})
+omega_high <- lotri({eta.ka ~ 0.09; eta.CL ~ 0.09; eta.V ~ 0.04})
 
-sim_low <- rxSolve(mod, ev, omega = omega_low, nSub = 100)
-sim_mid <- rxSolve(mod, ev, omega = omega_mid, nSub = 100)
-sim_high <- rxSolve(mod, ev, omega = omega_high, nSub = 100)
+sim_low  <- rxSolve(mod_full, ev_pop, omega = omega_low,  sigma = sigma_pop, nSub = 100)
+sim_mid  <- rxSolve(mod_full, ev_pop, omega = omega_mid,  sigma = sigma_pop, nSub = 100)
+sim_high <- rxSolve(mod_full, ev_pop, omega = omega_high, sigma = sigma_pop, nSub = 100)
 
 # Compare predictions intervals
 ```
@@ -2194,10 +2203,10 @@ sim_high <- rxSolve(mod, ev, omega = omega_high, nSub = 100)
 
 Key concepts for variability in `rxode2`:
 
--   **IIV (BSV)**: Between-subject differences, characterized using omega matrices, most commonly using log-normal distributions (but many other distributions are possible)
--   **IOV (BOV)**: Between-occasion differences, typically defined as being conditional on an `occ` variable in the data
--   **RUV**: Residual error, defined using sigma matrices; multiple error models available (additive, proportional and combined are most common)
--   **Covariates**: allow patients to vary from one another using known predictors such as body size, sex, age and similar
+- **IIV (BSV)**: Between-subject differences, characterized using omega matrices, most commonly using log-normal distributions (but many other distributions are possible)
+- **IOV (BOV)**: Between-occasion differences, typically defined as being conditional on an `occ` variable in the data
+- **RUV**: Residual error, defined using sigma matrices; multiple error models available (additive, proportional and combined are most common)
+- **Covariates**: allow patients to vary from one another using known predictors such as body size, sex, age and similar
 
 ## Next Steps
 

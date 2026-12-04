@@ -75,17 +75,17 @@ DVID encoding:
 
 ```r
 # Separate PK and PD for exploration
-pk_data <- pkpd_data %>%
-  filter(DVID == 1, EVID == 0 | EVID == 1) %>%
+pk_data <- pkpd_data |>
+  filter(DVID == 1, EVID == 0 | EVID == 1) |>
   select(-DVID)
 
-pd_data <- pkpd_data %>%
-  filter(DVID == 2, EVID == 0) %>%
+pd_data <- pkpd_data |>
+  filter(DVID == 2, EVID == 0) |>
   select(-DVID)
 
 # Summary
 cat("Subjects:", length(unique(pkpd_data$ID)), "\n")
-cat("PK observations:", nrow(pk_data %>% filter(EVID == 0)), "\n")
+cat("PK observations:", nrow(pk_data |> filter(EVID == 0)), "\n")
 cat("PD observations:", nrow(pd_data), "\n")
 cat("Dose levels:", sort(unique(pkpd_data$DOSE[pkpd_data$DOSE > 0])), "\n")
 ```
@@ -94,7 +94,7 @@ cat("Dose levels:", sort(unique(pkpd_data$DOSE[pkpd_data$DOSE > 0])), "\n")
 
 ```r
 # PK profiles by dose
-ggplot(pk_data %>% filter(EVID == 0),
+ggplot(pk_data |> filter(EVID == 0),
        aes(x = TIME, y = DV, group = ID, color = factor(DOSE))) +
   geom_line(alpha = 0.3) +
   geom_point(alpha = 0.5, size = 1) +
@@ -106,8 +106,8 @@ ggplot(pk_data %>% filter(EVID == 0),
   theme_bw()
 
 # PD time course by dose
-pd_summary <- pd_data %>%
-  group_by(DOSE, TIME) %>%
+pd_summary <- pd_data |>
+  group_by(DOSE, TIME) |>
   summarise(
     mean_sbp = mean(DV, na.rm = TRUE),
     median_sbp = median(DV, na.rm = TRUE),
@@ -126,22 +126,22 @@ ggplot(pd_summary, aes(x = TIME, y = median_sbp, color = factor(DOSE))) +
   theme_bw()
 
 # Exposure-response at steady state (Day 56+)
-pk_ss <- pk_data %>%
-  filter(EVID == 0, TIME >= 56) %>%
-  group_by(ID) %>%
+pk_ss <- pk_data |>
+  filter(EVID == 0, TIME >= 56) |>
+  group_by(ID) |>
   summarise(avg_conc = mean(DV, na.rm = TRUE), .groups = "drop")
 
-pd_ss <- pd_data %>%
-  filter(TIME >= 56) %>%
-  group_by(ID) %>%
+pd_ss <- pd_data |>
+  filter(TIME >= 56) |>
+  group_by(ID) |>
   summarise(
     avg_sbp = mean(DV, na.rm = TRUE),
     baseline_sbp = first(BASELINE_SBP),
     .groups = "drop"
-  ) %>%
+  ) |>
   mutate(delta_sbp = avg_sbp - baseline_sbp)
 
-er_data <- pk_ss %>%
+er_data <- pk_ss |>
   inner_join(pd_ss, by = "ID")
 
 ggplot(er_data, aes(x = avg_conc, y = delta_sbp)) +
@@ -160,7 +160,7 @@ ggplot(er_data, aes(x = avg_conc, y = delta_sbp)) +
 
 ```r
 # Extract PK data only
-pk_only <- pkpd_data %>%
+pk_only <- pkpd_data |>
   filter(DVID == 1 | EVID == 1)
 
 # One-compartment with first-order absorption
@@ -244,18 +244,18 @@ get_individual_cp <- function(id, pk_params, pkpd_data) {
   ind_params <- pk_params[pk_params$ID == id, ]
 
   # Get dosing history
-  dose_data <- pkpd_data %>%
-    filter(ID == id, EVID == 1) %>%
+  dose_data <- pkpd_data |>
+    filter(ID == id, EVID == 1) |>
     arrange(TIME)
 
   # Create event table
   ev <- et()
   for (i in 1:nrow(dose_data)) {
-    ev <- ev %>% et(amt = dose_data$AMT[i], time = dose_data$TIME[i], cmt = 1)
+    ev <- ev |> et(amt = dose_data$AMT[i], time = dose_data$TIME[i], cmt = 1)
   }
 
   # Add observation times
-  ev <- ev %>% et(pd_times)
+  ev <- ev |> et(pd_times)
 
   # Simulate
   sim <- rxSolve(fit_pk, ev,
@@ -281,7 +281,7 @@ conc_predictions <- lapply(all_ids, get_individual_cp,
 conc_df <- do.call(rbind, conc_predictions)
 
 # Merge with PD data
-pd_with_conc <- pd_data %>%
+pd_with_conc <- pd_data |>
   left_join(conc_df, by = c("ID", "TIME"))
 ```
 
@@ -504,8 +504,8 @@ print(param_comparison)
 fit_df <- as.data.frame(fit_joint)
 
 # Separate PK and PD observations
-pk_obs <- fit_df %>% filter(DVID == 1)
-pd_obs <- fit_df %>% filter(DVID == 2)
+pk_obs <- fit_df |> filter(DVID == 1)
+pd_obs <- fit_df |> filter(DVID == 2)
 
 # PK GOF
 pk_gof1 <- ggplot(pk_obs, aes(x = IPRED, y = DV)) +
@@ -570,25 +570,25 @@ selected_ids <- sample(unique(pkpd_data$ID), 6)
 # For each subject, simulate and plot
 plot_list <- lapply(selected_ids, function(id) {
   # Get individual data
-  ind_data <- pkpd_data %>% filter(ID == id)
+  ind_data <- pkpd_data |> filter(ID == id)
 
   # Get individual parameters
   ind_params <- fit_joint$parIndividual[fit_joint$parIndividual$ID == id, ]
 
   # Simulate
   ev <- et()
-  doses <- ind_data %>% filter(EVID == 1)
+  doses <- ind_data |> filter(EVID == 1)
   for (i in 1:nrow(doses)) {
-    ev <- ev %>% et(amt = doses$AMT[i], time = doses$TIME[i], cmt = 1)
+    ev <- ev |> et(amt = doses$AMT[i], time = doses$TIME[i], cmt = 1)
   }
-  ev <- ev %>% et(seq(0, max(ind_data$TIME), by = 0.1))
+  ev <- ev |> et(seq(0, max(ind_data$TIME), by = 0.1))
 
   sim <- rxSolve(fit_joint, ev, params = ind_params)
 
   # Create plot
   ggplot() +
     geom_line(data = as.data.frame(sim), aes(x = time, y = R), color = "blue") +
-    geom_point(data = ind_data %>% filter(DVID == 2),
+    geom_point(data = ind_data |> filter(DVID == 2),
                aes(x = TIME, y = DV), color = "red", size = 2) +
     labs(title = paste("ID", id), x = "Time (days)", y = "SBP (mmHg)") +
     theme_bw()
@@ -607,7 +607,7 @@ dose_range <- c(1, 2.5, 5, 10, 25, 50, 100, 150, 200)
 
 sim_results <- lapply(dose_range, function(dose) {
   # Event table: 84 days of treatment
-  ev <- et(amt = dose, ii = 1, addl = 83, cmt = 1) %>%
+  ev <- et(amt = dose, ii = 1, addl = 83, cmt = 1) |>
        et(seq(0, 84, by = 0.25))
 
   # Simulate 1000 subjects
@@ -617,14 +617,14 @@ sim_results <- lapply(dose_range, function(dose) {
                  sigma = fit_joint$sigma)
 
   # Extract steady-state SBP (last week)
-  sim_df <- as.data.frame(sim) %>%
-    filter(time >= 77, time <= 84) %>%
-    group_by(sim.id) %>%
+  sim_df <- as.data.frame(sim) |>
+    filter(time >= 77, time <= 84) |>
+    group_by(sim.id) |>
     summarise(
       avg_sbp = mean(R),
       avg_cp = mean(cp),
       .groups = "drop"
-    ) %>%
+    ) |>
     mutate(
       dose = dose,
       baseline = 150,  # Average baseline
@@ -637,8 +637,8 @@ sim_results <- lapply(dose_range, function(dose) {
 sim_combined <- do.call(rbind, sim_results)
 
 # Summary by dose
-dose_summary <- sim_combined %>%
-  group_by(dose) %>%
+dose_summary <- sim_combined |>
+  group_by(dose) |>
   summarise(
     median_delta = median(delta_sbp),
     q25_delta = quantile(delta_sbp, 0.25),
@@ -662,11 +662,11 @@ ggplot(dose_summary, aes(x = dose, y = median_delta)) +
   theme_bw()
 
 # Probability of target attainment
-target_plot <- dose_summary %>%
-  select(dose, starts_with("prob_")) %>%
+target_plot <- dose_summary |>
+  select(dose, starts_with("prob_")) |>
   pivot_longer(cols = starts_with("prob_"),
                names_to = "Target",
-               values_to = "Probability") %>%
+               values_to = "Probability") |>
   mutate(Target = recode(Target,
                         prob_reduction_10 = "≥10 mmHg reduction",
                         prob_reduction_15 = "≥15 mmHg reduction",
@@ -718,14 +718,14 @@ cat("Imax (max inhibition):", round(imax_est, 3), "\n")
 
 ```r
 # Print dose recommendation table
-dose_rec <- dose_summary %>%
+dose_rec <- dose_summary |>
   mutate(
     Recommendation = case_when(
       prob_reduction_15 < 0.5 ~ "Subtherapeutic",
       prob_reduction_15 >= 0.5 & prob_reduction_15 < 0.8 ~ "Possible",
       prob_reduction_15 >= 0.8 ~ "Recommended"
     )
-  ) %>%
+  ) |>
   select(
     Dose = dose,
     `Median ΔSBP` = median_delta,
@@ -763,21 +763,21 @@ print(dose_rec, digits = 2)
 ss_doses <- c(25, 50)
 
 ss_results <- lapply(ss_doses, function(dose) {
-  ev <- et(amt = dose, ii = 1, addl = 83, cmt = 1) %>%
+  ev <- et(amt = dose, ii = 1, addl = 83, cmt = 1) |>
        et(seq(0, 84, by = 0.1))
 
   sim <- rxSolve(fit_joint, ev, nSub = 500,
                  params = fit_joint$parFixed,
                  omega = fit_joint$omega)
 
-  sim_df <- as.data.frame(sim) %>%
-    group_by(time) %>%
+  sim_df <- as.data.frame(sim) |>
+    group_by(time) |>
     summarise(
       median_sbp = median(R),
       q25_sbp = quantile(R, 0.25),
       q75_sbp = quantile(R, 0.75),
       .groups = "drop"
-    ) %>%
+    ) |>
     mutate(dose = dose)
 
   sim_df
@@ -808,7 +808,7 @@ calc_time_to_ss <- function(sim_df, ss_pct = 0.9) {
 }
 
 for (dose in ss_doses) {
-  sim_dose <- ss_combined %>% filter(dose == !!dose)
+  sim_dose <- ss_combined |> filter(dose == !!dose)
   t50 <- calc_time_to_ss(sim_dose, 0.5)
   t90 <- calc_time_to_ss(sim_dose, 0.9)
 

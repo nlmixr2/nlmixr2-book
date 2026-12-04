@@ -41,11 +41,11 @@ plot_cat_vpc <- function(obs, sim, bins, title, xlab = "Independent variable") {
     )
   }
 
-  obs_summary <- obs %>%
-    mutate(bin = cut(IDV, bins, include.lowest = TRUE, right = FALSE)) %>%
-    group_by(bin, DV) %>%
-    summarise(n = n(), .groups = "drop_last") %>%
-    mutate(proportion = n / sum(n)) %>%
+  obs_summary <- obs |>
+    mutate(bin = cut(IDV, bins, include.lowest = TRUE, right = FALSE)) |>
+    group_by(bin, DV) |>
+    summarise(n = n(), .groups = "drop_last") |>
+    mutate(proportion = n / sum(n)) |>
     ungroup()
 
   ggplot(obs_summary, aes(x = bin, y = proportion, fill = DV)) +
@@ -185,14 +185,14 @@ Before fitting, summarize the observed response proportions by dose. A logistic 
 ```{r}
 #| label: ch25-logistic-binary-observed-summary
 # Summarize the observed binary response by dose group.
-binary_observed <- binary_data %>%
-  group_by(DOSE) %>%
+binary_observed <- binary_data |>
+  group_by(DOSE) |>
   summarise(
     n = n(),
     responders = sum(RESPONSE),
     observed_probability = mean(RESPONSE),
     .groups = "drop"
-  ) %>%
+  ) |>
   mutate(
     # Exact binomial intervals for the observed response proportion.
     ci_lower = qbeta(0.025, responders, n - responders + 1),
@@ -292,16 +292,16 @@ For diagnostics, use the fitted probability `p`. With a binary endpoint, a scatt
 ```{r}
 #| label: ch25-logistic-binary-diagnostics
 # Extract fitted probabilities and join the original dose column.
-logistic_binary_df <- as.data.frame(fit_logistic_binary) %>%
-  mutate(ID = as.integer(as.character(ID))) %>%
+logistic_binary_df <- as.data.frame(fit_logistic_binary) |>
+  mutate(ID = as.integer(as.character(ID))) |>
   left_join(
-    binary_data %>% select(ID, DOSE),
+    binary_data |> select(ID, DOSE),
     by = "ID"
   )
 
 # Compare observed and fitted response probabilities by dose.
-logistic_binary_calibration <- logistic_binary_df %>%
-  group_by(DOSE) %>%
+logistic_binary_calibration <- logistic_binary_df |>
+  group_by(DOSE) |>
   summarise(
     n = n(),
     observed_responders = sum(DV),
@@ -318,11 +318,11 @@ kable(logistic_binary_calibration, digits = 3)
 #| label: ch25-logistic-binary-calibration-plot
 # Plot observed and fitted response probabilities by dose.
 logistic_binary_calibration_long <- bind_rows(
-  logistic_binary_calibration %>%
+  logistic_binary_calibration |>
     transmute(DOSE, source = "Observed", probability = observed_probability),
-  logistic_binary_calibration %>%
+  logistic_binary_calibration |>
     transmute(DOSE, source = "Fitted", probability = fitted_probability)
-) %>%
+) |>
   mutate(source = factor(source, levels = c("Observed", "Fitted")))
 
 ggplot(logistic_binary_calibration_long, aes(x = DOSE, y = probability, color = source)) +
@@ -347,7 +347,7 @@ The calibration plot compares averages. A simulation-based diagnostic asks a sli
 # Simulate binary responses from the fitted logistic model.
 set.seed(25021)
 
-logistic_vpc_obs <- logistic_binary_df %>%
+logistic_vpc_obs <- logistic_binary_df |>
   transmute(
     ID = ID,
     IDV = DOSE,
@@ -356,7 +356,7 @@ logistic_vpc_obs <- logistic_binary_df %>%
 
 logistic_vpc_sim <- bind_rows(
   lapply(seq_len(n_vpc_sim), function(sim_id) {
-    logistic_binary_df %>%
+    logistic_binary_df |>
       transmute(
         SIM = sim_id,
         ID = ID,
@@ -390,7 +390,7 @@ The data come from a pregnant-rat diet experiment. Sixteen pregnant rats receive
 ```{r}
 #| label: ch25-rats-data
 # The rats data are loaded by nlmixr2 and contain grouped binomial outcomes.
-rats_binomial <- rats %>%
+rats_binomial <- rats |>
   mutate(
     # Use the observed treatment code as the driver for this example.
     trt_label = factor(
@@ -429,8 +429,8 @@ Before fitting a model, it is worth looking at the treatment groups directly. Ea
 ```{r}
 #| label: ch25-rats-trt-summary
 # Summarize the grouped binomial endpoint by treatment.
-trt_summary <- rats_binomial %>%
-  group_by(trt_label) %>%
+trt_summary <- rats_binomial |>
+  group_by(trt_label) |>
   summarise(
     litters = n(),
     total_successes = sum(x),
@@ -438,7 +438,7 @@ trt_summary <- rats_binomial %>%
     pooled_success_rate = total_successes / total_trials,
     mean_litter_rate = mean(observed_rate),
     .groups = "drop"
-  ) %>%
+  ) |>
   mutate(
     # Exact binomial intervals for the pooled success rate.
     ci_lower = qbeta(0.025, total_successes, total_trials - total_successes + 1),
@@ -485,13 +485,13 @@ Another way to view the same relationship is to stack successes and failures wit
 #| label: ch25-rats-trt-stacked-plot
 # Build a pooled success/failure table for a proportional bar plot.
 trt_outcomes <- bind_rows(
-  rats_binomial %>%
-    group_by(trt_label) %>%
+  rats_binomial |>
+    group_by(trt_label) |>
     summarise(outcome = "Success", n = sum(x), .groups = "drop"),
-  rats_binomial %>%
-    group_by(trt_label) %>%
+  rats_binomial |>
+    group_by(trt_label) |>
     summarise(outcome = "Not success", n = sum(m - x), .groups = "drop")
-) %>%
+) |>
   mutate(outcome = factor(outcome, levels = c("Success", "Not success")))
 
 ggplot(trt_outcomes, aes(x = trt_label, y = n, fill = outcome)) +
@@ -580,7 +580,7 @@ The fitted data frame contains the modeled probability `p`, which is the value t
 ```{r}
 #| label: ch25-binomial-diagnostics
 # Convert the fit to a data frame and keep response-scale quantities.
-binomial_df <- as.data.frame(fit_binomial) %>%
+binomial_df <- as.data.frame(fit_binomial) |>
   mutate(
     trt_label = factor(
       if_else(trt_num == 1, "Treatment", "Control"),
@@ -591,8 +591,8 @@ binomial_df <- as.data.frame(fit_binomial) %>%
   )
 
 # Summarize observed and predicted response by treatment group.
-binomial_calibration <- binomial_df %>%
-  group_by(trt_label) %>%
+binomial_calibration <- binomial_df |>
+  group_by(trt_label) |>
   summarise(
     mean_predicted_probability = weighted.mean(p, m),
     observed_probability = sum(DV) / sum(m),
@@ -656,7 +656,7 @@ expand_grouped_binary <- function(dat, successes, sim_id = NULL) {
   )
 }
 
-binomial_vpc_base <- binomial_df %>%
+binomial_vpc_base <- binomial_df |>
   mutate(ID = as.character(ID))
 
 binomial_vpc_obs <- expand_grouped_binary(
@@ -710,7 +710,7 @@ The `pump` data set is another small example used in the `nlmixr2est` Laplace do
 ```{r}
 #| label: ch25-pump-data
 # Prepare the pump count data for nlmixr2.
-pump_count <- pump %>%
+pump_count <- pump |>
   mutate(
     # Create readable labels for exploration and post-fit interpretation.
     group_label = factor(
@@ -751,8 +751,8 @@ Before fitting a model, look at the raw counts and the crude failure rates. The 
 ```{r}
 #| label: ch25-pump-group-summary
 # Summarize failures and operation time by operation group.
-pump_group_summary <- pump_count %>%
-  group_by(group_label) %>%
+pump_group_summary <- pump_count |>
+  group_by(group_label) |>
   summarise(
     pump_groups = n(),
     total_failures = sum(y),
@@ -892,12 +892,12 @@ The diagnostic comparison below uses `lam`, not `IPRED`, as the expected count. 
 ```{r}
 #| label: ch25-poisson-diagnostics
 # Extract fitted count means on the response scale.
-poisson_df <- as.data.frame(fit_poisson) %>%
-  mutate(ID = as.integer(as.character(ID))) %>%
+poisson_df <- as.data.frame(fit_poisson) |>
+  mutate(ID = as.integer(as.character(ID))) |>
   left_join(
-    pump_count %>% select(ID, t, group_label),
+    pump_count |> select(ID, t, group_label),
     by = "ID"
-  ) %>%
+  ) |>
   mutate(
     failure_rate = DV / t,
     pearson_resid = (DV - lam) / sqrt(lam)
@@ -917,8 +917,8 @@ kable(poisson_frequency, digits = 2)
 ```{r}
 #| label: ch25-poisson-group-calibration
 # Compare observed and fitted failures by operation group.
-poisson_group_calibration <- poisson_df %>%
-  group_by(group_label) %>%
+poisson_group_calibration <- poisson_df |>
+  group_by(group_label) |>
   summarise(
     pump_groups = n(),
     observed_failures = sum(DV),
@@ -994,7 +994,7 @@ set.seed(25023)
 poisson_count_breaks <- c(-0.5, 0.5, 2.5, 5.5, Inf)
 poisson_count_labels <- c("0", "1-2", "3-5", "6+")
 
-poisson_vpc_obs <- pump_count %>%
+poisson_vpc_obs <- pump_count |>
   transmute(
     ID = ID,
     IDV = logtstd,
@@ -1010,7 +1010,7 @@ poisson_vpc_sim <- bind_rows(
       poisson_theta["t3"] + poisson_theta["t4"] * pump_count$logtstd
     ) + eta_sim
 
-    pump_count %>%
+    pump_count |>
       transmute(
         SIM = sim_id,
         ID = ID,
@@ -1093,8 +1093,8 @@ Before fitting, check whether the observed counts look overdispersed. A variance
 ```{r}
 #| label: ch25-negbin-observed-summary
 # Summarize the observed count distribution by dose group.
-negbin_observed_summary <- nb_data %>%
-  group_by(DOSE) %>%
+negbin_observed_summary <- nb_data |>
+  group_by(DOSE) |>
   summarise(
     subjects = n_distinct(ID),
     observations = n(),
@@ -1128,8 +1128,8 @@ ggplot(nb_data, aes(x = factor(TIME), y = COUNT, color = factor(DOSE))) +
 ```{r}
 #| label: ch25-negbin-mean-exploration-plot
 # Plot observed mean counts over time by dose group.
-negbin_time_summary <- nb_data %>%
-  group_by(DOSE, TIME) %>%
+negbin_time_summary <- nb_data |>
+  group_by(DOSE, TIME) |>
   summarise(
     observed_mean = mean(COUNT),
     observed_variance = var(COUNT),
@@ -1230,15 +1230,15 @@ For diagnostics, use the fitted `mu` and `nb_size` columns, not `IPRED`, as the 
 ```{r}
 #| label: ch25-negbin-diagnostics
 # Calculate response-scale residuals for the negative-binomial model.
-negbin_df <- as.data.frame(fit_negbin) %>%
+negbin_df <- as.data.frame(fit_negbin) |>
   mutate(
     fitted_variance = mu + mu^2 / nb_size,
     pearson_resid = (DV - mu) / sqrt(fitted_variance)
   )
 
 # Summarize fit by dose group.
-negbin_summary <- negbin_df %>%
-  group_by(DOSE) %>%
+negbin_summary <- negbin_df |>
+  group_by(DOSE) |>
   summarise(
     n = n(),
     observed_total = sum(DV),
@@ -1258,8 +1258,8 @@ The fitted dose-group means are close to the observed dose-group means. For dose
 ```{r}
 #| label: ch25-negbin-time-calibration
 # Compare observed and fitted mean counts by dose and visit.
-negbin_time_calibration <- negbin_df %>%
-  group_by(DOSE, TIME) %>%
+negbin_time_calibration <- negbin_df |>
+  group_by(DOSE, TIME) |>
   summarise(
     observed_mean = mean(DV),
     fitted_mean = mean(mu),
@@ -1273,11 +1273,11 @@ kable(negbin_time_calibration, digits = 2)
 #| label: ch25-negbin-time-calibration-plot
 # Plot observed and fitted mean counts over time by dose.
 negbin_time_calibration_long <- bind_rows(
-  negbin_time_calibration %>%
+  negbin_time_calibration |>
     transmute(DOSE, TIME, source = "Observed", mean_count = observed_mean),
-  negbin_time_calibration %>%
+  negbin_time_calibration |>
     transmute(DOSE, TIME, source = "Fitted", mean_count = fitted_mean)
-) %>%
+) |>
   mutate(source = factor(source, levels = c("Observed", "Fitted")))
 
 ggplot(negbin_time_calibration_long, aes(x = TIME, y = mean_count, color = factor(DOSE), linetype = source)) +
@@ -1335,7 +1335,7 @@ set.seed(25024)
 negbin_count_breaks <- c(-0.5, 0.5, 3.5, 6.5, Inf)
 negbin_count_labels <- c("0", "1-3", "4-6", "7+")
 
-negbin_vpc_obs <- nb_data %>%
+negbin_vpc_obs <- nb_data |>
   transmute(
     ID = ID,
     IDV = TIME,
@@ -1354,7 +1354,7 @@ negbin_vpc_sim <- bind_rows(
         eta_sim[as.character(nb_data$ID)]
     )
 
-    nb_data %>%
+    nb_data |>
       transmute(
         SIM = sim_id,
         ID = ID,
@@ -1458,8 +1458,8 @@ Before fitting, examine both the mean count and the fraction of zeros. A high ze
 ```{r}
 #| label: ch25-zip-observed-summary
 # Summarize the observed zero-inflated counts by dose.
-zip_observed_summary <- zip_data %>%
-  group_by(DOSE) %>%
+zip_observed_summary <- zip_data |>
+  group_by(DOSE) |>
   summarise(
     subjects = n_distinct(ID),
     observations = n(),
@@ -1606,7 +1606,7 @@ For diagnostics, calculate both the marginal mean count and the fitted zero prob
 ```{r}
 #| label: ch25-zip-diagnostics
 # Calculate response-scale fitted quantities for the ZIP model.
-zip_df <- as.data.frame(fit_zip) %>%
+zip_df <- as.data.frame(fit_zip) |>
   mutate(
     fitted_mean = (1 - p_zero) * lambda,
     fitted_zero_probability = p_zero + (1 - p_zero) * exp(-lambda),
@@ -1615,8 +1615,8 @@ zip_df <- as.data.frame(fit_zip) %>%
   )
 
 # Summarize observed and fitted values by dose.
-zip_summary <- zip_df %>%
-  group_by(DOSE) %>%
+zip_summary <- zip_df |>
+  group_by(DOSE) |>
   summarise(
     subjects = n_distinct(ID),
     observations = n(),
@@ -1638,35 +1638,35 @@ The fitted summary should be judged on two axes. It should reproduce the mean co
 #| label: ch25-zip-calibration-plot
 # Compare observed and fitted means and zero fractions by dose.
 zip_calibration_long <- bind_rows(
-  zip_summary %>%
+  zip_summary |>
     transmute(
       DOSE,
       metric = "Mean count",
       source = "Observed",
       value = observed_mean
     ),
-  zip_summary %>%
+  zip_summary |>
     transmute(
       DOSE,
       metric = "Mean count",
       source = "Fitted",
       value = fitted_mean
     ),
-  zip_summary %>%
+  zip_summary |>
     transmute(
       DOSE,
       metric = "Zero fraction",
       source = "Observed",
       value = observed_zero_fraction
     ),
-  zip_summary %>%
+  zip_summary |>
     transmute(
       DOSE,
       metric = "Zero fraction",
       source = "Fitted",
       value = fitted_zero_probability
     )
-) %>%
+) |>
   mutate(source = factor(source, levels = c("Observed", "Fitted")))
 
 ggplot(zip_calibration_long, aes(x = DOSE, y = value, color = source, linetype = source)) +
@@ -1688,7 +1688,7 @@ ggplot(zip_calibration_long, aes(x = DOSE, y = value, color = source, linetype =
 # Compare observed count frequencies with fitted expected frequencies.
 zip_count_grid <- data.frame(count = 0:max(zip_df$DV))
 
-zip_expected_frequency <- zip_count_grid %>%
+zip_expected_frequency <- zip_count_grid |>
   mutate(
     expected = vapply(
       count,
@@ -1703,15 +1703,15 @@ zip_expected_frequency <- zip_count_grid %>%
     )
   )
 
-zip_observed_frequency <- zip_df %>%
-  count(DV, name = "observed") %>%
+zip_observed_frequency <- zip_df |>
+  count(DV, name = "observed") |>
   rename(count = DV)
 
 zip_frequency <- full_join(
   zip_observed_frequency,
   zip_expected_frequency,
   by = "count"
-) %>%
+) |>
   mutate(observed = if_else(is.na(observed), 0L, observed))
 
 ggplot(zip_frequency, aes(x = count)) +
@@ -1738,7 +1738,7 @@ set.seed(25025)
 zip_count_breaks <- c(-0.5, 0.5, 1.5, 2.5, Inf)
 zip_count_labels <- c("0", "1", "2", "3+")
 
-zip_vpc_obs <- zip_data %>%
+zip_vpc_obs <- zip_data |>
   transmute(
     ID = ID,
     IDV = DOSE,
@@ -1763,7 +1763,7 @@ zip_vpc_sim <- bind_rows(
       rpois(nrow(zip_data), lambda = lambda_sim)
     )
 
-    zip_data %>%
+    zip_data |>
       transmute(
         SIM = sim_id,
         ID = ID,
@@ -1893,14 +1893,14 @@ or a trend line through numeric category codes.
 ```{r}
 #| label: ch25-unordered-observed-summary
 # Summarize observed category proportions by dose.
-unordered_observed <- unordered_data %>%
-  count(DOSE, category_label) %>%
-  group_by(DOSE) %>%
-  mutate(proportion = n / sum(n)) %>%
+unordered_observed <- unordered_data |>
+  count(DOSE, category_label) |>
+  group_by(DOSE) |>
+  mutate(proportion = n / sum(n)) |>
   ungroup()
 
-unordered_observed_summary <- unordered_data %>%
-  group_by(DOSE) %>%
+unordered_observed_summary <- unordered_data |>
+  group_by(DOSE) |>
   summarise(
     n = n(),
     prop_gastrointestinal = mean(CAT == 1),
@@ -2052,19 +2052,19 @@ fitted probabilities with the observed category proportions by dose.
 ```{r}
 #| label: ch25-unordered-diagnostics
 # Extract predicted category probabilities.
-unordered_df <- as.data.frame(fit_unordered) %>%
-  mutate(ID = as.integer(as.character(ID))) %>%
+unordered_df <- as.data.frame(fit_unordered) |>
+  mutate(ID = as.integer(as.character(ID))) |>
   left_join(
-    unordered_data %>% select(ID, DOSE, category_label),
+    unordered_data |> select(ID, DOSE, category_label),
     by = "ID"
-  ) %>%
+  ) |>
   mutate(
     p3 = 1 - p1 - p2
   )
 
 # Compare observed and predicted category probabilities by dose.
-unordered_predicted <- unordered_df %>%
-  group_by(DOSE) %>%
+unordered_predicted <- unordered_df |>
+  group_by(DOSE) |>
   summarise(
     obs_cat1 = mean(DV == 1),
     obs_cat2 = mean(DV == 2),
@@ -2087,19 +2087,19 @@ another decreases relative to the gastrointestinal reference category.
 #| label: ch25-unordered-observed-fitted-plot
 # Compare observed and fitted category proportions by dose.
 unordered_calibration_long <- bind_rows(
-  unordered_predicted %>%
+  unordered_predicted |>
     transmute(DOSE, source = "Observed", category = "Gastrointestinal", proportion = obs_cat1),
-  unordered_predicted %>%
+  unordered_predicted |>
     transmute(DOSE, source = "Observed", category = "Neurologic", proportion = obs_cat2),
-  unordered_predicted %>%
+  unordered_predicted |>
     transmute(DOSE, source = "Observed", category = "Dermatologic", proportion = obs_cat3),
-  unordered_predicted %>%
+  unordered_predicted |>
     transmute(DOSE, source = "Fitted", category = "Gastrointestinal", proportion = pred_cat1),
-  unordered_predicted %>%
+  unordered_predicted |>
     transmute(DOSE, source = "Fitted", category = "Neurologic", proportion = pred_cat2),
-  unordered_predicted %>%
+  unordered_predicted |>
     transmute(DOSE, source = "Fitted", category = "Dermatologic", proportion = pred_cat3)
-) %>%
+) |>
   mutate(
     source = factor(source, levels = c("Observed", "Fitted")),
     category = factor(category, levels = c("Gastrointestinal", "Neurologic", "Dermatologic"))
@@ -2132,7 +2132,7 @@ set.seed(25026)
 
 unordered_categories <- c("Gastrointestinal", "Neurologic", "Dermatologic")
 
-unordered_vpc_obs <- unordered_df %>%
+unordered_vpc_obs <- unordered_df |>
   transmute(
     ID = ID,
     IDV = DOSE,
@@ -2144,7 +2144,7 @@ unordered_vpc_sim <- bind_rows(
     # Each row has fitted probabilities for categories 1, 2, and 3.
     prob_matrix <- as.matrix(unordered_df[, c("p1", "p2", "p3")])
 
-    unordered_df %>%
+    unordered_df |>
       transmute(
         SIM = sim_id,
         ID = ID,
@@ -2253,14 +2253,14 @@ Before fitting a model, summarize the observed category distribution by dose. Th
 ```{r}
 #| label: ch25-ordinal-observed-summary
 # Summarize observed category proportions and simple severity summaries.
-ordinal_observed <- ordered_data %>%
-  count(DOSE, SEV) %>%
-  group_by(DOSE) %>%
-  mutate(proportion = n / sum(n)) %>%
+ordinal_observed <- ordered_data |>
+  count(DOSE, SEV) |>
+  group_by(DOSE) |>
+  mutate(proportion = n / sum(n)) |>
   ungroup()
 
-ordinal_observed_summary <- ordered_data %>%
-  group_by(DOSE) %>%
+ordinal_observed_summary <- ordered_data |>
+  group_by(DOSE) |>
   summarise(
     n = n(),
     mean_severity = mean(SEV),
@@ -2408,7 +2408,7 @@ The fit data frame contains `p1`, `p2`, and `p3`; the fourth probability is comp
 ```{r}
 #| label: ch25-ordinal-diagnostics
 # Extract predicted category probabilities.
-ordinal_df <- as.data.frame(fit_ordinal) %>%
+ordinal_df <- as.data.frame(fit_ordinal) |>
   mutate(
     p4 = 1 - p1 - p2 - p3,
     pred_mean = 1 * p1 + 2 * p2 + 3 * p3 + 4 * p4,
@@ -2416,8 +2416,8 @@ ordinal_df <- as.data.frame(fit_ordinal) %>%
   )
 
 # Compare observed and predicted category probabilities by dose.
-ordinal_predicted <- ordinal_df %>%
-  group_by(DOSE) %>%
+ordinal_predicted <- ordinal_df |>
+  group_by(DOSE) |>
   summarise(
     obs_cat1 = mean(DV == 1),
     obs_cat2 = mean(DV == 2),
@@ -2443,23 +2443,23 @@ The fitted model captures the main dose trend. For dose 0, the observed proporti
 #| label: ch25-ordinal-observed-fitted-plot
 # Compare observed and fitted category proportions by dose.
 ordinal_calibration_long <- bind_rows(
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Observed", category = "1", proportion = obs_cat1),
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Observed", category = "2", proportion = obs_cat2),
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Observed", category = "3", proportion = obs_cat3),
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Observed", category = "4", proportion = obs_cat4),
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Fitted", category = "1", proportion = pred_cat1),
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Fitted", category = "2", proportion = pred_cat2),
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Fitted", category = "3", proportion = pred_cat3),
-  ordinal_predicted %>%
+  ordinal_predicted |>
     transmute(DOSE, source = "Fitted", category = "4", proportion = pred_cat4)
-) %>%
+) |>
   mutate(
     source = factor(source, levels = c("Observed", "Fitted")),
     category = factor(category, levels = c("1", "2", "3", "4"))
@@ -2480,7 +2480,7 @@ ggplot(ordinal_calibration_long, aes(x = factor(DOSE), y = proportion, fill = ca
 ```{r}
 #| label: ch25-ordinal-mean-calibration-plot
 # Compare observed and fitted mean severity by dose.
-ordinal_mean_calibration <- ordinal_predicted %>%
+ordinal_mean_calibration <- ordinal_predicted |>
   transmute(
     DOSE,
     observed_mean,
@@ -2513,7 +2513,7 @@ set.seed(25027)
 
 ordinal_categories <- c("1", "2", "3", "4")
 
-ordinal_vpc_obs <- ordered_data %>%
+ordinal_vpc_obs <- ordered_data |>
   transmute(
     ID = ID,
     IDV = DOSE,
@@ -2539,7 +2539,7 @@ ordinal_vpc_sim <- bind_rows(
       1 - cp3
     )
 
-    ordered_data %>%
+    ordered_data |>
       transmute(
         SIM = sim_id,
         ID = ID,

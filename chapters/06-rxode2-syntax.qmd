@@ -70,6 +70,8 @@ Character expressions can be used in comparisons as well as numbers, but this co
 | `\|\|`   | Logical OR  | `time == 0 \|\| time == 24` |
 | `!`      | Logical NOT | `!(cmt == 1)`               |
 
+The single-character forms `&` and `|` are also accepted and behave the same way inside a model.
+
 ## Mathematical Functions
 
 You can also use many of R's built-in math functions - here are some examples.
@@ -98,7 +100,10 @@ model <- rxode2({
 
   # Rounding
   j = floor(x)        # Round down
-  k = ceil(x)         # Round up
+  k = ceiling(x)      # Round up (ceil() also works)
+
+  # Modulo
+  m = x %% 2
 })
 ```
 
@@ -126,7 +131,7 @@ model <- rxode2({
 
 Models can take four forms in `rxode2`.
 
-Consider a very simple three-compartment system. Let's assume we know the values of CL, V2, Q and KA.
+Consider a fragment of a multi-compartment model: the equation for the central compartment, which receives drug from a depot and exchanges it with a peripheral compartment. Let's assume we know the values of CL, V2, Q, KA, F and the peripheral concentration C3.
 
 First, and most simply, `rxode2({})` block statements can be used.
 
@@ -215,9 +220,11 @@ one.compartment <- function() {
   })
 }
 
-# after parsing, compile
-mod <- one.compartment()
+# parse the model function into an rxode2 model object
+mod <- one.compartment()   # or, equivalently, rxode2(one.compartment)
 ```
+
+Here the `ini({})` block holds the initial values of the parameters, the between-subject variances, and the residual error parameters, and the `model({})` block holds the model equations. The `~` operator plays two roles in this form: in `ini({})` it declares a random effect and its variance (`eta.ka ~ 0.6`), and in `model({})` it declares the residual error model for an output (`cp ~ add(add.sd)`). Random effects and residual error models can only be declared this way, in a model function; they are not available in the plain `rxode2({})` block form (see below).
 
 `rxode2` translates the ODE system into C, compiles it, and loads it into the R session where it can be used. The call to `rxode2` produces an object of class `rxode2` which consists of a list-like structure (environment) with various member functions.
 
@@ -227,29 +234,31 @@ A basic model specification consists of one or more statements, optionally termi
 
 A *block* of statements is a set of statements delimited by curly braces (`{...}`).
 
-Statements can be either assignments, conditionals (`if`/`else`), `while` loops, special statements, or printing statements (which can be used for debugging and testing).
+Statements can be either assignments, conditionals (`if`/`else if`/`else`), `while` loops (which can be exited with `break`), special statements, or printing statements (which can be used for debugging and testing).
+
+Assignments can use `=`, `<-`, or `~`. In an `rxode2({})` block, assigning with `~` calculates the value but leaves it out of the simulation output, which is handy for intermediate variables you don't need to see. (Inside a model function's `ini({})` and `model({})` blocks, `~` instead declares random effects and residual error models, as described above.)
 
 Assignment statements can be:
 
--   *Simple assignments*, in which the left side is an identifier (a variable) and the right is the value it is assigned.
--   *Time-derivative assignments*, in which the left side specifies the change of the amount in the corresponding state variable (compartment) with respect to time (e.g. `d/dt(depot)`), and the right is the corresponding expression.
--   *Initial-condition assignments*, in which the left side specifies the compartment of the for which an initial condition is being defined, and the right is the initial value (e.g. `depot(0) = 0`).
--   *Model characteristic assignments*, in which a characteristic of the model can be set, including:
-    -   bioavailability (e.g. `f(depot) = 1`),
-    -   lag time (e.g. `alag(depot) = 0`),
-    -   modeled rate (e.g. `rate(depot) = 2`) and
-    -   modeled duration (e.g. `dur(depot) = 2`).
--   *Change point* assignments, in which time-based changes to the system can be modeled (e.g. `mtime(var) = time`).
--   *Jacobian-derivative assignments*, in which the left side specifies the change in the compartment ODE with respect to a variable, and the right is the corresponding expression. For example, if `d/dt(y) = dy`, a Jacobian for this compartment can be specified as `df(y)/dy(dy) = 1`. This is sometimes useful for very stiff ODE systems, but speed is adversely affected.
--   *String value declarations*, which specify the values a given string variable will take within an `rxode2` solving structure. These values direct corresponding factors to be created for this variable on solving the `rxode2` model (e.g. `labels(a) <- c("a1", "a2")`).
--   *Special assignments*, including:
-    -   *Compartment declaration* statements, which can be used to change the default dosing compartment and the assumed compartment number(s) as well as add extra compartment names at the conclusion of the solving or fitting process (useful for multiple-endpoint `nlmixr2` models). These are specified by `cmt(compartment name)`.
-    -   *Parameter declaration* statements, which can be used to specify that input parameters are encoded in an explicit order instead of in the order in which they are parsed. This is useful for keeping the parameter order the same when using different ODE models. These are specified by `param(par1, par2,...)`.
-    -   *Variable interpolation* statements, which specify the interpolation method for specific covariates. These include `locf(cov1, cov2, ...)` for last observation carried forward, `nocb(cov1, cov2, ...)` for next observation carried backward, `linear(cov1, cov2, ...)` for linear interpolation and `midpoint(cov1, cov2, ...)` for midpoint interpolation.
+- *Simple assignments*, in which the left side is an identifier (a variable) and the right is the value it is assigned.
+- *Time-derivative assignments*, in which the left side specifies the change of the amount in the corresponding state variable (compartment) with respect to time (e.g. `d/dt(depot)`), and the right is the corresponding expression.
+- *Initial-condition assignments*, in which the left side specifies the compartment of the for which an initial condition is being defined, and the right is the initial value (e.g. `depot(0) = 0`).
+- *Model characteristic assignments*, in which a characteristic of the model can be set, including:
+  - bioavailability (e.g. `f(depot) = 1`),
+  - lag time (e.g. `alag(depot) = 0`),
+  - modeled rate (e.g. `rate(depot) = 2`) and
+  - modeled duration (e.g. `dur(depot) = 2`).
+- *Change point* assignments, in which time-based changes to the system can be modeled (e.g. `mtime(var) = time`).
+- *Jacobian-derivative assignments*, in which the left side specifies the change in the compartment ODE with respect to a variable, and the right is the corresponding expression. For example, if `d/dt(y) = dy`, a Jacobian for this compartment can be specified as `df(y)/dy(dy) = 1`. This is sometimes useful for very stiff ODE systems, but speed is adversely affected.
+- *String value declarations*, which specify the values a given string variable will take within an `rxode2` solving structure. These values direct corresponding factors to be created for this variable on solving the `rxode2` model (e.g. `levels(a) <- c("a1", "a2")`).
+- *Special assignments*, including:
+  - *Compartment declaration* statements, which can be used to change the default dosing compartment and the assumed compartment number(s) as well as add extra compartment names at the conclusion of the solving or fitting process (useful for multiple-endpoint `nlmixr2` models). These are specified by `cmt(compartment name)`.
+  - *Parameter declaration* statements, which can be used to specify that input parameters are encoded in an explicit order instead of in the order in which they are parsed. This is useful for keeping the parameter order the same when using different ODE models. These are specified by `param(par1, par2,...)`.
+  - *Variable interpolation* statements, which specify the interpolation method for specific covariates. These include `locf(cov1, cov2, ...)` for last observation carried forward, `nocb(cov1, cov2, ...)` for next observation carried backward, `linear(cov1, cov2, ...)` for linear interpolation and `midpoint(cov1, cov2, ...)` for midpoint interpolation.
 
 Expressions in assignment and conditional statements can be numeric or logical (`TRUE` or `FALSE`).
 
-Numeric expressions can include common numeric operators and mathematical functions defined in the C or the R mathematics libraries (such as `fabs`, `exp`, `log`, `sin`, `abs`). R's internal functions may also be used, such as `lgammafn` for the log gamma function. The modulo operator (`%%`) is currently unsupported, though.
+Numeric expressions can include common numeric operators and mathematical functions defined in the C or the R mathematics libraries (such as `fabs`, `exp`, `log`, `sin`, `abs`). R's internal functions may also be used, such as `lgammafn` for the log gamma function. The modulo operator (`%%`) is supported as well.
 
 Note that `rxode2` syntax is case-sensitive, i.e., ABC is different than abc, Abc, ABc, etc.
 
@@ -259,17 +268,17 @@ As in R, identifiers (variable names) may consist of one or more alphanumeric, u
 
 Identifiers in a model specification can refer to:
 
--   *State variables* in the dynamic system (such as compartments in a pharmacokinetic or pharmacodynamic model).
--   *Implied input variables*, including `t` (time), `tlast` (last time point), and `podo` (oral dose, in the case of absorption transit models).
--   *Special constants* such as `pi` or predefined constants inherited from R.
--   *Model parameters* such as `ka` (rate of absorption) and `CL` (clearance).
--   *Other identifiers*, as created by assignments as part of the model specification; these are referred as LHS (left-hand side) variables.
+- *State variables* in the dynamic system (such as compartments in a pharmacokinetic or pharmacodynamic model).
+- *Implied input variables*, including `t` (time), `tlast` (last time point), and `podo` (oral dose, in the case of absorption transit models).
+- *Special constants* such as `pi` or predefined constants inherited from R.
+- *Model parameters* such as `ka` (rate of absorption) and `CL` (clearance).
+- *Other identifiers*, as created by assignments as part of the model specification; these are referred as LHS (left-hand side) variables.
 
 Currently, the `rxode2` modeling language only recognizes system state variables and parameters, so any values that must be passed from R to the model (covariates such as age, for example) should be either passed in the `params` argument of the integrator function or be present in the event dataset (or the `nlmixr2` dataset).
 
 ### Reserved terms
 
-`rxode2` models use a number of reserved terms (internal variables, or used to define event records) which cannot be used as variable names and cannot be assigned, or used as a state, but can be accessed in the `rxode2` code. These include `addl`, `amt`, `cmt`, `dur`, `dvid`, `id`, `print`, `printf`, `rate`, `Rprintf` and `ss`. The variables `evid` and `ii` are also reserved and may never be used anywhere in model code. Details of what these are may be found in @sec-events.
+`rxode2` models use a number of reserved terms (internal variables, or used to define event records) which cannot be used as variable names and cannot be assigned, or used as a state, but can be accessed in the `rxode2` code. These include `addl`, `amt`, `cmt`, `dur`, `dvid`, `id`, `print`, `printf`, `rate`, `Rprintf` and `ss`. The variables `evid` and `ii` are also reserved and may never be used anywhere in model code. Details of what these are may be found in @sec-event-tables.
 
 In addition to these event-related terms, the following are also reserved (although most can be accessed).
 
@@ -340,13 +349,15 @@ model_oral <- rxode2({
 })
 ```
 
-These two examples cover the essential ODE syntax. For a full catalog of one-, two-, and three-compartment models, absorption variants (zero-order, transit compartments, saturable absorption), elimination variants (Michaelis-Menten, parallel pathways), and PK/PD model types, see @sec-pk-models.
+These two examples cover the essential ODE syntax. For a full catalog of one-, two-, and three-compartment models, absorption variants (zero-order, transit compartments, saturable absorption), elimination variants (Michaelis-Menten, parallel pathways), and PK/PD model types, see @sec-model-types.
 
 ## Conditional Logic {#sec-syntax-conditionals}
 
 ### If-Then-Else
 
 If-then structures are useful for all kinds of things.
+
+For simple choices between two values, `ifelse()` works as it does in R:
 
 ```{r}
 #| eval: false
@@ -361,34 +372,57 @@ model <- rxode2({
 })
 ```
 
-### While
+For anything more involved, use `if`/`else if`/`else` blocks, which can contain several statements each:
 
 ```{r}
 #| eval: false
 model <- rxode2({
-  adjusted_cl = 1
-  while(t < 6) {
-    adjusted_cl = 1.3
-  } 
-  CL = CL * adjusted_cl
+  if (creat_cl < 50) {
+    renal_factor = 0.5
+  } else if (creat_cl < 80) {
+    renal_factor = 0.75
+  } else {
+    renal_factor = 1.0
+  }
+  CL_ind = CL * renal_factor
 })
 ```
 
+### While
+
+`while` loops repeat a block of statements as long as a condition holds; `break` exits the loop early. The loop condition must eventually become false (or `break` must be reached), so the loop needs to change something it tests. For example, this computes a factorial:
+
+```{r}
+#| eval: false
+model <- rxode2({
+  i = 1
+  fact = 1
+  while (i <= n) {
+    fact = fact * i
+    i = i + 1
+  }
+})
+```
+
+Loops are rarely needed in pharmacometric models, and because the model code runs at every solver step they can slow solving down noticeably.
+
 ### Piecewise Functions
 
-We can use time as well. Here, we chnage drug input depending on what the solver time is.
+We can use time as well. Here, we change drug input depending on what the solver time is.
 
 ```{r}
 #| eval: false
 model <- rxode2({
   # Different equations in different time ranges
-  drug_input = ifelse(time < dur, rate, 0)
+  drug_input = ifelse(time < input_end, input_rate, 0)
 
   # Age-based clearance
   cl = ifelse(age < 18, CL_ped,
        ifelse(age > 65, CL_elderly, CL_adult))
 })
 ```
+
+Be careful with names here: `dur` and `rate` are reserved words that refer to the *event table* columns, so using them as parameter names (e.g., `ifelse(time < dur, rate, 0)`) silently reads the dosing record instead of a parameter.
 
 ::: callout-tip
 ## Solver Time
@@ -421,7 +455,7 @@ So far, we've just been looking at individuals. Individuals, however, vary betwe
 
 ### Setting Values
 
-In rxode2 syntax, we use the tilde (`~`) to set the values for BSV parameters. Consider that an $\omega$ block for model parameters CL, V and KA looks like this:
+In a model function's `ini({})` block, we use the tilde (`~`) to set the values for BSV parameters. Consider that an $\omega$ block for model parameters CL, V and KA looks like this:
 
 $$
 \omega(CL, V, KA) = \begin{pmatrix}
@@ -462,7 +496,7 @@ $$ Here, each of CL, V and KA have between-subject variability values ($\omega_{
 One could also define a block structure including variances and covariances, as follows:
 
 ```         
-eta.CL + eta.V + eta. KA ~ c(0.1,
+eta.CL + eta.V + eta.KA ~ c(0.1,
                              0.01, 0.1,
                              0.01, 0.01, 0.1)
 ```
@@ -479,7 +513,7 @@ $$
 
 ### Specifying Omega Matrices with `lotri` {#sec-syntax-lotri}
 
-The `~` notation shown above, whether inside a model block or an `ini()` block, declares which parameters carry random effects and sets their variance values. When running a population simulation, you could supply an omega matrix as the `omega` argument. The `lotri` package provides a compact lower-triangular syntax for constructing this matrix that mirrors the way pharmacometricians write omega blocks on paper.
+The `~` notation shown above, inside an `ini()` block, declares which parameters carry random effects and sets their variance values. When simulating from a plain `rxode2({})` block model, which has no `ini()` block, you instead supply the omega matrix as the `omega` argument of `rxSolve()`, and the model simply uses the `eta` variables as if they were parameters. The `lotri` package provides a compact lower-triangular syntax for constructing this matrix that mirrors the way pharmacometricians write omega blocks on paper.
 
 ```{r}
 #| eval: false
@@ -490,14 +524,17 @@ omega_diag <- lotri(eta.CL ~ 0.09,
                     eta.V  ~ 0.25)
 
 # Block omega: covariance between eta.CL and eta.V
-omega_corr <- lotri(eta.CL ~ 0.09,
-                    eta.V  ~ c(0.03, 0.25))
+omega_corr <- lotri({
+  eta.CL ~ 0.09
+  eta.V  ~ c(0.03, 0.25)
+})
+# Equivalently: lotri(eta.CL + eta.V ~ c(0.09, 0.03, 0.25))
 
 # Pass to rxSolve for population simulation
 sim <- rxSolve(mod, ev, omega = omega_corr, nSub = 1000)
 ```
 
-In the correlated example, `c(0.03, 0.25)` supplies the lower triangle of the second row: 0.03 is the covariance between `eta.CL` and `eta.V`, and 0.25 is the variance of `eta.V`. This corresponds to:
+Rows that include covariances need the braces form (or the `eta.CL + eta.V ~ c(...)` form); listing them as separate comma-separated arguments, as in `lotri(eta.CL ~ 0.09, eta.V ~ c(0.03, 0.25))`, gives an error. In the correlated example, `c(0.03, 0.25)` supplies the lower triangle of the second row: 0.03 is the covariance between `eta.CL` and `eta.V`, and 0.25 is the variance of `eta.V`. This corresponds to:
 
 $$
 \omega(CL, V) = \begin{pmatrix}
@@ -516,36 +553,50 @@ This parameterization gives us a log-normal distribution of parameters in the po
 
 ```{r}
 #| eval: false
-model <- rxode2({
-  # Typical values
-  tCL = 10
-  tV = 80
-  
-  eta.CL ~ 0.3
-  eta.V  ~ 0.1
+model <- function() {
+  ini({
+    # Typical values
+    tCL <- 10
+    tV  <- 80
 
-  # Individual parameters with BSV
-  CL = tCL * exp(eta.CL)
-  V  = tV * exp(eta.V)
+    # Between-subject variances
+    eta.CL ~ 0.3
+    eta.V  ~ 0.1
+  })
+  model({
+    # Individual parameters with BSV
+    CL = tCL * exp(eta.CL)
+    V  = tV * exp(eta.V)
 
-  # ODEs use individual parameters
-  ke = CL / V
-  d/dt(central) = -ke * central
-})
+    # ODEs use individual parameters
+    ke = CL / V
+    d/dt(central) = -ke * central
+  })
+}
 ```
+
+::: callout-warning
+## Put random effects in `ini()`, not in an `rxode2({})` block
+
+Writing `eta.CL ~ 0.3` inside a plain `rxode2({})` block does **not** create a random effect. In that context `~` is just an assignment that is hidden from the output, so `eta.CL` becomes the constant 0.3 and every simulated subject gets the same parameter values, with no error or warning. Declare random effects in a model function's `ini({})` block as above, or keep the `rxode2({})` block and pass the variances to `rxSolve()` with `omega = lotri(...)`.
+:::
 
 ::: callout-tip
 ## Setting Initial Estimates
 
-While values for fixed-effect parameters can be set using assignment operators (`<-`, `=`), initial estimates for between-subject random effect parameters are set using the tilde (`~`).
+In the `ini({})` block, values for fixed-effect parameters are set using assignment operators (`<-`, `=`), and initial estimates for between-subject random effect variances are set using the tilde (`~`).
 
-Initial estimates for RUV (residual error) parameters, however, use the assignment operator, but are applied to dependent variables or compartments using the tilde, as in the example below:
+Initial estimates for RUV (residual error) parameters, however, use the assignment operator in `ini({})`, and are then applied to dependent variables or compartments using the tilde in `model({})`, as in the example below:
 
 ```         
-# ...
-add.err <- 0.1
-# ...
-cp ~ add(add.error)
+ini({
+  # ...
+  add.err <- 0.1
+})
+model({
+  # ...
+  cp ~ add(add.err)
+})
 ```
 :::
 
@@ -583,7 +634,7 @@ model <- rxode2({
 
 Between-subject variability (BSV) captures differences between individuals. Within an individual, however, parameters can also shift from one occasion to the next - for example, clearance may differ between a patient's first and second study visit, or between dosing periods separated by a washout. This within-subject, between-occasion variation is called inter-occasion variability (IOV).
 
-IOV is declared with the same `~` syntax as BSV, but with a `| occ` qualifier that names the column in your dataset that identifies the occasion:
+IOV is declared in the `ini({})` block with the same `~` syntax as BSV, but with a `| occ` qualifier that names the column in your dataset that identifies the occasion:
 
 ```         
 iov.CL ~ 0.05 | occ
@@ -596,17 +647,26 @@ The IOV terms are then incorporated into parameter expressions alongside the BSV
 
 ```{r}
 #| eval: false
-model <- rxode2({
-  iov.CL ~ 0.05 | occ
-  iov.V  ~ 0.02 | occ
+model <- function() {
+  ini({
+    tCL <- 10
+    tV  <- 80
 
-  CL = tCL * exp(eta.CL + iov.CL)
-  V  = tV  * exp(eta.V  + iov.V)
+    eta.CL ~ 0.09         # BSV
+    eta.V  ~ 0.04
 
-  ke = CL / V
-  d/dt(central) = -ke * central
-  cp = central / V
-})
+    iov.CL ~ 0.05 | occ   # IOV
+    iov.V  ~ 0.02 | occ
+  })
+  model({
+    CL = tCL * exp(eta.CL + iov.CL)
+    V  = tV  * exp(eta.V  + iov.V)
+
+    ke = CL / V
+    d/dt(central) = -ke * central
+    cp = central / V
+  })
+}
 ```
 
 Here `eta.CL` is the individual's persistent deviation from the population mean (BSV), and `iov.CL` is the additional shift on this particular occasion.
@@ -621,7 +681,7 @@ For IOV to work, the dataset must contain a column that assigns each record to a
 dat$occ <- ifelse(dat$TIME < 144, 1, 2)
 ```
 
-The values must be integers. Each unique value in the `occ` column is treated as a separate occasion, so `rxode2` draws a new set of `iov.*` deviates for each one.
+By convention occasions are numbered 1, 2, 3, and so on. Each unique value in the `occ` column is treated as a separate occasion, so `rxode2` draws a new set of `iov.*` deviates for each one.
 
 ### IOV and BSV Together
 
@@ -630,14 +690,14 @@ BSV (`eta.*`) and IOV (`iov.*`) coexist in the same model. BSV captures the pers
 ::: callout-note
 ## Current Limitations
 
-Covariance between IOV terms is not currently supported. Each `iov.*` term must be declared independently (diagonal omega structure for the IOV block). Correlation between IOV and BSV terms is also not supported at the time of writing.
+Covariance between IOV terms is not currently supported. A correlated IOV block such as `iov.CL + iov.V ~ c(0.05, 0.01, 0.02) | occ` is accepted when the model is parsed, but simulation then fails, so declare each `iov.*` term independently (diagonal omega structure for the IOV block). Correlation between IOV and BSV terms is also not supported at the time of writing.
 :::
 
 ## Residual Error Models {#sec-syntax-residual}
 
 ### Simple form
 
-The tilde (`~`) is used to specify a residual output or endpoint. For variable `var`, the variable that represents the individual central tendency of the model's dependent variable or the compartment specification in the dataset, a residual error statement can be written like this:
+In the `model({})` block of a model function, the tilde (`~`) is used to specify a residual output or endpoint. (Residual error statements are not valid in a plain `rxode2({})` block.) For variable `var`, the variable that represents the individual central tendency of the model's dependent variable or the compartment specification in the dataset, a residual error statement can be written like this:
 
 ```         
 var ~ add(add.sd)
@@ -656,8 +716,8 @@ var ~ prop(prop.sd)
 ```
 
 $$
-y = f + b \cdot f^c \cdot \epsilon
-$$ where `b` is the coefficient describing the the extent to which $\epsilon$ is proportional to `f`, and `c` is a power coefficient (usually fixed to 1).
+y = f + b \cdot f \cdot \epsilon
+$$ where `b` is the coefficient describing the extent to which $\epsilon$ is proportional to `f`. A power model, `var ~ pow(pow.sd, c)`, generalizes this to $y = f + b \cdot f^c \cdot \epsilon$, where `c` is an estimated (or fixed) power coefficient.
 
 We can use additive (`add()`) or proportional (`prop()`) residual error models, or both; here, they are expressed as standard deviations.
 
@@ -687,7 +747,7 @@ $$
 y = f + \sqrt{(a^2+b^2 \cdot f^{2c})} \cdot \epsilon
 $$
 
-Here we have a combination of constant term `a` and a term proportional to the structural model `f` (`b`). Again, `c` is typically fixed to 1. If not otherwise specified, `combined2` is the default, and is considered to have "better" statistical properties. Combined models can be specified like this:
+Here we have a combination of constant term `a` and a term proportional to the structural model `f` (`b`). Again, `c` is typically fixed to 1. If not otherwise specified, `combined2` is the default, since it mirrors how the variances (not the standard deviations) of two independent normal errors add; `combined1` may nonetheless describe some data better. The default can be changed with the `addProp` estimation control option (or the `rxode2.addProp` R option). Combined models can be specified like this:
 
 ```         
 var ~ add(add.sd) + prop(prop.sd) + combined1()
@@ -717,13 +777,23 @@ By default, the likelihood for all of these transformations is calculated on the
 
 These functions require additional estimated parameters `lambda` (Box-Cox, Yeo-Johnson), a standard deviation (logit-normal, probit-normal and log-normal) and, optionally, lower and upper bounds (logit-normal and probit-normal). For bounded transformations like the logit-normal or the probit-normal the low (`lo`) and high (`hi`) values default to 0 and 1 respectively if missing.
 
-`lnorm()`, `probitNorm()` and `logitNorm()` can be combined with the `yeoJohnson()` transformation if necessary (it usually isn't). dt() and dcauchy() can be combined with the other transformations if needed. An example of a proportional error model with Box-Cox and Cauchy in a PK model could be coded like this:
+`probitNorm()` and `logitNorm()` can be combined with the `yeoJohnson()` transformation if necessary (it usually isn't); `lnorm()` cannot, and `rxode2` reports that the two are incompatible. `dt()` and `dcauchy()` can be combined with the other transformations if needed. An example of a proportional error model with Box-Cox and Cauchy in a PK model could be coded like this:
 
 ```         
 cp ~ prop(add.err) + boxCox(lambda) + dcauchy()
 ```
 
 where `cp` is modeled concentration, and `lambda` is a parameter in the model.
+
+### Autocorrelated residuals
+
+Residuals from the same subject are normally assumed to be independent, but with frequent sampling they are often correlated over time. Adding `ar()` to a normal residual error model makes successive residuals for the same endpoint follow a continuous-time first-order autoregressive (AR(1)) process:
+
+```         
+cp ~ add(add.sd) + ar(ar1.cor)
+```
+
+Here `ar1.cor` is the lag-one correlation, which must be in the range \[0, 1). The correlation between two residuals separated by a time gap `dt` is `ar1.cor^dt`, so irregular sampling is handled naturally. The same statement is used for simulation in `rxode2` and for estimation in `nlmixr2`.
 
 ## Covariate Effects {#sec-syntax-covariates}
 
@@ -750,7 +820,7 @@ model <- rxode2({
 
 ### Categorical Covariates
 
-Categorical covariates can be expressed with `ifelse()` inside the model block. The example below illustrates the concept, but see the warning that follows before using this pattern with estimated parameters.
+Categorical covariates can be expressed with `ifelse()` inside the model block. The example below illustrates the concept, but see the tip that follows before using this pattern with estimated parameters.
 
 ```{r}
 #| eval: false
@@ -767,12 +837,12 @@ model <- rxode2({
 })
 ```
 
-::: callout-warning
-## `ifelse()` with estimated parameters is unreliable
+::: callout-tip
+## Prefer indicator columns for estimated categorical effects
 
-Using `ifelse()` inside a model block when one or more branches contain **estimated parameters** (such as `eff_female` above) does not work consistently in current nlmixr2/rxode2 releases. The C code generator may fail to include the parameter in the gradient or parameter list when the branch that references it is never evaluated for a given subject.
+For rxode2 **simulation** with fixed constants in both branches (e.g. `ifelse(sex == 1, 1.0, 0.85)`), `ifelse()` is perfectly fine. When one of the branches contains an **estimated parameter** (such as `eff_female` above), `ifelse()` still works with gradient-based methods such as FOCEi, but the effect sits outside the `exp(theta + eta)` structure, so it is not "mu-referenced". This matters for SAEM, which estimates mu-referenced parameters far more efficiently, and can give noticeably different estimates for parameters that are not.
 
-For rxode2 **simulation** with fixed constants in both branches (e.g. `ifelse(sex == 1, 1.0, 0.85)`) the pattern is safe. For any model that will be **estimated** with nlmixr2, pre-build indicator columns in the dataset and add them additively inside `exp()` instead — see @sec-covariate-formulations.
+For any model that will be **estimated** with nlmixr2, it is therefore better to pre-build indicator columns in the dataset (for example `FEMALE = 1` for females, 0 otherwise) and add the effect inside `exp()`, as in `CL = exp(tCL + eta.CL + cl_female * FEMALE)` — see @sec-covariate-formulations.
 :::
 
 ### Multiple Covariate Effects
@@ -850,7 +920,9 @@ Like `f()`, the lag time can be an estimated parameter (`alag(depot) = tlag`) or
 
 ### Modelled Infusion Rate — `rate()`
 
-When `rate(cmt)` is set in the model, rxode2 applies zero-order input at the specified rate regardless of what the event table specifies. This is useful when the release rate is part of the pharmacokinetic model itself — for example, a drug delivery implant whose release rate varies with a covariate.
+When `rate(cmt)` is set in the model, rxode2 can take the zero-order input rate from the model instead of the event table. This is useful when the release rate is part of the pharmacokinetic model itself — for example, a drug delivery implant whose release rate varies with a covariate.
+
+The dose record must ask for this, by setting `rate = -1` in the event table (the same convention as NONMEM's `RATE=-1`). Doses without it are given as ordinary boluses, and the `rate()` line in the model is silently ignored.
 
 ```{r}
 #| eval: false
@@ -863,7 +935,8 @@ model_rate <- rxode2({
 })
 
 params <- c(release_rate = 25, ka = 0.5, CL = 5, V = 50)
-ev    <- et(amt = 200, cmt = "depot") %>% et(seq(0, 24, by = 0.5))
+# rate = -1 tells rxode2 to use the modelled rate for this dose
+ev    <- et(amt = 200, cmt = "depot", rate = -1) |> et(seq(0, 24, by = 0.5))
 sim   <- rxSolve(model_rate, ev, params = params)
 ```
 
@@ -874,15 +947,16 @@ These two mechanisms look similar but serve different purposes:
 
 | Approach | Where set | What it does |
 |------------------------|------------------------|------------------------|
-| `rate(cmt) = value` in model | Model block | Rate is a model parameter; `amt` ÷ `rate` determines duration |
-| `rate = value` in `et()` | Event table | Fixes the input rate for that specific dose event |
+| `rate(cmt) = value` in model, with `rate = -1` in `et()` | Model block | Rate is a model parameter; `amt` ÷ `rate` determines duration |
+| `dur(cmt) = value` in model, with `rate = -2` in `et()` | Model block | Duration is a model parameter; `amt` ÷ `dur` determines rate |
+| `rate = value` (positive) in `et()` | Event table | Fixes the input rate for that specific dose event |
 
 Use `rate(cmt)` in the model when the rate should be an estimated or covariate-dependent parameter. Use `rate` in the event table for simple, fixed-rate infusions. See @sec-event-tables for event-table details.
 :::
 
 ### Modelled Absorption Duration — `dur()`
 
-The `dur()` function specifies the duration of zero-order input. The dose is delivered uniformly over this window. `dur()` is the natural choice when the release window is known rather than the release rate.
+The `dur()` function specifies the duration of zero-order input. The dose is delivered uniformly over this window. `dur()` is the natural choice when the release window is known rather than the release rate. As with `rate()`, the dose record must ask for the modelled value, here with `rate = -2` (NONMEM's `RATE=-2`); otherwise the dose is a bolus and `dur()` is ignored.
 
 ```{r}
 #| eval: false
@@ -896,7 +970,8 @@ model_dur <- rxode2({
 
 # Modified-release tablet with 4-hour absorption window
 params <- c(absorption_time = 4, ka = 0.5, CL = 5, V = 50)
-ev    <- et(amt = 200, cmt = "depot") %>% et(seq(0, 24, by = 0.5))
+# rate = -2 tells rxode2 to use the modelled duration for this dose
+ev    <- et(amt = 200, cmt = "depot", rate = -2) |> et(seq(0, 24, by = 0.5))
 sim   <- rxSolve(model_dur, ev, params = params)
 ```
 
@@ -945,13 +1020,13 @@ pk_pd_model <- rxode2({
 
 params <- c(F = 0.75, tlag = 0.5, ka = 1.2, CL = 8, V = 60,
             keo = 0.3, Emax = 100, EC50 = 2)
-ev  <- et(amt = 100, cmt = "depot") %>% et(seq(0, 24, by = 0.25))
+ev  <- et(amt = 100, cmt = "depot") |> et(seq(0, 24, by = 0.25))
 sim <- rxSolve(pk_pd_model, ev, params = params)
 ```
 
 ## Comments
 
-As you've seen from the examples in this chapter and elsewhere, comments are supported, and are identified by the hash (`#`) symbol. If placed in line with a parameter, it will be used as the parameter label.
+As you've seen from the examples in this chapter and elsewhere, comments are supported, and are identified by the hash (`#`) symbol. In the `ini({})` block of a model function, a comment on the same line as a parameter is used as that parameter's label, which then appears in `nlmixr2` output tables. Because this depends on R keeping the source code (which it does not, for example, in non-interactive scripts or models created programmatically), the reliable way to set a label is `label()`, as in `tka <- 0.45; label("Absorption rate (log)")`. Comments in an `rxode2({})` block or in `model({})` are just comments.
 
 ```{r}
 #| eval: false
@@ -987,10 +1062,12 @@ print(model)
 ::: callout-warning
 ## Some common mistakes
 
--   **Missing multiplication**: `2x` should be `2 * x`
--   **Using `=` instead of `==`**: `if(time = 0)` should be `ifelse(time == 0, ...)`
--   **Undefined variables**: All parameters must be defined or provided in input data
--   **Inconsistent compartment names**: `central` and `Central` are different
+- **Missing multiplication**: `2x` should be `2 * x`
+- **Using `=` instead of `==`**: `if (time = 0)` should be `if (time == 0)`
+- **Declaring random effects or residual errors in an `rxode2({})` block**: `eta.CL ~ 0.1` there is a hidden assignment, not a random effect; use a model function with `ini({})` and `model({})`
+- **Using reserved names as parameters**: `rate`, `dur`, `amt`, and other event-table names refer to the dosing record
+- **Undefined variables**: All parameters must be defined or provided in input data
+- **Inconsistent compartment names**: `central` and `Central` are different
 :::
 
 ## Next Steps

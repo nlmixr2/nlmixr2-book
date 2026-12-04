@@ -429,8 +429,8 @@ tte_data <- simulate_weibull_tte(
 )
 
 # Summarize event counts, censoring, and follow-up time by treatment group.
-tte_summary <- tte_data %>%
-  group_by(TRT_LABEL) %>%
+tte_summary <- tte_data |>
+  group_by(TRT_LABEL) |>
   summarise(
     subjects = n(),
     events = sum(EVENT),
@@ -455,9 +455,9 @@ Van Wijk and Simonsson recommend beginning with graphical exploration at the sub
 # Plot individual follow-up for a reproducible subset of subjects.
 set.seed(26021)
 
-followup_plot_data <- tte_data %>%
-  slice_sample(n = 90) %>%
-  arrange(TIME) %>%
+followup_plot_data <- tte_data |>
+  slice_sample(n = 90) |>
+  arrange(TIME) |>
   mutate(
     PLOT_ID = row_number(),
     STATUS = factor(
@@ -510,7 +510,7 @@ The Kaplan-Meier curve is the main exploratory plot for single-event data. It es
 #| fig-cap: "Nelson-Aalen cumulative hazard estimates by treatment group."
 # The cumulative hazard is useful for assessing baseline hazard shape.
 na_by_trt <- survfit(Surv(TIME, EVENT) ~ TRT_LABEL, data = tte_data)
-na_df <- survfit_to_df(na_by_trt) %>%
+na_df <- survfit_to_df(na_by_trt) |>
   mutate(cum_hazard = -log(pmax(survival, 1e-8)))
 
 ggplot(na_df, aes(x = time, y = cum_hazard, color = strata)) +
@@ -718,8 +718,8 @@ The fitted shape is `r round(exp(tte_weibull_theta["log_shape"]), 2)`, indicatin
 ```{r}
 #| label: ch26-single-model-selection
 # Compare the constant-hazard and Weibull models.
-tte_model_selection <- AIC(fit_tte_exp, fit_tte_weibull) %>%
-  as.data.frame() %>%
+tte_model_selection <- AIC(fit_tte_exp, fit_tte_weibull) |>
+  as.data.frame() |>
   tibble::rownames_to_column("model")
 
 kable(tte_model_selection, digits = 2)
@@ -736,7 +736,7 @@ Hazard-shape exploration also helps with initial estimates. For a Weibull model,
 survival_grid <- expand.grid(
   TIME = seq(0, max(tte_data$TIME), length.out = 120),
   TRT = c(0, 1)
-) %>%
+) |>
   mutate(
     TRT_LABEL = factor(TRT, levels = c(0, 1), labels = c("Control", "Treatment")),
     scale = exp(tte_weibull_theta["log_scale"]),
@@ -782,7 +782,7 @@ A TTE VPC simulates many replicate event times from the fitted model, applies th
 # Simulate replicate TTE data sets from the fitted Weibull model.
 set.seed(2603)
 
-tte_vpc_obs <- tte_data %>%
+tte_vpc_obs <- tte_data |>
   transmute(
     ID = ID,
     TIME = TIME,
@@ -838,7 +838,7 @@ n_exposure <- 220
 exposure_tte_data <- data.frame(
   ID = seq_len(n_exposure),
   DOSE = rep(c(50, 100, 200), length.out = n_exposure)
-) %>%
+) |>
   mutate(
     # AUC is simulated as a noisy dose-proportional exposure metric.
     AUC = (DOSE / 10) * exp(rnorm(n_exposure, mean = 0, sd = 0.25)),
@@ -854,7 +854,7 @@ event_time_auc <- auc_scale *
   (-log(u_auc) / exp(auc_log_hr_per_10 * exposure_tte_data$AUC_CENTERED_10))^(1 / auc_shape)
 censor_time_auc <- runif(n_exposure, min = 22, max = 34)
 
-exposure_tte_data <- exposure_tte_data %>%
+exposure_tte_data <- exposure_tte_data |>
   mutate(
     TIME = pmin(event_time_auc, censor_time_auc),
     DV = TIME,
@@ -870,8 +870,8 @@ exposure_tte_data <- exposure_tte_data %>%
     )
   )
 
-exposure_summary <- exposure_tte_data %>%
-  group_by(AUC_GROUP) %>%
+exposure_summary <- exposure_tte_data |>
+  group_by(AUC_GROUP) |>
   summarise(
     subjects = n(),
     median_auc = median(AUC),
@@ -980,7 +980,7 @@ In this simulated example, the fitted AUC hazard ratio is below one. That means 
 # Simulate TTE replicates from the fitted exposure-driven model.
 set.seed(2605)
 
-exposure_vpc_obs <- exposure_tte_data %>%
+exposure_vpc_obs <- exposure_tte_data |>
   transmute(
     ID = ID,
     TIME = TIME,
@@ -1059,16 +1059,16 @@ rtte_data <- simulate_rtte_data(
 )
 
 # Summarize recurrent events by treatment group.
-rtte_subject_summary <- rtte_data %>%
-  group_by(ID, TRT_LABEL) %>%
+rtte_subject_summary <- rtte_data |>
+  group_by(ID, TRT_LABEL) |>
   summarise(
     events = sum(EVENT),
     total_time = sum(DURATION),
     .groups = "drop"
   )
 
-rtte_group_summary <- rtte_subject_summary %>%
-  group_by(TRT_LABEL) %>%
+rtte_group_summary <- rtte_subject_summary |>
+  group_by(TRT_LABEL) |>
   summarise(
     subjects = n(),
     total_events = sum(events),
@@ -1102,9 +1102,9 @@ ggplot(rtte_subject_summary, aes(x = TRT_LABEL, y = events, fill = TRT_LABEL)) +
 #| label: ch26-rtte-history-plot
 #| fig-cap: "Crude recurrent event rate by previous event count."
 # Check whether the crude event rate changes after previous events.
-rtte_history_summary <- rtte_data %>%
-  mutate(previous_event_group = pmin(PREV_EVENTS, 4)) %>%
-  group_by(previous_event_group) %>%
+rtte_history_summary <- rtte_data |>
+  mutate(previous_event_group = pmin(PREV_EVENTS, 4)) |>
+  group_by(previous_event_group) |>
   summarise(
     intervals = n(),
     events = sum(EVENT),
@@ -1192,16 +1192,16 @@ The fitted history hazard ratio is `r round(exp(rtte_theta["history_log_hr"]), 2
 ```{r}
 #| label: ch26-rtte-calibration
 # Compare observed event counts with fitted cumulative hazard by treatment and history.
-rtte_fit_df <- as.data.frame(fit_rtte_history) %>%
-  mutate(ID = as.integer(as.character(ID))) %>%
-  select(-any_of(c("START", "DURATION", "TRT_LABEL", "PREV_EVENTS", "EVENT"))) %>%
+rtte_fit_df <- as.data.frame(fit_rtte_history) |>
+  mutate(ID = as.integer(as.character(ID))) |>
+  select(-any_of(c("START", "DURATION", "TRT_LABEL", "PREV_EVENTS", "EVENT"))) |>
   bind_cols(
-    rtte_data %>% select(START, DURATION, TRT_LABEL, PREV_EVENTS, EVENT)
+    rtte_data |> select(START, DURATION, TRT_LABEL, PREV_EVENTS, EVENT)
   )
 
-rtte_calibration <- rtte_fit_df %>%
-  mutate(previous_event_group = pmin(PREV_EVENTS, 4)) %>%
-  group_by(TRT_LABEL, previous_event_group) %>%
+rtte_calibration <- rtte_fit_df |>
+  mutate(previous_event_group = pmin(PREV_EVENTS, 4)) |>
+  group_by(TRT_LABEL, previous_event_group) |>
   summarise(
     intervals = n(),
     observed_events = sum(EVENT),
@@ -1245,7 +1245,7 @@ For the RTTE VPC, the observed data only need `ID`, absolute `TIME`, and `EVENT`
 # Simulate repeated-event replicates from the fitted RTTE model.
 set.seed(2607)
 
-rtte_vpc_obs <- rtte_data %>%
+rtte_vpc_obs <- rtte_data |>
   transmute(
     ID = ID,
     TIME = TIME,
@@ -1261,7 +1261,7 @@ rtte_vpc_sim <- bind_rows(
       trt_log_hr = rtte_theta["trt_log_hr"],
       history_log_hr = rtte_theta["history_log_hr"],
       sim_id = sim_id
-    ) %>%
+    ) |>
       transmute(
         SIM = SIM,
         ID = ID,

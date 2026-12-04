@@ -323,11 +323,11 @@ blq_data <- data.frame(
 # nlmixr2 handles BLQ automatically if BLQ column present
 
 # METHOD 2: Exclude BLQ
-blq_data_excluded <- blq_data %>%
+blq_data_excluded <- blq_data |>
   filter(BLQ == 0 | EVID == 1)
 
 # METHOD 3: Set BLQ to LLOQ/2
-blq_data_imputed <- blq_data %>%
+blq_data_imputed <- blq_data |>
   mutate(DV = ifelse(BLQ == 1, LLOQ/2, DV))
 ```
 
@@ -493,8 +493,8 @@ library(tidyr)
 raw_data <- read.csv("raw_pk_data.csv")
 
 # 2. Create dosing records
-dosing <- raw_data %>%
-  filter(!is.na(DOSE)) %>%
+dosing <- raw_data |>
+  filter(!is.na(DOSE)) |>
   transmute(
     ID = SUBJECT_ID,
     TIME = DOSETIME,
@@ -506,8 +506,8 @@ dosing <- raw_data %>%
   )
 
 # 3. Create observation records
-observations <- raw_data %>%
-  filter(!is.na(CONC)) %>%
+observations <- raw_data |>
+  filter(!is.na(CONC)) |>
   transmute(
     ID = SUBJECT_ID,
     TIME = SAMPTIME,
@@ -522,20 +522,20 @@ observations <- raw_data %>%
 pk_data <- rbind(dosing, observations)
 
 # 5. Add covariates
-demographics <- raw_data %>%
-  select(SUBJECT_ID, AGE, WT, SEX, CRCL) %>%
-  distinct() %>%
+demographics <- raw_data |>
+  select(SUBJECT_ID, AGE, WT, SEX, CRCL) |>
+  distinct() |>
   rename(ID = SUBJECT_ID)
 
-pk_data <- pk_data %>%
+pk_data <- pk_data |>
   left_join(demographics, by = "ID")
 
 # 6. Sort
-pk_data <- pk_data %>%
+pk_data <- pk_data |>
   arrange(ID, TIME, EVID)
 
 # 7. Add additional columns
-pk_data <- pk_data %>%
+pk_data <- pk_data |>
   mutate(
     BLQ = ifelse(DV < 1.0 & EVID == 0, 1, 0),
     LLOQ = 1.0
@@ -563,7 +563,7 @@ if (validation$valid) {
 sdtm_to_nlmixr <- function(pc_data, ex_data) {
 
   # Process concentrations (PC domain)
-  observations <- pc_data %>%
+  observations <- pc_data |>
     transmute(
       ID = as.numeric(USUBJID),
       TIME = PCTPTNUM,  # Nominal time
@@ -575,7 +575,7 @@ sdtm_to_nlmixr <- function(pc_data, ex_data) {
     )
 
   # Process dosing (EX domain)
-  dosing <- ex_data %>%
+  dosing <- ex_data |>
     transmute(
       ID = as.numeric(USUBJID),
       TIME = EXSTDY * 24,  # Convert days to hours
@@ -588,7 +588,7 @@ sdtm_to_nlmixr <- function(pc_data, ex_data) {
     )
 
   # Combine and sort
-  nlmixr_data <- rbind(dosing, observations) %>%
+  nlmixr_data <- rbind(dosing, observations) |>
     arrange(ID, TIME, desc(EVID))
 
   return(nlmixr_data)
@@ -625,7 +625,7 @@ fixed <- data.frame(
 # Ensure consistent time units throughout
 
 # Convert days to hours if needed
-data <- data %>%
+data <- data |>
   mutate(TIME = TIME_DAYS * 24)
 
 # Document units in metadata

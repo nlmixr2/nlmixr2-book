@@ -43,7 +43,7 @@ phase1a <- read.csv("data/tki_phase1a.csv")
 str(phase1a)
 
 # Visualize
-ggplot(phase1a %>% filter(EVID == 0),
+ggplot(phase1a |> filter(EVID == 0),
        aes(x = TIME, y = DV, group = ID, color = factor(DOSE))) +
   geom_line(alpha = 0.5) +
   geom_point(alpha = 0.7, size = 1.5) +
@@ -67,7 +67,7 @@ phase1b <- read.csv("data/tki_phase1b.csv")
 str(phase1b)
 
 # Visualize
-ggplot(phase1b %>% filter(EVID == 0),
+ggplot(phase1b |> filter(EVID == 0),
        aes(x = TIME, y = DV, color = factor(ID))) +
   geom_line(alpha = 0.5) +
   geom_point(alpha = 0.7, size = 1.5) +
@@ -79,12 +79,12 @@ ggplot(phase1b %>% filter(EVID == 0),
   theme(legend.position = "none")
 
 # Compare healthy vs patients (dose-normalized)
-phase1a_norm <- phase1a %>%
-  filter(EVID == 0, TIME <= 24) %>%
+phase1a_norm <- phase1a |>
+  filter(EVID == 0, TIME <= 24) |>
   mutate(DV_norm = DV / DOSE * 400, Population = "Healthy")
 
-phase1b_day1 <- phase1b %>%
-  filter(EVID == 0, TIME <= 24) %>%
+phase1b_day1 <- phase1b |>
+  filter(EVID == 0, TIME <= 24) |>
   mutate(DV_norm = DV / DOSE * 400, Population = "Patients")
 
 combined <- rbind(
@@ -109,13 +109,13 @@ ggplot(combined, aes(x = TIME, y = DV_norm, color = Population)) +
 ```r
 # Combine datasets
 phase1_combined <- rbind(
-  phase1a %>% mutate(STUDY = 1, DAY = 1),
-  phase1b %>% mutate(STUDY = 2, DAY = ifelse(TIME < 24, 1,
+  phase1a |> mutate(STUDY = 1, DAY = 1),
+  phase1b |> mutate(STUDY = 2, DAY = ifelse(TIME < 24, 1,
                                              ifelse(TIME < 360, 15, 28)))
 )
 
 # Add patient vs healthy indicator
-phase1_combined <- phase1_combined %>%
+phase1_combined <- phase1_combined |>
   mutate(
     HEALTHY = ifelse(STUDY == 1, 1, 0),
     PATIENT = 1 - HEALTHY
@@ -307,7 +307,7 @@ dose_range <- seq(100, 800, by = 50)
 # Function to simulate steady-state for one dose
 simulate_steady_state <- function(dose, fit, n_subjects = 1000, patient = TRUE) {
   # Event table: 28 days of dosing
-  ev <- et(amt = dose, ii = 24, addl = 27, cmt = 1) %>%
+  ev <- et(amt = dose, ii = 24, addl = 27, cmt = 1) |>
        et(seq(0, 28*24, by = 0.5))
 
   # Individual covariates
@@ -327,9 +327,9 @@ simulate_steady_state <- function(dose, fit, n_subjects = 1000, patient = TRUE) 
   sim_df <- as.data.frame(sim)
 
   # Extract Day 28 (steady state)
-  ss_df <- sim_df %>%
-    filter(time >= 27*24, time < 28*24) %>%
-    group_by(sim.id) %>%
+  ss_df <- sim_df |>
+    filter(time >= 27*24, time < 28*24) |>
+    group_by(sim.id) |>
     summarise(
       Cmax = max(cp),
       Cmin = min(cp),
@@ -338,19 +338,19 @@ simulate_steady_state <- function(dose, fit, n_subjects = 1000, patient = TRUE) 
     )
 
   # Calculate AUC(0-24) at steady state
-  ss_day <- sim_df %>%
+  ss_day <- sim_df |>
     filter(time >= 27*24, time <= 28*24)
 
   auc_list <- lapply(unique(ss_day$sim.id), function(id) {
-    ind_data <- ss_day %>% filter(sim.id == id) %>% arrange(time)
+    ind_data <- ss_day |> filter(sim.id == id) |> arrange(time)
     auc <- sum(diff(ind_data$time) * (head(ind_data$cp, -1) + tail(ind_data$cp, -1)) / 2)
     data.frame(sim.id = id, AUC = auc)
   })
 
   auc_df <- do.call(rbind, auc_list)
 
-  ss_df <- ss_df %>%
-    left_join(auc_df, by = "sim.id") %>%
+  ss_df <- ss_df |>
+    left_join(auc_df, by = "sim.id") |>
     mutate(dose = dose)
 
   ss_df
@@ -365,8 +365,8 @@ sim_results_patient <- lapply(dose_range, simulate_steady_state,
 sim_df_patient <- do.call(rbind, sim_results_patient)
 
 # Summary statistics
-dose_summary <- sim_df_patient %>%
-  group_by(dose) %>%
+dose_summary <- sim_df_patient |>
+  group_by(dose) |>
   summarise(
     median_Cmin = median(Cmin),
     q25_Cmin = quantile(Cmin, 0.25),
@@ -388,8 +388,8 @@ target_Cmin <- 500   # ng/mL (efficacy)
 target_AUC_max <- 5000  # ng·h/mL (safety)
 
 # Calculate probability of target attainment
-pta_results <- sim_df_patient %>%
-  group_by(dose) %>%
+pta_results <- sim_df_patient |>
+  group_by(dose) |>
   summarise(
     # Efficacy
     PTA_Cmin = mean(Cmin >= target_Cmin),
@@ -412,11 +412,11 @@ pta_results <- sim_df_patient %>%
 print(pta_results)
 
 # Visualize PTA
-pta_long <- pta_results %>%
-  select(dose, PTA_Cmin, PTA_AUC_safe, PTA_both) %>%
+pta_long <- pta_results |>
+  select(dose, PTA_Cmin, PTA_AUC_safe, PTA_both) |>
   pivot_longer(cols = starts_with("PTA"),
                names_to = "Target",
-               values_to = "Probability") %>%
+               values_to = "Probability") |>
   mutate(Target = recode(Target,
                         PTA_Cmin = "Efficacy (Cmin ≥ 500)",
                         PTA_AUC_safe = "Safety (AUC ≤ 5000)",
@@ -459,8 +459,8 @@ p2 <- ggplot(sim_df_patient, aes(x = factor(dose), y = AUC)) +
 gridExtra::grid.arrange(p1, p2, ncol = 2)
 
 # Identify optimal dose range
-optimal_doses <- pta_results %>%
-  filter(PTA_both >= 0.8) %>%
+optimal_doses <- pta_results |>
+  filter(PTA_both >= 0.8) |>
   pull(dose)
 
 cat("Doses with ≥80% PTA for both targets:", optimal_doses, "mg\n")
@@ -483,7 +483,7 @@ if (length(optimal_doses) > 0) {
 # Benefit: PTA for efficacy
 # Risk: PTA for exceeding safety threshold
 
-br_analysis <- pta_results %>%
+br_analysis <- pta_results |>
   mutate(
     # Benefit score (0-1): PTA for Cmin target
     benefit = PTA_Cmin,
@@ -526,21 +526,21 @@ ggplot(br_analysis, aes(x = risk, y = benefit, color = dose, size = optimal)) +
 # 3. Consider feasibility of tablet strengths
 
 # Find dose with maximum PTA_both
-best_dose <- br_analysis %>%
-  filter(PTA_both == max(PTA_both)) %>%
-  pull(dose) %>%
+best_dose <- br_analysis |>
+  filter(PTA_both == max(PTA_both)) |>
+  pull(dose) |>
   first()
 
 # Find lowest dose with acceptable PTA
-low_dose <- br_analysis %>%
-  filter(PTA_both >= 0.7) %>%  # Slightly lower threshold for low dose
-  pull(dose) %>%
+low_dose <- br_analysis |>
+  filter(PTA_both >= 0.7) |>  # Slightly lower threshold for low dose
+  pull(dose) |>
   min()
 
 # Find high dose (balance efficacy vs safety)
-high_dose <- br_analysis %>%
-  filter(PTA_Cmin >= 0.9, PTA_AUC_safe >= 0.8) %>%
-  pull(dose) %>%
+high_dose <- br_analysis |>
+  filter(PTA_Cmin >= 0.9, PTA_AUC_safe >= 0.8) |>
+  pull(dose) |>
   max()
 
 # Round to practical tablet strengths
@@ -555,9 +555,9 @@ practical_doses <- unique(practical_doses)
 cat("Recommended Phase 2 doses:", practical_doses, "mg\n")
 
 # Detailed predictions for recommended doses
-rec_summary <- sim_df_patient %>%
-  filter(dose %in% practical_doses) %>%
-  group_by(dose) %>%
+rec_summary <- sim_df_patient |>
+  filter(dose %in% practical_doses) |>
+  group_by(dose) |>
   summarise(
     Cmin_median = median(Cmin),
     Cmin_Q25 = quantile(Cmin, 0.25),
@@ -582,7 +582,7 @@ print(rec_summary)
 # Function to simulate one bootstrap replicate
 sim_with_uncertainty <- function(boot_params, dose, n_subjects = 500) {
   # Event table
-  ev <- et(amt = dose, ii = 24, addl = 27, cmt = 1) %>%
+  ev <- et(amt = dose, ii = 24, addl = 27, cmt = 1) |>
        et(seq(27*24, 28*24, by = 0.5))
 
   # Use bootstrapped parameters
@@ -601,8 +601,8 @@ sim_with_uncertainty <- function(boot_params, dose, n_subjects = 500) {
                  omega = fit_final$omega,
                  nSub = n_subjects)
 
-  sim_df <- as.data.frame(sim) %>%
-    group_by(sim.id) %>%
+  sim_df <- as.data.frame(sim) |>
+    group_by(sim.id) |>
     summarise(
       Cmin = min(cp),
       AUC = sum(diff(time) * (head(cp, -1) + tail(cp, -1)) / 2),
@@ -652,9 +652,9 @@ ggplot(pta_uncertainty, aes(x = factor(dose), y = PTA_median)) +
 # Want to detect difference between doses
 
 # Based on PK simulations, estimate exposure quartiles at each dose
-exposure_quartiles <- sim_df_patient %>%
-  filter(dose %in% practical_doses) %>%
-  group_by(dose) %>%
+exposure_quartiles <- sim_df_patient |>
+  filter(dose %in% practical_doses) |>
+  group_by(dose) |>
   summarise(
     Q1 = quantile(Cmin, 0.25),
     Q2 = quantile(Cmin, 0.50),
@@ -714,7 +714,7 @@ sim_hepatic <- simulate_steady_state(
 
 # Manually adjust for reduced CL (simplified approach)
 # In practice, would modify model parameters
-sim_hepatic <- sim_hepatic %>%
+sim_hepatic <- sim_hepatic |>
   mutate(
     Cmin_adjusted = Cmin * 1.3,  # Approximate increase
     AUC_adjusted = AUC * 1.3
@@ -743,7 +743,7 @@ sim_ddi_inhibitor <- simulate_steady_state(
   fit = fit_final,
   n_subjects = 1000,
   patient = TRUE
-) %>%
+) |>
   mutate(
     Cmin_ddi = Cmin * 2.5,  # Approximate increase
     AUC_ddi = AUC * 2.5
@@ -762,7 +762,7 @@ if (ddi_safety < 0.8) {
     fit = fit_final,
     n_subjects = 1000,
     patient = TRUE
-  ) %>%
+  ) |>
     mutate(
       Cmin_ddi = Cmin * 2.5,
       AUC_ddi = AUC * 2.5
@@ -786,7 +786,7 @@ cat("========================================\n\n")
 
 cat("Model-Selected Doses for Phase 2:\n")
 for (dose in practical_doses) {
-  dose_info <- rec_summary %>% filter(dose == !!dose)
+  dose_info <- rec_summary |> filter(dose == !!dose)
   cat(sprintf("\n%d mg QD:\n", dose))
   cat(sprintf("  Cmin (median [IQR]): %.0f [%.0f-%.0f] ng/mL\n",
               dose_info$Cmin_median, dose_info$Cmin_Q25, dose_info$Cmin_Q75))

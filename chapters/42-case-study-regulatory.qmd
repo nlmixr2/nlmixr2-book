@@ -59,13 +59,13 @@ str(pk_data)
 
 ```r
 # Demographic summary by study phase
-demo_summary <- pk_data %>%
-  filter(TIME == 0) %>%
+demo_summary <- pk_data |>
+  filter(TIME == 0) |>
   group_by(STUDY_PHASE = case_when(
     STUDY <= 2 ~ "Phase 1",
     STUDY <= 5 ~ "Phase 2",
     TRUE ~ "Phase 3"
-  )) %>%
+  )) |>
   summarise(
     N = n(),
     Age_median = median(AGE),
@@ -80,9 +80,9 @@ demo_summary <- pk_data %>%
 print(demo_summary)
 
 # Sampling scheme summary
-sampling_summary <- pk_data %>%
-  filter(EVID == 0) %>%
-  group_by(STUDY) %>%
+sampling_summary <- pk_data |>
+  filter(EVID == 0) |>
+  group_by(STUDY) |>
   summarise(
     N_subjects = length(unique(ID)),
     N_samples = n(),
@@ -94,10 +94,10 @@ sampling_summary <- pk_data %>%
 print(sampling_summary)
 
 # BLQ summary
-blq_summary <- pk_data %>%
-  filter(EVID == 0) %>%
+blq_summary <- pk_data |>
+  filter(EVID == 0) |>
   group_by(STUDY_PHASE = ifelse(STUDY <= 2, "Phase 1",
-                                ifelse(STUDY <= 5, "Phase 2", "Phase 3"))) %>%
+                                ifelse(STUDY <= 5, "Phase 2", "Phase 3"))) |>
   summarise(
     Total_obs = n(),
     N_BLQ = sum(BLQ == 1),
@@ -408,7 +408,7 @@ pred_errors <- data.frame(
   IPRED = pred_external$IPRED[external_data$EVID == 0]
 )
 
-pred_errors <- pred_errors %>%
+pred_errors <- pred_errors |>
   mutate(
     PE_PRED = (PRED - OBS) / OBS * 100,
     PE_IPRED = (IPRED - OBS) / OBS * 100
@@ -441,7 +441,7 @@ plot(vpc_external) +
 # Fit model excluding each study sequentially
 
 study_influence <- lapply(unique(pk_data$STUDY), function(study_id) {
-  data_subset <- pk_data %>% filter(STUDY != study_id)
+  data_subset <- pk_data |> filter(STUDY != study_id)
 
   fit_subset <- nlmixr(final_cov_model, data_subset, est = "focei",
                        control = foceiControl(print = 0))
@@ -474,7 +474,7 @@ print(study_influence_df)
 
 # 2. Impact of BLQ handling
 # Re-fit excluding BLQ data
-pk_data_no_blq <- pk_data %>%
+pk_data_no_blq <- pk_data |>
   filter(BLQ == 0 | EVID == 1)
 
 fit_no_blq <- nlmixr(final_cov_model, pk_data_no_blq, est = "focei",
@@ -513,7 +513,7 @@ sim_typical <- lapply(1:nrow(typical_patients), function(i) {
   profile <- typical_patients[i, ]
 
   # Event table
-  ev <- et(amt = 400, ii = 24, addl = 83, cmt = 1) %>%  # 12 weeks = 84 days
+  ev <- et(amt = 400, ii = 24, addl = 83, cmt = 1) |>  # 12 weeks = 84 days
        et(seq(0, 84*24, by = 1))
 
   # Individual parameters based on covariate model
@@ -532,15 +532,15 @@ sim_typical <- lapply(1:nrow(typical_patients), function(i) {
                  omega = fit_final$omega,
                  nSub = 1000)
 
-  sim_df <- as.data.frame(sim) %>%
-    filter(time >= 80*24) %>%  # Last 4 days (steady state)
-    group_by(sim.id) %>%
+  sim_df <- as.data.frame(sim) |>
+    filter(time >= 80*24) |>  # Last 4 days (steady state)
+    group_by(sim.id) |>
     summarise(
       Cmax = max(Cp),
       Cmin = min(Cp),
       Cavg = mean(Cp),
       .groups = "drop"
-    ) %>%
+    ) |>
     mutate(Profile = profile$Profile)
 
   sim_df
@@ -549,8 +549,8 @@ sim_typical <- lapply(1:nrow(typical_patients), function(i) {
 sim_typical_df <- do.call(rbind, sim_typical)
 
 # Summarize exposures
-exposure_summary <- sim_typical_df %>%
-  group_by(Profile) %>%
+exposure_summary <- sim_typical_df |>
+  group_by(Profile) |>
   summarise(
     Cmax_median = median(Cmax),
     Cmax_90CI = paste0("[", round(quantile(Cmax, 0.05), 0), ", ",
@@ -573,8 +573,8 @@ ggplot(sim_typical_df, aes(x = Profile, y = Cmin)) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
 # Forest plot of exposure ratios (for label figure)
-exposure_ratios <- sim_typical_df %>%
-  group_by(Profile) %>%
+exposure_ratios <- sim_typical_df |>
+  group_by(Profile) |>
   summarise(
     Cavg_median = median(Cavg),
     Cavg_90_low = quantile(Cavg, 0.05),
@@ -582,9 +582,9 @@ exposure_ratios <- sim_typical_df %>%
     .groups = "drop"
   )
 
-typical_ref <- exposure_ratios %>% filter(Profile == "Typical") %>% pull(Cavg_median)
+typical_ref <- exposure_ratios |> filter(Profile == "Typical") |> pull(Cavg_median)
 
-exposure_ratios <- exposure_ratios %>%
+exposure_ratios <- exposure_ratios |>
   mutate(
     Ratio = Cavg_median / typical_ref,
     Ratio_90_low = Cavg_90_low / typical_ref,
@@ -614,7 +614,7 @@ ggsave("figures/exposure_forest_plot.png", width = 8, height = 5, dpi = 600)
 # - Geometric mean ratio 0.8 - 1.25
 # - 90% CI within 0.5 - 2.0
 
-dose_adjustment_table <- exposure_ratios %>%
+dose_adjustment_table <- exposure_ratios |>
   mutate(
     GMR_in_range = Ratio >= 0.8 & Ratio <= 1.25,
     CI_in_range = Ratio_90_low >= 0.5 & Ratio_90_high <= 2.0,
@@ -624,7 +624,7 @@ dose_adjustment_table <- exposure_ratios %>%
       Ratio < 0.8 ~ "Consider dose increase",
       TRUE ~ "Individualize dosing"
     )
-  ) %>%
+  ) |>
   select(Profile, Ratio, Ratio_90_low, Ratio_90_high, Recommendation)
 
 print(dose_adjustment_table)
@@ -661,7 +661,7 @@ ddi_scenarios <- data.frame(
 sim_ddi <- lapply(1:nrow(ddi_scenarios), function(i) {
   scenario <- ddi_scenarios[i, ]
 
-  ev <- et(amt = 400, ii = 24, addl = 27, cmt = 1) %>%
+  ev <- et(amt = 400, ii = 24, addl = 27, cmt = 1) |>
        et(seq(27*24, 28*24, by = 0.5))
 
   # Adjust clearance
@@ -671,13 +671,13 @@ sim_ddi <- lapply(1:nrow(ddi_scenarios), function(i) {
   sim <- rxSolve(fit_final, ev, params = params,
                  omega = fit_final$omega, nSub = 1000)
 
-  sim_df <- as.data.frame(sim) %>%
-    group_by(sim.id) %>%
+  sim_df <- as.data.frame(sim) |>
+    group_by(sim.id) |>
     summarise(
       Cmin = min(Cp),
       AUC = sum(diff(time) * (head(Cp, -1) + tail(Cp, -1)) / 2),
       .groups = "drop"
-    ) %>%
+    ) |>
     mutate(Scenario = scenario$Scenario)
 
   sim_df
@@ -686,8 +686,8 @@ sim_ddi <- lapply(1:nrow(ddi_scenarios), function(i) {
 sim_ddi_df <- do.call(rbind, sim_ddi)
 
 # Summary
-ddi_summary <- sim_ddi_df %>%
-  group_by(Scenario) %>%
+ddi_summary <- sim_ddi_df |>
+  group_by(Scenario) |>
   summarise(
     AUC_GMean = exp(mean(log(AUC))),
     AUC_90CI = paste0("[", round(quantile(AUC, 0.05), 0), ", ",
@@ -696,9 +696,9 @@ ddi_summary <- sim_ddi_df %>%
   )
 
 # Calculate GMR
-alone_auc <- ddi_summary %>% filter(Scenario == "Alone") %>% pull(AUC_GMean)
+alone_auc <- ddi_summary |> filter(Scenario == "Alone") |> pull(AUC_GMean)
 
-ddi_summary <- ddi_summary %>%
+ddi_summary <- ddi_summary |>
   mutate(
     GMR = AUC_GMean / alone_auc,
     Recommendation = case_when(

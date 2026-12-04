@@ -58,7 +58,7 @@ mod_1cmt_iv <- rxode2({
 })
 
 # Dose to central compartment
-ev <- et(amt = 1000, cmt = "central") %>%
+ev <- et(amt = 1000, cmt = "central") |>
       et(seq(0, 24, by = 0.5))
 
 sim <- rxSolve(mod_1cmt_iv, ev)
@@ -123,7 +123,7 @@ mod_1cmt_oral <- rxode2({
 })
 
 # Dose to depot
-ev <- et(amt = 1000, cmt = "depot") %>%
+ev <- et(amt = 1000, cmt = "depot") |>
       et(seq(0, 24, by = 0.5))
 
 # Apply bioavailability
@@ -174,7 +174,7 @@ mod_1cmt_lag <- rxode2({
   cp = central / V
 })
 
-ev_lag <- et(amt = 1000, cmt = "depot") %>%
+ev_lag <- et(amt = 1000, cmt = "depot") |>
           et(seq(0, 24, by = 0.5))
 
 sim <- rxSolve(mod_1cmt_lag, ev_lag)
@@ -232,7 +232,7 @@ mod_2cmt_iv <- rxode2({
   thalf_beta  = log(2) / beta
 })
 
-ev_2iv <- et(amt = 1000, cmt = "central") %>%
+ev_2iv <- et(amt = 1000, cmt = "central") |>
           et(seq(0, 48, by = 0.5))
 
 sim <- rxSolve(mod_2cmt_iv, ev_2iv)
@@ -260,8 +260,8 @@ mod_2cmt_macro <- rxode2({
   # Derived micro-constants
   V1  = Dose / (A + B)
   k10 = (alpha * beta) / (A * beta + B * alpha) * (A + B)
-  k12 = (A * beta + B * alpha) / (A + B) - k10
-  k21 = alpha * beta / k10
+  k21 = (A * beta + B * alpha) / (A + B)
+  k12 = alpha + beta - k21 - k10
 
   # ODEs
   d/dt(central)    = -k10 * central - k12 * central + k21 * peripheral
@@ -270,7 +270,7 @@ mod_2cmt_macro <- rxode2({
   cp = central / V1
 })
 
-ev_2macro <- et(amt = 1000, cmt = "central") %>%
+ev_2macro <- et(amt = 1000, cmt = "central") |>
              et(seq(0, 48, by = 0.5))
 
 sim <- rxSolve(mod_2cmt_macro, ev_2macro)
@@ -281,6 +281,25 @@ ggplot(as.data.frame(sim), aes(x = time, y = cp)) +
        title = "Two-Compartment IV (Macro-Constant Parameterization)") +
   theme_bw()
 ```
+
+**Converting between parameterizations with `rxDerived()`**
+
+Rather than writing the conversion formulas into the model, `rxDerived()` computes them in R. Given clearances and volumes for a 1-, 2- or 3-compartment model, it returns the micro-constants, Vss, the half-lives of each phase, and the macro-constants:
+
+```{r}
+#| eval: true
+rxDerived(CL = 10, V1 = 80, Q = 5, V2 = 50, digits = 3)
+```
+
+For the IV model above, the distribution half-life is about 3 h and the terminal half-life 13 h. `A` and `B` are the intercepts of the two exponential phases for a unit dose, so for the 1000 mg dose they are 9.3 and 3.2 mg/L; `fracA` and `fracB` are their shares of the initial concentration. The function also accepts vectors or a data frame with one set of parameters per row, which makes it a quick way to summarize individual estimates. Other columns, such as `id`, are not carried into the result:
+
+```{r}
+#| eval: true
+pars <- data.frame(CL = c(8, 10, 12), V1 = 80, Q = 5, V2 = 50)
+rxDerived(pars, digits = 3)[, c("cl", "vss", "t12alpha", "t12beta")]
+```
+
+`rxDerived()` recognizes common parameter names (such as `CL`, `V`/`V1`/`Vc`, `Q`/`Q2`, `V2`/`Vp`, or the micro-constants `kel`, `k12`, `k21`); `verbose = TRUE` reports which model it detected.
 
 #### Oral with Distribution
 
@@ -310,7 +329,7 @@ mod_2cmt_oral <- rxode2({
   cp = central / V1
 })
 
-ev_2oral <- et(amt = 1000, cmt = "depot") %>%
+ev_2oral <- et(amt = 1000, cmt = "depot") |>
             et(seq(0, 48, by = 0.5))
 
 sim <- rxSolve(mod_2cmt_oral, ev_2oral)
@@ -367,7 +386,7 @@ mod_3cmt <- rxode2({
   Vss = V1 + V2 + V3
 })
 
-ev_3cmt <- et(amt = 1000, cmt = "central") %>%
+ev_3cmt <- et(amt = 1000, cmt = "central") |>
            et(seq(0, 72, by = 0.5))
 
 sim <- rxSolve(mod_3cmt, ev_3cmt)
@@ -403,7 +422,7 @@ mod_zero_order <- rxode2({
 })
 
 # Dose with duration
-ev <- et(amt = 1000, rate = 1000/4) %>%  # 4 hour infusion
+ev <- et(amt = 1000, rate = 1000/4) |>  # 4 hour infusion
       et(seq(0, 24, by = 0.5))
 
 sim <- rxSolve(mod_zero_order, events = ev)
@@ -446,7 +465,7 @@ mod_mixed_abs <- rxode2({
 })
 
 # Zero-order release into depot, then first-order absorption to central
-ev_mixed <- et(amt = 1000, cmt = "depot", rate = 1000 / 4) %>%  # 4 h zero-order release
+ev_mixed <- et(amt = 1000, cmt = "depot", rate = 1000 / 4) |>  # 4 h zero-order release
             et(seq(0, 24, by = 0.5))
 
 sim <- rxSolve(mod_mixed_abs, events = ev_mixed)
@@ -500,7 +519,7 @@ mod_transit <- rxode2({
   cp = central / V
 })
 
-ev_transit <- et(amt = 1000, cmt = "transit1") %>%
+ev_transit <- et(amt = 1000, cmt = "transit1") |>
               et(seq(0, 24, by = 0.5))
 
 sim <- rxSolve(mod_transit, ev_transit)
@@ -606,7 +625,7 @@ mod_sat_abs <- rxode2({
   cp = central / V
 })
 
-ev_sat <- et(id = 1:3, amt = c(25, 150, 1000), cmt = "depot") %>%
+ev_sat <- et(id = 1:3, amt = c(25, 150, 1000), cmt = "depot") |>
           et(seq(0, 24, by = 0.1))
 
 sim    <- rxSolve(mod_sat_abs, ev_sat)
@@ -673,7 +692,7 @@ mod_mm <- rxode2({
 })
 
 # Doses chosen to span below, near, and well above Km (= 5 mg/L × 80 L = 400 mg)
-ev_mm <- et(id=1:3, amt = c(100, 500, 2000), cmt = "central") %>%
+ev_mm <- et(id=1:3, amt = c(100, 500, 2000), cmt = "central") |>
          et(seq(0, 96, by = 1))
 
 sim <- rxSolve(mod_mm, events = ev_mm)
@@ -734,7 +753,7 @@ mod_mixed_elim <- rxode2({
 # Doses span below, at, and above Km (= 5 mg/L x 40 L = 200 mg)
 # Terminal t1/2 (cp << Km): 0.693 * V / (CL_linear + Vmax/Km) = 0.693 * 40 / 10 = 2.8 h
 # Apparent t1/2 (cp >> Km): 0.693 * V / CL_linear = 0.693 * 40 / 2 = 13.9 h
-ev_melim <- et(id = 1:3, amt = c(40, 200, 1000), cmt = "central") %>%
+ev_melim <- et(id = 1:3, amt = c(40, 200, 1000), cmt = "central") |>
             et(seq(0, 48, by = 0.5))
 
 sim <- rxSolve(mod_mixed_elim, ev_melim)
@@ -817,7 +836,7 @@ inits <- c(drug = 0, target = 100, complex = 0)
 params <- c(CL = 0.5, V = 5, kon = 100, koff = 10, kdeg = 0.1,
             R0 = 100, kint = 0.05)
 
-ev <- et(amt = 500, cmt = "drug") %>%
+ev <- et(amt = 500, cmt = "drug") |>
       et(seq(0, 168, by = 1))
 
 sim    <- rxSolve(mod_tmdd_full, ev, params = params, inits = inits,
@@ -845,7 +864,7 @@ TMDD models have many parameters, and as mentioned, estimating parameters for th
 %%| fig-cap: "QE-TMDD model: only total drug and total receptor are tracked as ODEs. Free drug, free receptor, and complex are computed algebraically at each time point assuming rapid binding equilibrium (dotted arrows, governed by Kd = koff/kon). Linear clearance acts on free drug; internalization and degradation remove complex and free receptor respectively."
 flowchart LR
     D[ ]  --> At["Total drug"]
-    At    -->|"CL/V · free_c"| E1[ ]
+    At    -->|"CL · free_c"| E1[ ]
     S[ ]  -->|"rsyn"| Rt["Total receptor"]
     Rt    -->|"kdeg · free_r"| E3[ ]
     At    -. "Kd" .-> Cx["Complex (RC)"]
@@ -885,13 +904,13 @@ mod_tmdd_qe <- rxode2({
   free_r = rtot - rc
     
   # ODEs
-  d/dt(total_drug)     = -(CL/V)*free_c - kint*rc*V
+  d/dt(total_drug)     = -CL*free_c - kint*rc*V
   d/dt(total_receptor) = rsyn*V - kdeg*free_r*V - kint*rc*V
 
   cp = free_c
 })
 
-ev <- et(id=1:10, amt = seq(100,1000,by=100), cmt = "total_drug") %>%
+ev <- et(id=1:10, amt = seq(100,1000,by=100), cmt = "total_drug") |>
       et(seq(0, 168, by = 1))
 
 # total_receptor baseline = (rsyn/kdeg) * V = (0.05/0.01) * 3 = 15
@@ -913,7 +932,7 @@ ggplot(as.data.frame(sim), aes(x = time, y = cp, colour = factor(id))) +
 ::: callout-note
 ## Initial conditions in `rxode2` blocks
 
-Throughout this chapter, initial conditions are passed via the `inits` argument of `rxSolve()`, with any expression-based values pre-computed outside the model. The `cmt(0) = value` syntax is, however, fully valid `rxode2` code as well, and works correctly when used as part of the model specification. It's often more convenient that pre-computing starting values.
+Throughout this chapter, initial conditions are passed via the `inits` argument of `rxSolve()`, with any expression-based values pre-computed outside the model. The `cmt(0) = value` syntax is, however, fully valid `rxode2` code as well, and works correctly when used as part of the model specification. It's often more convenient than pre-computing starting values.
 :::
 
 ### Quasi-Steady-State (QSS) TMDD
@@ -924,7 +943,7 @@ The QSS model is similar, but it assumes that the binding rate is balanced by th
 %%| fig-cap: "QSS-TMDD model: identical ODE structure to the QE model, but the quasi-steady-state constant Kss = (koff + kint)/kon replaces Kd. This accounts for the loss of complex through internalization when computing the algebraic equilibrium."
 flowchart LR
     D[ ]  --> At["Total drug"]
-    At    -->|"CL/V · free_c"| E1[ ]
+    At    -->|"CL · free_c"| E1[ ]
     S[ ]  -->|"rsyn"| Rt["Total receptor"]
     Rt    -->|"kdeg · free_r"| E3[ ]
     At    -. "Kss" .-> Cx["Complex (RC)"]
@@ -961,14 +980,14 @@ mod_tmdd_qss <- rxode2({
   free_r = rtot - rc
     
   # ODEs
-  d/dt(total_drug)     = -(CL/V) * free_c - kint*rc*V
+  d/dt(total_drug)     = -CL * free_c - kint*rc*V
   d/dt(total_receptor) = rsyn*V - kdeg*free_r*V - kint*rc*V
 
   cp = free_c
 })
 
 ev <- et(id=1:10, amt = seq(100,1000,by=100), 
-         cmt = "total_drug") %>%
+         cmt = "total_drug") |>
       et(seq(0, 168, by = 1))
 
 # total_receptor baseline = r0 * V = 5 * 3 = 15
@@ -989,7 +1008,7 @@ ggplot(as.data.frame(sim), aes(x = time, y = cp, colour = factor(id))) +
 
 ## Physiologically Based Pharmacokinetic (PBPK) Models
 
-Physiologically based pharmacokinetic (PBPK) models replace the abstract compartments of classical PK with anatomically meaningful spaces — organs, tissues, and blood pools connected by measured blood flows. In contrast with the PK models we have considered so far, they have an explicitly mechanistic basis: volumes and flows are derived from physiology, scaled allometrically to body weight rather than fitted to data. Concentrations in any modelled organ are directly available, enabling target-site rather than plasma-surrogate reasoning, and in particular, adjusting physiological parameters for a special population (paediatric, renally impaired, obese) does not require re-estimating the model. This particularly helpful with paediatric scaling.
+Physiologically based pharmacokinetic (PBPK) models replace the abstract compartments of classical PK with anatomically meaningful spaces — organs, tissues, and blood pools connected by measured blood flows. In contrast with the PK models we have considered so far, they have an explicitly mechanistic basis: volumes and flows are derived from physiology, scaled allometrically to body weight rather than fitted to data. Concentrations in any modelled organ are directly available, enabling target-site rather than plasma-surrogate reasoning, and in particular, adjusting physiological parameters for a special population (paediatric, renally impaired, obese) does not require re-estimating the model. This is particularly helpful for paediatric scaling.
 
 The trade-off is complexity: a typical whole-body PBPK model tracks fifteen or more compartments and requires tissue:blood partition coefficients for each organ.
 
@@ -1103,7 +1122,7 @@ mod_pbpk <- rxode2({
 #| eval: true
 #| fig-height: 4
 # 25 mg infused at 75 mg/h (20-min infusion) into venous blood; 70-kg subject
-ev_pbpk  <- et(amt = 25, cmt = "Venous_Blood", rate = 75) %>%
+ev_pbpk  <- et(amt = 25, cmt = "Venous_Blood", rate = 75) |>
             et(seq(0, 12, by = 0.05))
 
 sim_pbpk <- as.data.frame(rxSolve(mod_pbpk, c(WT = 70), ev_pbpk))
@@ -1266,7 +1285,7 @@ mod_idr1 <- rxode2({
   R0 = kin / kout
 })
 
-ev_idr1 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+ev_idr1 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") |>
            et(seq(0, 72, by = 0.5))
 
 sim_idr1 <- rxSolve(mod_idr1, ev_idr1, inits = c(response = 1))
@@ -1336,7 +1355,7 @@ mod_idr2 <- rxode2({
   R0 = kin / kout
 })
 
-ev_idr2 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+ev_idr2 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") |>
            et(seq(0, 72, by = 0.5))
 
 sim_idr2 <- rxSolve(mod_idr2, ev_idr2, inits = c(response = 1))
@@ -1406,7 +1425,7 @@ mod_idr3 <- rxode2({
   R0 = kin / kout
 })
 
-ev_idr3 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+ev_idr3 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") |>
            et(seq(0, 72, by = 0.5))
 
 sim_idr3 <- rxSolve(mod_idr3, ev_idr3, inits = c(response = 1))
@@ -1476,7 +1495,7 @@ mod_idr4 <- rxode2({
   R0 = kin / kout
 })
 
-ev_idr4 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") %>%
+ev_idr4 <- et(id = 1:3, amt = c(200, 500, 1000), cmt = "depot") |>
            et(seq(0, 72, by = 0.5))
 
 sim_idr4 <- rxSolve(mod_idr4, ev_idr4, inits = c(response = 1))
@@ -1609,10 +1628,10 @@ inits_effect <- c(central = 0, effect = 0)
 
 # Doses chosen relative to EC50 (= 10 mg/L x 80 L = 800 mg)
 # IV bolus: cp(0) = dose/V; effect-site peaks ~6 h later (tmax = ln(keo/ke)/(keo-ke))
-ev_effect <- et(id = 1:3, amt = c(200, 800, 2000), cmt = "central") %>%
+ev_effect <- et(id = 1:3, amt = c(200, 800, 2000), cmt = "central") |>
              et(seq(0, 48, by = 0.5))
 
-sim_effect <- rxSolve(mod_effect_cmt, ev_effect, inits_effect)
+sim_effect <- rxSolve(mod_effect_cmt, ev_effect, inits = inits_effect)
 
 sim_df  <- as.data.frame(sim_effect)
 plot_df <- rbind(
@@ -1768,10 +1787,10 @@ mod_precursor <- rxode2({
 #           response  = kin/kout_response  = 10/0.1 = 100
 inits_precursor <- c(depot = 0, central = 0, precursor = 20, response = 100)
 
-ev_precursor <- et(id = 1:3, amt = c(200, 500, 1500), cmt = "depot") %>%
+ev_precursor <- et(id = 1:3, amt = c(200, 500, 1500), cmt = "depot") |>
                 et(seq(0, 72, by = 0.5))
 
-sim_precursor <- rxSolve(mod_precursor, ev_precursor, inits_precursor)
+sim_precursor <- rxSolve(mod_precursor, ev_precursor, inits = inits_precursor)
 
 sim_df  <- as.data.frame(sim_precursor)
 plot_df <- rbind(
@@ -1920,7 +1939,7 @@ mod_tolerance <- rxode2({
 })
 
 # Five daily IV bolus doses (800 mg = EC50 * V)
-ev_tol <- et(amt = 800, cmt = "central", ii = 24, addl = 4) %>%
+ev_tol <- et(amt = 800, cmt = "central", ii = 24, addl = 4) |>
           et(seq(0, 120, by = 0.5))
 
 sim_tol <- rxSolve(mod_tolerance, ev_tol, inits = c(T = 0))
@@ -2050,7 +2069,7 @@ mod_sensitization <- rxode2({
 })
 
 # Five daily IV bolus doses — identical dosing to the tolerance example
-ev_sen <- et(amt = 800, cmt = "central", ii = 24, addl = 4) %>%
+ev_sen <- et(amt = 800, cmt = "central", ii = 24, addl = 4) |>
           et(seq(0, 120, by = 0.5))
 
 sim_sen <- rxSolve(mod_sensitization, ev_sen, inits = c(S = 0))
@@ -2220,7 +2239,7 @@ sim_unt$arm <- "No treatment"
 # Arm 2: Low dose — tumour initially shrinks then rebounds after treatment ends
 # cp_avg ~ 150/(6*10) ~ 2.5 mg/L < EC50; net rate ~ -0.001/h during treatment
 # Treatment ends at t = 234 h (40 doses, q6h); tumour then regrows
-ev_low <- et(amt = 150, cmt = "depot", ii = 6, addl = 39) %>%
+ev_low <- et(amt = 150, cmt = "depot", ii = 6, addl = 39) |>
           et(obs_times)
 sim_low <- as.data.frame(rxSolve(mod_joint, ev_low, inits = inits_tumor))
 sim_low$arm <- "Low dose (150 mg q6h)"
@@ -2228,7 +2247,7 @@ sim_low$arm <- "Low dose (150 mg q6h)"
 # Arm 3: High dose — sustained tumour growth inhibition throughout
 # cp_avg ~ 600/(6*10) = 10 mg/L > EC50; net rate ~ -0.005/h during treatment
 # Tumour rebounds after treatment but remains well below untreated
-ev_high <- et(amt = 600, cmt = "depot", ii = 6, addl = 39) %>%
+ev_high <- et(amt = 600, cmt = "depot", ii = 6, addl = 39) |>
            et(obs_times)
 sim_high <- as.data.frame(rxSolve(mod_joint, ev_high, inits = inits_tumor))
 sim_high$arm <- "High dose (600 mg q6h)"
@@ -2437,7 +2456,7 @@ sim_unt <- as.data.frame(rxSolve(mod_multistate, ev_unt,
 sim_unt$arm <- "No treatment"
 
 # Arm 2: Treated — 500 mg IV every 12 h
-ev_trt  <- et(amt = 500, cmt = "central", ii = 12, addl = 13) %>%
+ev_trt  <- et(amt = 500, cmt = "central", ii = 12, addl = 13) |>
             et(obs_times)
 sim_trt <- as.data.frame(rxSolve(mod_multistate, ev_trt,
                                   inits = c(state1 = 1, state2 = 0, state3 = 0)))
@@ -2511,18 +2530,18 @@ mod_multi_route <- rxode2({
 obs_times <- seq(0, 48, by = 0.5)
 
 # Arm 1: Oral only — 100 mg at t = 0
-ev_oral  <- et(amt = 100, cmt = "depot_oral") %>% et(obs_times)
+ev_oral  <- et(amt = 100, cmt = "depot_oral") |> et(obs_times)
 sim_oral <- as.data.frame(rxSolve(mod_multi_route, ev_oral))
 sim_oral$arm <- "Oral (100 mg)"
 
 # Arm 2: SC only — 50 mg at t = 0
-ev_sc  <- et(amt = 50, cmt = "depot_sc") %>% et(obs_times)
+ev_sc  <- et(amt = 50, cmt = "depot_sc") |> et(obs_times)
 sim_sc <- as.data.frame(rxSolve(mod_multi_route, ev_sc))
 sim_sc$arm <- "SC (50 mg)"
 
 # Arm 3: Combined — 100 mg oral at t = 0, then 50 mg SC at t = 12 h
-ev_comb  <- et(amt = 100, cmt = "depot_oral") %>%
-            et(amt = 50,  cmt = "depot_sc", time = 12) %>%
+ev_comb  <- et(amt = 100, cmt = "depot_oral") |>
+            et(amt = 50,  cmt = "depot_sc", time = 12) |>
             et(obs_times)
 sim_comb <- as.data.frame(rxSolve(mod_multi_route, ev_comb))
 sim_comb$arm <- "Combined (oral + SC)"
@@ -2687,7 +2706,7 @@ mod_metabolite <- rxode2({
 ```{r}
 #| eval: true
 #| fig-height: 7
-ev_met <- et(amt = 500, cmt = "depot_parent") %>%
+ev_met <- et(amt = 500, cmt = "depot_parent") |>
           et(seq(0, 32, by = 0.25))
 
 sim_met <- as.data.frame(rxSolve(mod_metabolite, ev_met))
@@ -2865,13 +2884,13 @@ mod_ddi_inhibition <- rxode2({
 obs_times <- seq(0, 48, by = 0.5)
 
 # Arm 1: Drug B alone (no inhibitor)
-ev_alone  <- et(amt = 100, cmt = "depot_B", time = 0) %>% et(obs_times)
+ev_alone  <- et(amt = 100, cmt = "depot_B", time = 0) |> et(obs_times)
 sim_alone <- as.data.frame(rxSolve(mod_ddi_inhibition, ev_alone))
 sim_alone$arm <- "Drug B alone"
 
 # Arm 2: Drug A (inhibitor) dosed at t = 2, Drug B at t = 0 h
-ev_ddi  <- et(amt = 500, cmt = "depot_A", time = 2) %>%
-           et(amt = 100, cmt = "depot_B", time = 0) %>%
+ev_ddi  <- et(amt = 500, cmt = "depot_A", time = 2) |>
+           et(amt = 100, cmt = "depot_B", time = 0) |>
            et(obs_times)
 sim_ddi <- as.data.frame(rxSolve(mod_ddi_inhibition, ev_ddi))
 sim_ddi$arm <- "Drug B + Drug A (inhibitor)"
@@ -3068,15 +3087,15 @@ mod_ddi_induction <- rxode2({
 obs_times <- seq(0, 120, by = 0.5)
 
 # Arm 1: Drug B alone — 400 mg IV at t = 48 h, no inducer
-ev_alone  <- et(amt = 400, cmt = "central_B", time = 48) %>% et(obs_times)
+ev_alone  <- et(amt = 400, cmt = "central_B", time = 48) |> et(obs_times)
 sim_alone <- as.data.frame(rxSolve(mod_ddi_induction, ev_alone,
                                    inits = c(enz = 10)))
 sim_alone$arm <- "Drug B alone"
 
 # Arm 2: Drug A 1000 mg IV q12 h × 5 doses (t = 0, 12, 24, 36, 48 h)
 #         to fully induce enzyme, then Drug B 400 mg IV at t = 48 h
-ev_ddi  <- et(amt = 1000, cmt = "central_A", ii = 12, addl = 4) %>%
-           et(amt = 400,  cmt = "central_B", time = 48) %>%
+ev_ddi  <- et(amt = 1000, cmt = "central_A", ii = 12, addl = 4) |>
+           et(amt = 400,  cmt = "central_B", time = 48) |>
            et(obs_times)
 sim_ddi <- as.data.frame(rxSolve(mod_ddi_induction, ev_ddi,
                                  inits = c(enz = 10)))
@@ -3195,7 +3214,7 @@ omega <- lotri({
   eta.V  ~ 0.0225
 })
 
-ev <- et(amt = 100) %>% et(seq(0, 24, by = 0.25))
+ev <- et(amt = 100) |> et(seq(0, 24, by = 0.25))
 
 # Population simulation: 200 subjects drawn from omega
 sim_pop <- as.data.frame(
@@ -3247,7 +3266,7 @@ mod_with_cov <- rxode2({
   cp = central / V
 })
 
-ev <- et(amt = 100, cmt = "central") %>% et(seq(0, 24, by = 0.25))
+ev <- et(amt = 100, cmt = "central") |> et(seq(0, 24, by = 0.25))
 
 # Three representative covariate combinations (eta = 0 → typical profile per subgroup)
 cov_data <- data.frame(

@@ -20,7 +20,7 @@ The original `RxODE` package was developed by Wenping Wang, Melissa Hallow, and 
 
 `RxODE` addressed the problem by automatically translating the user's model specification into C, compiling it, and loading the resulting shared library into the running R session, all seamlessly behind the scenes. The performance gains were substantial. For a four-ODE model, `RxODE` ran 8–10 times faster than `deSolve` in pure-R mode; for a seven-ODE model, the advantage exceeded 100-fold [@Wang2016]. Critically, this performance was achieved without requiring the user to write a single line of C.
 
-`rxode2` is a modernized fork of `RxODE`, maintained and extended by largely the same core team. The fundamental architecture — parse, compile to C, load, cache — is unchanged, but `rxode2` adds a substantially richer modelling language, native multi-subject population simulation with correlated random effects, parallelization, and tight two-way integration with `nlmixr2` for parameter estimation.
+`rxode2` is a modernized fork of `RxODE`, maintained and extended by largely the same core team. The fundamental architecture — parse, compile to C, load, cache — is unchanged, but `rxode2` adds a substantially richer modelling language, the same `ini({})`/`model({})` function syntax used by `nlmixr2` (so a single model definition can be used for both simulation and estimation), model "piping" to modify models programmatically, symbolic Jacobians and sensitivity equations, analytical solutions for linear compartment models, and tight two-way integration with `nlmixr2` for parameter estimation.
 
 ## The `rxode2` Ecosystem {#sec-rxode2-ecosystem}
 
@@ -28,19 +28,25 @@ Modern `rxode2` is not a single monolithic package but a coordinated family of p
 
 | Package | Role |
 |---|---|
-| `rxode2` | Main user-facing package: model definition, solving, event tables |
-| `rxode2ll` | Log-likelihood functions used internally by `nlmixr2` during estimation |
+| `rxode2` | Main user-facing package: model definition, solving, event tables, random number generation |
+| `rxode2ll` | Log-likelihood functions (with gradients) used by `nlmixr2` for generalized likelihood estimation |
+| `rxode2lincmt` | Analytical solutions (with gradients) for one-, two-, and three-compartment linear models, used by `linCmt()` |
 | `lotri` | Lower-triangular matrix specification for `omega` and `sigma` matrices |
+| `dparser` | Parser generator used to read the `rxode2` modelling language |
 | `PreciseSums` | Numerically precise summation algorithms used internally |
 
-In normal use, you interact only with the top-level `rxode2` package. You may encounter these package names in `sessionInfo()` output or error tracebacks, so it is helpful to know what each one does.
+In normal use, you interact only with the top-level `rxode2` package. You may encounter these package names in `sessionInfo()` output or error tracebacks, so it is helpful to know what each one does. (Older versions of `rxode2` were also split into `rxode2parse`, `rxode2random`, and `rxode2et`; these were merged back into `rxode2` in version 3.0.0.)
 
-The `lotri` package is worth knowing about directly, because you use its syntax whenever you specify covariance matrices for population simulation. The lower-triangular notation is considerably more readable than constructing a full matrix by hand, especially for models with many random effects:
+The `lotri` package is worth knowing about directly, because you use its syntax whenever you specify covariance matrices for population simulation. The lower-triangular notation is considerably more readable than constructing a full matrix by hand, especially for models with many random effects. In the example below, `eta.CL` and `eta.V` have variances of 0.09 and 0.25 and a covariance of 0.05; each line gives the lower-triangular row of the matrix, ending with the variance:
 
 ```{r}
 #| eval: false
-omega <- lotri(eta.CL ~ 0.09,
-               eta.V  ~ c(0.05, 0.25))
+omega <- lotri({
+  eta.CL ~ 0.09
+  eta.V  ~ c(0.05, 0.25)
+})
+# Equivalently: lotri(eta.CL + eta.V ~ c(0.09, 0.05, 0.25))
+
 sim <- rxSolve(mod, ev, omega = omega, nSub = 1000)
 ```
 
@@ -48,15 +54,15 @@ The `lotri` syntax is used throughout this book wherever variability is specifie
 
 ## Under the Hood
 
-When you define an `rxode2` model, the specification is first parsed and translated to C code, which is then compiled to machine code and loaded into R as a shared library. The first time a given model is compiled this takes a few seconds, but `rxode2` caches the result so that subsequent calls with the same model definition are near-instantaneous. The cache persists across R sessions, so a model you compiled yesterday does not need to be recompiled today.
+When you define an `rxode2` model, the specification is first parsed and translated to C code, which is then compiled to machine code and loaded into R as a shared library. The first time a given model is compiled this takes a few seconds, but `rxode2` caches the result so that subsequent calls with the same model definition are near-instantaneous. By default the cache lives in R's temporary directory, so it lasts only for the current R session. To keep compiled models between sessions, run `rxCreateCache()` once; this creates a persistent cache in your user cache directory, so a model you compiled yesterday does not need to be recompiled today.
 
-This compile-once-use-many architecture is what makes large population simulations practical. Once compiled, solving the ODEs for a thousand subjects takes roughly the same wall-clock time as solving them for ten, because the computation happens in native machine code with minimal R overhead.
+This compile-once-use-many architecture is what makes large population simulations practical. Once compiled, the ODEs are solved in native machine code with minimal R overhead, and the per-subject cost is tiny: on a typical laptop, a simple one-compartment model with a week of hourly observations solves for 10,000 subjects in well under a second. Solving time grows roughly in proportion to the number of subjects, but `rxode2` can spread subjects across CPU cores (see @sec-rxode2-advanced) to reduce wall-clock time. Multithreading relies on OpenMP; the macOS binaries of `rxode2` on CRAN are built without it and run single-threaded, which `rxode2` reports when it loads.
 
 ## Basic Workflow
 
 ### Define the Model
 
-An `rxode2` model is specified inside a call to `rxode2()` using a syntax that closely resembles standard mathematical notation. Differential equations are written with `d/dt()`, and algebraic helper variables are defined with `=`. Parameters that are not defined inside the model block — such as `CL` and `V` below — are automatically recognized as external inputs that must be supplied at solve time.
+An `rxode2` model is specified inside a call to `rxode2()` using a syntax that closely resembles standard mathematical notation. Differential equations are written with `d/dt()`, and algebraic helper variables are defined with `=` (or `<-`). Parameters that are not defined inside the model block — such as `CL` and `V` below — are automatically recognized as external inputs that must be supplied at solve time.
 
 ```{r}
 #| eval: false
@@ -67,16 +73,18 @@ mod <- rxode2({
 })
 ```
 
-Printing the model object gives a compact summary of its state variables, parameters, and derived quantities, which is useful for quickly checking that the model was parsed as intended.
+Printing the model object gives a compact summary of its state variables (`$state`), parameters (`$params`), and derived quantities (`$lhs`), which is useful for quickly checking that the model was parsed as intended.
+
+`rxode2` models can also be written as functions with `ini({})` and `model({})` blocks, the same form that `nlmixr2` uses for estimation. In that form the initial parameter values and variability are stored with the model itself. @sec-rxode2-syntax covers both styles.
 
 ### Create an Event Table
 
-An event table combines a dosing schedule with a set of observation times. The `et()` function creates event tables; the `%>%` operator (or `+`) combines them.
+An event table combines a dosing schedule with a set of observation times. The `et()` function creates event tables, and piping one event table into another `et()` call adds the new events to it. Here we use R's native pipe, `|>`; the `magrittr` pipe `%>%` also works if you have loaded a package that provides it, but `rxode2` itself does not.
 
 ```{r}
 #| eval: false
-ev <- et(amt = 100, ii = 24, addl = 6) %>%   # 100 mg once daily for 7 days
-      et(seq(0, 168, by = 1))                 # observe every hour
+ev <- et(amt = 100, ii = 24, addl = 6) |>   # 100 mg once daily for 7 days
+      et(seq(0, 168, by = 1))                # observe every hour
 ```
 
 The first `et()` call defines a 100 mg dose with a 24-hour interval and 6 additional doses (7 total). The second adds observation times from 0 to 168 hours. @sec-event-tables covers event tables in detail, including multiple dosing routes, steady-state records, and complex sampling designs.
@@ -91,7 +99,7 @@ sim <- rxSolve(mod, ev, params = c(CL = 10, V = 80))
 head(as.data.frame(sim))
 ```
 
-If the model cannot be solved with the supplied parameters — for example, if a required parameter is missing — `rxSolve()` will report the problem clearly. @sec-solving-odes covers solver options and how to handle stiff systems or convergence failures.
+If the model cannot be solved with the supplied parameters — for example, if a required parameter is missing — `rxSolve()` stops with an error naming the missing parameter(s). @sec-solving-odes covers solver options and how to handle stiff systems or convergence failures.
 
 ### Visualize the Results
 
@@ -102,7 +110,7 @@ The `plot()` method on an `rxSolve` output object produces quick exploratory gra
 plot(sim)
 ```
 
-This will generate plots of `central` (the amount in the central compartment) and `cp` (the derived plasma concentration) over time. For publication-quality figures and diagnostics, @sec-case-studies shows how to build custom plots using `ggplot2`.
+This will generate `ggplot2` plots over time of `central` (the amount in the central compartment), `ke`, and `cp` (the derived plasma concentration). To plot only some outputs, name them, as in `plot(sim, cp)`. For publication-quality figures and diagnostics, @sec-case-studies shows how to build custom plots using `ggplot2`.
 
 ## When to Use `rxode2`
 
@@ -117,13 +125,14 @@ Several other R packages solve ODEs for pharmacometric applications. The table b
 | Feature | `rxode2` | `mrgsolve` | `PKPDsim` | `deSolve` |
 |---|---|---|---|---|
 | Speed | Very fast | Very fast | Fast | Moderate |
-| Syntax | R-like DSL | NONMEM-like DSL | R functions | R functions |
-| Compilation | Automatic | Automatic | None | None |
-| Parallelization | Built-in | Built-in | Manual | Manual |
-| `nlmixr2` integration | Native | Via `babelmixr2` | None | None |
+| Syntax | R-like DSL | C++ code in NONMEM-like blocks | C-like ODE code strings | R functions |
+| Compilation | Automatic | Automatic | Automatic | None (optional compiled code) |
+| Parallelization | Built-in (threads and processes) | Via `mrgsim.parallel` extension | Manual | Manual |
+| Symbolic Jacobians and sensitivities | Yes | No | No | No |
+| `nlmixr2` integration | Native | Dataset conversion via `babelmixr2` | None | None |
 | Learning curve | Gentle | Moderate | Gentle | Gentle |
 
-`mrgsolve` is a strong alternative, particularly for users comfortable with C++, and `babelmixr2` makes it straightforward to run the same model in both `rxode2` and `mrgsolve` for cross-validation. `deSolve` remains useful for exploratory work or very simple models where compilation overhead is not justified. For most pharmacometric simulation work, however, `rxode2` offers the best combination of speed, expressiveness, and integration with the broader `nlmixr2` ecosystem.
+`mrgsolve` is a strong alternative, particularly for users comfortable with C++. The two packages share many capabilities: NONMEM-style datasets, LSODA-family solvers, analytical one- to three-compartment models, between-subject and residual variability, and adaptive dosing from inside the model. `babelmixr2` can convert an `nlmixr2` dataset into `mrgsolve` format (`bblDatToMrgsolve()`), which helps when cross-checking a simulation in both tools, although the model itself must be written separately for each. The `rxode2` website includes a detailed, regularly updated [feature comparison of the two packages](https://nlmixr2.github.io/rxode2/articles/rxode2-mrgsolve-comparison.html). `deSolve` remains useful for exploratory work or very simple models where compilation overhead is not justified. For most pharmacometric simulation work, however, `rxode2` offers the best combination of speed, expressiveness, and integration with the broader `nlmixr2` ecosystem.
 
 ## Next Steps
 
