@@ -86,10 +86,10 @@ fit_dev <- nlmixr(
 )
 
 # Final: tighten before reporting
+# (passing fit_dev starts from its estimates, with the same model and data)
 fit_final <- nlmixr(
-  my_model, data, est = "focei",
+  fit_dev, est = "focei",
   control = foceiControl(
-    inits    = fit_dev,
     rxControl = rxControl(atol = 1e-8, rtol = 1e-6)
   )
 )
@@ -151,23 +151,32 @@ SAEM is robust to poor initial estimates but still converges faster from a good 
 fit_saem <- nlmixr(my_model, data, est = "saem",
                    control = saemControl(nBurn = 200, nEm = 300))
 
-# FOCEI starts from SAEM estimates — both faster and more reliable
-fit_focei <- nlmixr(my_model, data, est = "focei",
-                    control = foceiControl(inits = fit_saem))
+# FOCEI starts from SAEM estimates — both faster and more reliable.
+# Passing the fit reuses its model, data and final estimates
+fit_focei <- nlmixr(fit_saem, est = "focei")
 ```
 
 When building progressively more complex models, warm-start each step from the previous fit:
 
 ```{r}
 #| eval: false
-fit_base  <- nlmixr(model_base,  data, est = "saem")
-fit_2cmt  <- nlmixr(model_2cmt,  data, est = "saem",
-                    control = saemControl(inits = fit_base))
-fit_final <- nlmixr(model_final, data, est = "focei",
-                    control = foceiControl(inits = fit_2cmt))
+# Copy the final estimates of a fit into a new model, matching by name
+start_from <- function(model, fit) {
+  ui     <- rxode2::rxode2(model)
+  iniNew <- ui$iniDf
+  iniOld <- fit$iniDf
+  i <- match(iniNew$name, iniOld$name)
+  iniNew$est[!is.na(i)] <- iniOld$est[i[!is.na(i)]]
+  rxode2::ini(ui) <- iniNew
+  ui
+}
+
+fit_base  <- nlmixr(model_base, data, est = "saem")
+fit_2cmt  <- nlmixr(start_from(model_2cmt, fit_base), data, est = "saem")
+fit_final <- nlmixr(start_from(model_final, fit_2cmt), data, est = "focei")
 ```
 
-`nlmixr2` matches parameters by name when extracting initial estimates from a prior fit — parameters that exist in both models are initialised from the earlier estimates; new parameters use their `ini()` values.
+The control functions have no argument for starting values. Passing a fit as the first argument of `nlmixr()` re-uses its model and final estimates (@sec-refitting), but only for the same model. For a different model, `start_from()` copies the final estimates of every theta, omega and residual error parameter whose name also appears in the new model; new parameters keep their `ini()` values. Check that new off-diagonal omega elements are compatible with the copied variances, because the combined omega block must remain positive definite.
 
 ## Omega Structure {#sec-omega-structure}
 
@@ -215,9 +224,8 @@ Re-enable all steps for the final model before reporting:
 ```{r}
 #| eval: false
 fit_final <- nlmixr(
-  my_model, data, est = "focei",
+  fit_dev, est = "focei",  # same model and data, starting from fit_dev
   control = foceiControl(
-    inits      = fit_dev,
     covMethod  = "r,s",    # sandwich covariance
     calcTables = TRUE,
     compress   = TRUE
@@ -288,8 +296,7 @@ fit_base <- fit_or_load(
 
 fit_cov <- fit_or_load(
   "fits/fit_cov.rds",
-  nlmixr(model_cov, data, est = "focei",
-         control = foceiControl(inits = fit_base))
+  nlmixr(start_from(model_cov, fit_base), data, est = "focei")
 )
 ```
 
@@ -309,8 +316,8 @@ data_dev <- data[data$ID %in% dev_ids, ]
 fit_dev <- nlmixr(my_model, data_dev, est = "saem")
 
 # Promote to full dataset when model structure is settled
-fit_full <- nlmixr(my_model, data, est = "saem",
-                   control = saemControl(inits = fit_dev))
+# Passing fit_dev with new data re-uses its model and final estimates
+fit_full <- nlmixr(fit_dev, data, est = "saem")
 ```
 
 Choose subjects that cover the covariate space — random sampling from a large, balanced study is fine; for small or unbalanced studies, stratify by key covariates.

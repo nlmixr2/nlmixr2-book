@@ -102,8 +102,7 @@ theta <- fix(value)
 # 3. Use better initial estimates
 # Run SAEM first, then use for FOCEI
 fit_saem <- nlmixr(model, data, est = "saem")
-fit_focei <- nlmixr(model, data, est = "focei",
-                    control = foceiControl(inits = fit_saem))
+fit_focei <- nlmixr(fit_saem, est = "focei")  # starts from the SAEM estimates
 
 # 4. Check data
 # Insufficient observations? Too sparse?
@@ -207,14 +206,12 @@ fit <- nlmixr(model, data, est = "focei",
 fit_saem <- nlmixr(model, data, est = "saem",
                    control = saemControl(nBurn = 500, nEm = 1000))
 
-fit_focei <- nlmixr(model, data, est = "focei",
-                    control = foceiControl(inits = fit_saem))
+fit_focei <- nlmixr(fit_saem, est = "focei")  # starts from the SAEM estimates
 
-# 3. Relax tolerance
+# 3. Relax convergence criteria
 fit <- nlmixr(model, data, est = "focei",
               control = foceiControl(
-                tolerance = 1e-4,  # Less strict
-                outerTol = 1e-3
+                sigdig = 2  # less strict than the default 3
               ))
 
 # 4. Check if actually converged
@@ -269,8 +266,7 @@ fit_simple <- nlmixr(simple_model, data, est = "saem")
 # If FOCEI:
 # 1. Start from SAEM
 fit_saem <- nlmixr(model, data, est = "saem")
-fit_focei <- nlmixr(model, data, est = "focei",
-                    control = foceiControl(inits = fit_saem))
+fit_focei <- nlmixr(fit_saem, est = "focei")  # starts from the SAEM estimates
 
 # 2. Use different optimization
 fit <- nlmixr(model, data, est = "focei",
@@ -421,7 +417,7 @@ bootstrap_fit <- function(data_boot) {
          control = foceiControl(
            print = 0,
            maxOuterIterations = 500,
-           tolerance = 1e-4  # More lenient
+           sigdig = 2  # more lenient than the default 3
          ))
 }
 
@@ -429,8 +425,8 @@ bootstrap_fit <- function(data_boot) {
 bootstrap_fit <- function(data_boot) {
   fit_saem <- nlmixr(model, data_boot, est = "saem",
                      control = saemControl(print = 0))
-  nlmixr(model, data_boot, est = "focei",
-         control = foceiControl(inits = fit_saem, print = 0))
+  nlmixr(fit_saem, est = "focei",
+         control = foceiControl(print = 0))
 }
 
 # 4. Check for influential subjects
@@ -556,8 +552,13 @@ df <- n_params_complex - n_params_simple
 # Fixed effects + random effects + residual error
 
 # 3. Check OFV calculation
-# Some methods use different OFV definitions
-fit1$objf  # -2 * log-likelihood
+# OFVs are only comparable when both fits used the same likelihood
+# approximation (e.g. both FOCEi). SAEM's default OFV is computed by
+# Gaussian quadrature; put it on the FOCEi objective first
+fit1$ofvType  # e.g. "focei" or "gauss3_1.6"
+fit2$ofvType
+fit1 <- setOfv(fit1, "focei")  # only if the types differ (e.g. a SAEM fit)
+fit1$objf  # -2 * log-likelihood (without the n*log(2*pi) constant)
 fit2$objf
 
 delta_ofv <- fit1$objf - fit2$objf

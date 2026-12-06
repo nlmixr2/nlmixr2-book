@@ -1,12 +1,12 @@
 # Model Comparison and Selection {#sec-model-comparison}
 
-@sec-model-evaluation established that the covariate model passes a battery of evaluation checks — bootstrap-stable parameters, acceptable external predictive error, and posterior predictive checks on AUC and trough concentration. What it left open is the prior question that evaluation cannot settle: of all the plausible models considered during development, which should be carried forward? Model selection is the process of making that choice in a principled and reproducible way, using criteria that balance goodness of fit against model complexity.
+@sec-model-evaluation established that the covariate model passes a battery of evaluation checks — bootstrap, SIR and likelihood-profile intervals for its parameters, external predictive error, and posterior predictive checks on AUC and $C_\text{max}$. What it left open is the prior question that evaluation cannot settle: of all the plausible models considered during development, which should be carried forward? Model selection is the process of making that choice in a principled and reproducible way, using criteria that balance goodness of fit against model complexity.
 
-This chapter covers the two main branches of the problem. For nested models — where one model is a restricted version of another — the likelihood ratio test (LRT) provides a formal hypothesis test with known asymptotic properties. For non-nested models, or when a complexity-penalised summary of fit is needed across many candidates simultaneously, the Akaike and Bayesian information criteria (AIC and BIC) can be compared across any models estimated from the same data. A third approach, stochastic simulation and estimation (SSE), addresses a different question entirely: not which model fits the observed data better, but how reliably a planned comparison would succeed under a given study design. Throughout, `fit_base` refers to the warfarin one-compartment model without covariates, `fit_warf_wt` to the covariate model with an allometric weight effect on clearance, and `warf` to the concentration observation dataset from @sec-covariate-modeling.
+This chapter covers the two main branches of the problem. For nested models — where one model is a restricted version of another — the likelihood ratio test (LRT) provides a formal hypothesis test with known asymptotic properties. For non-nested models, or when a complexity-penalised summary of fit is needed across many candidates simultaneously, the Akaike and Bayesian information criteria (AIC and BIC) can be compared across any models estimated from the same data. A third approach, stochastic simulation and estimation (SSE), addresses a different question entirely: not which model fits the observed data better, but how reliably a planned comparison would succeed under a given study design. Throughout, `fit_warf_base` refers to the warfarin one-compartment model without covariates, `fit_warf_wt` to the covariate model with a power function of weight on clearance, and `warf` to the concentration observation dataset from @sec-covariate-modeling.
 
 ## Nested and Non-Nested Models {#sec-model-types-comparison}
 
-Two models are nested when one can be obtained from the other by fixing one or more parameters to specific values — most commonly zero. The allometric weight model and the base model are nested: setting `dCLdWT = 0` in the covariate model recovers the base model exactly. Similarly, a two-compartment model is nested within a three-compartment model by setting the additional inter-compartmental clearance to zero, and a diagonal omega matrix is nested within a full block matrix by fixing all off-diagonal elements to zero. Nesting creates a natural test statistic: if the more complex model is not a meaningful improvement, the parameter being freed from its fixed value should estimate close to that value, and the reduction in objective function should be small relative to what is expected by chance.
+Two models are nested when one can be obtained from the other by fixing one or more parameters to specific values — most commonly zero. The weight model and the base model are nested: setting `dCLdWT = 0` in the covariate model recovers the base model exactly. Similarly, a two-compartment model is nested within a three-compartment model by setting the additional inter-compartmental clearance to zero, and a diagonal omega matrix is nested within a full block matrix by fixing all off-diagonal elements to zero. Nesting creates a natural test statistic: if the more complex model is not a meaningful improvement, the parameter being freed from its fixed value should estimate close to that value, and the reduction in objective function should be small relative to what is expected by chance.
 
 Models that cannot be obtained from each other by parameter fixing are non-nested. A one-compartment model with Michaelis-Menten elimination and a two-compartment model with linear elimination have different structural forms; neither is a special case of the other. Comparing these models requires a criterion that evaluates each model's fit relative to its own complexity without assuming a common unrestricted alternative.
 
@@ -20,19 +20,19 @@ $$\Delta\text{OFV} = \text{OFV}_\text{simple} - \text{OFV}_\text{complex}$$
 
 This quantity is non-negative when both models are correctly estimated, because the more complex model has at least as much freedom to fit the data. Under the null hypothesis, $\Delta\text{OFV}$ follows a $\chi^2$ distribution with degrees of freedom equal to the number of parameters being freed. The null is rejected — and the more complex model preferred — when $\Delta\text{OFV}$ exceeds the critical value $\chi^2_{\alpha, \text{df}}$. At $\alpha = 0.05$, the critical values are 3.84 for one degree of freedom, 5.99 for two, 7.81 for three, and 11.07 for five.
 
-For the warfarin covariate model, the base and covariate models differ by one parameter (`dCLdWT`), so the critical value is 3.84. The test reduces to asking whether the objective function dropped by more than 3.84 when the weight effect was added — the same test reported in @sec-covariate-modeling, where the observed reduction was approximately 15 OFV units.
+For the warfarin covariate model, the base and covariate models differ by one parameter (`dCLdWT`), so the critical value is 3.84. The test reduces to asking whether the objective function dropped by more than 3.84 when the weight effect was added — the same test reported in @sec-covariate-modeling, where the observed reduction was 5.87 OFV units.
 
 ### Implementation
 
 Extracting the LRT comparison from two nlmixr2 fits is straightforward. The OFV is available as `$objf` on any fitted model object:
 
 ``` r
-delta_ofv <- fit_base$objf - fit_warf_wt$objf
+delta_ofv <- fit_warf_base$objf - fit_warf_wt$objf
 df        <- 1
 p_value   <- pchisq(delta_ofv, df = df, lower.tail = FALSE)
 
 data.frame(
-  OFV_base  = fit_base$objf,
+  OFV_base  = fit_warf_base$objf,
   OFV_cov   = fit_warf_wt$objf,
   delta_OFV = delta_ofv,
   df        = df,
@@ -40,7 +40,7 @@ data.frame(
 )
 ```
 
-The result places the earlier covariate test in the broader model comparison framework: a $\Delta\text{OFV}$ far above 3.84 provides strong statistical support for the weight effect, while the clinical relevance assessment in @sec-covariate-modeling confirmed that the magnitude of the effect is practically meaningful for dosing.
+For the warfarin models this gives $\Delta\text{OFV} = 423.65 - 417.79 = 5.87$ and $p = 0.015$. The result places the earlier covariate test in the broader model comparison framework. A $\Delta\text{OFV}$ of 5.87 clears the 3.84 critical value at $\alpha = 0.05$ but not the 6.63 critical value at $\alpha = 0.01$, which is why the stepwise search in @sec-covariate-modeling dropped the effect at its backward elimination step. The forest plot there also placed the effect within the conventional 0.80–1.25 no-effect range over the observed weights. The weight effect is statistically supported, but only modestly, and it is not clinically important in this population.
 
 The test generalises to any nested comparison. For a structural comparison of one against two compartments — where the additional parameters are inter-compartmental clearance $Q$ and peripheral volume $V_2$ — the degrees of freedom are 2:
 
@@ -67,37 +67,50 @@ The chi-square approximation is asymptotic and can be anti-conservative — prod
 
 The Akaike information criterion provides a principled basis for comparing non-nested models, or for penalising complexity when many nested candidates are ranked simultaneously. It is derived from information theory as an estimator of the expected Kullback–Leibler divergence between the model and the true data-generating process [@akaike_1974]:
 
-$$\text{AIC} = \text{OFV} + 2p$$
+$$\text{AIC} = -2\log L + 2p$$
 
-where $p$ is the number of estimated parameters. The $2p$ penalty discourages overfitting by charging each additional parameter a cost of two OFV units. The model with the lowest AIC is preferred; only differences in AIC are interpretable, not absolute values. A $\Delta\text{AIC}$ of less than two between two models indicates substantial support for both; differences between two and seven constitute moderate evidence for the lower-AIC model; differences above ten are strong evidence [@burnham_model_2002].
+where $\log L$ is the maximised log-likelihood and $p$ is the number of estimated parameters. The $2p$ penalty discourages overfitting by charging each additional parameter a cost of two OFV units. The model with the lowest AIC is preferred; only differences in AIC are interpretable, not absolute values. A $\Delta\text{AIC}$ of less than two between two models indicates substantial support for both; differences between two and seven constitute moderate evidence for the lower-AIC model; differences above ten are strong evidence [@burnham_model_2002].
 
 Because the two warfarin models differ by exactly one parameter, the LRT and AIC agree on direction whenever $\Delta\text{OFV}$ exceeds 3.84 (which implies $\Delta\text{AIC} = \Delta\text{OFV} - 2 > 1.84$). The two approaches can diverge when comparing models that differ by more parameters: the AIC penalty scales linearly with the number of parameters, while the LRT's critical value grows more slowly, meaning AIC can favour a more parsimonious model in high-dimensional comparisons where the LRT would still reject the simpler model.
 
-`AIC()` applied to an nlmixr2 fit object computes $\text{OFV} + 2p$ directly:
+`AIC()`, `BIC()`, `logLik()` and `nobs()` all work on nlmixr2 fit objects, and `fit$objDf` tabulates the OFV, AIC, BIC and log-likelihood together. nlmixr2's OFV, like NONMEM's, omits the constant $n \log(2\pi)$ from $-2\log L$, while `AIC()` and `BIC()` include it. For the 251 warfarin observations, `AIC()` is therefore $\text{OFV} + 461.3 + 2p$ rather than $\text{OFV} + 2p$. The constant is the same for every model fitted to the same data, so it cancels in $\Delta\text{AIC}$; only the absolute values are affected.
+
+The number of estimated parameters, including the omega and residual error parameters, is the `df` attribute of `logLik()`. `length(fit$parFixed)` counts the columns of the parameter table, not the parameters:
 
 ``` r
+library(dplyr)
+
+npar <- function(fit) attr(logLik(fit), "df")
+
 comparison <- data.frame(
   Model = c("Base", "Weight on CL"),
-  OFV   = c(fit_base$objf, fit_warf_wt$objf),
-  nPar  = c(length(fit_base$parFixed),  length(fit_warf_wt$parFixed)),
-  AIC   = c(AIC(fit_base), AIC(fit_warf_wt))
+  OFV   = c(fit_warf_base$objf, fit_warf_wt$objf),
+  nPar  = c(npar(fit_warf_base), npar(fit_warf_wt)),
+  AIC   = c(AIC(fit_warf_base), AIC(fit_warf_wt)),
+  BIC   = c(BIC(fit_warf_base), BIC(fit_warf_wt))
 ) |>
-  mutate(deltaAIC = AIC - min(AIC))
+  mutate(deltaAIC = AIC - min(AIC),
+         deltaBIC = BIC - min(BIC))
 ```
+
+| Model | OFV | nPar | AIC | BIC | $\Delta$AIC | $\Delta$BIC |
+|---|---|---|---|---|---|---|
+| Base | 423.65 | 8 | 900.96 | 929.17 | 3.87 | 0.34 |
+| Weight on CL | 417.79 | 9 | 897.09 | 928.82 | 0 | 0 |
 
 ### Bayesian Information Criterion
 
 The Bayesian information criterion applies a stronger complexity penalty that grows with sample size [@schwarz_1978]:
 
-$$\text{BIC} = \text{OFV} + p \cdot \log(n)$$
+$$\text{BIC} = -2\log L + p \cdot \log(n)$$
 
-where $n$ is the number of observations. For pharmacokinetic data, $n$ is typically the count of concentration observations, excluding dosing records. Because $\log(n) > 2$ whenever $n > 7.4$, BIC penalises additional parameters more heavily than AIC in all practical datasets. The asymptotic justification for BIC differs from AIC: whereas AIC minimises expected prediction error, BIC is consistent for model selection — as sample size grows, BIC selects the true model with probability approaching 1, provided the true model is among the candidates. In finite samples, this translates into greater parsimony.
+where $n$ is the number of observations. For pharmacokinetic data, $n$ is the count of concentration observations, excluding dosing records; `nobs(fit)` returns the value nlmixr2 uses. Because $\log(n) > 2$ whenever $n > 7.4$, BIC penalises additional parameters more heavily than AIC in all practical datasets. The asymptotic justification for BIC differs from AIC: whereas AIC minimises expected prediction error, BIC is consistent for model selection — as sample size grows, BIC selects the true model with probability approaching 1, provided the true model is among the candidates. In finite samples, this translates into greater parsimony.
 
-For a population pharmacokinetic study with 32 subjects and approximately five to eight observations per subject, $n \approx 160$ and $\log(n) \approx 5.1$. The BIC penalty per parameter is therefore about 2.5 times the AIC penalty, requiring an OFV reduction of 5.1 to justify an additional parameter under BIC, compared with only 2 under AIC.
+The warfarin data have 32 subjects and 251 concentration observations, so $\log(n) = 5.53$. The BIC penalty per parameter is therefore about 2.8 times the AIC penalty. An additional parameter needs an OFV reduction of 5.53 to be justified under BIC, compared with only 2 under AIC. For mixed-effects models it is debatable whether $n$ should count observations or subjects, because the effective sample size lies somewhere between the two. Counting observations is the convention in nlmixr2 and NONMEM-based tools.
 
 ### When the Two Criteria Disagree
 
-AIC and BIC agree when a model is clearly better or clearly worse; they disagree in the intermediate zone where a modest OFV improvement from adding parameters falls between the two thresholds. In population pharmacokinetics, this pattern arises frequently with secondary compartments (a two-compartment model with only marginally biphasic data may reduce AIC but not BIC relative to a one-compartment model), with covariate effects explaining a modest fraction of between-subject variability, and with block omega structures where correlations are present but not large.
+AIC and BIC agree when a model is clearly better or clearly worse; they disagree in the intermediate zone where a modest OFV improvement from adding parameters falls between the two thresholds. The warfarin weight effect is close to this zone. Its OFV reduction of 5.87 is well above the AIC penalty of 2 ($\Delta\text{AIC} = 3.87$, moderate support), but only just above the BIC penalty of 5.53 ($\Delta\text{BIC} = 0.34$, essentially no preference). In population pharmacokinetics, this pattern arises frequently with secondary compartments (a two-compartment model with only marginally biphasic data may reduce AIC but not BIC relative to a one-compartment model), with covariate effects explaining a modest fraction of between-subject variability, and with block omega structures where correlations are present but not large.
 
 When the two criteria point in different directions, the decision should not rest on either criterion alone. Diagnostics — VPC, CWRES patterns, and parameter precision — should be examined for both candidates. If the diagnostics are similar, biological plausibility and the intended use of the model should determine the choice. A model used primarily for simulation-based dose optimisation may reasonably favour AIC; a model intended to support a mechanistic claim about covariate structure may appropriately apply the more conservative BIC threshold.
 
@@ -109,11 +122,11 @@ Model selection in practice is rarely a single pairwise comparison. A typical po
 
 The base model — the structural and stochastic model without covariates — is developed first. The structural comparison is typically driven by visual inspection of concentration-time profiles and confirmed by LRT or AIC. A log-scale spaghetti plot is the most direct diagnostic: if individual profiles show a single exponential decline, a one-compartment model is supported; if distinct fast and slow phases are visible, particularly in intravenous data, two or more compartments are warranted. In either case, the formal LRT result is usually confirmatory rather than decisive — when the data clearly show biphasic kinetics, the two-compartment model will produce a $\Delta\text{OFV}$ far above any reasonable critical value; when the profiles are equivocal, the $\Delta\text{OFV}$ will be borderline and diagnostics and parameter precision will carry more weight than the test statistic alone.
 
-For the warfarin data, single-phase terminal decline on the log scale supports a one-compartment structure. The residual error model is chosen by examining CWRES plotted against population predictions: constant scatter across the range of predicted concentrations is consistent with proportional or combined error; an upward fan indicates that additive error is inadequate at high concentrations. For the warfarin dataset, where concentrations span roughly one order of magnitude, the difference between a proportional and a combined error model is small and can reasonably be decided by AIC.
+For the warfarin data, single-phase terminal decline on the log scale supports a one-compartment structure. The residual error model is chosen by examining CWRES plotted against population predictions. CWRES are already scaled by the assumed error model, so constant scatter across the range of predicted concentrations means that the error model is adequate. If an additive model gives a fan that widens at high concentrations, the error model needs a proportional component. For the warfarin dataset, where concentrations span roughly one order of magnitude, the difference between a proportional and a combined error model is small and can reasonably be decided by AIC.
 
 ### Covariate Selection
 
-Covariate selection builds from the base model by adding covariates one at a time in a forward inclusion step and then removing them in a backward elimination step. The threshold for forward inclusion is typically $\Delta\text{OFV} > 3.84$ ($\alpha = 0.05$, one degree of freedom); the threshold for backward elimination is typically $\Delta\text{OFV} > 6.63$ ($\alpha = 0.01$), a more stringent requirement that protects against removing a covariate retained for good reason in the forward step. The full stepwise procedure is described in @sec-covariate-modeling.
+Covariate selection builds from the base model by adding covariates one at a time in a forward inclusion step and then removing them in a backward elimination step. The threshold for forward inclusion is typically $\Delta\text{OFV} > 3.84$ ($\alpha = 0.05$, one degree of freedom); the threshold for backward elimination is typically $\Delta\text{OFV} > 6.63$ ($\alpha = 0.01$). This more stringent requirement guards against keeping covariates that entered in the forward step by chance, because the lenient forward threshold, applied over many tests, admits some false positives. The full stepwise procedure is described in @sec-covariate-modeling.
 
 When many covariates are screened simultaneously, the multiple testing problem is real: the expected number of spurious inclusions grows with the number of tests. This is a reason to restrict forward selection to pre-specified, biologically plausible covariate-parameter relationships rather than exhaustive screening. A weight effect on clearance is a defensible a priori hypothesis for most drugs; a weight effect on absorption rate constant in an oral drug with rapid, complete absorption is less so. Restricting the covariate search to plausible relationships reduces both the number of tests and the chance that the selection process capitalises on chance associations in the data.
 
@@ -124,11 +137,11 @@ Throughout model development, a model selection table serves as the primary docu
 ``` r
 model_table <- data.frame(
   Model = c("Base (1-cpt)", "2-cpt", "Base + WT on CL", "Base + WT on CL/V"),
-  OFV   = c(fit_base$objf, fit_2cpt$objf,
+  OFV   = c(fit_warf_base$objf, fit_2cpt$objf,
             fit_warf_wt$objf, fit_wt_both$objf),
-  nPar  = c(length(fit_base$parFixed),   length(fit_2cpt$parFixed),
+  nPar  = c(length(fit_warf_base$parFixed),   length(fit_2cpt$parFixed),
             length(fit_warf_wt$parFixed), length(fit_wt_both$parFixed)),
-  AIC   = c(AIC(fit_base), AIC(fit_2cpt),
+  AIC   = c(AIC(fit_warf_base), AIC(fit_2cpt),
             AIC(fit_warf_wt), AIC(fit_wt_both))
 ) |>
   mutate(
@@ -149,15 +162,15 @@ Parameter precision is a critical complement to the LRT when comparing structura
 
 ### Error Model Selection
 
-The residual error model shapes how the model handles the relationship between prediction magnitude and measurement scatter, and is best selected by the combination of AIC and the CWRES-versus-PRED diagnostic. Purely additive error produces constant scatter across predictions; proportional error produces a fan pattern that widens with PRED; combined error produces relatively uniform scatter because the additive component dominates at low concentrations and the proportional component at high concentrations.
+The residual error model shapes how the model handles the relationship between prediction magnitude and measurement scatter, and is best selected by the combination of AIC and the CWRES-versus-PRED diagnostic. In raw residuals ($\text{DV} - \text{PRED}$), additive error gives constant scatter across predictions. Proportional error gives a fan that widens with PRED. Combined error gives a floor of constant scatter at low concentrations, where the additive component dominates, and a widening fan at high concentrations, where the proportional component dominates. Under the correct error model, CWRES scatter is uniform across PRED.
 
-For drugs measured across a wide dynamic range — several orders of magnitude between the lowest and highest concentrations — proportional or combined error is almost always required. For drugs with a narrow concentration range, additive error may be adequate and the simpler parameterisation is preferable. The formal comparison is by AIC because additive, proportional, and combined error models are not always strictly nested in a form amenable to the LRT.
+For drugs measured across a wide dynamic range — several orders of magnitude between the lowest and highest concentrations — proportional or combined error is almost always required. For drugs with a narrow concentration range, additive error may be adequate and the simpler parameterisation is preferable. Additive and proportional error models are not nested in each other, so they are compared by AIC. Each is nested within the combined model, which reduces to it when the other standard deviation is fixed to zero. That null value lies on the boundary of the parameter space, so the LRT against the combined model uses the boundary-corrected critical value of 2.71 described above.
 
 ### Random Effects Structure
 
-Adding between-subject variability to a parameter and adding a covariance between two variance parameters are both nested comparisons against a model without those terms, but both involve boundary parameters. The boundary-corrected critical value of 2.71 applies when removing a variance term from a diagonal omega; the same logic applies when removing an off-diagonal covariance from a block omega, though the precise form of the boundary distribution depends on the constraint.
+Adding between-subject variability to a parameter and adding a covariance between two random effects are both nested comparisons against a model without those terms. They differ in whether the null value is on a boundary. A variance cannot be negative, so the boundary-corrected critical value of 2.71 applies when removing a variance term. A covariance of zero is an interior point, since the correlation can lie on either side of zero. Removing an off-diagonal covariance from a block omega therefore uses the standard $\chi^2_1$ critical value of 3.84, provided both variances are clearly non-zero.
 
-A useful supplementary check for covariance terms is the magnitude and sign of the estimated correlation. Adding a block omega term that returns a correlation near $\pm 1$ is a warning that the two parameters are not separately identifiable — the joint distribution is approaching a degenerate ridge where the individual parameters effectively collapse to one. In this situation a re-parameterisation (fixing the correlation to an assumed value, or replacing the two correlated parameters with a single effective parameter) is preferable to reporting an apparently significant but numerically unstable covariance. Conversely, a modest correlation — say, $|r| < 0.3$ — that does not achieve the boundary-corrected critical value is a candidate for removal from the omega structure, yielding a simpler model with equivalent fit.
+A useful supplementary check for covariance terms is the magnitude and sign of the estimated correlation. Adding a block omega term that returns a correlation near $\pm 1$ is a warning that the two parameters are not separately identifiable — the joint distribution is approaching a degenerate ridge where the individual parameters effectively collapse to one. In this situation a re-parameterisation (fixing the correlation to an assumed value, or replacing the two correlated parameters with a single effective parameter) is preferable to reporting an apparently significant but numerically unstable covariance. Conversely, a modest correlation — say, $|r| < 0.3$ — that does not reach the critical value is a candidate for removal from the omega structure, yielding a simpler model with equivalent fit.
 
 ## Model Uncertainty and Averaging {#sec-model-averaging}
 
@@ -183,7 +196,7 @@ Model averaging is most useful when two competing structural hypotheses have nea
 
 Likelihood ratio tests and information criteria both evaluate model performance on the observed data. Stochastic simulation and estimation (SSE) takes a different approach: it asks how a model comparison would fare across many hypothetical datasets generated under a known true model. The result is an empirical assessment of statistical power — the probability of correctly detecting a real difference between a simpler and a more complex model — along with bias and precision summaries for each parameter estimate across the simulated datasets.
 
-SSE is implemented in PsN's `sse` tool and is most commonly used when the sample size, sampling schedule, or number of subjects for a planned study is still being determined. Rather than relying on asymptotic theory to predict power, SSE generates it directly from simulation. The approach is also used to check whether model parameters can be recovered reliably under a given design, and to compare the relative performance of competing models on simulated data where the true parameter values are known.
+SSE is implemented in PsN's `sse` tool for NONMEM and, natively for nlmixr2, in the nlmixr2sse package. It is most commonly used when the sample size, sampling schedule, or number of subjects for a planned study is still being determined. Rather than relying on asymptotic theory to predict power, SSE generates it directly from simulation. The approach is also used to check whether model parameters can be recovered reliably under a given design, and to compare the relative performance of competing models on simulated data where the true parameter values are known.
 
 ### The SSE Algorithm
 
@@ -193,7 +206,7 @@ SSE operates in three phases.
 
 **Phase 2 — Estimation.** Each of the $N$ simulated datasets is used for model fitting. By default, the simulation model itself is re-estimated on each dataset, producing $N$ sets of parameter estimates and objective function values. When alternative models are specified, each is also fitted to every simulated dataset, yielding $N \times M$ estimation runs in total where $M$ is the total number of models. The objective function values and parameter estimates from all runs are collected in a raw results file.
 
-**Phase 3 — Statistical analysis.** PsN computes summary statistics across the $N$ estimation runs for each model: bias (mean difference between estimated and true parameter values), root mean squared error, relative bias, and the skewness and kurtosis of each parameter's distribution across resamples. For model comparison, the distribution of $\Delta\text{OFV}$ values — the difference in objective function between the simulation model and each alternative — is the primary output. The fraction of simulated datasets for which $\Delta\text{OFV}$ exceeds the chi-square critical value is the empirical power estimate.
+**Phase 3 — Statistical analysis.** Summary statistics are computed across the $N$ estimation runs for each model: bias (mean difference between estimated and true parameter values), root mean squared error, relative bias, and the skewness and kurtosis of each parameter's distribution across resamples. For model comparison, the distribution of $\Delta\text{OFV}$ values — the difference in objective function between the simulation model and each alternative — is the primary output. The fraction of simulated datasets for which $\Delta\text{OFV}$ exceeds the chi-square critical value is the empirical power estimate.
 
 ### Power Estimation
 
@@ -205,9 +218,9 @@ Type I error can be verified by reversing the direction: simulating from the red
 
 ### Parametric Power Estimation
 
-Running a full SSE for each candidate sample size requires a separate set of $N$ simulations and estimations, which becomes computationally expensive when the goal is to map a complete power-versus-sample-size curve. Parametric power estimation (PPE) offers a shortcut: a single SSE run at one sample size is used to fit a parametric model to the $\Delta\text{OFV}$ distribution, and the fitted model is then extrapolated to predict power at other sample sizes without additional NONMEM runs [@ueckert_accelerating_2016].
+Running a full SSE for each candidate sample size requires a separate set of $N$ simulations and estimations, which becomes computationally expensive when the goal is to map a complete power-versus-sample-size curve. Parametric power estimation (PPE) offers a shortcut: a single SSE run at one sample size is used to fit a parametric model to the $\Delta\text{OFV}$ distribution, and the fitted model is then extrapolated to predict power at other sample sizes without additional estimation runs [@ueckert_accelerating_2016].
 
-PPE works because the $\Delta\text{OFV}$ distribution under the alternative hypothesis follows a non-central chi-square distribution, and the non-centrality parameter scales predictably with sample size. By estimating the non-centrality parameter from the observed $\Delta\text{OFV}$ distribution at one sample size, power at any other sample size can be predicted analytically. PsN's default SSE R-plot template performs the PPE calculations automatically when full and reduced model pairs are present in the results, generating a power curve with a shaded uncertainty band reflecting Monte Carlo noise from the finite number of simulated datasets.
+PPE works because the $\Delta\text{OFV}$ distribution under the alternative hypothesis follows a non-central chi-square distribution, and the non-centrality parameter scales predictably with sample size. By estimating the non-centrality parameter from the observed $\Delta\text{OFV}$ distribution at one sample size, power at any other sample size can be predicted analytically. PsN's default SSE R-plot template performs the PPE calculations automatically when full and reduced model pairs are present in the results. In nlmixr2sse, `ppeSummary()` and `plotSSEPpePower()` do the same. In both cases the power curve has a shaded uncertainty band reflecting Monte Carlo noise from the finite number of simulated datasets.
 
 A useful diagnostic accompanies PPE: the empirical cumulative distribution function (ECDF) of $\Delta\text{OFV}$ values is plotted against the 95% confidence band expected if the distributional assumptions of PPE are satisfied. If the ECDF lies within the band, the parametric extrapolation is justified; if it falls outside — particularly in the tails — the non-central chi-square model is a poor fit and the extrapolated power curve should not be trusted without additional SSE runs at the target sample sizes.
 
@@ -215,15 +228,15 @@ A useful diagnostic accompanies PPE: the empirical cumulative distribution funct
 
 By default, SSE simulates each dataset using the same fixed parameter values — the point estimates from the original fit. When parameter uncertainty is substantial, this can produce an over-optimistic picture of power, because all simulated datasets come from the same parameter vector rather than from a distribution of plausible vectors.
 
-SSE supports simulation with uncertainty through two mechanisms. The `rawres_input` option accepts a file of parameter vectors — for example, the output of a bootstrap run — and draws a different vector for each simulated dataset. Alternatively, specifying `$PRIOR NWPRI` or `$PRIOR TNPRI` in the NONMEM control stream causes NONMEM itself to draw parameter values from the prior distribution at each simulation. In both cases, the "true" values against which bias and RMSE are computed differ across simulated datasets rather than being a single constant, and PsN adjusts its statistical summaries accordingly. For a power assessment that accounts for uncertainty in the assumed parameter values, simulation with uncertainty from a bootstrap-derived raw results file is the most defensible approach.
+SSE supports simulation with uncertainty through two mechanisms. The `rawres_input` option accepts a file of parameter vectors — for example, the output of a bootstrap run — and draws a different vector for each simulated dataset. Alternatively, specifying `$PRIOR NWPRI` or `$PRIOR TNPRI` in the NONMEM control stream causes NONMEM itself to draw parameter values from the prior distribution at each simulation. In nlmixr2sse, `runSSEControl(parameterSource = "rawres", rawresInput = ...)` draws from bootstrap raw results in the same way. `parameterSource = "covariance"` draws thetas from the fit's covariance matrix and omegas from an inverse-Wishart distribution. nlmixr2sse has no equivalent of `$PRIOR`. In all cases, the "true" values against which bias and RMSE are computed differ across simulated datasets rather than being a single constant, and the statistical summaries take this into account. For a power assessment that accounts for uncertainty in the assumed parameter values, simulation with uncertainty from a bootstrap-derived raw results file is the most defensible approach.
 
 ### Outputs and Diagnostics
 
-SSE produces two summary files. `raw_results.csv` contains the full set of parameter estimates, objective function values, and termination status for every estimation run. `sse_results.csv` contains the cross-dataset summaries: mean, median, standard deviation, bias, relative bias, RMSE, skewness, and kurtosis for each parameter, plus the power estimate and related OFV statistics for each model comparison.
+PsN's SSE produces two summary files (nlmixr2sse writes files with the same names, plus `sse_summary.rds`). `raw_results.csv` contains the full set of parameter estimates, objective function values, and termination status for every estimation run. `sse_results.csv` contains the cross-dataset summaries: mean, median, standard deviation, bias, relative bias, RMSE, skewness, and kurtosis for each parameter, plus the power estimate and related OFV statistics for each model comparison.
 
 The parameter summaries in `sse_results.csv` serve as a model qualification check independent of the power question. If the bias for any key parameter exceeds 5–10% in relative terms, or if the RMSE is substantially larger than the RSE from the original fit, the model is poorly identified for the given design — parameters cannot be recovered reliably even when the model is correctly specified. This is distinct from a power failure: a model can have adequate power to detect a difference while still recovering individual parameter estimates with substantial imprecision, particularly when the test statistic is driven by the joint fit of all parameters rather than by any individual one.
 
-Run termination status should be reviewed before interpreting any summary statistics. Runs where minimisation failed or the objective function could not be read are excluded from the summaries, but a high proportion of failed runs — above roughly 10–20% — indicates that the model is unstable for the design being evaluated. The `out_filter` option restricts summaries to successful runs only; setting `out_filter=minimization_successful.eq.1` is a standard safeguard.
+Run termination status should be reviewed before interpreting any summary statistics. Runs where minimisation failed or the objective function could not be read are excluded from the summaries, but a high proportion of failed runs — above roughly 10–20% — indicates that the model is unstable for the design being evaluated. In PsN, the `out_filter` option restricts summaries to successful runs only; setting `out_filter=minimization_successful.eq.1` is a standard safeguard. nlmixr2sse reports the number of attempted, evaluable and excluded replicates for each comparison in `comparisonSummary()`.
 
 ### Comparison with Other Approaches
 
@@ -233,7 +246,51 @@ Bootstrap and SIR, described in @sec-model-evaluation, produce parameter uncerta
 
 ### Application in the nlmixr2 Ecosystem
 
-PsN's `sse` tool operates on NONMEM control streams and output files. For nlmixr2 users, the path into SSE is through `babelmixr2`, which translates an nlmixr2 model and its fitted estimates into a NONMEM control stream. Once the NONMEM representation is available, `sse` is invoked from the command line with the simulation model as input, specifying the number of samples (`-samples`), any alternative models (`-alternative_models`), and whether to apply simulation with uncertainty (`-rawres_input`).
+The nlmixr2sse package runs SSE directly on nlmixr2 fits. It simulates from the fitted model with rxode2 and re-estimates every model on each simulated dataset, in parallel. Each fit keeps the estimation method and control settings it was originally fitted with. The model to simulate from is the first argument. Other models to fit to the same simulated datasets are given with `sseModel()`, and the LRT comparisons to summarise are given with `sseComparison()`, where `"simulation"` refers to the simulation model. For the warfarin weight effect, the power of the 32-subject design is estimated by simulating from the weight model and fitting both models:
+
+``` r
+library(nlmixr2sse)
+
+sse_power <- runSSE(
+  fit_warf_wt,
+  alternativeModels = sseModel(fit_warf_base, label = "base"),
+  comparisons = sseComparison(full = "simulation", reduced = "base",
+                              df = 1, label = "WT on CL"),
+  samples = 200,
+  seed    = 2024,
+  control = runSSEControl(workers = 4, rxThreads = 1),
+  outputDir = "sse_power"
+)
+
+comparisonSummary(sse_power)
+ppeSummary(sse_power)
+plotSSEPpePower(sse_power)
+```
+
+As with `runBootstrap()`, `workers` sets the number of parallel R processes and `rxThreads` the rxode2 threads in each. Their product should not exceed the number of available cores. Results are written to `outputDir` as each replicate finishes, so an interrupted run can be resumed. Adding `restart = TRUE` starts it again from scratch.
+
+With 200 replicates, the LRT detected the weight effect in 123 (61.5%; 95% CI 54.4–68.3%). The PPE non-centrality parameter was 5.33 (95% CI 4.71–5.97), which predicts a power of 63.6% for 32 subjects and about 47 subjects for 80% power. The run took about 45 seconds on four workers. Even though the effect was detected in the observed data, a study of this size would miss it about 40% of the time. This is in line with the modest $\Delta\text{OFV}$ of 5.87.
+
+The type I error rate is checked by swapping the roles of the two models: simulate from the base model and test whether the weight model fits significantly better.
+
+``` r
+sse_t1 <- runSSE(
+  fit_warf_base,
+  alternativeModels = sseModel(fit_warf_wt, label = "wt"),
+  comparisons = sseComparison(full = "wt", reduced = "simulation",
+                              df = 1, label = "WT on CL (null)"),
+  samples = 200,
+  seed    = 2025,
+  control = runSSEControl(workers = 4, rxThreads = 1),
+  outputDir = "sse_type1"
+)
+
+comparisonSummary(sse_t1)
+```
+
+Here 12 of 200 replicates (6.0%; 95% CI 3.1–10.2%) exceeded 3.84, which is consistent with the nominal 5%. For this design the $\chi^2_1$ critical value can be used as is. `plotSSEParameterBias()` and `plotSSEParameterEstimates()` summarise parameter recovery. `plotSSEOfvDistribution()` and `plotSSEPpeDiagnostics()` show the $\Delta\text{OFV}$ distribution and the ECDF check on the PPE assumptions described above. `recomputeSSE()` re-derives the summaries from saved results with different comparisons or critical values, without refitting.
+
+PsN's `sse` tool remains an alternative for models that are also maintained in NONMEM. It operates on NONMEM control streams and output files. For nlmixr2 users, the path into SSE is through `babelmixr2`, which translates an nlmixr2 model and its fitted estimates into a NONMEM control stream. Once the NONMEM representation is available, `sse` is invoked from the command line with the simulation model as input, specifying the number of samples (`-samples`), any alternative models (`-alternative_models`), and whether to apply simulation with uncertainty (`-rawres_input`).
 
 The typical workflow for a prospective power analysis is: fit the full model in nlmixr2 using FOCEI or SAEM; translate the model and estimates to NONMEM format using `babelmixr2`, confirming that the NONMEM run reproduces the nlmixr2 objective function closely; prepare a reduced model file by fixing the parameter under investigation to zero or its null value; run `sse` specifying the full model as the simulation model and the reduced model as the alternative, with `-samples` set to at least 500 for stable power estimates; and finally read `sse_results.csv` back into R for any custom summaries. If the R-plot template is enabled with `-rplots=1`, the PPE power curve is generated automatically from the results.
 
@@ -243,7 +300,11 @@ The `raw_results.csv` file can be loaded into R with `read.csv()` and the per-re
 
 ### Comparing Models on Different Data
 
-The OFV is on a scale that depends on both the model and the data, so comparing OFV values from models fitted to different datasets — even slightly different versions of the same dataset — is invalid. This error arises most often when one analyst fits a model before a BLQ exclusion step is finalised, or when two nested models are fitted by different team members who apply slightly different filtering rules. A simple safeguard is to print `nrow(data)` and the number of non-missing observations at the start of each fitting step and confirm that these match across all models being compared.
+The OFV is on a scale that depends on both the model and the data, so comparing OFV values from models fitted to different datasets — even slightly different versions of the same dataset — is invalid. This error arises most often when one analyst fits a model before a BLQ exclusion step is finalised, or when two nested models are fitted by different team members who apply slightly different filtering rules. A simple safeguard is to check `nobs(fit)` (the number of observations) and `fit$nsub` (the number of subjects) for every fit being compared and confirm that they match.
+
+### Comparing Objective Functions Across Estimation Methods
+
+OFVs are comparable only when they were computed in the same way. FOCEi, FOCE, Laplace and FO each approximate the likelihood differently, so the OFV of a FOCEi fit cannot be compared with that of a FOCE fit of the same model, or with an FO fit. SAEM does not compute a likelihood while it estimates. The OFV that nlmixr2 reports for a SAEM fit is calculated afterwards by Gaussian quadrature, by default. `fit$objDf` shows the method in the row name, such as `gauss3_1.6`. For the theophylline one-compartment model, this gave 123.0 for a SAEM fit; the same fit re-evaluated by FOCEi gave 116.8. `fit$ofvType` gives the type of the active OFV. When models fitted with different methods must be compared, `setOfv(fit, "focei")` adds a FOCEi objective function to a SAEM fit and makes it the active one. `addCwres(fit)` does the same as a side effect, so a SAEM fit's OFV changes after CWRES are added. Even then, the comparison is between different parameter estimates evaluated under one approximation, not between two maximised likelihoods. It is better to fit all candidates with the same method.
 
 ### Over-Reliance on Statistical Significance
 

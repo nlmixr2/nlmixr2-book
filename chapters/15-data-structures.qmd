@@ -19,21 +19,21 @@ library(nlmixr2)
 head(theo_sd, 12)
 ```
 
-Every subject contributes multiple rows: one dose row followed by a series of observation rows. The dose row has a non-missing `AMT` and `EVID = 1`; the observation rows have `DV` values and `EVID = 0`.
+Every subject contributes multiple rows: one dose row followed by a series of observation rows. The dose row has a non-zero `AMT`; the observation rows have `DV` values and `EVID = 0`. The dose rows in `theo_sd` use `EVID = 101`, the `rxode2` code for a bolus into compartment 1; the NONMEM equivalent is `EVID = 1` with `CMT = 1`, and `nlmixr2` accepts either.
 
 ## Required Columns {#sec-required-columns}
 
-`nlmixr2` recognises columns by name (case-insensitive). The table below lists every column that `nlmixr2` uses; columns marked **Required** must be present.
+`nlmixr2` recognises columns by name (case-insensitive). The table below lists the standard columns. Strictly, `nlmixr2` insists only on `TIME` and `DV`, but a usable population dataset also needs `ID` and dosing information, so those are marked as required here too.
 
 | Column | Required | Type | Description |
 |------------------|------------------|------------------|-------------------|
-| `ID` | Yes | Integer / character | Subject identifier. Each unique value is treated as an independent individual. |
+| `ID` | Yes | Integer / character | Subject identifier. Each unique value is treated as an independent individual. Without it, all rows are treated as one subject. |
 | `TIME` | Yes | Numeric | Time of the event. Units are arbitrary but must be consistent within the dataset. |
-| `AMT` | Yes | Numeric | Dose amount on dosing records; `0` or `NA` on observation records. |
+| `AMT` | Yes | Numeric | Dose amount on dosing records; `0` or `NA` on observation records. Without any dose rows the model is fitted as if no drug was given. |
 | `DV` | Yes | Numeric | Observed dependent variable. `NA` (or any value) on dose records; the measurement on observation records. |
-| `EVID` | Yes | Integer | Event type code (see @sec-evid). |
+| `EVID` | No | Integer | Event type code (see @sec-evid). If absent, it is derived: rows with a non-zero `AMT` become doses and the rest observations. |
 | `MDV` | No | Integer (0/1) | Missing DV flag. `1` on dose records and any rows to exclude from the likelihood; `0` otherwise. Auto-derived from `EVID` if absent. |
-| `CMT` | No | Integer | Compartment number. Specifies where a dose is administered or where an observation is taken. Defaults to 1 for doses and 2 for observations when absent. |
+| `CMT` | No | Integer / character | Compartment number or name. Specifies where a dose is administered or where an observation is taken. When absent, doses go to the first compartment of the model. |
 | `RATE` | No | Numeric | Infusion rate (amount per time unit). `0` for bolus doses. Required only for zero-order infusion models. |
 | `ADDL` | No | Integer | Number of *additional* doses given at the same interval after the current record. |
 | `II` | No | Numeric | Interdose interval. Used with `ADDL` to expand repeated dosing. |
@@ -76,7 +76,7 @@ pk_model <- function() {
 }
 ```
 
-For this model, an oral dose goes into `depot` (CMT = 1), and observations of `cp` come from `central` (CMT = 2). If `CMT` is absent, `nlmixr2` places doses in compartment 1 and observations in compartment 2 — which is correct for the common one-compartment oral model but wrong for anything else.
+For this model, an oral dose goes into `depot` (CMT = 1). If `CMT` is absent, `nlmixr2` places every dose in compartment 1, which is right for an oral model whose depot is defined first but wrong for, say, an IV dose into `central` in this model. With a single observation line (`cp ~ ...`), observation rows are matched to it whatever their `CMT`; with several endpoints, `CMT` or `DVID` must identify which one each observation belongs to (@sec-multiple-endpoints).
 
 ::: callout-tip
 ## Named compartments
@@ -121,7 +121,7 @@ infusion_row <- data.frame(
 )
 ```
 
-Setting `RATE = -1` instructs `nlmixr2` to estimate the infusion duration as a model parameter (`D1`, `D2`, … for compartments 1, 2, …). Setting `RATE = -2` estimates the rate itself.
+Setting `RATE = -1` tells `nlmixr2` that the infusion rate is defined in the model, with `rate(cmt) = ...`; setting `RATE = -2` means the duration is defined in the model, with `dur(cmt) = ...`. Either can depend on estimated parameters. These are the `rxode2` equivalents of NONMEM's modelled `R1` and `D1`.
 
 ## Steady-State Records {#sec-steady-state}
 
@@ -209,14 +209,14 @@ pk_data |>
 **Common problems to look for:**
 
 -   `DV` is `NA` on observation records (`EVID = 0`) — those rows are silently excluded from the likelihood.
--   `AMT` is `NA` rather than `0` on observation records — this can cause solver failures.
 -   Duplicate `TIME` values for the same subject and `EVID` combination — typically a data merge error.
--   `TIME` values are not monotonically non-decreasing within each subject — `nlmixr2` requires sorted time.
+-   `TIME` values that go backwards within a subject. `nlmixr2` sorts records by `ID` and `TIME` itself, so an out-of-order row will not cause an error; it will be silently moved, which usually hides a data error.
 -   `CMT` values that do not correspond to any compartment in the model.
+-   Dose records without a `CMT`, in a model where the first compartment is not the dosing compartment.
 
 ## Covariates {#sec-data-covariates}
 
-Time-varying and time-constant covariates are added as extra columns. Time-constant covariates (sex, baseline weight) need only appear on one row per subject; `nlmixr2` carries the value forward. Time-varying covariates (weight collected at each visit) should appear on the row that corresponds to their measurement time with `EVID = 0` or (when not paired with an observation) `EVID = 2`.
+Time-varying and time-constant covariates are added as extra columns. `nlmixr2` fills missing (`NA`) covariate values within a subject from the nearest non-missing value, carrying it forward (and backward for rows before the first value). It is still safer to repeat time-constant covariates (sex, baseline weight) on every row: an `NA` that is meant to be filled looks the same as one that is a data error, and `rxode2` warns when a subject has only missing values for a covariate. Time-varying covariates (weight collected at each visit) should appear on the row that corresponds to their measurement time with `EVID = 0` or (when not paired with an observation) `EVID = 2`.
 
 Covariate column names are referenced by the same names in the `model()` block. `nlmixr2` maps them automatically.
 
@@ -253,10 +253,10 @@ pk_data <- pk_data |>
 
 Avoid branching code for describing categorical covariate effects inline inside the model block. Pre-computing indicator columns in the data makes the encoding explicit, independently verifiable, and consistent with the model specification convention used throughout this book (see @sec-covariates in @sec-model-specification and @sec-syntax-covariates in @sec-variability).
 
-::: callout-important
+::: callout-tip
 ## Sort your data
 
-`nlmixr2` requires each subject's records to be in ascending time order. Always sort by `ID` then `TIME` before passing data to `nlmixr()`.
+`nlmixr2` sorts records by `ID` and `TIME` before fitting, so an unsorted dataset will still fit. Sorting it yourself makes the data easier to check, and it means the order you inspect is the order `nlmixr2` uses.
 
 ```{r}
 #| eval: false
@@ -266,7 +266,7 @@ data_sorted <- data[order(data$ID, data$TIME), ]
 
 ## Censored Observations {#sec-censoring}
 
-Analytical assays have a lower limit of quantification (LLOQ) below which concentrations cannot be reliably measured. BLQ observations are common in PK studies, particularly at the tail of a concentration-time profile, and how they are handled has a material effect on parameter estimates. The approach to censoring used by nlmixr2, in which 7 methods (M1-M7) of varying levels of complexity are defined, was first proposed by Beal [@Beal2001], and is in ubiquitous use in pharmacometrics.
+Analytical assays have a lower limit of quantification (LLOQ) below which concentrations cannot be reliably measured. BLQ observations are common in PK studies, particularly at the tail of a concentration-time profile, and how they are handled has a material effect on parameter estimates. Beal [@Beal2001] defined seven methods (M1–M7) of varying complexity for handling BLQ data, and his classification is in ubiquitous use in pharmacometrics. Most of them are data manipulations done before fitting; `nlmixr2` implements the likelihood-based ones, M3 and M4, through the `CENS` and `LIMIT` columns.
 
 ### Naive Approaches and Their Problems
 
@@ -378,7 +378,7 @@ This dataset is used throughout Part III as the running example for fitting one-
 
 ## Summary
 
-`nlmixr2` expects data in NONMEM-style long format: one row per event, with `ID`, `TIME`, `DV`, `EVID`, and `AMT` as the core columns. EVID codes separate dose records (1) from observations (0); resets (3, 4) and steady-state initialisation (`SS = 1`) handle less common but important scenarios. Repeated dosing is expressed compactly with `ADDL` and `II` — `rxode2` expands the rows internally. Covariates must be carried on every row: repeat time-invariant values; for time-varying covariates provide a row at each change point and forward-fill gaps. Below-the-limit-of-quantification observations should be handled with the M3 method (`CENS = 1`, `DV = LLOQ`) rather than zero-substitution or deletion. The `theo_sd` dataset included with `nlmixr2` is a convenient reference for a correctly-formatted dataset.
+`nlmixr2` expects data in NONMEM-style long format: one row per event, with `ID`, `TIME`, `DV`, `EVID`, and `AMT` as the core columns. EVID codes separate dose records (1, or 101 in `rxode2`'s own coding) from observations (0); resets (3, 4) and steady-state initialisation (`SS = 1`) handle less common but important scenarios. Repeated dosing is expressed compactly with `ADDL` and `II` — `rxode2` expands the rows internally. Missing covariate values are filled from the nearest value within the subject, but it is safer to carry covariates on every row: repeat time-invariant values, and for time-varying covariates provide a row at each change point. Below-the-limit-of-quantification observations should be handled with the M3 method (`CENS = 1`, `DV = LLOQ`) rather than zero-substitution or deletion. The `theo_sd` dataset included with `nlmixr2` is a convenient reference for a correctly-formatted dataset.
 
 ## Next Steps
 

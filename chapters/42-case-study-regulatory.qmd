@@ -161,12 +161,12 @@ fit_base_saem <- nlmixr(base_model, pk_data, est = "saem",
                         ))
 
 # Refine with FOCEI for final estimates
-fit_base <- nlmixr(base_model, pk_data, est = "focei",
+# (passing the SAEM fit starts FOCEI from its estimates, with the same data)
+fit_base <- nlmixr(fit_base_saem, est = "focei",
                    control = foceiControl(
-                     inits = fit_base_saem,
                      print = 50,
                      maxOuterIterations = 500,
-                     tolerance = 1e-6
+                     sigdig = 4   # tighter convergence than the default 3
                    ))
 
 print(fit_base)
@@ -239,19 +239,17 @@ final_cov_model <- function() {
 fit_final <- nlmixr(final_cov_model, pk_data, est = "focei",
                     control = foceiControl(print = 50))
 
-# Compare models
+# Compare models (both fitted with FOCEI to the same data, so the
+# OFVs are on the same scale). The df attribute of logLik() counts
+# every estimated theta, omega and residual error parameter.
 model_comparison <- data.frame(
   Model = c("Base", "Final"),
   OFV = c(fit_base$objf, fit_final$objf),
-  N_params = c(
-    length(fit_base$parFixed) + sum(lower.tri(fit_base$omega, diag = TRUE)),
-    length(fit_final$parFixed) + sum(lower.tri(fit_final$omega, diag = TRUE))
-  )
+  N_params = c(attr(logLik(fit_base), "df"), attr(logLik(fit_final), "df")),
+  AIC = c(AIC(fit_base), AIC(fit_final)),
+  BIC = c(BIC(fit_base), BIC(fit_final))   # n = nobs(fit), the observations
 )
 
-model_comparison$AIC <- model_comparison$OFV + 2 * model_comparison$N_params
-model_comparison$BIC <- model_comparison$OFV +
-  log(length(unique(pk_data$ID))) * model_comparison$N_params
 model_comparison$dOFV <- model_comparison$OFV - min(model_comparison$OFV)
 
 print(model_comparison)

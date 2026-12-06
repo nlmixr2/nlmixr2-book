@@ -6,12 +6,18 @@ This chapter uses `xgxr`, a package developed by Novartis that provides PK/PD-sp
 
 ```{r}
 #| eval: true
+#| label: ch17-setup
+library(xgxr)       # PK/PD exploratory plotting helpers and case1_pkpd
+library(ggplot2)
+library(dplyr)
+library(pmxTools)   # dgr_table()
+
 xgx_theme_set()   # apply black-and-white PMx theme globally
 ```
 
 ## The Dataset
 
-`case1_pkpd` contains dosing records (EVID = 1, CMT = 1), PK concentration observations (EVID = 0, CMT = 2), and PD observations (EVID = 0, CMT ≥ 3) from a simulated oral multiple-dose study. Key columns include `LIDV` (the observed value), `NOMTIME` (nominal sampling time in hours), `TIME` (actual elapsed time), `DOSE` (nominal dose in mg), `TRTACT` (dose-group label), `CENS` (below-quantification-limit flag: 1 = censored), and `WEIGHTB` (baseline body weight in kg).
+`case1_pkpd` contains dosing records (EVID = 1, CMT = 1), PK concentration observations (EVID = 0, CMT = 2), and PD observations (EVID = 0, CMT = 3) from a simulated oral multiple-dose study. Key columns include `LIDV` (the observed value, with censored records holding the limit of quantification, 0.05 ng/mL), `NOMTIME` (nominal sampling time in hours), `TIME` (actual elapsed time), `DOSE` (nominal dose in mg), `TRTACT` (dose-group label), `CENS` (below-quantification-limit flag: 1 = censored), and `WEIGHTB` (baseline body weight in kg).
 
 The first step is to isolate the PK concentration observations from active dose groups, then create the ordered treatment-group factors and shared label variables used throughout all subsequent plots:
 
@@ -141,7 +147,7 @@ Common findings from a data map include: sparse late-phase PK sampling in lower-
 
 The first plot to produce is a mean concentration–time profile by dose group on a semi-logarithmic scale. A straight log-linear decline signals first-order elimination from a single compartment; a biphasic decline — rapid drop followed by a shallower terminal slope — is characteristic of a two-compartment model.
 
-`xgx_geom_ci()` plots the geometric mean and a 95% confidence interval in a single `ggplot2` layer, avoiding the need to pre-compute summary statistics. `xgx_scale_y_log10()` adds a log₁₀ y-axis with minor gridlines at every power of ten. `xgx_scale_x_time_units()` converts the numeric time column to labelled day or hour units on the axis without altering the underlying data. `xgx_annotate_status()` stamps the figure with a status watermark.
+`xgx_geom_ci()` plots the mean and a 95% confidence interval (t-based by default) in a single `ggplot2` layer, avoiding the need to pre-compute summary statistics. Because `ggplot2` computes statistics after transforming the axis, combining it with a log scale gives the geometric mean and a confidence interval on the log scale. `xgx_scale_y_log10()` is a log₁₀ y-axis with tick marks and labels better suited to concentration data than `scale_y_log10()`. `xgx_scale_x_time_units()` converts the numeric time column to labelled day or hour units on the axis without altering the underlying data. `xgx_annotate_status()` stamps the figure with a status watermark.
 
 ```{r}
 #| eval: true
@@ -270,19 +276,19 @@ Wide spread of individual dose-normalised lines within a dose group indicates hi
 
 ## Data Quality: Censored Observations
 
-Observations reported as below the lower limit of quantification (BLQ) are flagged with `CENS = 1` in standard NONMEM-compatible datasets. When these records are included in mean calculations they bias the mean downward, most severely in the late elimination phase at lower dose levels where BLQ concentrations cluster. Before modelling it is important to understand how much censoring is present and where it occurs.
+Observations reported as below the lower limit of quantification (BLQ) are flagged with `CENS = 1` in standard NONMEM-compatible datasets. In `case1_pkpd` they carry the LLOQ (0.05 ng/mL) as their value, and they are common: most of the 3 mg and 10 mg observations are BLQ. Neither simple way of summarising them is right. Excluding them biases the mean upward, because only the higher concentrations remain; including them at the LLOQ also overstates the true concentrations and flattens the terminal phase at the LLOQ. Both effects are most severe in the late elimination phase at lower dose levels, where BLQ observations cluster. Before modelling it is important to understand how much censoring is present and where it occurs.
 
-Comparing mean curves computed with and without censored records reveals the magnitude of the bias:
+Comparing mean curves computed with all records (BLQ at the LLOQ) and with censored records removed shows how much the summary depends on how they are handled:
 
 ```{r}
 #| eval: true
-pk_zoom_cens <- pk_zoom |>
-  mutate(blq = factor(ifelse(CENS == 1, "Including BLQ", "BLQ excluded"),
-                      levels = c("Including BLQ", "BLQ excluded"))) |>
-  bind_rows(pk_zoom |>
-              filter(CENS == 0) |>
-              mutate(blq = factor("BLQ excluded",
-                                  levels = c("Including BLQ", "BLQ excluded"))))
+blq_levels <- c("Including BLQ (at LLOQ)", "BLQ excluded")
+
+pk_zoom_cens <- bind_rows(
+  pk_zoom |> mutate(blq = "Including BLQ (at LLOQ)"),   # every record
+  pk_zoom |> filter(CENS == 0) |> mutate(blq = "BLQ excluded")
+) |>
+  mutate(blq = factor(blq, levels = blq_levels))
 
 ggplot(pk_zoom_cens,
        aes(x = PROFTIME, y = LIDV, group = DOSE, colour = TRTACT_high2low)) +
@@ -303,21 +309,22 @@ Where the two panels diverge substantially — particularly in the terminal phas
 
 Covariate relationships are most efficiently spotted during exploratory analysis rather than during stepwise covariate model building, where statistical thresholds can miss biologically meaningful effects or flag spurious ones. The starting point is a numerical summary of the covariate data itself — distributions, missing values, and group-level differences — before any graphical exploration of covariate–exposure relationships.
 
-`dgr_table()` from the `pmxTools` package produces a formatted demographics and covariates summary table from a one-row-per-subject dataset. Continuous variables are summarised with mean (or geometric mean), standard deviation, median, and range; variables with fewer unique values than the `cutoff` threshold are treated as categorical and summarised with counts and percentages. Passing a treatment or dose column as `by` produces separate columns per group, making between-group covariate balance immediately visible.
+`dgr_table()` from the `pmxTools` package produces a formatted demographics and covariates summary table from a one-row-per-subject dataset. `fields` is a named vector of column names and the labels to show for them. Continuous variables are summarised as mean (or geometric mean, the default), median in brackets, and range, with the number of missing values in braces when there are any; variables with no more unique values than the `cutoff` threshold (default 7) are treated as categorical and summarised with counts and percentages. Passing a treatment or dose column as `by` produces separate columns per group, making between-group covariate balance immediately visible. In `pmxTools` 1.7 the `by` column must be a character vector, not a factor or a number, and its columns appear in alphabetical order; padding the dose labels with spaces keeps them in dose order.
 
 ```{r}
 #| eval: true
-# Reduce to one row per subject at baseline
+# Reduce to one row per subject at baseline, with a character dose label
+# padded so that alphabetical order is dose order ("  3 mg", " 10 mg", ...)
 subject_data <- pk_data |>
   group_by(ID) |>
   slice(1) |>
-  ungroup()
+  ungroup() |>
+  mutate(dose_group = sprintf("%3d mg", DOSE))
 
 dgr_table(
   dat    = subject_data,
-  fields = c("WEIGHTB", "DOSE"),
-  names  = c("Baseline weight (kg)", "Dose (mg)"),
-  by     = "TRTACT_low2high",
+  fields = c(WEIGHTB = "Baseline weight (kg)"),
+  by     = "dose_group",
   idvar  = "ID",
   mtype  = "mean"
 )

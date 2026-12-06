@@ -128,6 +128,65 @@ install.packages("nlmixr2",
 
 This will automatically install all dependencies including `rxode2` (although not non-essential supplemental tools such as `xpose.nlmixr2` and `ggPMX`).
 
+### Step 5 (optional): Enable OpenMP for multithreaded solving {#sec-install-macos-openmp}
+
+`rxode2` solves the ODEs for different subjects in parallel, and the FOCEI family in `nlmixr2est` evaluates subjects in parallel, using OpenMP. Apple's `clang` does not ship with the OpenMP runtime, so the CRAN binary packages for macOS are built without it, and everything runs on a single thread. You can check this in R:
+
+``` r
+rxode2::getRxThreads(verbose = TRUE)
+#> ...
+#>   omp_get_max_threads()          1
+#>   rxode2 is using 1 threads with throttle==2. See ?setRxthreads.
+```
+
+If `rxode2` reports one thread on a multi-core Mac, everything still works, just more slowly for large simulations and fits. To get multithreading, install the OpenMP runtime and rebuild `rxode2` and `nlmixr2est` from source. The [rxode2 installation notes](https://nlmixr2.github.io/rxode2/) point to these steps, which follow the [R for macOS OpenMP instructions](https://mac.r-project.org/openmp/). Steps 2 and 3 (the Xcode Command Line Tools and gfortran) are prerequisites.
+
+1.  **Find your Apple clang version.** In Terminal:
+
+    ``` bash
+    clang --version
+    ```
+
+    Note the number in brackets, for example `clang-1700.0.13`.
+
+2.  **Install the matching OpenMP runtime.** Choose the `libomp` release that matches your Xcode version from the table at <https://mac.r-project.org/openmp/>. For example, 19.1.5 is for Xcode 16.3 and later (Apple clang 1700 or later), 17.0.6 for Xcode 16.0–16.2, and 16.0.4 for Xcode 15. Download it **in Terminal** rather than with a browser: macOS quarantines files downloaded by a browser and will refuse to load the library. For example, for Xcode 16.0–16.2:
+
+    ``` bash
+    curl -O https://mac.r-project.org/openmp/openmp-17.0.6-darwin20-Release.tar.gz
+    sudo tar fvxz openmp-17.0.6-darwin20-Release.tar.gz -C /
+    ```
+
+    This installs `libomp.dylib` into `/usr/local/lib` and the `omp.h` headers into `/usr/local/include`. Copy the exact file name for your version from the page, because the names differ slightly between releases. If your Apple clang is newer than any listed, use the newest release: 19.1.5 worked with Apple clang 21 (`clang-2100`) in our testing.
+
+3.  **Tell R to compile with OpenMP.** Create or edit `~/.R/Makevars` and add:
+
+    ``` make
+    CPPFLAGS += -Xclang -fopenmp
+    LDFLAGS += -lomp
+    ```
+
+4.  **Rebuild the packages from source.** Restart R, then:
+
+    ``` r
+    install.packages(c("rxode2", "nlmixr2est"), type = "source")
+    ```
+
+    Compiling these packages takes several minutes.
+
+5.  **Check the result.** Restart R and run `rxode2::getRxThreads(verbose = TRUE)` again. It should now report more than one thread (by default `rxode2` uses half of the available cores; see `?setRxThreads`). In our testing on an Apple Silicon Mac, a 4,000-subject simulation and a FOCEI fit of the theophylline model each ran about five times faster with nine threads than with one, with identical results.
+
+Some things to be aware of:
+
+-   This setup is experimental and not supported by Apple. If a package fails to compile, remove the two lines from `~/.R/Makevars` to return to the standard toolchain.
+-   `install.packages()` and `update.packages()` install binary packages by default on macOS, and a binary update replaces your OpenMP build with a single-threaded one. After updating `rxode2` or `nlmixr2est`, reinstall them with `type = "source"`.
+-   Recheck the `libomp` version and `~/.R/Makevars` after upgrading R, macOS or Xcode. A runtime built for an older Apple clang may not work with a newer one; Xcode 16.3 (Apple clang 1700) is incompatible with earlier runtimes.
+-   The CRAN build of R ships its own copy of `libomp.dylib` in its `lib` folder, and with the `-lomp` flag above the packages link against that copy (you can confirm with `otool -L` on the package's `.so` file). The runtime in `/usr/local/lib` mainly supplies the `omp.h` headers. Loading two different OpenMP runtimes into one R session can cause crashes, so do not replace `-lomp` with a direct path to `/usr/local/lib/libomp.dylib` unless you have a reason to.
+-   On a macOS release newer than your gfortran, compiling a package that contains Fortran code (`rxode2` does) can fail with `clang: error: invalid version number in '-mmacosx-version-min=...'`. This has nothing to do with OpenMP: gfortran cannot work out the macOS version and passes an invalid one to the assembler. Setting the deployment target to the macOS version your R was built for fixes it. Check `R.version$platform` (`aarch64-apple-darwin23` means macOS 14) and add the matching line to `~/.Renviron`, then restart R:
+
+    ``` bash
+    MACOSX_DEPLOYMENT_TARGET=14.0
+    ```
+
 ## Linux Installation {#sec-install-linux}
 
 ### Ubuntu/Debian

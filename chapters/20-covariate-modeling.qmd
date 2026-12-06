@@ -4,7 +4,7 @@ Population pharmacokinetic and pharmacodynamic models describe a typical individ
 
 The goals of covariate analysis are intertwined but distinct. Mechanistic understanding motivates inclusion of body weight on clearance or renal function on renally eliminated compounds; these relationships are anticipated from physiology and serve to confirm and quantify what is already suspected. Empirical discovery motivates screening a broader set of candidate covariates against the random-effect residuals to identify unexpected relationships. And dosing guidance motivates translating any confirmed covariate effect into a recommendation — either that standard dosing applies across the population, or that adjustment is warranted for a specific subgroup.
 
-This chapter covers how to specify covariate relationships in the nlmixr2 model language, how to identify candidates through exploratory analysis of empirical Bayes estimates, how to test them formally using the likelihood ratio test within a stepwise covariate modelling (SCM) framework, and how to evaluate both the statistical and clinical significance of confirmed effects. Full random effects modelling (FREM), an alternative to stepwise selection, is described conceptually; it is not currently implemented in nlmixr2, though it can be accessed through babelmixr2 for NONMEM-based estimation.
+This chapter covers how to specify covariate relationships in the nlmixr2 model language, how to identify candidates through exploratory analysis of empirical Bayes estimates, how to test them formally using the likelihood ratio test within a stepwise covariate modelling (SCM) framework, and how to evaluate both the statistical and clinical significance of confirmed effects. Two alternatives to stepwise selection are also covered: automatic covariate selection during estimation with the variational autoencoder method (`est = "vae"`), and full random effects modelling (FREM), which is being implemented for nlmixr2 in the nlmixr2frem package.
 
 ::: callout-note
 ## Shrinkage and Covariate Analysis
@@ -74,14 +74,14 @@ With `dCLdCRCL` negative, this gives a downward shift in CL for subjects with CR
 
 ### Categorical Covariates
 
-Categorical covariates enter the model as 0/1 indicator columns. The preferred approach is to create these columns in the dataset before model fitting rather than embedding boolean expressions inside the model body. This keeps the model code concise, is mu-referencing compatible, and is consistent with the way the automated SCM in `nlmixr2extra` handles categorical covariates.
+Categorical covariates enter the model as 0/1 indicator columns. The preferred approach is to create these columns in the dataset before model fitting rather than embedding boolean expressions inside the model body. This keeps the model code concise, is mu-referencing compatible, and is consistent with the way the automated SCM in `nlmixr2scm` handles categorical covariates.
 
 **Creating indicator columns.** One category is chosen as the reference; a separate column is added for each remaining level, taking the value 1 for subjects in that group and 0 otherwise. The reference level is typically the most frequent group in the study population:
 
 ``` r
-# sex is 1 = male, 2 = female in the warfarin data
-# Males are more frequent, so male = reference; create sex_female indicator
-warf$sex_female <- as.integer(warf$sex == 2)
+# sex is a factor ("female", "male") in the warfarin data
+# Males are more frequent (27 of 32), so male = reference
+warf$sex_female <- as.integer(warf$sex == "female")
 ```
 
 The model then references the pre-built column directly. The indicator multiplied by its theta is additive inside `exp()`, which makes the expression mu-referenced:
@@ -95,7 +95,7 @@ fit_warf_sex <- nlmixr(warf_sex_v, warf, est = "focei",
                        control = foceiControl(print = 0))
 ```
 
-The estimate $\hat\theta = -0.2$ implies $\exp(-0.2) \approx 0.82$: females have 82% of the male reference volume. When `sex_female` is 0 (males), the term vanishes and `tv` retains its interpretation as the log-volume of the reference group.
+An estimate of $\hat\theta = -0.2$ would imply $\exp(-0.2) \approx 0.82$: females have 82% of the male reference volume. When `sex_female` is 0 (males), the term vanishes and `tv` retains its interpretation as the log-volume of the reference group.
 
 **Multi-level categorical covariates.** With three or more categories, one indicator column is created per non-reference level. Each column is then an independent additive term inside `exp()`:
 
@@ -133,7 +133,14 @@ Before formally testing covariates in the model, examining the distribution of e
 
 The examples in this section and the sections that follow use the warfarin dataset from `nlmixr2data`. The base model is a one-compartment oral model with combined additive and proportional residual error. It is fitted once here and reused throughout the chapter.
 
-``` r
+```{r}
+#| label: warf-base-fit
+#| message: false
+#| warning: false
+library(nlmixr2)
+library(ggPMX)
+library(ggplot2)
+
 warf <- subset(nlmixr2data::warfarin, dvid=="cp")  # PK data only
 
 base_warf <- function() {
@@ -189,7 +196,8 @@ p2 <- ggplot(eta_cov, aes(x = age, y = eta.cl)) +
 
 # Categorical covariate: boxplot by group
 p3 <- ggplot(eta_cov,
-             aes(x = factor(sex, labels = c("Male", "Female")),
+             aes(x = factor(sex, levels = c("male", "female"),
+                            labels = c("Male", "Female")),
                  y = eta.cl)) +
   geom_boxplot() +
   geom_hline(yintercept = 0, linetype = "dashed") +
@@ -206,6 +214,9 @@ For ETA-vs-covariate screening across all covariates and all ETAs simultaneously
 **ggPMX approach.** `pmx_nlmixr()` creates a controller object that pre-computes all diagnostic datasets. Continuous and categorical covariates must be declared explicitly with the `conts` and `cats` arguments. Because ggPMX does not automatically annotate shrinkage, we extract it from `fit$shrink` and add it as a caption:
 
 ```{r}
+#| label: warf-eta-cov-ggpmx
+#| message: false
+#| warning: false
 ctr <- pmx_nlmixr(fit_warf_base,
                   conts = c("wt", "age"),
                   cats  = "sex")
@@ -253,7 +264,7 @@ rownames(p_mat) <- colnames(p_mat) <-
   c("eta(CL)", "eta(V)", "eta(KA)", "Weight", "Age")
   
 ggcorrplot(cor_mat,
-           method   = "square",   # circle area proportional to |r|
+           method   = "square",   # square area proportional to |r|
            type     = "lower",    # lower triangle only
            lab      = TRUE,       # print r values
            lab_size = 3,
@@ -274,14 +285,14 @@ The asymmetry in thresholds is intentional. Forward selection is run at $\alpha 
 
 ### Automated SCM with `runSCM()` {#sec-run-scm}
 
-The `nlmixr2extra` package implements fully automated stepwise covariate model building through `runSCM()`. The function runs the complete forward–backward search against a fitted base model, generates covariate model expressions automatically, tests all specified parameter–covariate pairs, and returns the final fit alongside formatted search tables and optional cached model files.
+The `nlmixr2scm` package (on CRAN) implements fully automated stepwise covariate model building through `runSCM()`, following the approach of PsN's `scm` tool. The function runs the complete forward–backward search against a fitted base model, generates covariate model expressions automatically, tests all specified parameter–covariate pairs, and returns the final fit alongside formatted search tables and optional cached model files.
 
 #### Specifying the Search Space
 
 Two interfaces are available. The **grid interface** tests every combination of parameters from `varsVec` against covariates from `covarsVec`:
 
 ``` r
-library(nlmixr2extra)
+library(nlmixr2scm)
 
 scm <- runSCM(
   fit       = fit_warf_base,
@@ -338,7 +349,7 @@ For continuous covariates, `shapes` selects the functional form to test. Four bu
 | `"log"` | `log(cov)` | Uncentred log; use when no natural reference value exists |
 | `"identity"` | `cov` | Raw covariate; no centring or transformation |
 
-Centering values (medians) are computed from the data at call time; they appear explicitly in the generated model expression and are therefore reproducible. Multiple shapes for the same pair are each tested as a separate candidate, and the shape producing the larger OFV drop is selected at each forward step. Per-pair shape overrides are specified via the `shapes` element of each `pairsVec` item:
+Centering values (medians over subjects) are computed from the data at call time; they appear explicitly in the generated model expression and are therefore reproducible. To centre on a fixed reference instead, such as 70 kg, pass `centers = c(wt = 70)`; this keeps the covariate coefficients and the structural intercepts on the same reference across analyses. Multiple shapes for the same pair are each tested as a separate candidate, and the shape producing the larger OFV drop is selected at each forward step. Per-pair shape overrides are specified via the `shapes` element of each `pairsVec` item:
 
 ``` r
 pairsVec = list(
@@ -381,7 +392,7 @@ runSCM(
 )
 ```
 
-`verbose = TRUE` prints the full candidate table at each step; `print` controls iteration-level output from each candidate model fit (0 = silent). The `inits` argument supplies named initial estimates for covariate theta parameters per shape: `list(power = 0.1, lin = 0.01, cat = 0.01)`. When a covariate is accepted, its estimated value is automatically used as the starting estimate for all subsequent steps (warm-starting).
+`verbose = TRUE` prints the full candidate table at each step; `print` controls iteration-level output from each candidate model fit (default 100; 0 = silent). In an interactive session `runSCM()` asks for confirmation before starting; set `confirm = FALSE` to skip the prompt. The estimation method and control settings are inherited from the base fit unless `control` is given. The `inits` argument supplies named initial estimates for covariate theta parameters per shape: `list(power = 0.1, lin = 0.01, cat = 0.01)`. When a covariate is accepted, its estimated value is automatically used as the starting estimate for all subsequent steps (warm-starting).
 
 #### Model Caching and Output
 
@@ -427,15 +438,17 @@ fit_final <- scm$resBck[[1]]
 
 When `searchType = "forward"`, `resBck` is `NULL` and the final fit is `scm$resFwd[[1]]`.
 
-The step tables contain one row per candidate model, with columns `step`, `covar`, `var`, `shape`, `deltObjf`, `pchisqr`, `bsvReduction`, `covarEffect`, and `included` (`"yes"` for accepted covariates). `summaryTable` is the row-bind of both tables and is the natural starting point for summarising the search:
+The step tables contain one row per candidate model, with columns including `searchType`, `step`, `covar`, `var`, `shape`, `deltObjf`, `pchisqr`, `bsvReduction` and `included`. In the forward steps `included` is `"yes"` for the covariate accepted at that step and `"no"` for the others; in the backward steps it is `"retained"` or `"dropped"`. `summaryTable` is the row-bind of both tables and is the natural starting point for summarising the search:
 
 ``` r
 library(dplyr)
 
 scm$summaryTable |>
-  filter(included == "yes") |>
+  filter(included %in% c("yes", "dropped")) |>
   select(searchType, step, covar, var, shape, deltObjf, pchisqr, bsvReduction)
 ```
+
+For the warfarin search over weight and sex on CL and V shown above, the forward pass first added weight on V ($\Delta\text{OFV} = -24.9$) and then weight on CL ($\Delta\text{OFV} = -5.4$); once weight was on V, sex added nothing. The backward pass then dropped weight on CL, because removing it raised the OFV by only 5.4, below the 6.63 needed to keep it at $p < 0.01$. The final model has a single covariate, weight on V. Note that sex on V was highly significant on its own in the first forward step ($\Delta\text{OFV} = -17.6$) but explained nothing further once weight was in the model: in this dataset the women are lighter, and weight is the better explanation.
 
 ### Manual SCM: A Single Forward Step {#sec-scm-manual}
 
@@ -462,7 +475,7 @@ cat(sprintf("wt on CL:  ΔOFV = %.2f,  p = %.4f\n",
             delta_ofv_wt_cl, p_val_wt_cl))
 ```
 
-The `|> model(CL <- ...)` step replaces only the CL assignment while leaving all other model lines unchanged; `|> ini(dCLdWT = 0.75)` appends the new covariate parameter to the existing `ini()` block. Passing `fit_warf_base` as the data argument warm-starts shared parameters from the base fit's estimates and provides the embedded dataset, reducing estimation time and improving convergence.
+The `|> model(CL <- ...)` step replaces only the CL assignment while leaving all other model lines unchanged; `|> ini(dCLdWT = 0.75)` appends the new covariate parameter to the existing `ini()` block. To start the shared parameters from the base fit's estimates rather than the original initial values, pipe the fit's model instead of the model function: `fit_warf_base$ui |> model(...) |> ini(...)`. Do not pass the base fit as the `data` argument: that uses the fit's output table, which has no dosing records (@sec-nlmixr2-function).
 
 Repeat this pattern for each candidate covariate-parameter combination — `wt` on V, `age` on CL, `sex` on V, and so on. Collect the results in a table:
 
@@ -493,13 +506,54 @@ Pre-specification should ideally be documented in a statistical analysis plan be
 
 In a `runSCM()` run, the pre-specified search space is passed through `pairsVec`, which enforces exactly this discipline: only the declared pairs are tested, and mechanistically unmotivated combinations are never fitted. Bootstrap validation of the final covariate model is discussed in @sec-model-evaluation.
 
+## Automatic Covariate Selection with VAE {#sec-vae-covariates}
+
+The variational autoencoder method, `est = "vae"` (@sec-other-methods), selects covariates automatically while it estimates the model. Starting from a base model without covariates, it searches the covariate–parameter relationships available in the dataset and adds those that improve a BIC-penalised objective, so a single fit returns a model with its covariates already chosen. This is on by default (`vaeControl(covariateSelection = TRUE)`).
+
+Every data column that is constant within each subject, other than the standard NONMEM columns (`ID`, `TIME`, `DV`, `AMT`, `EVID` and so on), is a candidate. Numeric columns with more than two distinct values are treated as continuous and tried in several shapes, using the same names as `runSCM()` (`"power"`, `"lin"`, `"log"`, `"identity"`, plus `"center"` and a two-armed `"hockey"` stick knotted at the centring value); other columns are categorical and enter as indicators, with levels below `catCutoff` (5% of subjects) merged with the reference. Time-varying columns and covariates with missing values are left out of the search. `vaeCovariates()` lists the candidates a dataset provides before fitting:
+
+``` r
+vaeCovariates(warf)
+#>       covariate raw     shape  level ... type        center
+#> 1      WT_power  WT     power   <NA>     continuous  71.65
+#> 2        WT_lin  WT       lin   <NA>     continuous  71.65
+#> ...
+#> 5     AGE_power AGE     power   <NA>     continuous  27.50
+#> ...
+#> 9    SEX_female SEX       cat female     categorical  0.00
+```
+
+Fitting the warfarin base model with VAE needs no change to the model:
+
+``` r
+fit_warf_vae <- nlmixr2(base_warf, warf, est = "vae",
+                        control = vaeControl(print = 0))
+fit_warf_vae$ui$lstExpr[2:3]
+#> CL <- exp(tcl + beta.tcl.WT.power * log(WT/71.65) +
+#>            beta.tcl.AGE.power * log(AGE/27.5) + eta.cl)
+#> V  <- exp(tv + beta.tv.WT.power * log(WT/71.65) + eta.v)
+```
+
+The search took about five seconds and returned weight on CL (0.66, SE 0.25) and on V (0.92, SE 0.15) and age on CL (0.36, SE 0.17), each written into the model as a mu-referenced power term centred on the median. The result is an ordinary nlmixr2 fit, with standard errors from a FOCEi covariance step, so its estimates can be reported, diagnosed and refitted like any other.
+
+The search can be steered through `vaeControl()`:
+
+- `shapes` limits the shapes tried, or the covariates searched: `shapes = list(WT = "power", SEX = TRUE)` searches only weight (as a power term) and sex.
+- `covCenter = c(WT = 70)` centres a covariate on a fixed reference instead of the median.
+- If the model already contains covariate terms, `pinCovariates = TRUE` (the default) restricts the search to those relationships: it may drop one, but never adds a new one.
+- `covariateSelection = FALSE` turns the search off and simply estimates the covariates written in the model.
+
+VAE selection is fast and avoids the long sequence of fits that SCM needs, but it is a newer method with less of a track record. It does not use pre-specified hypotheses unless you restrict it with `shapes`, and the covariates it selects (here age on CL, which SCM was never asked to test) should be checked for mechanistic plausibility and clinical relevance, and confirmed with the likelihood ratio and diagnostics described in @sec-evaluating-covariates, just as for SCM results.
+
+nlmixr2extra provides another family of simultaneous selection methods based on penalised regression: `lassoCoefficients()`, `adaptivelassoCoefficients()` and `adjustedlassoCoefficients()` fit lasso-penalised covariate models over `varsVec` × `covarsVec` and choose the penalty by cross-validation. It also contains an older stepwise function, `covarSearchAuto()`, with a simpler interface than `runSCM()`: it has no `pairsVec`, `shapes` or `workers` arguments.
+
 ## Full Random Effects Modelling {#sec-frem}
 
 Full random effects modelling (FREM) is an alternative to SCM that estimates all covariate effects simultaneously rather than sequentially [@yngman_introduction_2022]. Covariates are treated as additional variables drawn from the same multivariate normal distribution as the model random effects; the correlations between the PK/PD parameters and the covariates then quantify each covariate's contribution to the inter-individual variability.
 
 The key advantage of FREM over SCM is that it avoids the sequential selection bias inherent in stepwise procedures. Because all covariates are present simultaneously, the estimated correlation between, say, CL and CRCL already accounts for the correlation between CRCL and age — reducing the risk of including a surrogate marker when the mechanistically relevant variable has been overlooked. FREM also requires only a single model fit rather than the dozens of fits that a full SCM requires, though the model itself is larger and more complex.
 
-FREM is not currently implemented within the nlmixr2 package directly. Users who require FREM within the nlmixr2 ecosystem can access it through `babelmixr2`, which translates nlmixr2 models to NONMEM format; the NONMEM run can then be set up for FREM using PsN. FREM support within nlmixr2 natively is planned for a future release.
+A native implementation for nlmixr2, the `nlmixr2frem` package, is in development on GitHub (`kestrel99/nlmixr2frem`) and is not yet on CRAN. It mirrors the PsN `frem` workflow: `frem(fit, covariates = c("wt", "age"))` takes a base fit, adds the covariates as observations and estimates the joint omega matrix through PsN's sequence of models 2 to 4. `fremFFEM()` then derives the covariate coefficients for any subset of the covariates without re-estimation, and `asFFEM()` turns them into a runnable nlmixr2 model. Because the package is still under development, its interface may change. Until it is released, FREM can also be run in NONMEM with PsN, after translating the nlmixr2 model with `babelmixr2`.
 
 A related approach is the **full fixed effects model (FFEM)** [@sanghavi_covariate_2024]. In FFEM, all candidate covariates are included in the fixed-effects structure from the outset and estimated simultaneously as fixed-effect parameters, without the random-effects machinery of FREM. This avoids sequential selection bias and allows all covariate effects to be estimated in the presence of each other, but it requires a sufficiently large dataset to support the expanded parameter vector. FFEM is more accessible than FREM within standard nlmixr2 — it is simply a covariate model that includes all candidates simultaneously — and can serve as a practical alternative to stepwise selection when the dataset is large and the candidate list is tractable. The final model can then be simplified by removing covariates whose CI includes zero and whose effect is clinically irrelevant, guided by the pre-specified analysis plan.
 
@@ -529,7 +583,7 @@ ci_hi    <- estimate + 1.96 * se
 cat(sprintf("dCLdWT: %.3f  [%.3f, %.3f]\n", estimate, ci_lo, ci_hi))
 ```
 
-A 95% CI that excludes zero is consistent with a significant covariate effect (approximately equivalent to $p < 0.05$ for a two-sided Wald test). For covariate parameters on the exponential scale, the estimate and CI should be back-transformed: $\exp(0.75) = 2.12$ means a doubling of the covariate value from the reference doubles the parameter.
+A 95% CI that excludes zero is consistent with a significant covariate effect (approximately equivalent to $p < 0.05$ for a two-sided Wald test). For the warfarin weight effect, $\hat\theta = 0.62$ with SE 0.22, giving a 95% CI of 0.18 to 1.06. A power exponent is best interpreted through the ratio it implies: doubling the weight from the reference multiplies CL by $2^{0.62} = 1.53$ (95% CI $2^{0.18} = 1.13$ to $2^{1.06} = 2.08$). For an indicator covariate the coefficient is a log-ratio, so $\exp(\hat\theta)$ gives the ratio of the parameter in the indicated group to the reference group.
 
 Profile likelihood confidence intervals, which are more reliable than Wald intervals when the likelihood surface is asymmetric, can be obtained by fitting a sequence of models with the covariate parameter fixed at a grid of values and identifying the values at which $\Delta\text{OFV} = 3.84$.
 
@@ -578,13 +632,18 @@ A covariate that explains 20–50% of the prior variance is considered a strong 
 The explained parameter variability (EPV) is a closely related concept [@sanghavi_covariate_2024]. Where the BSV reduction describes the proportional decrease in the variance estimate $\omega^2$, EPV expresses how much of the total variability across the population is captured by the covariate effect across the covariate's observed range:
 
 ``` r
-# EPV: range of covariate-predicted parameter / total BSV
-wt_range  <- quantile(warf$wt, c(0.05, 0.95), na.rm = TRUE)
-cl_ratio  <- diff((wt_range / 70)^theta_wt)   # 90% range of weight effect on CL
-bsv_total <- sqrt(fit_warf_wt$omega["eta.cl", "eta.cl"])  # SD of residual BSV
-cat(sprintf("EPV (weight on CL): %.2f vs total BSV CV ~ %.0f%%\n",
-            cl_ratio, (exp(bsv_total) - 1) * 100))
+# Spread of the covariate effect across subjects vs the remaining BSV
+theta_wt  <- fit_warf_wt$parFixedDf["dCLdWT", "Estimate"]
+wt_subj   <- unique(warf[, c("id", "wt")])$wt          # one weight per subject
+wt_range  <- quantile(wt_subj, c(0.05, 0.95))
+cl_ratio  <- (wt_range / 70)^theta_wt                  # CL relative to 70 kg
+omega_cl  <- fit_warf_wt$omega["eta.cl", "eta.cl"]
+cat(sprintf("CL from %.2f to %.2f of reference; remaining BSV CV %.0f%%\n",
+            cl_ratio[1], cl_ratio[2], sqrt(exp(omega_cl) - 1) * 100))
+#> CL from 0.81 to 1.14 of reference; remaining BSV CV 25%
 ```
+
+The variance of the covariate term, `var(theta_wt * log(wt_subj / 70))`, divided by that variance plus $\omega^2_{CL}$, gives the fraction of the total log-scale variability in CL explained by weight: about 18% here.
 
 EPV contextualises the fixed-effect magnitude against the remaining unexplained variability: a covariate that shifts CL by 30% across the 5th–95th percentile of body weight is meaningful if residual BSV is also 30%, but marginal if BSV is 100%.
 
@@ -603,7 +662,7 @@ model({
 })
 ```
 
-The dataset must include a non-missing `WT` value at every observation row. Dosing rows (EVID = 1) require a covariate value in the same record or the last-observation-carried-forward from the preceding observation record, depending on how the dataset is constructed.
+Between records, rxode2 holds each covariate at its last value (`rxControl(covsInterpolation = "locf")`, the default); `"linear"`, `"nocb"` and `"midpoint"` interpolation are also available; `"nocb"` (next observation carried backward) is NONMEM's convention, so use it when comparing with NONMEM results. A covariate value that is missing on some of a subject's rows, dosing rows included, is filled from that subject's neighbouring records (@sec-data-structures), so it is enough to record the covariate whenever it is measured.
 
 ### Covariate Interactions
 
@@ -625,22 +684,28 @@ Missing covariate data require a decision before fitting. The two most common st
 
 Simple mean or median imputation replaces missing values with the population value, effectively assigning the reference covariate effect to subjects with missing data. This is reasonable when the fraction of missing values is small (below roughly 5%) and the covariate is approximately normally distributed. Multiple imputation via the `mice` package generates several complete datasets, each yielding a separate fit; the results are then combined using Rubin's rules. Multiple imputation is more defensible for regulatory submissions when missingness is substantial.
 
-An indicator variable approach sets the covariate to its reference value for records where it is missing:
+An indicator approach gives subjects with a missing value the reference covariate effect. It has to be set up in the dataset, not with `is.na()` in the model. nlmixr2 fills a value missing on some of a subject's records from that subject's other records, but a covariate missing for every record of a subject reaches the model as 0, not `NA`, and without a warning: `is.na(WT)` is then `FALSE`, and `log(WT / 70)` drives clearance towards zero for that subject. Code the missing values explicitly instead, for example with a missing-value flag:
+
+``` r
+# In the dataset: flag subjects with missing weight and give them a placeholder
+dat$WT_MISS <- as.integer(is.na(dat$WT))
+dat$WT[is.na(dat$WT)] <- 70
+```
 
 ``` r
 model({
-  wt_eff <- ifelse(is.na(WT), 0, dCLdWT * log(WT / 70))
+  wt_eff <- (1 - WT_MISS) * dCLdWT * log(WT / 70)
   CL <- exp(tcl + wt_eff + eta.cl)
 })
 ```
 
-`is.na()` is supported within rxode2 model blocks and evaluates correctly at run time. The cost of this approach is that subjects with missing covariates contribute no information to the covariate parameter estimate and effectively behave as reference individuals, which may bias the effect estimate if missingness is not random. That being said, this is the most common approach.
+The cost of this approach is that subjects with missing covariates contribute no information to the covariate parameter estimate and effectively behave as reference individuals, which may bias the effect estimate if missingness is not random. That being said, this is the most common approach. Adding `dCLdMISS * WT_MISS` to the expression lets the missing group have its own typical value.
 
 ## Worked Example {#sec-covariate-example}
 
 This section assembles the full forward-selection workflow for the warfarin data. The base model (`fit_warf_base`) and the ETA–covariate plots were produced in @sec-exploratory-covariates; here we carry the process through to the LRT and the clinical-relevance assessment.
 
-The ETA(CL) vs weight scatter plot from the exploratory step shows a negative trend: subjects with lower body weight have positive EBEs, suggesting clearance is over-predicted for lighter subjects, and vice versa. This motivates testing an allometric weight effect on CL. The covariate model is already defined in @sec-scm; the results are:
+The ETA(CL) vs weight scatter plot from the exploratory step shows a positive trend: lighter subjects tend to have negative EBEs, meaning that the base model over-predicts their clearance, and heavier subjects the reverse. This motivates testing an allometric weight effect on CL. The covariate model is already defined in @sec-scm; the results are:
 
 ``` r
 # LRT: wt on CL vs base model
@@ -653,7 +718,11 @@ omega_base <- fit_warf_base$omega["eta.cl", "eta.cl"]
 omega_wt   <- fit_warf_wt$omega["eta.cl", "eta.cl"]
 cat(sprintf("BSV(CL) reduced by %.1f%%\n",
             (1 - omega_wt / omega_base) * 100))
+#> wt on CL:  ΔOFV = 5.87,  p = 0.0154
+#> BSV(CL) reduced by 20.7%
 ```
+
+The OFV falls by 5.87 (p = 0.015) and the estimated exponent is 0.62 (SE 0.22), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
 
 ## Reporting Covariate Results {#sec-covariate-reporting}
 
@@ -664,12 +733,9 @@ The standard output from `fit$parFixedDf` contains all the quantities needed for
 ``` r
 pf <- fit_warf_wt$parFixedDf
 
-# Back-transform CL and V to natural scale
-pf["tcl", "Back-transformed"] <- exp(pf["tcl", "Estimate"])
-pf["tv",  "Back-transformed"] <- exp(pf["tv",  "Estimate"])
-
-# dCLdWT stays on its native scale (exponent)
-print(pf[, c("Estimate", "SE", "%RSE", "Back-transformed")],
+# "Back-transformed" is already exp(Estimate) for log-scale parameters
+# (tka, tcl, tv); dCLdWT, an exponent, is left on its own scale
+print(pf[, c("Estimate", "SE", "%RSE", "Back-transformed", "CI Lower", "CI Upper")],
       digits = 3)
 ```
 
@@ -724,7 +790,7 @@ Several analytic and presentation choices shape what a forest plot communicates,
 -   **Uncertainty method.** Wald CIs from the variance–covariance matrix assume normality and produce symmetric intervals on the log scale of the exponent. Bootstrap or SIR-based CIs do not require this assumption and will produce asymmetric intervals on the ratio scale. The method must be declared.
 -   **Correlated covariates.** Forest plots display *marginal* effects — one covariate changed, all others fixed at reference values. When two covariates are correlated (e.g. weight and creatinine clearance), changing one alone understates the combined effect and the estimated coefficient for each will be attenuated. A separate analysis conditioning on relevant subgroups, or a FREM-based reformulation, is needed to obtain correctly sized marginal effects.
 
-For the warfarin weight example, the 10th and 90th percentiles of the observed weight distribution (approximately 50 kg and 100 kg) are used as the test values. Wald 95% CIs are propagated from the SE of $\hat{\theta}_{WT}$: the bounds $\hat{\theta} \pm 1.96 \cdot \text{SE}$ are substituted into each ratio formula, and `min`/`max` selects the correct interval direction regardless of whether the test weight is above or below the 70 kg reference.
+For the warfarin weight example, the 10th and 90th percentiles of the subjects' weights (57 and 82 kg) are used as the test values. Wald 95% CIs are propagated from the SE of $\hat{\theta}_{WT}$: the bounds $\hat{\theta} \pm 1.96 \cdot \text{SE}$ are substituted into each ratio formula, and `min`/`max` selects the correct interval direction regardless of whether the test weight is above or below the 70 kg reference.
 
 ``` r
 # Parameters from the fitted covariate model
@@ -758,8 +824,8 @@ ratios_at <- function(wt_test, theta) {
 
 # Build forest plot data frame
 forest_df <- do.call(rbind, lapply(
-  list(list(wt = 50, label = "50 vs 70 kg"),
-       list(wt = 100, label = "100 vs 70 kg")),
+  list(list(wt = 57, label = "57 vs 70 kg"),
+       list(wt = 82, label = "82 vs 70 kg")),
   function(sc) {
     est <- ratios_at(sc$wt, theta_wt)
     lo  <- ratios_at(sc$wt, ci_lo)
@@ -775,12 +841,12 @@ forest_df <- do.call(rbind, lapply(
 ))
 forest_df$metric <- factor(forest_df$metric, levels = c("CL", "AUC", "Cmax"))
 forest_df$label  <- factor(forest_df$label,
-                            levels = rev(c("50 vs 70 kg", "100 vs 70 kg")))
+                            levels = rev(c("57 vs 70 kg", "82 vs 70 kg")))
 
 ggplot(forest_df, aes(y = label, x = estimate, xmin = lower, xmax = upper)) +
   geom_vline(xintercept = 1,           linetype = "dashed", colour = "grey40") +
   geom_vline(xintercept = c(0.80, 1.25), linetype = "dotted", colour = "grey70") +
-  geom_errorbarh(height = 0.25) +
+  geom_errorbar(width = 0.25, orientation = "y") +
   geom_point(size = 3) +
   scale_x_log10(breaks = c(0.5, 0.7, 0.8, 1.0, 1.25, 1.5, 2.0),
                 labels = c("0.50", "0.70", "0.80", "1.00", "1.25", "1.50", "2.00")) +
@@ -803,7 +869,53 @@ The creator and viewer of a forest plot share a joint responsibility for correct
 5.  **Describe correlated covariates.** If weight and creatinine clearance are both included in the model and are correlated, their individual forest-plot entries understate their combined effect; a note in the caption or supplementary analysis should acknowledge this.
 6.  **Avoid using forest plots to show between-subject variability** — error bars in forest plots should always represent confidence (uncertainty) intervals, not prediction intervals.
 
-For production-quality forest plots in regulatory submissions, dedicated packages such as `coveffectsplot` [@marier2022coveffectsplot] and `PMXForest` provide additional customisation options including numerical statistics panels, conditioning on covariate subgroups, and FREM-based uncertainty propagation.
+For production-quality forest plots in regulatory submissions, dedicated packages such as `coveffectsplot` [@marier2022coveffectsplot] and `PMXForest` [@jonsson2023pmxforest] provide numerical statistics panels, reference areas, grouping of covariates and conditioning on covariate subgroups.
+
+#### Forest plots with PMXForest
+
+`PMXForest` (from Pharmetheus, installed from GitHub with `remotes::install_github("pharmetheus/PMXForest")`) implements the approach of @jonsson_using_2024. It was written for NONMEM output, and helpers such as `getSamples()` and `createParamFunction()` read `.ext`, `.cov` and control-stream files, but its core functions are tool-neutral and accept an nlmixr2 fit with little work. Instead of propagating $\hat{\theta} \pm 1.96 \cdot \text{SE}$ by hand, as above, it evaluates a user-written parameter function on many draws from the parameter uncertainty distribution, and takes the point estimate and interval from the resulting distribution. This handles any number of covariates and parameters, any covariate model, and secondary quantities such as AUC, without deriving each interval by hand. It needs four inputs:
+
+1.  **Parameter samples** (`dfParameters`): a data frame with the final estimates in the first row followed by the uncertainty draws, with columns named `THETA1`, `THETA2`, …. For an nlmixr2 fit these can be drawn from the covariance matrix of the fixed effects; rows from a bootstrap (@sec-model-evaluation) or SIR can be used in exactly the same way, giving non-symmetric intervals.
+2.  **Covariate values** (`dfCovs`): one row per covariate value to show. `getCovStats()` computes percentiles of continuous covariates (one record per subject) and the levels of categorical ones, and `createInputForestData()` turns them into the data frame. A value of `-99` marks a covariate held at its reference.
+3.  **A parameter function**: `function(thetas, df, ...)` that returns the typical parameter values (and any secondary parameters) for one parameter vector and one row of covariates. It must reproduce the covariate model in the nlmixr2 `model()` block, so check it against the model code.
+4.  **The forest data frame and plot**: `getForestDFSCM()` evaluates the function for every row of covariates and every parameter sample, relative to the reference subject, and `forestPlot()` draws the plot with its statistics table.
+
+``` r
+library(PMXForest)
+
+# 1. Fixed-effect estimates and 1000 draws from their covariance matrix
+est <- fixef(fit_warf_wt)
+th  <- names(est)
+set.seed(123)
+draws <- MASS::mvrnorm(1000, est, fit_warf_wt$cov[th, th])
+dfParameters <- as.data.frame(rbind(est, draws))   # estimates in the first row
+names(dfParameters) <- paste0("THETA", seq_along(th))
+
+# 2. 10th and 90th percentiles of subject weight
+covStats <- getCovStats(warf, covariates = "wt", idVar = "id", probs = c(0.1, 0.9))
+dfCovs   <- createInputForestData(list(wt = covStats$wt))
+
+# 3. Typical CL, and AUC after a 100 mg dose, for one parameter vector
+paramFun <- function(thetas, df, ...) {
+  names(thetas) <- th
+  wt <- if (df$wt == -99) 70 else df$wt               # -99: reference weight
+  CL <- exp(thetas[["tcl"]] + thetas[["dCLdWT"]] * log(wt / 70))
+  list(CL = CL, AUC = 100 / CL)
+}
+
+# 4. Forest data frame and plot (90% intervals by default)
+dfres <- getForestDFSCM(dfCovs           = dfCovs,
+                        cdfCovsNames     = c("57 kg", "82 kg"),
+                        functionList     = list(paramFun),
+                        functionListName = c("CL", "AUC"),
+                        noBaseThetas     = ncol(dfParameters),
+                        dfParameters     = dfParameters)
+forestPlot(dfres)
+```
+
+For the warfarin fit, the plot shows typical CL at 0.88 \[90% CI 0.82–0.95\] of the 70 kg reference for a 57 kg subject and 1.10 \[1.04–1.16\] for an 82 kg subject, with AUC at 1.14 and 0.91. All four intervals lie within the 0.80–1.25 reference area that `forestPlot()` shades by default (`ref_area`), so the weight effect, although statistically significant, is not clinically relevant over this weight range. By default `forestPlot()` shows intervals that exclude the uncertainty in the reference value itself (`noVar = TRUE`); the columns of `dfres` hold both versions.
+
+Additional covariates enter as extra elements in the list given to `createInputForestData()` (a nested list encodes a multi-level categorical covariate as indicator columns), and additional parameters as extra elements in the list returned by the parameter function. `getForestDFSCM()` changes one covariate at a time with the others at their reference values. Its companion `getForestDFemp()` instead uses the subjects in the data, with all their own covariate values, which shows the combined effect of correlated covariates. For models from FREM (@sec-frem), the related `PMXFrem` package produces the corresponding forest plots from the FREM covariance structure.
 
 ## Summary
 

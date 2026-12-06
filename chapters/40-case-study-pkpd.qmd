@@ -191,8 +191,9 @@ pk_model <- function() {
 fit_pk_saem <- nlmixr(pk_model, pk_only, est = "saem",
                       control = saemControl(nBurn = 300, nEm = 500, print = 50))
 
-fit_pk <- nlmixr(pk_model, pk_only, est = "focei",
-                 control = foceiControl(inits = fit_pk_saem, print = 10))
+# Refine with FOCEI, starting from the SAEM estimates
+fit_pk <- nlmixr(fit_pk_saem, est = "focei",
+                 control = foceiControl(print = 10))
 
 print(fit_pk)
 ```
@@ -342,8 +343,8 @@ pd_model_idr2 <- function() {
 fit_pd_saem <- nlmixr(pd_model_idr2, pd_with_conc, est = "saem",
                       control = saemControl(nBurn = 300, nEm = 500, print = 50))
 
-fit_pd <- nlmixr(pd_model_idr2, pd_with_conc, est = "focei",
-                 control = foceiControl(inits = fit_pd_saem, print = 10))
+fit_pd <- nlmixr(fit_pd_saem, est = "focei",
+                 control = foceiControl(print = 10))
 
 print(fit_pd)
 ```
@@ -458,43 +459,31 @@ pkpd_model_joint <- function() {
 fit_joint_saem <- nlmixr(pkpd_model_joint, pkpd_data, est = "saem",
                          control = saemControl(nBurn = 500, nEm = 800, print = 100))
 
-fit_joint <- nlmixr(pkpd_model_joint, pkpd_data, est = "focei",
-                    control = foceiControl(inits = fit_joint_saem, print = 10))
+fit_joint <- nlmixr(fit_joint_saem, est = "focei",
+                    control = foceiControl(print = 10))
 
 print(fit_joint)
 ```
 
 ### Model Comparison
 
+The objective function values of the sequential and simultaneous fits cannot be compared. The PK fit uses only the concentrations, the PD fit only the responses (with the individual PK predictions treated as known), and the joint fit both, so the three OFVs are computed on different data. Summing the PK and PD OFVs does not give a comparable value either, because the sequential PD fit ignores the uncertainty in the individual PK parameters. The two approaches are compared through their PD parameter estimates and precision instead:
+
 ```r
-# Compare sequential vs simultaneous
-comparison <- data.frame(
-  Approach = c("Sequential PK", "Sequential PD", "Simultaneous"),
-  OFV = c(fit_pk$objf, fit_pd$objf, fit_joint$objf),
-  Type = c("PK only", "PD only", "Joint")
-)
+pd_pars <- c("ic50", "imax", "kout", "baseline")
 
-print(comparison)
-
-# Parameter comparison
 param_comparison <- data.frame(
-  Parameter = c("IC50", "Imax", "kout", "Baseline"),
-  Sequential = c(
-    fit_pd$parFixed["ic50"],
-    fit_pd$parFixed["imax"],
-    fit_pd$parFixed["kout"],
-    fit_pd$parFixed["baseline"]
-  ),
-  Simultaneous = c(
-    fit_joint$parFixed["ic50"],
-    fit_joint$parFixed["imax"],
-    fit_joint$parFixed["kout"],
-    fit_joint$parFixed["baseline"]
-  )
+  Parameter        = pd_pars,
+  Sequential       = fit_pd$parFixedDf[pd_pars, "Estimate"],
+  Sequential_RSE   = fit_pd$parFixedDf[pd_pars, "%RSE"],
+  Simultaneous     = fit_joint$parFixedDf[pd_pars, "Estimate"],
+  Simultaneous_RSE = fit_joint$parFixedDf[pd_pars, "%RSE"]
 )
 
 print(param_comparison)
 ```
+
+Similar estimates with smaller RSEs in the simultaneous fit are the expected result when the PK model is adequate. Clearly different estimates suggest that the PK model is misspecified at the times that matter for the PD response, or that the sequential approach's assumption of known PK parameters is too strong for these data.
 
 ## Model Evaluation {#sec-pkpd-evaluation}
 
@@ -702,8 +691,8 @@ ggplot(sim_combined, aes(x = avg_cp, y = delta_sbp)) +
 # EC50: concentration for 50% of max effect
 # EC80: concentration for 80% of max effect
 
-ic50_est <- fit_joint$parFixed["ic50"]
-imax_est <- fit_joint$parFixed["imax"]
+ic50_est <- fit_joint$theta[["ic50"]]
+imax_est <- fit_joint$theta[["imax"]]
 
 # For indirect response, effect relates to inhibition
 # Max possible effect depends on baseline and model structure

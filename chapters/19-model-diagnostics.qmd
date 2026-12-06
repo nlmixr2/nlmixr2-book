@@ -4,7 +4,19 @@ A converged model is not necessarily a good model. The optimiser finds the best 
 
 The framework used throughout this chapter follows the seminal tutorial by Nguyen et al [@Nguyen2017]. That paper is focused on diagnostics for models based on continuous data, and while models for categorical data are important, this is where we will spend the bulk of our time. The tutorial distinguishes between **population-based** metrics, which evaluate the average prediction against the data, and **individual-based** metrics, which use empirical Bayes estimates (EBEs) of random effects. A central conclusion is that individual-based metrics become unreliable when ETA shrinkage is high — generally above 30% — because the EBEs converge toward the population mean rather than reflecting true individual behaviour. This matters for how we interpret both the individual fit plots and the between-subject random-effects diagnostics.
 
-The chapter draws on four packages: `xpose.nlmixr2` and `ggPMX` (diagnostic plots), `npde` (simulation-based normalised errors), and the built-in diagnostic functions of `nlmixr2plot`. Custom plot assembly uses `patchwork` for combining ggplot2 objects and `tidyverse` tools for data manipulation. These packages are assumed to be loaded globally.
+The chapter draws on four packages: `xpose.nlmixr2` and `ggPMX` (diagnostic plots), `npde` (simulation-based normalised errors), and the built-in diagnostic functions of `nlmixr2plot`. Custom plot assembly uses `patchwork` for combining ggplot2 objects and `tidyverse` tools for data manipulation. The code in this chapter assumes these packages are loaded:
+
+```{r}
+#| label: setup-diagnostics
+#| message: false
+#| warning: false
+
+library(nlmixr2)
+library(xpose.nlmixr2)
+library(ggplot2)
+library(patchwork)
+library(dplyr)
+```
 
 ## Diagnostic Output from a Fitted Model {#sec-fit-outputs}
 
@@ -27,7 +39,7 @@ fit$objf          # objective function value (−2 log-likelihood)
 eta_df <- as.data.frame(fit$eta)
 ```
 
-All diagnostic column names in the fit data frame are uppercase. The `as.data.frame()` call returns only observation rows (dosing events are excluded). For FOCEI fits, CWRES are computed automatically. For SAEM fits, CWRES are computed via the FOCE linearisation of the final estimates and remain valid diagnostics; simulation-based metrics such as NPDE (Section @sec-npde) are also appropriate and require no linearisation.
+All diagnostic column names in the fit data frame are uppercase. The `as.data.frame()` call returns only observation rows (dosing events are excluded). For FOCEI-family fits, CWRES are computed automatically. SAEM fits have no CWRES column by default: add one with `addCwres(fit)` or `tableControl(cwres = TRUE)`, which computes CWRES by the FOCEi linearisation at the final estimates. Simulation-based metrics such as NPDE (@sec-npde) are also appropriate for SAEM and require no linearisation.
 
 ## Predictions and Residuals {#sec-residuals}
 
@@ -81,7 +93,7 @@ $$\text{CWRES}_{ij} = \left[\text{Cov}(y_i)_\text{FOCE}\right]^{-1/2}_{j} \cdot 
 
 where $\text{Cov}(y_i)_\text{FOCE} = G_i \Omega G_i^T + R_i(\hat\eta_i)$, with $G_i = \partial f_i / \partial\eta \big|_{\hat\eta_i}$ (the gradient of the individual prediction with respect to $\eta$ evaluated at the EBEs). Under a correctly specified model, CWRES \~ N(0, 1). This property makes CWRES directly interpretable: roughly 68% of values should fall within ±1, 95% within ±2, and values beyond ±3 are potential outliers.
 
-CWRES are computed for all FOCEI-family estimation methods (FOCEI, Laplace, AGQ, FO, FOi). For SAEM fits, nlmixr2 computes CWRES using the FOCE linearisation at the final SAEM parameter estimates — the same step that produces the OFV — so they remain valid for SAEM output as well.
+CWRES are computed automatically for the FOCEI-family estimation methods (FOCEI, FOCE, Laplace, AGQ, FO, FOi). For SAEM and the other methods they are added on request with `addCwres(fit)` (or `tableControl(cwres = TRUE)` at fit time), which runs the FOCEi linearisation at the final parameter estimates. This also replaces the fit's objective function with the FOCEi one.
 
 **CRES** (conditional residual) is the unscaled numerator of CWRES: DV $-$ CPRED. It is occasionally useful for examining raw deviations from the linearised population prediction but is not variance-standardised.
 
@@ -95,7 +107,7 @@ $$p_{ij} = \frac{1}{K} \sum_{k=1}^K \mathbf{1}[\tilde y_{ij}^{(k)} \leq y_{ij}]$
 
 The NPDE is then $\Phi^{-1}(p_{ij})$, where $\Phi^{-1}$ is the standard normal quantile function. Under the correct model, NPDE \~ N(0, 1).
 
-The "normalised" part refers to the within-subject decorrelation step applied before the normal quantile transform: the empirical within-subject covariance of the $p_{ij}$ values is estimated from the simulations and used to decorrelate the observations. This step ensures that even if observations within a subject are correlated (as they almost always are in PK/PD data), the NPDE values are marginally N(0, 1).
+The decorrelation is what distinguishes NPDE from NPD. For each subject, the mean and covariance of the simulated observation vectors are estimated from the K simulations, and both the observed vector and each simulated vector are decorrelated with that covariance before the percentiles are computed. This step ensures that even if observations within a subject are correlated (as they almost always are in PK/PD data), the NPDE values are independent N(0, 1) under the model.
 
 **NPD** (normalised prediction discrepancy) is computed identically except that the within-subject decorrelation step is omitted. Each $p_{ij}$ is transformed independently to $\Phi^{-1}(p_{ij})$. NPD values retain the within-subject correlation structure of the original data.
 
@@ -125,7 +137,11 @@ res_vs_pred(xpdb, res = "NPD")
 res_qq(xpdb, res = "NPDE")
 ```
 
-The `npdeCalcType` argument controls whether simulations use the population parameters only (`"marginal"`, default) or also condition on the observed data structure (`"conditional"`). The conditional approach is generally preferred for complex designs. The number of simulations is controlled via the `nsim` argument (default 300; increase to 1000 for publication-quality results).
+The number of simulations is set with `tableControl(nsim = )` (default 300; increase to 1000 for publication-quality results), and censored observations are handled according to `tableControl(censMethod = )` (@sec-tablecontrol):
+
+``` r
+fit <- addNpde(fit, table = tableControl(nsim = 1000))
+```
 
 ### Quick Reference
 
@@ -159,7 +175,7 @@ The simplest entry point for diagnostics is the `plot()` method, which is provid
 plot(fit)
 ```
 
-This produces a list of ggplot2 objects covering DV vs IPRED, DV vs PRED, CWRES vs time, CWRES vs PRED, individual fit overlays, and ETA histograms. The output is designed for rapid review without any additional package setup, but aren't really suitable for generating publication-quality output.
+This produces a list of ggplot2 objects: the parameter trace plot, then, for each endpoint, DV against PRED and IPRED, each residual type (RES, IRES, IWRES and CWRES when present) against time, PRED, IPRED and time after dose, on linear and log scales, followed by individual fit overlays and between-subject variability plots. The output is designed for rapid review without any additional package setup, but isn't really suitable for generating publication-quality output.
 
 ### Visual Predictive Checks with `vpcPlot()`
 
@@ -187,15 +203,17 @@ vpcCens(fit, n = 500, lloq = 0.1)
 
 The `n` argument controls the number of replicate simulations used to construct the prediction intervals. The default binning strategy is `"jenks"` (Jenks natural breaks), which adapts to the time-point distribution in the data. The result is a ggplot2 object that can be further customised or saved directly.
 
-The `vpcdb = TRUE` argument returns the underlying computed VPC data structure instead of the plot, which is useful when the VPC needs to be combined with other plots using `patchwork`.
+The `vpcdb = TRUE` argument returns the underlying computed VPC data structure instead of the plot, so the VPC can be re-plotted with different options without repeating the simulations (@sec-vpc).
 
 ### SAEM Convergence Plots
 
-For models fitted with SAEM, convergence can be inspected with `traceplot()`:
+For models fitted with SAEM, convergence can be inspected with `traceplot()` from nlmixr2plot:
 
 ``` r
-traceplot(fit)
+nlmixr2plot::traceplot(fit)
 ```
+
+Call it with the `nlmixr2plot::` prefix. `library(nlmixr2)` also attaches the coda package, whose own `traceplot()` comes earlier on the search path, so a plain `traceplot(fit)` fails with "Arguments must be mcmc objects".
 
 This plots each fixed-effect parameter against the SAEM iteration number, separately for the burn-in and EM phases. Flat, stable traces in the EM phase confirm that the chain has converged. Drifting or oscillating traces in the EM phase indicate that more iterations are probably needed, or that the data do not support estimating that parameter unambiguously.
 
@@ -212,40 +230,36 @@ ap <- augPred(fit)
 
 The key arguments are:
 
-| Argument | Default | Description |
-|---|---|---|
-| `length.out` | 51 | Number of grid points per subject |
-| `minimum` | min of primary | Lower bound of the time grid |
-| `maximum` | max of primary | Upper bound of the time grid |
+| Argument     | Default        | Description                       |
+|--------------|----------------|-----------------------------------|
+| `length.out` | 51             | Number of grid points per subject |
+| `minimum`    | min of primary | Lower bound of the time grid      |
+| `maximum`    | max of primary | Upper bound of the time grid      |
 
-The returned object has class `augPred` and is a data frame with four columns: a `Subject` column (the grouping variable), the independent variable (usually time), the dependent variable values, and an `ind` factor that distinguishes `"Population"` predictions, `"Individual"` predictions, and `"Observed"` data points.
+The grid is added to each subject's observation times, so a subject with 11 observations has 62 prediction times with the default `length.out`. The returned object has class `nlmixr2AugPred` and is a data frame with five columns: `id` (the subject), `time`, `values` (the prediction or observation), `ind`, a factor that distinguishes `"Individual"` predictions, `"Population"` predictions and `"Observed"` data points, and `Endpoint`, which identifies the output for multiple-endpoint models.
 
-The built-in `plot()` method displays a lattice trellis panel per subject:
+The built-in `plot()` method draws a ggplot2 panel per subject, paginated for large datasets:
 
 ``` r
-plot(ap)   # lattice-based individual panels
+plot(ap)
 ```
 
-For a ggplot2-compatible display, convert to a plain data frame and split on the `ind` column:
+For a customised display, split the data frame on the `ind` column:
 
 ``` r
-ap_df  <- as.data.frame(ap)
+ap_df   <- as.data.frame(ap)
 ap_obs  <- subset(ap_df, ind == "Observed")
 ap_pred <- subset(ap_df, ind != "Observed")
 
-# Column names: check with names(ap_df) — typically Subject, time, <dv>, ind
-dv_col   <- setdiff(names(ap_df), c("Subject", "time", "ind"))[1]
-time_col <- "time"
-
 ggplot() +
   geom_line(data     = ap_pred,
-            mapping  = aes(x = .data[[time_col]], y = .data[[dv_col]],
+            mapping  = aes(x = time, y = values,
                            colour = ind, linetype = ind),
             linewidth = 0.6) +
   geom_point(data    = ap_obs,
-             mapping = aes(x = .data[[time_col]], y = .data[[dv_col]]),
+             mapping = aes(x = time, y = values),
              size    = 1.5) +
-  facet_wrap(~Subject, ncol = 4) +
+  facet_wrap(~id, ncol = 4) +
   scale_colour_manual(values = c(Individual = "steelblue", Population = "firebrick"),
                       name   = NULL) +
   scale_linetype_manual(values = c(Individual = "solid", Population = "dashed"),
@@ -255,40 +269,7 @@ ggplot() +
   theme(legend.position = "bottom")
 ```
 
-The following example applies this to the theophylline fit, using 100 grid points per subject for smoother curves:
-
-```{r}
-#| label: theo-augpred
-#| dependson: "theo-diagnostics"
-#| fig-width: 9
-#| fig-height: 7
-
-ap     <- augPred(fit_theo, length.out = 100)
-ap_df  <- as.data.frame(ap)
-
-dv_col   <- setdiff(names(ap_df), c("Subject", "time", "ind"))[1]
-ap_obs   <- ap_df[ap_df$ind == "Observed",  ]
-ap_pred  <- ap_df[ap_df$ind != "Observed",  ]
-
-ggplot() +
-  geom_line(data     = ap_pred,
-            mapping  = aes(x = time, y = .data[[dv_col]],
-                           colour = ind, linetype = ind),
-            linewidth = 0.6) +
-  geom_point(data    = ap_obs,
-             mapping = aes(x = time, y = .data[[dv_col]]),
-             size    = 1.5) +
-  facet_wrap(~Subject, ncol = 4) +
-  scale_colour_manual(values = c(Individual = "steelblue", Population = "firebrick"),
-                      name   = NULL) +
-  scale_linetype_manual(values = c(Individual = "solid", Population = "dashed"),
-                        name   = NULL) +
-  labs(x = "Time (h)", y = "Concentration (mg/L)") +
-  theme_bw() +
-  theme(legend.position = "bottom")
-```
-
-Each panel shows the full smooth IPRED curve (blue solid) and PRED curve (red dashed) overlaid on the subject's observed data. The smooth curves make it immediately apparent whether each subject's absorption phase and elimination are well described — information that a connected-dot plot at sparse sampling times would obscure.
+@sec-theo-augpred applies this to the theophylline fit.
 
 `augPred()` correctly handles multiple-dose designs because it rebuilds the event table for each subject on the fine time grid, preserving all dose events. For complex ODE systems with many subjects, the repeated model solves can be slow; in that case use `length.out = 51` (the default) or restrict the time window with `minimum` and `maximum`.
 
@@ -296,7 +277,7 @@ Each panel shows the full smooth IPRED curve (blue solid) and PRED curve (red da
 
 Both tools display individual observed data alongside population and individual predictions, but they serve slightly different purposes:
 
-- **`ind_plots()` (xpose) / `pmx_plot_individual()` (ggPMX):** predict only at the observation times present in the data. Appropriate for dense or regularly-sampled designs and for quick review during model development.
+- **`ind_plots()` (xpose) / `pmx_plot_individual()` (ggPMX):** predict only at the observation times present in the data. Appropriate for dense or regularly-sampled designs and for quick review during model development; otherwise, use `augPred()`.
 - **`augPred()`:** evaluates the model on a fine grid, producing smooth curves. More informative for sparse designs, for visualising absorption and distributional phases that have no observations, or for zooming into a specific time window with `minimum`/`maximum`.
 
 The trade-off is computational: `augPred()` re-solves the model for every subject on the dense grid, whereas `ind_plots()` uses already-computed residual columns.
@@ -359,7 +340,7 @@ res_distrib(xpdb, res = "CWRES")   # Residual distributions
 cov_distrib(xpdb)             # Continuous covariate distributions
 ```
 
-All four use `type = "hr"` by default (histogram + rug). Change to `"d"` for a smooth density overlay, `"dr"` for density with rug, or `"hd"` for both. The `guide = TRUE` argument adds a N(0,1) reference curve for ETA and residual distributions, making it easy to see whether the tails are heavier or lighter than expected. `eta_distrib()` places the shrinkage value for each ETA in the subtitle; when shrinkage is high, non-normality visible in these plots may be an artefact rather than a genuine feature of the population distribution.
+All four use `type = "hr"` by default (histogram + rug). Change to `"d"` for a smooth density overlay, `"dr"` for density with rug, or `"hd"` for both. These plots have no N(0,1) reference curve: `guide = TRUE` only prints "Reference distribution not yet available", so use the Q-Q plots below to compare with the normal distribution. `eta_distrib()` places the shrinkage value for each ETA in the subtitle; when shrinkage is high, non-normality visible in these plots may be an artefact rather than a genuine feature of the population distribution.
 
 ### Q-Q Plots
 
@@ -409,7 +390,7 @@ res_vs_idv(xpdb, res = "CWRES",
 
 Available per-layer aesthetics follow the pattern `{layer}_{aesthetic}`, where layers include `point`, `line`, `smooth`, `guide`, `text`, `area`, `density`, `histogram`, and `rug`.
 
-### Themes and Geom Styling
+### Themes and Styling
 
 xpose uses a two-layer theming system. The ggplot2 theme (applied with `+ theme_bw()`, `+ theme_classic()` etc.) controls the plot background, grid, and axis styling. The xp_theme controls the geom properties (colours, sizes, linetypes, smoothing method). Two xp_themes are built in:
 
@@ -453,8 +434,8 @@ xpose uses `@`-prefixed placeholder strings in titles, subtitles, and captions t
 These placeholders are resolved inside xpose's own `print.xpose_plot` method. When plots are assembled with patchwork, patchwork takes over printing and the placeholders are never resolved — they appear literally (e.g. `@y vs @x | @run`). The fix is to override the title with an explicit string before combining:
 
 ``` r
-p1 <- dv_vs_ipred(xpdb) + labs(title = "DV vs IPRED", subtitle = NULL)
-p2 <- res_vs_idv(xpdb, res = "CWRES") + labs(title = "CWRES vs Time", subtitle = NULL)
+p1 <- dv_vs_ipred(xpdb) + labs(title = "DV vs IPRED", subtitle = NULL, caption = NULL)
+p2 <- res_vs_idv(xpdb, res = "CWRES") + labs(title = "CWRES vs Time", subtitle = NULL, caption = NULL)
 p1 | p2
 ```
 
@@ -575,11 +556,11 @@ Points following the diagonal reference line confirm approximate normality. The 
 ### Individual Fit Plots
 
 ``` r
-pmx_plot_individual(ctr, npage = 1)   # first page of individual overlays
-pmx_plot_individual(ctr, npage = 2)   # second page, etc.
+pmx_plot_individual(ctr, which_pages = 1)   # first page of individual overlays
+pmx_plot_individual(ctr, which_pages = 2)   # second page, etc.
 ```
 
-Each panel shows one subject's observed data and individual and population predictions against time, with the same interpretation as xpose's `ind_plots()`. The `npage` argument selects the page when there are many subjects.
+Each panel shows one subject's observed data and individual and population predictions against time, with the same interpretation as xpose's `ind_plots()`. The `which_pages` argument selects the page when there are many subjects.
 
 ### SAEM Convergence
 
@@ -648,7 +629,7 @@ pmx_report(contr    = ctr,
            output   = "all")     # "all", "plots", or "report"
 ```
 
-`output = "all"` saves both individual plot files and the assembled report document. `output = "plots"` saves only the plot files; `output = "report"` generates only the document. The report uses a pre-defined rmarkdown template that covers the full standard set of diagnostic plots in a regulatory-submission-compatible layout. Custom templates can be registered via `pmxOptions(template_dir = "path/to/templates/")`.
+`output = "all"` saves both individual plot files and the assembled report document. `output = "plots"` saves only the plot files; `output = "report"` generates only the document. The report uses a pre-defined rmarkdown template that covers the full standard set of diagnostic plots in a regulatory-submission-compatible layout. A custom R Markdown template can be used instead by passing its path as `template`. The default `format` is a Word document.
 
 ## NPDE: Normalized Prediction Distribution Errors {#sec-npde}
 
@@ -656,36 +637,37 @@ NPDE and its non-decorrelated variant NPD are simulation-based metrics that eval
 
 Nguyen et al recommend using NPD for graphical diagnostics rather than full NPDE. The decorrelation step used to produce NPDE can introduce artefacts that obscure trends in datasets with complex observation structures. Full NPDE remains useful for formal statistical testing.
 
-The `npde` package provides the `autonpde()` function, which computes both metrics from observed and simulated data:
+The simplest way to get them is `addNpde()` (@sec-npd-npde). The `npde` package offers the same metrics with its own statistical tests and plots. Its `autonpde()` function takes the observed data and a data frame of K stacked replicates of the study, each with the same rows in the same order as the observed data. Simulating the fit with the original dataset and `nStud = K` gives exactly that:
 
 ``` r
-# Prepare observed and simulated data frames
-obs_df <- fit_df |>
+library(npde)
+
+# Observed data: one row per observation
+obs_df <- as.data.frame(fit) |>
+  mutate(ID = as.integer(as.character(ID))) |>
   select(ID, TIME, DV)
 
-# Simulate multiple replicates from the fitted model
-sim_list <- lapply(seq_len(500), function(i) {
-  s     <- rxSolve(fit, data, addDosing = TRUE)
-  s$rep <- i
-  as.data.frame(s) |> select(rep, ID, time, cp)
-})
-sim_df <- bind_rows(sim_list)
+# 500 replicates of the original design, with residual error (column `sim`)
+sim_df <- rxSolve(fit, nStud = 500) |>
+  as.data.frame() |>
+  select(id, time, sim)
 
-# Compute NPDE and npd
+# Compute NPDE and NPD
 npde_obj <- autonpde(
-  namobs   = obs_df,
-  namsim   = sim_df,
-  iid      = "ID",
-  ix       = "TIME",
-  iy       = "DV",
-  iidsim   = "rep",
-  boolsave = FALSE,
+  namobs    = obs_df,
+  namsim    = sim_df,
+  iid       = "ID",
+  ix        = "TIME",
+  iy        = "DV",
+  boolsave  = FALSE,
   calc.npde = TRUE,
   calc.npd  = TRUE
 )
 
 plot(npde_obj)
 ```
+
+`autonpde()` prints the mean and variance of the NPDE with a t-test, a Fisher variance test, a Shapiro-Wilk test of normality and a global test.
 
 The `plot()` method produces a standard panel of npd diagnostics: histogram with normal overlay, Q-Q plot, npd versus time, and npd versus predicted values. These mirror the structure of the CWRES plots but with the advantage of being simulation-based and free from linearisation assumptions.
 
@@ -776,19 +758,19 @@ fit$shrink
 fit$shrink["sd shrinkage (%)", "eta.cl"]
 
 # Identify random effects with high shrinkage
-high_shrink <- fit$shrink["sd shrinkage (%)", ] > 30
-names(which(high_shrink))
+sd_shrink <- unlist(fit$shrink["sd shrinkage (%)", ])
+names(sd_shrink)[sd_shrink > 30]
 ```
 
 ## Quantitative Diagnostics {#sec-quantitative-diagnostics}
 
 ### Objective Function Value and Likelihood Ratio Test
 
-The OFV (−2 log-likelihood) is the primary quantitative criterion for comparing nested models. The difference in OFV between two nested models follows a chi-square distribution with degrees of freedom equal to the difference in the number of estimated parameters:
+The OFV (−2 log-likelihood) is the primary quantitative criterion for comparing nested models. The difference in OFV between two nested models follows a chi-square distribution with degrees of freedom equal to the difference in the number of estimated parameters. Count them with `attr(logLik(fit), "df")`, which includes the omega and residual error parameters; `fit$parFixedDf` has no rows for the omegas:
 
 ``` r
 delta_ofv    <- fit_base$objf - fit_extended$objf
-delta_params <- nrow(fit_extended$parFixedDf) - nrow(fit_base$parFixedDf)
+delta_params <- attr(logLik(fit_extended), "df") - attr(logLik(fit_base), "df")
 p_value      <- pchisq(delta_ofv, df = delta_params, lower.tail = FALSE)
 ```
 
@@ -831,8 +813,8 @@ The default is the 5th–95th (90% prediction interval), though 10th–90th is a
 
 Two types of interval appear in a VPC:
 
--   **Prediction interval** (PI): the expected spread of individual observations, determined by the model's between-subject variability and residual error. Its width reflects how far apart the 5th and 95th percentiles are expected to be; it is determined by the data variability and the number of subjects, not the number of simulations.
--   **Confidence interval** (CI) on the PI limits: shaded bands around each percentile line, reflecting uncertainty in where those percentile lines sit. CI width shrinks as the number of subjects and the number of simulated datasets increase.
+- **Prediction interval** (PI): the expected spread of individual observations, determined by the model's between-subject variability and residual error. Its width reflects how far apart the 5th and 95th percentiles are expected to be; it is determined by the data variability and the number of subjects, not the number of simulations.
+- **Confidence interval** (CI) on the PI limits: shaded bands around each percentile line, reflecting uncertainty in where those percentile lines sit. CI width shrinks as the number of subjects and the number of simulated datasets increase.
 
 Jonsson and Nyberg (2022) [@Jonsson2022] provide exact guidance on CI precision. The relative standard error (RSE) of a CI limit on the $p$th percentile with $N_\text{subj}$ subjects and $K$ simulated datasets is approximately:
 
@@ -880,10 +862,10 @@ When the dataset contains observations below the limit of quantification (BLOQ),
 
 Percentile estimation within each bin requires a reasonable number of observations: too few observations per bin yield noisy percentile estimates; too many bins lose temporal resolution. Common strategies:
 
--   **Jenks natural breaks** (`bins = "jenks"`, the default): minimises within-bin variance in the independent variable; generally performs well for irregular real-world sampling times.
--   **Quantile** (`bins = "quantile"`): equal-count bins; useful when sampling is heavily clustered at a few time points.
--   **Equal width** (`bins = "equal"`): uniform bin widths; most interpretable for regular designs.
--   **Fixed protocol design**: when all subjects are measured at the same nominal times, set `n_bins` to the number of unique times so that each time becomes its own bin.
+- **Jenks natural breaks** (`bins = "jenks"`, the default): minimises within-bin variance in the independent variable; generally performs well for irregular real-world sampling times.
+- **Quantile** (`bins = "quantile"`): equal-count bins; useful when sampling is heavily clustered at a few time points.
+- **Equal width** (`bins = "equal"`): uniform bin widths; most interpretable for regular designs.
+- **Fixed protocol design**: when all subjects are measured at the same nominal times, set `n_bins` to the number of unique times so that each time becomes its own bin.
 
 Aim for at least 20–30 observations per bin to obtain stable percentile estimates. The `n_bins = "auto"` default selects the number of bins automatically; override with an integer when the automatic selection gives unacceptably uneven bins.
 
@@ -934,33 +916,26 @@ Use `n = 500` or higher for publication-quality VPCs. For routine checking durin
 
 ### VPC Data Object and Downstream Use
 
-Setting `vpcdb = TRUE` returns the computed VPC data structure rather than a ggplot. This allows the same simulations to be re-plotted with different graphical options without repeating the simulation step, and enables integration with the xpose theming system:
+Setting `vpcdb = TRUE` returns the computed VPC data structure (class `vpcdb`) rather than a ggplot. The vpc package's `plot_vpc()` re-plots it with different graphical options without repeating the simulation step:
 
 ``` r
 # Run simulations once, save result
 vpc_db <- vpcPlot(fit, n = 500, vpcdb = TRUE)
 
-# Re-plot with different axis limits — no re-simulation
-vpc::vpc_vpc(vpc_db)
-
-# Plot through xpose for consistent theming with other diagnostic plots
-vpc(vpc_db)                      # xpose.nlmixr2::vpc()
+# Re-plot with different options — no re-simulation
+vpc::plot_vpc(vpc_db)
+vpc::plot_vpc(vpc_db, log_y = TRUE)
 ```
 
-For ggPMX, VPC integration requires `vpc = TRUE` in the controller:
-
-``` r
-ctr <- pmx_nlmixr(fit, conts = c("WT", "AGE"), vpc = TRUE)
-pmx_plot_vpc(ctr)
-```
+ggPMX has a `vpc = TRUE` option in `pmx_nlmixr()`, but for nlmixr2 fits it currently warns "vpc is not working for nlmixr2 currently" and switches it off, so use `vpcPlot()` for VPCs.
 
 ### Interpreting the VPC
 
 A well-specified model produces a VPC in which:
 
--   The observed median falls within the simulated median confidence band throughout the time course.
--   The observed 5th and 95th percentiles (or whichever ones you've chosen) fall within their respective CI bands.
--   No systematic trends are visible in how the observed lines track relative to the simulated bands.
+- The observed median falls within the simulated median confidence band throughout the time course.
+- The observed 5th and 95th percentiles (or whichever ones you've chosen) fall within their respective CI bands.
+- No systematic trends are visible in how the observed lines track relative to the simulated bands.
 
 Common failure patterns and their diagnostic implications:
 
@@ -1010,20 +985,20 @@ fit_theo <- nlmixr(one_compartment, theo_sd, est = "focei",
 xpdb <- xpose_data_nlmixr2(fit_theo)
 
 p1 <- dv_vs_ipred(xpdb, type = "ps", guide = TRUE) +
-  labs(title = "DV vs IPRED", subtitle = NULL)
+  labs(title = "DV vs IPRED", subtitle = NULL, caption = NULL)
 p2 <- dv_vs_pred(xpdb,  type = "ps", guide = TRUE) +
-  labs(title = "DV vs PRED", subtitle = NULL)
+  labs(title = "DV vs PRED", subtitle = NULL, caption = NULL)
 p3 <- res_vs_idv(xpdb,  res  = "CWRES", type = "ps") +
-  labs(title = "CWRES vs Time", subtitle = NULL)
+  labs(title = "CWRES vs Time", subtitle = NULL, caption = NULL)
 p4 <- res_vs_pred(xpdb, res  = "CWRES", type = "ps") +
-  labs(title = "CWRES vs PRED", subtitle = NULL)
+  labs(title = "CWRES vs PRED", subtitle = NULL, caption = NULL)
 
 (p1 | p2) / (p3 | p4)
 ```
 
-xpose resolves `@`-placeholder labels (e.g. `@y vs @x | @run`) inside its own `print` method. When patchwork assembles plots it bypasses that method, leaving the placeholders unresolved. Overriding each plot with explicit `labs()` calls before combining avoids this.
+xpose resolves `@`-placeholder labels (e.g. `@y vs @x | @run`, and the `@dir` caption) inside its own `print` method. When patchwork assembles plots it bypasses that method, leaving the placeholders unresolved. Overriding the title, subtitle and caption with explicit `labs()` calls before combining avoids this. Note that for a fit with CWRES, xpose.nlmixr2 uses CPRED as the population prediction, so the x axis of the two "PRED" panels is CPRED.
 
-All four panels show well-behaved diagnostics: points scattered symmetrically around the identity line or around zero, smoothers closely tracking the reference lines, and no systematic pattern in the CWRES.
+The diagnostics are broadly acceptable: points scatter around the identity line or around zero, and the DV vs IPRED smoother follows the identity line closely. The smoothers in DV vs PRED and CWRES vs PRED bend away from the reference line at the highest predictions, where there are few points; with 12 subjects this is weak evidence of misfit, but in a larger dataset it would point to the peak concentrations being overpredicted for some subjects.
 
 ### ETA Diagnostics for the Theophylline Fit
 
@@ -1049,7 +1024,42 @@ Low shrinkage (below 30%) confirms that the individual data are informative enou
 vpcPlot(fit_theo, n = 500, log_y = FALSE)
 ```
 
-The observed 5th, 50th, and 95th percentiles fall within the simulated prediction intervals, confirming that the model reproduces both the central tendency and variability of the theophylline concentration data.
+The observed 5th, 50th, and 95th percentiles (lines) fall within, or at the edge of, the simulated confidence intervals for those percentiles (shaded bands); the observed 95th percentile runs along the top of its band between about 9 and 12 hours. With only 12 subjects the bands are wide, but overall the model reproduces both the central tendency and the variability of the theophylline data.
+
+### Individual Fits for the Theophylline Fit {#sec-theo-augpred}
+
+`augPred()` with 100 grid points per subject gives smooth individual curves (@sec-augpred):
+
+```{r}
+#| label: theo-augpred
+#| dependson: "theo-diagnostics"
+#| fig-width: 9
+#| fig-height: 7
+
+ap      <- augPred(fit_theo, length.out = 100)
+ap_df   <- as.data.frame(ap)
+ap_obs  <- ap_df[ap_df$ind == "Observed", ]
+ap_pred <- ap_df[ap_df$ind != "Observed", ]
+
+ggplot() +
+  geom_line(data     = ap_pred,
+            mapping  = aes(x = time, y = values,
+                           colour = ind, linetype = ind),
+            linewidth = 0.6) +
+  geom_point(data    = ap_obs,
+             mapping = aes(x = time, y = values),
+             size    = 1.5) +
+  facet_wrap(~id, ncol = 4) +
+  scale_colour_manual(values = c(Individual = "steelblue", Population = "firebrick"),
+                      name   = NULL) +
+  scale_linetype_manual(values = c(Individual = "solid", Population = "dashed"),
+                        name   = NULL) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+Each panel shows the full smooth IPRED curve (blue solid) and PRED curve (red dashed) overlaid on the subject's observed data. The smooth curves make it immediately apparent whether each subject's absorption phase and elimination are well described — information that a connected-dot plot at sparse sampling times would obscure.
 
 ## Common Diagnostic Patterns {#sec-diagnostic-patterns}
 

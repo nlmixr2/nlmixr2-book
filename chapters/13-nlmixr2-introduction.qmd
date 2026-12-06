@@ -116,7 +116,7 @@ Simulation studies consistently showed NLME to be superior to both alternatives 
 
 A practical consequence of the mixed-effects structure is that individual parameter estimates (EBEs, empirical Bayes estimates) are pulled toward the population mean in proportion to how little information is available for that subject, a phenomenon that has come to be called *η-shrinkage* in pharmacometrics [@Karlsson2007]. A patient with many rich samples will have an EBE close to a subject-specific fit; a patient with a single trough concentration will have an EBE that is largely driven by the population prior. Shrinkage is not a flaw, but is the correct Bayesian behaviour given limited data - although it has important consequences for diagnostics.
 
-Savic and Karlsson [-@Savic2009] showed that high η-shrinkage (conventionally above 20–30%) distorts EBE-based plots. Distributions of individual etas become non-normal and asymmetric even under a correctly specified model, covariate relationships may be masked or artificially induced, and EBE–EBE correlations become unreliable. A companion phenomenon, *ε-shrinkage* (the tendency of individual predictions to collapse toward the observations when data are sparse) similarly reduces the power of common diagnostic plots to detect structural or residual error misspecification [@Savic2009]. Reporting η- and ε-shrinkage values alongside diagnostic plots is now standard practice, and both quantities are printed automatically in the `nlmixr2` fit summary.
+Savic and Karlsson [-@Savic2009] showed that high η-shrinkage (conventionally above 20–30%) distorts EBE-based plots. Distributions of individual etas become non-normal and asymmetric even under a correctly specified model, covariate relationships may be masked or artificially induced, and EBE–EBE correlations become unreliable. A companion phenomenon, *ε-shrinkage* (the tendency of individual predictions to collapse toward the observations when data are sparse) similarly reduces the power of common diagnostic plots to detect structural or residual error misspecification [@Savic2009]. Reporting η- and ε-shrinkage values alongside diagnostic plots is now standard practice. The `nlmixr2` fit summary prints η-shrinkage for each random effect (the `Shrink(SD)%` column), and `fit$shrink` gives both, with ε-shrinkage in its `IWRES` column.
 
 ## Your First nlmixr2 Model
 
@@ -140,7 +140,7 @@ data(theo_sd)
 head(theo_sd)
 ```
 
-The dataset uses NONMEM-style formatting: `ID` identifies the subject, `TIME` is hours since the first dose, `DV` is the observed concentration (NA for dose records), `EVID` distinguishes doses (1) from observations (0), `AMT` records the dose amount, and `WT` carries body weight as a covariate.
+The dataset uses NONMEM-style formatting: `ID` identifies the subject, `TIME` is hours since the first dose, `DV` is the observed concentration (0 on dose records, where it is ignored), `EVID` distinguishes doses from observations (0), `AMT` records the dose amount in mg, `CMT` gives the compartment number, and `WT` carries body weight as a covariate. The dose records have `EVID = 101`, the `rxode2` event code for a bolus into compartment 1 (@sec-event-tables); classic NONMEM `EVID = 1` with a `CMT` column works just as well.
 
 ### Step 2: Visualize Raw Data
 
@@ -259,23 +259,23 @@ ggplot(ap, aes(x = time, y = values, colour = ind)) +
 
 ### Fixed Effects (θ)
 
-Population-typical values:
+Population-typical values. `fixef()` returns the estimated fixed effects (including the residual error parameter); `coef()` returns a list with these as `$fixed` and each subject's etas as `$random`:
 
 ```{r}
 #| eval: true
-coef(fit)
-#        tka        tcl         tv
-#   0.453816   1.006166   3.463818
+fixef(fit)
 ```
 
 Convert to original scale:
 
 ```{r}
 #| eval: true
-typical_ka <- exp(coef(fit)$fixed["tka"])  # 1.59 1/h
-typical_cl <- exp(coef(fit)$fixed["tcl"])  # 2.74 L/h
-typical_v <- exp(coef(fit)$fixed["tv"])    # 31.7 L
+typical_ka <- exp(fixef(fit)["tka"])  # about 1.58 1/h
+typical_cl <- exp(fixef(fit)["tcl"])  # about 2.75 L/h
+typical_v  <- exp(fixef(fit)["tv"])   # about 31.6 L
 ```
+
+The `Back-transformed(95%CI)` column of the fit summary shows the same values.
 
 ### Random Effects (η)
 
@@ -301,25 +301,30 @@ omega_to_cv(fit$omega[3,3])  # V
 
 ### Individual Parameters
 
-Extract subject-specific estimates:
+Each subject's empirical Bayes estimates (etas) are in `coef(fit)$random` (or `ranef(fit)`). The fit object is also a data frame with one row per observation, and it carries every variable defined in the `model()` block, so the individual parameters `ka`, `cl` and `v` can be read straight from it:
 
 ```{r}
 #| eval: true
-# Individual PK parameters
-ind_params <- fit$parFixed
-ind_params
+# Individual PK parameters, one row per subject
+ind_params <- unique(as.data.frame(fit)[, c("ID", "ka", "cl", "v")])
+head(ind_params)
 ```
 
 ### Predictions
 
-The fit produces two types of predictions. `PRED` is the population prediction — what we would predict for a typical person using only fixed effects. `IPRED` is the individual prediction — what we predict for a specific subject using their estimated random effects. `RES` is the raw residual (DV − IPRED) and `WRES` is the weighted (standardized) residual.
+The fit produces two types of predictions. `PRED` is the population prediction — what we would predict for a typical person using only fixed effects. `IPRED` is the individual prediction — what we predict for a specific subject using their estimated random effects. `RES` is the population residual (DV − PRED), `IRES` the individual residual (DV − IPRED), and `IWRES` the individual residual divided by the residual standard deviation.
+
+A SAEM fit does not include the FOCEi-based weighted residuals (`WRES`, `CWRES`) by default. `addCwres()` calculates them and adds them to the fit:
 
 ```{r}
 #| eval: true
-# Extract predictions
-preds <- fit$addCwres
+#| output: false
+preds <- addCwres(fit)
+```
 
-head(preds[, c("ID", "TIME", "DV", "PRED", "IPRED", "RES", "WRES")])
+```{r}
+#| eval: true
+head(preds[, c("ID", "TIME", "DV", "PRED", "IPRED", "RES", "IRES", "WRES", "CWRES")])
 ```
 
 ## Estimation Methods in nlmixr2
@@ -331,8 +336,8 @@ head(preds[, c("ID", "TIME", "DV", "PRED", "IPRED", "RES", "WRES")])
 | **SAEM** | Stochastic EM | Fast | Good | Initial model building; complex models; robust to poor starting values |
 | **FOCEi** | Linearisation | Moderate | Very good | Final estimates and standard errors; standard for regulatory submissions |
 | **Laplace** | Full Laplace | Moderate | Better than FOCEi | Non-normal outcomes; models where first-order linearisation is inadequate |
-| **AGQ** | Gaussian quadrature | Slow | Highest | Maximum accuracy; discrete or non-normal outcomes; no ODEs; few ETAs |
-| **nlme** | Linearisation | Fast | Moderate | Quick exploratory fits; simple models without ODEs |
+| **AGQ** | Gaussian quadrature | Slow | Highest | Maximum accuracy; discrete or non-normal outcomes; few ETAs and fast-to-solve models |
+| **nlme** | Linearisation | Fast | Moderate | Quick exploratory fits; simple models with diagonal omega |
 
 **Laplace** and **AGQ** (Adaptive Gaussian Quadrature) are higher-accuracy alternatives to FOCEI for situations where the standard first-order approximation is insufficient. They are covered in detail in @sec-laplace-agq.
 
@@ -375,10 +380,12 @@ The OFV measures how well the model fits the data. It is computed as −2 × log
 
 ```{r}
 #| eval: true
-fit$objf        # -2LL; for SAEM fits, calculated posthoc using AGQ
+fit$objf        # -2LL; for SAEM fits, calculated post hoc by Gaussian quadrature
 AIC(fit)        # AIC = -2LL + 2*npar
-BIC(fit)        # BIC = -2LL + log(n)*npar
+BIC(fit)        # BIC = -2LL + log(nobs)*npar
 ```
+
+`fit$objf` follows the NONMEM convention and leaves out the constant $n \log(2\pi)$, while `AIC()` and `BIC()` include it, so AIC is not simply `fit$objf` plus twice the number of parameters. Compare like with like. An OFV is also only comparable between fits made with the same likelihood approximation: the SAEM OFV here is computed by Gaussian quadrature, whereas a FOCEi fit reports a FOCEi OFV.
 
 ### Standard Errors
 
@@ -398,17 +405,19 @@ Different residual types serve different purposes:
 
 ```{r}
 #| eval: true
-# RES: Basic residual
-preds$RES <- preds$DV - preds$IPRED
+# RES and IRES: raw population (DV - PRED) and individual (DV - IPRED) residuals
+head(preds$RES)
+head(preds$IRES)
 
-# WRES: Weighted residual (should be N(0,1))
-preds$WRES
+# WRES: population weighted residual (FO approximation)
+head(preds$WRES)
 
-# CWRES: Conditional weighted residual (FOCEI only)
-preds$CWRES
+# CWRES: conditional weighted residual (FOCEi; approximately N(0,1)
+# under a correct model). SAEM fits need addCwres() first
+head(preds$CWRES)
 
-# IWRES: Individual weighted residual
-preds$IWRES
+# IWRES: individual weighted residual
+head(preds$IWRES)
 ```
 
 ## Comparing nlmixr2 syntax with rxode2
@@ -453,13 +462,19 @@ Non-compartmental analysis (NCA) results from the same dataset directly inform t
 #| eval: false
 library(PKNCA)
 
-# Perform NCA
-nca_result <- pk.nca(...)
+# Perform NCA (oral dosing, so CL and Vz are apparent values, CL/F and Vz/F)
+conc_obj <- PKNCAconc(theo_sd[theo_sd$EVID == 0, ], DV ~ TIME | ID)
+dose_obj <- PKNCAdose(theo_sd[theo_sd$EVID != 0, ], AMT ~ TIME | ID)
+nca_data <- PKNCAdata(conc_obj, dose_obj,
+                      intervals = data.frame(start = 0, end = Inf,
+                                             cl.obs = TRUE, vz.obs = TRUE))
+nca_res <- as.data.frame(pk.nca(nca_data))
 
-# Use NCA results
-mean_cl <- mean(nca_result$CL_F)
-mean_v <- mean(nca_result$Vz_F)
+# Geometric means across subjects
+mean_cl <- exp(mean(log(nca_res$PPORRES[nca_res$PPTESTCD == "cl.obs"])))  # ~2.7 L/h
+mean_v  <- exp(mean(log(nca_res$PPORRES[nca_res$PPTESTCD == "vz.obs"])))  # ~32 L
 
+# The ini() block is evaluated in R, so it can use these values directly
 ini({
   tcl <- log(mean_cl)
   tv <- log(mean_v)
@@ -467,18 +482,21 @@ ini({
 })
 ```
 
-Previous fits to the same or similar data allow warm-starting a new model.
+For theophylline the NCA values land almost exactly on the final population estimates, which is typical when sampling is rich.
+
+Previous fits to the same or similar data allow warm-starting a new model. A fitted model can be piped straight into `model()` or `ini()` (@sec-rxode2-piping): the result starts from the previous final estimates, and `ini()` can override individual values.
 
 ```{r}
 #| eval: false
 # Use previous model as starting point
 previous_fit <- readRDS("previous_model.rds")
 
-ini({
-  tka <- previous_fit$parFixed["tka"]
-  tcl <- previous_fit$parFixed["tcl"]
-  # ...
-})
+new_model <- previous_fit |>
+  ini(tcl = log(2.5))      # everything else starts at the previous estimates
+
+# Or copy a single estimate into another model
+other_model <- other_model |>
+  ini(tka = fixef(previous_fit)[["tka"]])
 ```
 
 ## Data Requirements
@@ -525,7 +543,7 @@ print(data_summary)
 # Check for issues
 any(is.na(obs$DV))                              # Missing DVs?
 any(obs$DV <= 0, na.rm = TRUE)                  # Negative/zero?
-any(duplicated(theo_sd[, c("ID", "TIME")]))     # Duplicate times?
+any(duplicated(obs[, c("ID", "TIME")]))         # Duplicate sample times?
 ```
 
 ## Common Issues for Beginners
@@ -536,7 +554,7 @@ If the fit reports that it did not converge, the most common causes are poor ini
 
 ### Parameter at boundary
 
-A boundary warning means an estimated parameter has reached its lower or upper bound. With log-scale parameters (the default for structural parameters in `nlmixr2`) true boundaries are rarely hit unless the model is misspecified or the parameter is not identifiable from the data. If a variance term (ω²) hits zero it usually means the data do not support between-subject variability on that parameter - the appropriate response is to remove that ETA from the model or (if you're using a stochastic method) fix it to a small value.
+A boundary warning means an estimated parameter has reached its lower or upper bound. With log-scale parameters (the usual convention for structural parameters in `nlmixr2` models, as in the examples here) true boundaries are rarely hit unless the model is misspecified or the parameter is not identifiable from the data. If a variance term (ω²) hits zero it usually means the data do not support between-subject variability on that parameter - the appropriate response is to remove that ETA from the model or (if you're using a stochastic method) fix it to a small value.
 
 ### High %RSE
 
@@ -579,11 +597,12 @@ Here's a complete workflow:
 # ============================================
 library(nlmixr2)
 library(ggplot2)
+library(patchwork)
 
 data(theo_sd)
 
-# Plot
-ggplot(theo_sd, aes(TIME, DV, group = ID, colour = factor(ID))) +
+# Plot (observations only; dose rows have DV = 0)
+ggplot(theo_sd[theo_sd$EVID == 0, ], aes(TIME, DV, group = ID, colour = factor(ID))) +
   geom_line() + geom_point() +
   scale_y_log10() + theme_bw()
 
@@ -629,10 +648,14 @@ print(fit_focei)
 # Parameters
 coef(fit_focei)
 
-# Individual parameters
-head(fit_focei$parFixed)
+# Parameter table with SEs, %RSE and shrinkage
+fit_focei$parFixed
 
-# Model comparison
+# Individual etas
+head(ranef(fit_focei))
+
+# OFVs (not directly comparable: SAEM's is computed by
+# Gaussian quadrature, FOCEi's by the FOCEi approximation)
 cat("SAEM OFV:", fit_saem$objf, "\n")
 cat("FOCEi OFV:", fit_focei$objf, "\n")
 

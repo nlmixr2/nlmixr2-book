@@ -84,15 +84,19 @@ git checkout -b feature/my-new-feature
 # Edit R files
 # For example, add a new function to R/utils.R
 
-#' Calculate AIC from objective function value
+#' Calculate AIC on the OFV scale
 #'
-#' @param objf Objective function value (-2 * log-likelihood)
-#' @param n_params Number of parameters
-#' @return AIC value
+#' @param objf Objective function value as reported by nlmixr2 (`fit$objf`),
+#'   which omits the constant n * log(2 * pi) from -2 * log-likelihood
+#' @param n_params Number of estimated parameters
+#' @return AIC on the OFV scale. It differs from `stats::AIC()` by the
+#'   constant n * log(2 * pi), which cancels when comparing models fitted to
+#'   the same data
 #' @export
 #' @examples
 #' calculate_aic(1000, 10)
 calculate_aic <- function(objf, n_params) {
+  if (n_params < 0) stop("`n_params` must be non-negative", call. = FALSE)
   objf + 2 * n_params
 }
 ```
@@ -184,7 +188,7 @@ my_function <- function(param1, param2) {
 ```r
 # Test edge cases
 test_that("function handles edge cases", {
-  expect_error(calculate_aic(-1, 10))  # Negative OFV
+  expect_equal(calculate_aic(-1, 10), 19)  # OFVs can be negative
   expect_error(calculate_aic(1000, -5))  # Negative params
   expect_equal(calculate_aic(0, 0), 0)  # Zero case
 })
