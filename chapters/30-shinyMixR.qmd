@@ -2,7 +2,7 @@
 
 `shinyMixR` is best understood as a run-management layer around `nlmixr2`, not as a replacement for writing models. The package provides a Shiny dashboard for managing, running, editing, and analysing nlmixr/nlmixr2 models, and it also exposes many of the same functions for use in an ordinary interactive R session. This dual nature is important: shinyMixR is a graphical interface, but it is also a set of project conventions and helper functions.
 
-The package was initially developed as a graphical interface for `nlmixr` and now supports `nlmixr2`. The current interface is built with Shiny and `bs4Dash`; older versions used `shinydashboard`, and the changelog describes a refactor toward Shiny modules and `reactiveValues`. That history explains why shinyMixR feels different from a plotting package such as `ggPMX` or a workflow package such as `nlmixr2targets`. Its central object is not a single figure or a pipeline target. Its central object is a modelling project: a folder containing data, model files, scripts, results, and analysis outputs.
+The package was initially developed as a graphical interface for `nlmixr` and now works with `nlmixr2`, which it uses for estimation. The interface is built with Shiny and `bs4Dash`, organised as Shiny modules. Its design explains why shinyMixR feels different from a plotting package such as `ggPMX` or a workflow package such as `nlmixr2targets`. Its central object is not a single figure or a pipeline target. Its central object is a modelling project: a folder containing data, model files, scripts, results, and analysis outputs.
 
 ## When shinyMixR Helps {#sec-shinymixr-when}
 
@@ -31,12 +31,12 @@ install.packages("xpose.nlmixr2")
 remotes::install_github("RichardHooijmaijers/shinyMixR")
 ```
 
-The app is launched with `run_shinymixr()`. The documented argument is `wd`, the working directory that contains, or will contain, the shinyMixR project structure. Additional arguments are passed through to Shiny's `runApp()`.
+The app is launched with `run_shinymixr()`. Its one argument is `wd`, the project directory, which defaults to the current working directory. The app opens in the default web browser; any further arguments, such as `port`, are passed to Shiny as app options. On start-up it creates the `shinyMixR/temp` folder if needed and removes progress files left by earlier runs.
 
 ``` r
 library(shinyMixR)
 
-run_shinymixr(wd = ".", launch.browser = TRUE)
+run_shinymixr(wd = ".")
 ```
 
 The RStudio gadget `shinymixr_gadget()` provides another entry point for selecting a project and starting the app, but the ordinary `run_shinymixr()` call is the clearest way to understand what the application needs: a working directory and a project structure.
@@ -49,21 +49,25 @@ The first major assumption in shinyMixR is that model development happens inside
 create_proj()
 ```
 
-By default, `create_proj()` creates the project in the current directory and adds example models. A different location can be supplied with `loc`, and existing files can be overwritten with `overwrite = TRUE`.
+By default, `create_proj()` creates the project in the current directory. A different location can be supplied with `loc`, and the directory is created if it does not exist:
 
 ``` r
 create_proj(loc = "my_project")
 ```
 
+Along with the folders, `create_proj()` copies in an example model (`models/run1.r`), an example dataset (`data/theo_sd.rds`), and three example scripts (`eta.plot.r`, `vpc.plot.r`, and `combined.results.html.r`). It only does this when at least one of the folders is missing. If all five folders already exist, it reports that the project structure already exists and changes nothing, whatever the value of `overwrite`.
+
 The structure has five main folders:
 
 | Folder | Purpose |
 |---|---|
-| `analysis` | Tables, plots, and other analysis outputs saved in a structure the app can index |
-| `data` | Data files used by models, typically `.rds` or `.csv` |
-| `models` | Model files, each stored as a separate R script using the nlmixr2 function structure |
+| `analysis` | Tables, plots, and other analysis outputs, in one subfolder per model so the app can index them |
+| `data` | Data files used by models, as `.rds` or `.csv` files |
+| `models` | Model files, one R script per model, each defining an nlmixr2 model function |
 | `scripts` | Analysis scripts that can be run from the interface |
-| `shinyMixR` | Temporary files and model result files used by the app |
+| `shinyMixR` | The saved project object (`project.rds`), model results (`run1.res.rds` with the full fit and `run1.ressum.rds` with a summary), and temporary files and progress logs in `temp` |
+
+Model files must be named `run` followed by a number, such as `run1.r` or `run015.r`, and the function in the file must have the same name as the file. `get_proj()` looks only for files matching this pattern, so a model saved as `base_model.r` is silently ignored.
 
 This folder structure is more than tidiness. The app monitors these folders. If a new model file is copied into `models`, or a result file appears in `shinyMixR`, refreshing the project overview lets the app pick it up. That means shinyMixR can coexist with ordinary file-based modelling. You can still edit a model in your preferred editor or create data in a separate script, as long as the files land in the expected folders.
 
@@ -73,7 +77,35 @@ The practical consequence is that a shinyMixR project should be treated as a rea
 
 shinyMixR relies on metadata embedded in the model files. This metadata describes how the model should be run and how it relates to other models. The interface can read and adapt these fields; the reference functions behind that behaviour are `get_meta()` and `adpt_meta()`.
 
-The introduction article lists the main metadata fields:
+The metadata are ordinary assignments at the top of the model function, before the `ini()` block. The example model created by `create_proj()` looks like this:
+
+``` r
+run1 <- function() {
+  data = "theo_sd"
+  desc = "case example base run"
+  ref  = ""
+  imp  = 1
+  est  = "saem"
+  control = list()
+  ini({
+    tka <- .5
+    tcl <- -3.2
+    tv <- -1
+    eta.ka ~ 1
+    eta.cl ~ 2
+    eta.v ~ 1
+    add.err <- 0.1
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    linCmt() ~ add(add.err)
+  })
+}
+```
+
+The introduction article lists the metadata fields:
 
 | Field | Meaning |
 |---|---|
@@ -81,50 +113,71 @@ The introduction article lists the main metadata fields:
 | `desc` | Free-text model description |
 | `ref` | Reference model from which the current model emerged |
 | `imp` | Importance value used mainly for filtering or prioritisation |
-| `est` | Estimation method passed to `nlmixr2` |
-| `control` | Control list for the selected estimation method |
-| `subs` | Subset expression applied to the data before fitting |
+| `est` | Estimation method passed to `nlmixr2`; any method listed by `nlmixr2est::nlmixr2AllEst()` |
+| `control` | Control list for the selected estimation method, such as `saemControl()` or `foceiControl()` options |
+| `subs` | Subset expression applied to the data before fitting, comparable to `IGNORE` in NONMEM |
 
 The design is deliberately reminiscent of NONMEM control streams: the information needed to run the model travels with the model file. When `run_nmx()` runs a model, it obtains this metadata, reads the data, applies the subset expression, chooses the estimation method, builds the control list, and calls nlmixr2.
+
+From R, `get_meta()` reads the metadata of a model file, and `adpt_meta()` changes it. `adpt_meta()` returns the updated lines of the file rather than writing them, so write the result back yourself:
+
+``` r
+get_meta("models/run2.r")
+writeLines(adpt_meta("models/run2.r", list(ref = "run1", desc = "updated inits")), "models/run2.r")
+```
 
 This is one of the most valuable ideas in shinyMixR. It encourages each model file to be self-describing. A model named `run015.r` should not require a detective exercise through several notebooks to know which data it used, which model it followed, or which estimation method was intended.
 
 ## The Dashboard Workflow {#sec-shinymixr-dashboard}
 
-Once the project structure exists, `run_shinymixr()` starts the dashboard and creates a project object in the R session. The main body of the application changes according to the selected sidebar item. The source documentation describes the following major areas.
+Once the project structure exists, `run_shinymixr()` starts the dashboard. The app builds the project object with `get_proj()` and keeps it inside the app, saving a copy to `shinyMixR/project.rds`. The main body of the application changes according to the selected sidebar item: model overview, edit, run, parameter estimates, goodness of fit, fit plots, data exploration, and settings.
 
 The **overview** page is the project map. It shows which models are present, can export the overview to CSV, lets the user choose which columns are displayed, and can build a tree view showing how models relate to one another through their `ref` metadata. The overview is also where several project-level actions begin: refreshing the project, adapting metadata, running scripts, creating reports, and deleting models. The documentation recommends deleting models through the interface because that removes associated results, tables, and figures as well as the model file.
 
-The **edit** page provides an editor with syntax colouring through `shinyAce`. It can edit existing models, create new models from templates, save models under new names, and update initial estimates using the final estimates from another model. The function behind that last operation is `update_inits()`, which reads a model and a result `.rds` file, aligns common parameter names, and writes an updated model file.
+The **edit** page provides an editor with syntax colouring through `shinyAce`. It can edit existing models, create new models from two templates (a one-compartment model with the closed-form solution, `pk.1cmt.closed`, or with ODEs, `pk.1cmt.des`), save models under new names, and update initial estimates using the final estimates from another model. The function behind that last operation is `update_inits()`. It takes the lines of a model file, the path of a result `.rds` file, and the path of the new model file; it replaces the initial estimates of every estimated parameter whose name appears in both, and writes the new model:
 
-The **run** page submits one or more models. shinyMixR can show intermediate output and progress, list models still running in the background, and kill models submitted from the interface. The function behind this is `run_nmx()`.
+``` r
+update_inits(readLines("models/run1.r"), "shinyMixR/run1.res.rds", "models/run2.r")
+```
 
-The **parameter estimates** page creates comparison tables from one or more fitted models. The underlying function, `par_table()`, can include between-subject variability, shrinkage, and back-transformed values. It returns a data frame when no output file is requested, or writes output to disk when `outnm` is supplied.
+The **run** page submits one or more models. shinyMixR can show intermediate output and progress, list models still running in the background, and kill models submitted from the interface. The function behind this is `run_nmx()`. By default it adds CWRES and NPDE to every fit, which adds noticeably to the run time of each model (@sec-perf-tradeoffs).
 
-The **goodness-of-fit** page generates the standard diagnostic plots. The function `gof_plot()` can use an xpose-based route or a direct ggplot route. It supports plot types such as observed versus individual prediction, observed versus population prediction, residuals versus independent variable, and residuals versus prediction. It can colour by a variable and save plots into the model-specific analysis folder.
+The **parameter estimates** page creates comparison tables from one or more fitted models, one column per model, starting with the objective function value and the condition number. The underlying function, `par_table()`, shows each estimate with its %RSE in square brackets, and can add between-subject variability and shrinkage in braces (`bsv`, `shrink`) or show back-transformed values with confidence intervals (`backt`). It returns a data frame when no output file is requested, or writes a LaTeX (`.tex`) or HTML (`.html`) file when `outnm` is supplied.
+
+The **goodness-of-fit** page generates the standard diagnostic plots. The function `gof_plot()` can use an xpose-based route (`type = "xpose"`, the default, which needs `xpose.nlmixr2`) or a direct ggplot route (`type = "user"`); the settings page chooses between them in the app. It supports plot types such as observed versus individual prediction, observed versus population prediction, residuals versus independent variable, and residuals versus prediction. It can colour by a variable (with `type = "user"` only) and save plots into the model-specific analysis folder.
 
 The **fit plots** page creates individual fit plots through `fit_plot()`. It supports observed data, population predictions, individual predictions, faceting variables, grouping variables, log scaling, and fixed or free panel scales. As with GOF plots, output can be returned as a ggplot object or saved into the project analysis folder.
 
 The **data exploration** page creates exploratory plots for input or result data. It supports multiple plot types, multiple layers, simple summary statistics, and output as a plot, interactive plotly display, or table. The helper function `exploreplot()` produces ggplot code from the choices made in the app.
 
-The **scripts** and **reports** features connect shinyMixR to project-specific analysis code. Scripts placed in the `scripts` folder can be run against selected models, and results saved in the expected output locations can be combined into a report for discussion or sharing. This is deliberately lightweight: shinyMixR does not replace a full reporting framework, but it gives the modeller a way to collect model-specific outputs inside the project.
+The **Run Script** and **Create report** buttons on the overview page connect shinyMixR to project-specific analysis code. Scripts placed in the `scripts` folder can be run against the selected models, with the interface inserting the model names into the script, and results saved in the expected output locations can be combined into a report for discussion or sharing. The example scripts from `create_proj()` show the pattern. This is deliberately lightweight: shinyMixR does not replace a full reporting framework, but it gives the modeller a way to collect model-specific outputs inside the project.
 
 ## Running Models Without Freezing the App {#sec-shinymixr-running}
 
-One practical problem with a Shiny modelling interface is that model estimation can take a long time. If a model is run in the same R process as the app, the interface can become unresponsive. shinyMixR addresses this through `run_nmx()`, which can run a model in an external R session.
+One practical problem with a Shiny modelling interface is that model estimation can take a long time. If a model is run in the same R process as the app, the interface can become unresponsive. shinyMixR addresses this through `run_nmx()`, which by default (`ext = TRUE`) runs a model in a separate R session started with `Rscript`.
 
 ``` r
 proj <- get_proj()
-run_nmx("run1", proj = proj, ext = TRUE)
+run_nmx("run1", proj = proj)
 ```
 
-The reference documentation notes that external execution uses a system call and was tested within Linux. When `ext = FALSE`, the model result is returned directly. When `ext = TRUE`, the function returns the system call result while progress and output are written to files that the app can read.
+With `ext = TRUE`, `run_nmx()` writes a temporary script to `shinyMixR/temp`, starts it in the background, and returns at once with the status of the system call (`0`), not the fit. Progress and output go to a text file, and the results are saved to `shinyMixR/run1.res.rds` and `shinyMixR/run1.ressum.rds` when the run finishes:
 
 ``` r
 readLines("shinyMixR/temp/run1.prog.txt")
 ```
 
-The function can save the result as an `.rds` file, update the project object automatically, and request CWRES and NPDE output. These defaults make sense for an interactive model-development app: the model run should leave behind a result file, the overview should be updated, and common diagnostic quantities should be available for plots.
+With `ext = FALSE`, the model runs in the current session and `run_nmx()` returns the fit, also saving the result files. In both modes CWRES and NPDE are added to the fit (`addcwres = TRUE`, `addnpde = TRUE`). The functions take the project location from `projloc`, which defaults to the current directory, so call them from the project root or pass `projloc`.
+
+The reference documentation says that external execution was tested on Linux; on Windows it uses a different system call. In our testing it also worked on macOS.
+
+The two modes read the data slightly differently. A run in the current session (`ext = FALSE`) reads `data/<name>.rds`. A background run reads `data/<name>.rds` or `data/<name>.csv`, but first checks whether an object called `<name>` can already be found, and uses that object instead. Because the background session loads `nlmixr2`, which attaches `nlmixr2data`, a project dataset with the same name as an `nlmixr2data` dataset is replaced by the package's version. The example project shows this: its `data/theo_sd.rds` gives doses in mg/kg, while `nlmixr2data::theo_sd` gives them in mg, so the example model fitted in the background is fitted to different data than the same model fitted with `ext = FALSE` (objective function values of 313 and 116 in our test).
+
+::: callout-warning
+## Give project datasets unique names
+
+Do not give a dataset in the `data` folder the name of a dataset in an attached package such as `nlmixr2data` (`theo_sd`, `warfarin`, `pheno_sd`, and others). Background runs will silently use the package's dataset instead of your file. Renaming the file (for example to `theo_proj.rds`) and the `data` metadata avoids the clash.
+:::
 
 ## Using shinyMixR Functions in R {#sec-shinymixr-interactive-r}
 
@@ -144,7 +197,8 @@ From there, the same building blocks used by the app can be called directly:
 overview(proj)
 tree_overview(proj)
 
-run_nmx("run1", proj = proj)
+fit2 <- run_nmx("run2", proj = proj, ext = FALSE)
+proj <- get_proj()
 
 par_table(proj, models = c("run1", "run2"), bsv = TRUE, shrink = TRUE)
 
@@ -153,11 +207,13 @@ gof_plot(res, type = "user")
 fit_plot(res, type = "user", by = "ID")
 ```
 
+`overview()` returns a data frame with one row per model: its importance, description, reference model, dataset, estimation method, objective function value, the change in objective function value from the reference model (`dOBJF`), and run time. `tree_overview()` draws the `ref` relationships as a collapsible tree. Running `get_proj()` again after a run picks up the new results.
+
 This interactive-R style is often the best way to use shinyMixR in a reproducible analysis. The app helps organise and inspect the project, while explicit function calls can be copied into scripts when the workflow stabilises.
 
 ## Output Organisation {#sec-shinymixr-output}
 
-The plotting and table functions share an important convention. When an output filename is supplied, shinyMixR writes the file inside the `analysis` folder under a directory named for the model. This happens even if the filename itself looks like it points elsewhere. The reason is practical: the interface needs to be able to index files for a given model and show the relevant outputs later.
+The plotting and table functions share an important convention. When an output filename is supplied, shinyMixR writes the file inside the `analysis` folder under a directory named for the model (`mdlnm` for plots, the first model in `models` for parameter tables). Only the base name of `outnm` is used, so `outnm = "elsewhere/gof.html"` is written to `analysis/run1/gof.html`. The extension chooses the format: `.html` for an HTML page, or `.tex` for a LaTeX file that is compiled to PDF. The reason is practical: the interface needs to be able to index files for a given model and show the relevant outputs later.
 
 For example, if a GOF plot for `run1` is saved, the app expects it to live under the analysis area for `run1`. That makes the dashboard reliable, but it also means users should not treat `outnm` as a general filesystem path. It is better to think of it as an output name within the shinyMixR project.
 
@@ -181,7 +237,9 @@ Refresh the project overview after adding files manually. shinyMixR monitors the
 
 Use scripts for project-specific analyses. The built-in parameter, GOF, fit-plot, and exploration tools cover common needs, but modelling projects always develop special outputs. Placing scripts in the `scripts` folder keeps them visible to the interface and close to the models they analyse.
 
-Be cautious with platform assumptions around external model execution. The `run_nmx()` documentation notes that external R-session execution was tested within Linux. If you are on Windows or macOS and need robust unattended background execution, test that behaviour early in the project.
+Be cautious with platform assumptions around external model execution. The `run_nmx()` documentation notes that external R-session execution was tested on Linux. If you are on Windows or macOS and need robust unattended background execution, test that behaviour early in the project.
+
+Give datasets names that do not clash with datasets in attached packages, so that background runs read your file (@sec-shinymixr-running).
 
 Put the project under version control. shinyMixR projects are ordinary folders containing ordinary model scripts, data files, and outputs. Git works well for model files, scripts, metadata changes, and lightweight outputs. Large result files may need to be excluded or managed separately.
 

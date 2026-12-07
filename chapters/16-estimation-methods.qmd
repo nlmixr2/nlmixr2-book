@@ -656,8 +656,129 @@ fit_map <- nlmixr(published_model, new_patients, est = "posthoc")
 
 Other packages add methods when they are loaded:
 
-- **`babelmixr2`** sends the model to other software or packages: `"nonmem"` and `"monolix"` (@sec-babelmixr2), `"pknca"` for initial estimates from noncompartmental analysis (@sec-initial-estimates), `"poped"` for optimal design (@sec-optimal-design), `"saemix"` (the `saemix` package's SAEM), `"nlmer"` (`lme4::nlmer()`), and `"fmeMcmc"` and `"pseudoOptim"` (MCMC and pseudo-random search from the `FME` package).
+- **`babelmixr2`** sends the model to other software or packages: `"nonmem"` and `"monolix"` (@sec-babelmixr2), `"pknca"` for initial estimates from noncompartmental analysis (@sec-initial-estimates), `"poped"` for optimal design (@sec-optimal-design), `"saemix"` (the `saemix` package's SAEM), `"nlmer"` (`lme4::nlmer()`), and `"fmeMcmc"` and `"pseudoOptim"` (MCMC and pseudo-random search from the `FME` package). The last four are described in @sec-babelmixr2-estimators.
 - **`admixr2`** fits models to aggregate data, such as the mean and covariance of each study's observations, rather than to individual data, for model-based meta-analysis: `"adfo"` (first order), `"adgh"` (Gauss–Hermite quadrature), `"admc"` (Monte Carlo) and `"adirmc"` (iterative reweighting Monte Carlo).
+
+## Estimation Through Other R Packages {#sec-babelmixr2-estimators}
+
+Loading `babelmixr2` adds four estimation methods that hand the model to another R package and turn the result back into an ordinary nlmixr2 fit object, so `print()`, `$parFixed`, `$eta`, the diagnostic plots and the tables of @sec-fitting-output all work as usual. Two of them fit mixed-effects models (`"saemix"` and `"nlmer"`); the other two are direct optimizers in the sense of @sec-direct-optimizers and accept only models without random effects (`"fmeMcmc"` and `"pseudoOptim"`).
+
+| `est` | Engine | Random effects | Residual error | Main control arguments |
+|----|----|----|----|----|
+| `"saemix"` | `saemix::saemix()` (SAEM) | Required | One endpoint: `add`, `prop`, `add + prop` (`combined2` only) or `lnorm` | `saemixControl(nbiter.saemix = c(300, 100), seed = 23456, ll.is = TRUE, ll.gq = FALSE)` |
+| `"nlmer"` | `lme4::nlmer()` (Laplace) | Required | One endpoint, normal | `nlmerControl(optimizer = "bobyqa", tolPwrss, optCtrl)` |
+| `"fmeMcmc"` | `FME::modMCMC()` (adaptive Metropolis) | Not allowed | Any | `fmeMcmcControl(jump, prior, niter = 1000, burninlength = 0, seed = 99)` |
+| `"pseudoOptim"` | `FME::pseudoOptim()` (pseudo-random search) | Not allowed | Any | `pseudoOptimControl(npop, numiter = 10000, centroid = 3, varleft)` |
+
+: Estimation methods added by babelmixr2 {#tbl-babelmixr2-estimators}
+
+Each control function also has a `return*` argument (`returnSaemix`, `returnNlmer`, `returnFmeMcmc`, `returnPseudoOptim`) that returns the other package's own result object instead of an nlmixr2 fit.
+
+The objective function values these methods report are not comparable with FOCEI or SAEM values, or with each other (@sec-ofv). `saemix` computes the likelihood by importance sampling (or Gaussian quadrature with `ll.gq = TRUE`), `nlmer` reports −2 log-likelihood from `lme4`'s Laplace approximation, and the two FME methods minimise the population-level −2LL. Use them to cross-check estimates, and compare objective values only between fits from the same method.
+
+The examples below fit the theophylline data with a one-compartment `linCmt()` model.
+
+``` r
+library(nlmixr2)
+library(babelmixr2)
+
+one.cmt <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv  <- 3.45
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v  ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    linCmt() ~ add(add.sd)
+  })
+}
+```
+
+### `est = "saemix"`
+
+`saemix` is an independent implementation of SAEM. It is useful mainly as a second opinion on an nlmixr2 SAEM or FOCEI fit. The model must have random effects and a single endpoint, and residual error and omega parameters cannot be fixed.
+
+``` r
+fit_saemix <- nlmixr(one.cmt, theo_sd, est = "saemix",
+                     control = saemixControl(nbiter.saemix = c(300, 100),
+                                             print = FALSE))
+```
+
+On theophylline it took about half a minute and gave estimates within 0.01 of FOCEI (tka 0.462, tcl 1.006, tv 3.459, add.sd 0.697), with an objective function of 118.2 (FOCEI: 116.8).
+
+### `est = "nlmer"`
+
+`nlmer` fits the model with `lme4::nlmer()`, which uses a Laplace approximation and penalised least squares. babelmixr2 supplies the model predictions and their gradients from rxode2. It needs random effects, a single endpoint and a normal residual error with estimated (not fixed) parameters.
+
+``` r
+fit_nlmer <- nlmixr(one.cmt, theo_sd, est = "nlmer",
+                    control = nlmerControl(optimizer = "bobyqa", print = 0))
+```
+
+It is fast — under two seconds on theophylline — and gave tka 0.448, tcl 1.025, tv 3.448 and add.sd 0.680, with an objective function of 105.8. The lower value comes from `lme4`'s likelihood, not from a better fit.
+
+### `est = "fmeMcmc"`
+
+`fmeMcmc` runs `FME::modMCMC()`, an adaptive Metropolis sampler, on the population parameters. Like the other direct optimizers, it refuses a model with random effects ("can only have population estimates … try 'focei'"). Priors set in `ini()` are used; `fmeMcmcControl(prior = )` can supply a prior function instead, returning −2 log(prior probability). The reported estimates are the best parameter values the chain visited (`bestpar`). With `covMethod = "mcmc"` (the default) the covariance matrix is the sample covariance of the chain; `covMethod = "r"` uses the Hessian instead. The chain is stored on the natural parameter scale with the parameter names as columns, and `coda::as.mcmc(fit_mcmc)` converts it for the `coda` summaries and diagnostics.
+
+``` r
+one.cmt.pop <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv  <- 3.45
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl)
+    v  <- exp(tv)
+    linCmt() ~ add(add.sd)
+  })
+}
+
+fit_mcmc <- nlmixr(one.cmt.pop, theo_sd, est = "fmeMcmc",
+                   control = fmeMcmcControl(niter = 2000, burninlength = 500))
+
+chain <- fit_mcmc$env$fmeMcmc   # the FME modMCMC object
+head(chain$pars)                # sampled values after burn-in (1500 rows here)
+summary(chain)                  # FME summary of the chain
+```
+
+On the pooled theophylline data, 2000 iterations gave tka 0.41, tcl 0.97, tv 3.49 and add.sd 1.40. The residual error is much larger than in the mixed-effects fits because it now absorbs all the between-subject variability.
+
+### `est = "pseudoOptim"`
+
+`pseudoOptim` is a global, derivative-free search (Price's pseudo-random algorithm) over a box. Every estimated parameter therefore needs finite lower and upper bounds in `ini()`, written as `c(lower, estimate, upper)`:
+
+``` r
+one.cmt.box <- function() {
+  ini({
+    tka <- c(-2, log(1.57), 2)
+    tcl <- c(-2, log(2.7), 3)
+    tv  <- c(1, log(31.5), 5)
+    add.sd <- c(0.01, 0.7, 5)
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl)
+    v  <- exp(tv)
+    linCmt() ~ add(add.sd)
+  })
+}
+
+fit_po <- nlmixr(one.cmt.box, theo_sd, est = "pseudoOptim",
+                 control = pseudoOptimControl(numiter = 2000))
+```
+
+With these bounds, 2000 iterations reached an objective of 216.2 (tka 0.44, tcl 0.97, tv 3.49, add.sd 1.38), the same as FOCEI on this pooled model. Convergence depends on the width of the box: with wider bounds the same number of iterations can stop well short of the optimum. The method is most useful for finding a region of good starting values in a poorly understood model, which a gradient-based fit then refines.
 
 ## Choosing the Right Method {#sec-choosing-method}
 

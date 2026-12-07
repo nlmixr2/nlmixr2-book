@@ -24,7 +24,7 @@ library(rxode2)
 library(nlmixr2lib)
 ```
 
-The development version may also be installed from the nlmixr2 project repositories when you need models or helpers that have not reached CRAN yet:
+The development version may also be installed from the nlmixr2 r-universe or from GitHub when you need models or helpers that have not reached CRAN yet:
 
 ```{r}
 #| eval: false
@@ -32,13 +32,32 @@ install.packages(
   "nlmixr2lib",
   repos = c("https://nlmixr2.r-universe.dev", "https://cloud.r-project.org")
 )
+
+# or
+remotes::install_github("nlmixr2/nlmixr2lib")
 ```
+
+### CRAN and Development Versions {#sec-nlmixr2lib-versions}
+
+The two versions differ more than usual. At the time of writing, CRAN has version 0.3.2, while the development version on GitHub and r-universe (0.3.2.9000) has grown into a much larger library, with new helpers and stricter naming conventions. Code in this chapter runs with both versions unless it is marked as development-only.
+
+|   | CRAN (0.3.2) | Development (0.3.2.9000) |
+|------------------------|------------------------|------------------------|
+| Models in `modeldb` | 59 | About 5,900: 5,386 drug-specific literature models, 60 models from the DDMoRe repository, and 457 others |
+| `modeldb` columns | `name`, `description`, `parameters`, `DV`, `linCmt`, `algebraic`, `dosing`, `depends`, `filename` | Adds `vignette`, `label`, and `category` |
+| Model metadata | `description`, `dosing`, `depends` | Adds conventions for `reference`, `units`, `vignette`, `covariateData`, `compartmentData`, and `population`, checked by `checkModelConventions()` |
+| Naming in library models | Mixed (for example `tumorSize`, `damagedCells`) | snake_case for compound names (`tumor_size`, `damaged_cells`) |
+| Absorption and distribution helpers | `addDepot()`, `removeDepot()`, `addTransit()`, `removeTransit()`, `addWeibullAbs()` | Also `addZeroOrderAbs()`, `removeZeroOrderAbs()`, `addSecondAbsorption()`, `convertAbsSequential()`, `convertAbsForceLongerDelay()`, `addPeriph()`, `removePeriph()` |
+| Markov models | Not available | `createMarkovTransitionMatrix()`, `createMarkovModelDataset()`, `createMarkovModel()`, `simMarkov()` |
+| Other helpers |  | `cvToBsv()`, `bsvToCv()`, `ncaComparisonTable()`, `ncaParamLabel()`, `checkModelConventions()`, and helpers for individual library models |
+
+Because names in the library models have changed, a script written against one version may need different endpoint or compartment names with the other. Look the names up from the model (`$predDf$var` for endpoints, `$state` for compartments) rather than typing them from memory. `nlmixr2shiny` (@sec-nlmixr2shiny) requires the development version.
 
 ## The Model Database
 
-The central object is `modeldb`, a data frame describing the models known to the package. It is generated from files under the package's `inst/modeldb` directory. Each row records the model name, description, fixed-effect parameters, dependent variable definitions, whether the model uses `linCmt()`, whether it is algebraic, expected dosing compartments, declared dependencies, and the source file.
+The central object is `modeldb`, a data frame describing the models known to the package. It is generated from files under the package's `inst/modeldb` directory. Each row records the model name, description, fixed-effect parameters, dependent variable definitions, whether the model uses `linCmt()`, whether it is algebraic, expected dosing compartments, declared dependencies, and the source file. The development version adds the name of the model's vignette, a short label, and a category (`specificDrugs`, `ddmore`, or `other`).
 
-In normal work you do not need to manage the files yourself. You can list the available models by calling `modellib()` without a name:
+In normal work you do not need to manage the files yourself. You can list the available models by calling `modellib()` without a name (although be prepared for a very long list in the dev version):
 
 ```{r}
 #| eval: false
@@ -52,7 +71,7 @@ For a more programmatic listing, use `modeldb` directly:
 modeldb[, c("name", "description", "parameters", "DV", "dosing")]
 ```
 
-That table is useful when searching for a starting point. For example, the current source tree includes simple PK models such as `PK_1cmt`, `PK_2cmt`, and `PK_3cmt`; descriptive PK variants such as `PK_1cmt_des`, `PK_2cmt_des`, `PK_3cmt_des`, and `PK_2cmt_no_depot`; pharmacodynamic and indirect response templates; tumor growth inhibition models; endogenous system models; and literature-based drug models such as `Clegg_2024_nirsevimab`, `Hu_2026_clesrovimab`, `Kyhl_2016_nalmefene`, and `Xie_2019_agomelatine`.
+That table is useful when searching for a starting point. Both versions include simple PK models such as `PK_1cmt`, `PK_2cmt`, and `PK_3cmt`; ODE (`_des`, differential equation) versions such as `PK_1cmt_des`, `PK_2cmt_des`, `PK_3cmt_des`, and `PK_2cmt_no_depot`; pharmacodynamic and indirect response templates; tumor growth inhibition models; endogenous system models; and literature-based drug models such as `Kyhl_2016_nalmefene` [@kyhl_population_2016] and `Xie_2019_agomelatine` [@xie_semiphysiological_2019]. The development version adds thousands of literature models, for example `Clegg_2024_nirsevimab` [@clegg_population_2024] and `Hu_2026_clesrovimab` [@hu_population_2026].
 
 The names matter because `readModelDb()` and `modellib()` use them to retrieve models:
 
@@ -87,6 +106,105 @@ pk_ready <- modellib(
 ```
 
 This pattern is helpful when writing scripts that compare a family of related models. You can make the model specification part of the script rather than a separate copy-pasted function.
+
+### Searching the Model Database {#sec-nlmixr2lib-search}
+
+With 59 models, scrolling through `modellib()` is enough. With several thousand models in the development version, it is quicker to search. The following guidelines work in both versions.
+
+**Search names and descriptions by keyword.** Literature models are named `Author_Year_drug` (sometimes with a suffix for the endpoint or variant), so a drug name, an author, or a year in the name narrows the list quickly. Descriptions in the development version are long and detailed, so a keyword search of the description also finds models by population, endpoint, or model structure. Search both, case-insensitively, and shorten the description for display:
+
+```{r}
+#| eval: false
+findModels <- function(pattern, db = modeldb) {
+  hit <- grepl(pattern, paste(db$name, db$description), ignore.case = TRUE)
+  out <- db[hit, c("name", "description")]
+  out$description <- strtrim(out$description, 80)
+  out
+}
+
+findModels("nalmefene")
+findModels("vancomycin|teicoplanin")    # alternatives with |
+findModels("^Xie_")                     # by first author
+findModels("_20(1[5-9]|2[0-9])_")       # published 2015 onward
+```
+
+Keep the pattern specific. A common word like `"opioid"` matches every model whose description mentions opioids, including PD and time-to-event models for buprenorphine, not only PK models for opioid drugs. Some models in the CRAN version have no description at all, so a name search is the more reliable test there.
+
+**Filter on the structured columns.** The `parameters`, `DV`, and `dosing` columns are comma-separated strings. Split them before comparing, so that a search for `cl` does not also match `clr`:
+
+```{r}
+#| eval: false
+splitHas <- function(x, values, all = TRUE) {
+  vapply(strsplit(x, ","), function(v) {
+    if (all) all(values %in% v) else any(values %in% v)
+  }, logical(1))
+}
+
+# Models with these fixed effects (and possibly others)
+modeldb$name[splitHas(modeldb$parameters, c("cl", "vc", "q", "vp"))]
+
+# Models with exactly these fixed effects, in any order
+modeldb$name[vapply(strsplit(modeldb$parameters, ","), setequal,
+                    logical(1), c("ka", "cl", "vc", "q", "vp"))]
+
+# Models with a tumor-size endpoint (the name differs between versions)
+modeldb$name[splitHas(modeldb$DV, c("tumorSize", "tumor_size"), all = FALSE)]
+
+# Models dosed into depot and central (oral and intravenous dosing)
+modeldb$name[splitHas(modeldb$dosing, c("depot", "central"))]
+
+# ODE models only, excluding linCmt() and algebraic models
+modeldb$name[!modeldb$linCmt & !modeldb$algebraic]
+```
+
+Filtering on parameters finds every model that contains a structure, not just models with that structure alone: the search for `cl`, `vc`, `q`, and `vp` also returns three-compartment models. Compare the parameters as a set, as in the second search, when the structure must match exactly. Do not compare the `parameters` string directly, because the order varies between models (`PK_2cmt` lists `ka,cl,vc,vp,q`). Parameter names also differ between the versions: CRAN's `PK_2cmt_tdcl_des` uses `cltmax`, and the development version's uses `cl_time_max`. A `DV` with several entries marks a multiple-endpoint model. An empty `DV` means the model does not declare a standard observation endpoint, as is common for time-to-event, physiologically based, and endogenous-system models. Read the model to see what it predicts.
+
+**Use the category in the development version.** The `category` column separates drug-specific literature models (`specificDrugs`), models translated from the DDMoRe repository (`ddmore`), and everything else (`other`): the generic templates, plus disease, physiological-system, and methodological models that are not tied to one drug. Combine it with the other filters, for example to find Emax-type models outside the drug-specific collection:
+
+```{r}
+#| eval: false
+# Development version only
+templates <- modeldb[modeldb$category == "other", ]
+templates$name[splitHas(templates$parameters, c("emax", "ec50"))]
+```
+
+**Search the model files for what `modeldb` does not record.** `modeldb` does not list covariates, units, the study population, or the reference. These are recorded in each model file, so a text search over the files finds them. Reading every file takes about a second for the development version and needs no extra packages:
+
+```{r}
+#| eval: false
+modelText <- vapply(
+  system.file("modeldb", modeldb$filename, package = "nlmixr2lib"),
+  function(f) paste(readLines(f, warn = FALSE), collapse = "\n"),
+  character(1)
+)
+
+# Models that use body weight and a renal function covariate
+modeldb$name[grepl("\\bWT\\b", modelText) & grepl("CRCL|eGFR", modelText)]
+
+# Models developed in children
+modeldb$name[grepl("infant|neonat|pediatric|paediatric", modelText,
+                   ignore.case = TRUE)]
+```
+
+Text matches are candidates, not answers: a word can appear in a comment or a note about a covariate the authors tested and excluded. Look at each candidate before using it.
+
+**Read the metadata of a candidate.** After loading a model, its metadata are available from the model object. `$meta` lists the metadata it carries, and each item can be read by name:
+
+```{r}
+#| eval: false
+ui <- rxode2::rxode2(readModelDb("Kyhl_2016_nalmefene"))
+names(ui$meta)
+ui$reference
+ui$units
+```
+
+The metadata recorded differ between versions. In the CRAN version, `Kyhl_2016_nalmefene` carries `reference`, `covariates`, and `units`. In the development version, model files usually carry `description`, `reference`, `vignette`, `units`, `population`, `covariateData` (one entry per covariate with description, units, type, and reference category), and `compartmentData` (the analyte, units, and specimen for each compartment). Most development models also have a vignette, named in the `vignette` column, that compares the model's simulations with the published results. Read it before relying on a model.
+
+::: callout-tip
+## Check the metadata against the source
+
+The development version's library is large and grows quickly, and some metadata are placeholders. A few model files still have `"TODO: from source paper"` in the `population` entries. Many `compartmentData` entries are marked `verified = FALSE`, which means they were derived automatically and have not been checked against the publication. Treat the reference as the authority, and check the parameter values, units, and covariate definitions against it before using a library model for anything that matters.
+:::
 
 ## Fitting a Library Model
 
@@ -140,15 +258,20 @@ readModelDb("PK_1cmt") |>
   addResErr(c("addSd", "propSd"))
 ```
 
-For multiple-endpoint models, `addResErr()` can be applied to a specific endpoint:
+For multiple-endpoint models, `addResErr()` can be applied to a specific endpoint. The tumor growth model `tgi_sat_logistic` has two endpoints, the drug concentration `Cc` and the tumor size. It is one of a family of `tgi_*` templates written for the package rather than taken from a single publication; their growth laws (exponential, logistic, generalized logistic, Gompertz, von Bertalanffy, and power law) are the classical ones compared by @benzekry_classical_2014.
 
 ```{r}
 #| eval: false
-readModelDb("some_multiple_endpoint_model") |>
-  addResErr("addSd", endpoint = "tumor")
+tgi <- rxode2::rxode2(readModelDb("tgi_sat_logistic"))
+tgi$predDf$var
+#> CRAN:        "Cc" "tumorSize"
+#> development: "Cc" "tumor_size"
+
+tgi |>
+  addResErr("addSd", endpoint = tgi$predDf$var[2])
 ```
 
-The actual endpoint name must match the dependent variable used in the model. In practice, inspect the model or the `modeldb$DV` column first.
+The endpoint name must match the dependent variable used in the model, and, as the output shows, it is one of the names that differs between the CRAN and development versions. Inspect the model or the `modeldb$DV` column first.
 
 ## Naming Conventions
 
@@ -177,15 +300,16 @@ setCombineType("camel")
 defaultCombine("f", "depot")
 ```
 
-This default affects names created by higher-level helpers. For example, `addEta()` has an `etaCombineType` argument, and package options can also be used when you want a consistent convention across a project.
+This default affects names created by higher-level helpers, so calling `setCombineType()` once at the top of a script keeps a project consistent. A single call can also override it; for example, `addEta()` has an `etaCombineType` argument:
 
 ```{r}
 #| eval: false
 readModelDb("PK_1cmt") |>
   addEta("ka", etaCombineType = "snake")
-
-options(nlmixr2lib.etaCombineType = "camel")
+#> adds eta_ka (the default convention gives etaKa)
 ```
+
+`addEta()` names the random effect after the parameter given in `eta` (here `ka`). With `priorName = FALSE`, or the option `nlmixr2lib.priorEta = FALSE`, it uses the left-hand side of the equation in which the parameter appears instead.
 
 ## Compartment Properties
 
@@ -250,6 +374,23 @@ For a smoother flexible absorption profile, `addWeibullAbs()` changes first-orde
 readModelDb("PK_1cmt_des") |>
   addWeibullAbs()
 ```
+
+The development version adds further absorption and distribution helpers. These are not in the CRAN release:
+
+```{r}
+#| eval: false
+# Development version only
+readModelDb("PK_1cmt_des") |>
+  addZeroOrderAbs()          # depot removed; modelled duration into central
+
+readModelDb("PK_1cmt_des") |>
+  addSecondAbsorption(type = "zero", delay = "lag", f1 = 0.7)
+
+readModelDb("PK_1cmt_des") |>
+  addPeriph()                # one-compartment to two-compartment
+```
+
+`addSecondAbsorption()` splits each dose between two depots, with the fraction `f1` going to the first, for double-absorption models; `convertAbsSequential()` and `convertAbsForceLongerDelay()` reparameterize those models to match Monolix's sequential and ordered-delay forms. `removeZeroOrderAbs()` and `removePeriph()` undo the corresponding changes.
 
 Together, these functions make absorption model comparison more compact. The modeling question remains the same: does the data support a more complex absorption process? The advantage is that the variants can be generated with explicit, reproducible calls.
 
@@ -433,7 +574,7 @@ readModelDb("PK_2cmt_no_depot") |>
   convertLogLin()
 ```
 
-`addIndirect()` creates the more typical indirect response forms directly. It can add Emax or Imax relationships and, with `hill = TRUE`, a Hill coefficient:
+`addIndirect()` creates the more typical indirect response forms directly: stimulation (`stim`) adds an Emax relationship and inhibition (`inhib`) an Imax relationship, and `hill = TRUE` adds a Hill coefficient. The arguments `emax`, `ec50`, `imax`, `ic50`, `kin`, and `kout` set the *names* of these parameters, not their values:
 
 ```{r}
 #| eval: false
@@ -441,7 +582,7 @@ readModelDb("PK_2cmt_no_depot") |>
   addIndirect(stim = "in", hill = TRUE)
 
 readModelDb("PK_2cmt_no_depot") |>
-  addIndirect(inhib = "out", imax = 1)
+  addIndirect(inhib = "out")
 ```
 
 Some indirect response models are easier to interpret when baseline response is estimated directly as `R0` rather than through `kin` and `kout`. `convertKinR0()` performs this change:
@@ -506,8 +647,8 @@ Load these models the same way:
 #| eval: false
 simeoni <- readModelDb("oncology_xenograft_simeoni_2004")
 igg <- readModelDb("igg_kim_2006")
-nirsevimab <- readModelDb("Clegg_2024_nirsevimab")
-clesrovimab <- readModelDb("Hu_2026_clesrovimab")
+nirsevimab <- readModelDb("Clegg_2024_nirsevimab")    # development version only
+clesrovimab <- readModelDb("Hu_2026_clesrovimab")     # development version only
 agomelatine <- readModelDb("Xie_2019_agomelatine")
 ```
 
@@ -519,9 +660,17 @@ readModelDb("oncology_xenograft_simeoni_2004") |>
   updateOncologyXenograftSimeoni2004(ncmt = 5)
 ```
 
+The compartments are named `cyclingCells` and `damagedCells1` to `damagedCells5` in the CRAN version, and `cycling_cells` and `damaged_cells1` to `damaged_cells5` in the development version. The development version also has helpers for individual library models, such as `Mann2022Equilibrate()`, which pre-equilibrates the respiratory-physiology states of the opioid overdose model of @mann_development_2022, and `Poels_2025_elranatamab_qsp_events()`, which builds dosing events for the elranatamab quantitative systems pharmacology model of @poels_leveraging_2025, and its literature models record the reference, units, the meaning of each compartment, and the covariates with their definitions in the model's metadata.
+
 For literature models, always review the embedded metadata, assumptions, dosing units, and source publication before use. A model copied from the literature can be an excellent benchmark or simulation engine, but it is not automatically validated for a new compound, species, matrix, or study design.
 
 ## Markov Models
+
+::: callout-note
+## Development version only
+
+The Markov functions in this section are not in the CRAN release of `nlmixr2lib` (0.3.2). Install the development version (@sec-nlmixr2lib-versions) to use them.
+:::
 
 The development version of `nlmixr2lib` includes helpers for Markov modeling. These functions create transition matrices, prepare one-hot encoded datasets, generate an nlmixr2 model template, and convert simulated probabilities back into discrete states.
 
@@ -625,18 +774,21 @@ The model database can be extended. `addDirToModelDb()` reads a directory of mod
 ```{r}
 #| eval: false
 project_modeldb <- addDirToModelDb(
-  dir = "inst/modeldb",
+  dir = "models",
   modeldb = data.frame()
 )
 
+# Later, add one new file to the existing database
 project_modeldb <- addFileToModelDb(
-  dir = "inst/modeldb",
-  file = "my_project_model.R",
+  dir = "models",
+  file = "my_new_model.R",
   modeldb = project_modeldb
 )
 ```
 
-The package's own source describes the conventions expected for these files. The model name should match the file name, and the file should evaluate to a function containing a usual `ini()` block and `model()` block. The first lines inside the function may define metadata such as `description`, `reference`, `depends`, `dosing`, and `units`. That metadata becomes part of the model database and helps users choose and interpret models.
+`addFileToModelDb()` stops with "Duplicated model name" if the model is already in the database, so use it only for files that `addDirToModelDb()` has not already read. The development version also checks each model against the package conventions while building the database and prints the number of convention errors and warnings for each model.
+
+The package's own source describes the conventions expected for these files. The model name should match the file name, and the file should evaluate to a function containing a usual `ini()` block and `model()` block. The first lines inside the function may define metadata. `description`, `dosing`, and `depends` (and, in the development version, `vignette`) become columns of the model database; other fields such as `reference` and `units` stay with the model as `$meta` and help users interpret it.
 
 ```{r}
 #| eval: false
@@ -644,15 +796,15 @@ my_project_model <- function() {
   description <- "Two-compartment project model with first-order absorption"
   reference <- "Internal project model library, version 1"
   dosing <- c("depot", "central")
-  units <- list(dosing = "mg", time = "h")
+  units <- list(dosing = "mg", time = "h", concentration = "mg/L")
 
   ini({
-    lka <- log(1)
-    lcl <- log(5)
-    lvc <- log(50)
-    lq <- log(10)
-    lvp <- log(100)
-    propSd <- 0.2
+    lka <- log(1); label("Absorption rate (1/h)")
+    lcl <- log(5); label("Clearance (L/h)")
+    lvc <- log(50); label("Central volume (L)")
+    lq <- log(10); label("Intercompartmental clearance (L/h)")
+    lvp <- log(100); label("Peripheral volume (L)")
+    propSd <- 0.2; label("Proportional residual error (fraction)")
   })
   model({
     ka <- exp(lka)
@@ -667,7 +819,7 @@ my_project_model <- function() {
 }
 ```
 
-For shared libraries, the useful discipline is to treat models like package code. Give them stable names, document the source, record assumptions, write tests, and prefer small update helpers over untracked manual edits.
+For shared libraries, the useful discipline is to treat models like package code. Give them stable names, document the source, record assumptions, write tests, and prefer small update helpers over untracked manual edits. The package's "Creating a model library" vignette lists its naming conventions: `depot`, `central`, `peripheral1`, and `peripheral2` for compartments; `Cc` for the central concentration; `ka`, `cl`, `vc`, `q`, and `vp` for PK parameters; an `l` prefix for log-transformed parameters; and `eta` plus the transformed parameter name for random effects (`etalcl`). In the development version, `checkModelConventions()` reports where a model departs from these conventions, which is a useful check for an in-house library too.
 
 ## Low-Level Model Editing
 
@@ -727,6 +879,6 @@ The healthiest workflow is a hybrid one. Use the library to get moving, use the 
 
 ## Summary
 
-`nlmixr2lib` gives the nlmixr2 ecosystem a reusable layer above raw model syntax. It provides a curated model database through `modeldb`, `modellib()`, and `readModelDb()`; common modifiers such as `addEta()`, `addResErr()`, `addDepot()`, `addTransit()`, `addWeibullAbs()`, `pkTrans()`, and `convertMM()`; PD construction tools including direct, effect-compartment, indirect-response, baseline, and effect-shape helpers; therapeutic-area and literature models; Markov model generators; and extension points for custom model libraries.
+`nlmixr2lib` gives the nlmixr2 ecosystem a reusable layer above raw model syntax. It provides a curated model database through `modeldb`, `modellib()`, and `readModelDb()`; common modifiers such as `addEta()`, `addResErr()`, `addDepot()`, `addTransit()`, `addWeibullAbs()`, `pkTrans()`, and `convertMM()`; PD construction tools including direct, effect-compartment, indirect-response, baseline, and effect-shape helpers; therapeutic-area and literature models; and extension points for custom model libraries. The development version adds thousands of literature models, more absorption and distribution helpers, Markov model generators, and a convention checker, and renames some compartments and endpoints to snake_case.
 
 The package is most valuable when its outputs remain visible. Treat its functions as readable model-building steps, not as magic. If each transformation corresponds to a modeling question, `nlmixr2lib` becomes a tidy way to compare assumptions while staying inside the standard nlmixr2 workflow.

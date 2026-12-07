@@ -30,7 +30,17 @@ library(nlmixr2rpt)
 library(onbrand)
 ```
 
-The package imports `xpose`, `xpose.nlmixr2`, `ggplot2`, `flextable`, and `onbrand`, and suggests `ggPMX` and `GGally` for optional reporting elements. If a custom YAML file uses commands from optional packages, those packages should be installed and loaded in the YAML preamble.
+The package imports, among others, `onbrand`, `flextable`, `ggplot2`, `ggpubr`, `ggforce`, `xpose`, `xpose.nlmixr2`, `nlmixr2est`, `nlmixr2extra`, and `equatags` (used to render model equations). It suggests `ggPMX` and `GGally` for optional reporting elements. The default report YAML also draws a model diagram with `nlmixr2plot`, which is installed with `nlmixr2` but is not a declared dependency of `nlmixr2rpt`. The first call to `report_fit()` in a session warns if `nlmixr2est`, `ggPMX`, or `xpose.nlmixr2` is missing. If a custom YAML file uses commands from other packages, those packages should be installed and loaded in the YAML preamble.
+
+### CRAN and Development Versions {#sec-nlmixr2rpt-versions}
+
+At the time of writing, CRAN and GitHub both carry version 0.2.3, and the two differ only in `gen_pest_table()`. The development version on GitHub:
+
+- builds the table for a fit that has parameter labels and an eta that is not mu-referenced. nlmixr2est gives that eta's row an `NA` label, and the CRAN version stops with "missing value where TRUE/FALSE needed". The development version uses the row name instead;
+- labels the between-subject correlation rows that the development version of nlmixr2est adds to the parameter table (named `bsvcorr(A,B)`) as "BSV correlation between A and B", using the report's display names for `A` and `B` when the YAML file gives them;
+- renders the markdown of every row whose label repeats another row's label, where the CRAN version renders only the first.
+
+Everything else in this chapter applies to both versions.
 
 ## The High-Level Workflow
 
@@ -86,6 +96,10 @@ obnd_docx <- report_fit(
 
 save_report(obnd_docx, "report.docx")
 ```
+
+`fetch_fit_example()` returns a stored example fit (a one-compartment model of the theophylline data, `nlmixr2extra::theoFitOde`), so these examples run without fitting a model first.
+
+With the default report YAML file, the report contains a model diagram, a table of model equations, the parameter estimate table, individual profiles, observed versus predicted values, CWRES versus predictions and time, parameter values across iterations, and, when covariates are specified, plots of the random effects against covariates. Each is described below. Expect warnings of the form "is.na() applied to non-(list or vector) of type 'object'" while figures are built with current ggplot2 versions; they come from the check for skipped figures and do not affect the output.
 
 The built-in templates are useful for learning and testing. In production, the template and mapping file usually come from the organization. The package delegates that template layer to `onbrand`, which is why the core reporting workflow starts with `read_template()` and ends with `save_report()`.
 
@@ -166,7 +180,7 @@ Then a caption, title, or command can use those values:
 caption: "Observed and predicted ===CMPD=== concentrations (===CUNITS===)"
 ```
 
-The package attempts to evaluate placeholder values as R code. If evaluation succeeds, the result is used. If evaluation fails, the string is used as-is. That is why `OBJ` can be based on `fit$objf`. If you need to force a value to remain a string that looks like code, quote it inside the YAML value:
+The package attempts to evaluate placeholder values as R code, with the fit available as `fit`. If evaluation succeeds, the result is used. If evaluation fails, the string is used as-is. That is why `OBJ` can be based on `fit$objf`. If you need to force a value to remain a string that looks like code, quote it inside the YAML value:
 
 ``` yaml
 placeholders:
@@ -190,6 +204,14 @@ obnd_docx <- report_fit(
   )
 )
 ```
+
+::: callout-warning
+## Placeholders are evaluated as R code
+
+Runtime placeholder values are evaluated in the same way as values in the YAML file, and a short value can be valid R code by accident. `TUNITS = "T"` becomes `"TRUE"`, and `TUNITS = "min"` (the name of the `min()` function) stops `yaml_read_fit()` and `report_fit()` with "cannot coerce type 'builtin' to vector of type 'character'". The name of any object in your workspace has the same problem. Quote such values: `TUNITS = "'min'"`.
+
+Runtime placeholders must also already exist in the YAML file. A name that is not in the YAML file's `placeholders` section produces the message "Manual placeholder: ... not found in the yaml file", and `report_fit()` then returns the report object without adding anything to it.
+:::
 
 The helper `process_ph()` applies placeholder substitution to a string:
 
@@ -293,17 +315,17 @@ options:
   tabenv_preamble: NULL
 ```
 
-`output_dir` is where generated figure files are written. `resolution` controls figure resolution in dots per inch. `fig_stamp` optionally writes a small stamp onto generated figures, and can include the special placeholder `===FILE===`, which is replaced by the figure filename. `figenv_preamble` and `tabenv_preamble` are evaluated before figures and tables are generated; use them to load packages, source helper functions, or create reusable objects such as an xpose database.
+`output_dir` is where generated figure files are written; the directory is created if it does not exist. Figure files are named after the figure ID and the report type, for example `dv_vs_pred_ipred-Word.png`, or `ind_plots-1-PowerPoint.png` for the first page of a paginated figure. `resolution` controls figure resolution in dots per inch. `fig_stamp` optionally writes a small stamp onto ggplot figures, and can include the special placeholder `===FILE===`, which is replaced by the full path of the figure file. Set `fig_stamp` to `NULL` to suppress the stamp. `figenv_preamble` and `tabenv_preamble` are evaluated before figures and tables are generated, in the same environment as the figure and table commands; use them to load packages, source helper functions, or create reusable objects such as an xpose database.
 
-`fetch_option()` reads an option after placeholder processing and default handling:
+`fetch_option()` reads an option after placeholder processing and default handling. It returns a list with `isgood`, `msgs`, and `value`:
 
 ```{r}
 #| eval: false
-fetch_option(rptdetails, option = "output_dir", fit = fit)
-fetch_option(rptdetails, option = "resolution", fit = fit)
+fetch_option(rptdetails, option = "output_dir", fit = fit)$value
+fetch_option(rptdetails, option = "resolution", fit = fit)$value
 ```
 
-If `output_dir` is not supplied, the package defaults to `tempdir()`. If `resolution` is not supplied, it defaults to 300 dpi.
+The options it reads are `output_dir`, `resolution`, `fig_stamp`, `figenv_preamble`, and `tabenv_preamble`. If the YAML file has no `output_dir`, figures go to `tempdir()` at 300 dpi. If it has an `output_dir`, it must also have a `resolution`. Without one, the default is not used: `report_fit()` stops when it writes the first figure ("missing value where TRUE/FALSE needed"), and in an interactive session R may first wait for input at the console.
 
 ## Defining Figures
 
@@ -321,7 +343,7 @@ figures:
         ylab("Observed ===CMPD=== (===CUNITS===)")
 ```
 
-`p_res` can be a `ggplot` object, a paginated `ggforce` object, a `ggpubr::ggarrange()` result, a `GGally::ggmatrix` object, or a character vector of image file paths. If the figure should be skipped for the current fit, set `p_res <- NA`:
+`p_res` can be a `ggplot` object, a paginated `ggforce` object (each page becomes a separate figure), a `ggpubr::ggarrange()` result, a `GGally::ggmatrix` object, or the path to an existing image file. A vector of several paths, which the comments in the default YAML file describe as paginated figures, stops `build_figures()` with "the condition has length > 1"; return one path per figure ID. If the figure should be skipped for the current fit, set `p_res <- NA`:
 
 ``` yaml
 figures:
@@ -336,6 +358,10 @@ figures:
         p_res <- NA
       }
 ```
+
+Every branch of a command must assign `p_res`. If a command finishes without creating it, `build_figures()` (and therefore `report_fit()`) stops with "argument is of length zero". The default `eta_matrix` figure has this problem when `ggPMX` is not installed, because its command has no `else` branch. An error in the command itself is handled more gracefully: the figure is replaced by an error figure that shows the message and the command that was run.
+
+Besides `orientation`, `caption`, `title`, and `cmd`, a figure entry can have `caption_format` (`"text"`, the default, or `"md"` for markdown), `notes`, and `notes_format` (also `"text"` or `"md"`). Notes appear under the figure in Word reports only.
 
 The figure-building environment includes objects such as `fit`, `obnd`, `rptdetails`, `rpttype`, `output_dir`, `resolution`, `fid`, `width`, `height`, `cat_covars`, and `cont_covars`. The default YAML preamble also creates `xpdb` using `xpose.nlmixr2::xpose_data_nlmixr(fit)`.
 
@@ -365,19 +391,20 @@ tables:
 | `ft`    | A list of `flextable` objects. |
 | `notes` | Optional table notes.          |
 
-If only data frames are supplied, `nlmixr2rpt` converts them to flextables internally. For large tables, the list can contain multiple pages:
+If only data frames are supplied, `nlmixr2rpt` converts them to flextables internally. For large tables, the list can contain multiple pages, one list element per page. `notes` follows the same layout, with one element per page, so notes that apply to every page must be repeated:
 
 ```{r}
 #| eval: false
+page_notes <- "BQL: below the limit of quantification; NC: not calculated"
+
 t_res <- list()
 t_res$df <- list()
 t_res$df[[1]] <- first_page
 t_res$df[[2]] <- second_page
-t_res$notes <- list(
-  "BQL: below the limit of quantification",
-  "NC: not calculated"
-)
+t_res$notes <- list(page_notes, page_notes)
 ```
+
+As with figures, notes appear in Word reports only; each page goes on its own PowerPoint slide without notes. Table entries in the YAML file can also set `caption_format` and `notes_format`.
 
 To skip a table conditionally, set:
 
@@ -393,7 +420,7 @@ tables:
 
 ## Parameter Estimate Tables
 
-`gen_pest_table()` builds a standard parameter-estimate table for reporting. It returns both a flextable and a data frame, along with status messages:
+`gen_pest_table()` builds a standard parameter-estimate table from `fit$par.fixed`. It returns the table as a list holding one flextable and a list holding one data frame, the same layout as `t_res`, along with status messages:
 
 ```{r}
 #| eval: false
@@ -406,13 +433,13 @@ pest <- gen_pest_table(
 
 pest$isgood
 pest$msgs
-pest$ft
-pest$df
+pest$ft[[1]]
+pest$df[[1]]
 ```
 
 The flextable object is intended for Word or PowerPoint insertion. The data frame is useful when a project needs additional post-processing, custom checks, or a separate table in a Quarto report.
 
-Because `gen_pest_table()` reads `rptdetails`, the parameter labels in the YAML file are applied automatically:
+Because `gen_pest_table()` reads `rptdetails`, the parameter labels in the YAML file are applied automatically. A parameter without a YAML label keeps the label from the model's `label()` statement, or its name if it has no label:
 
 ```{r}
 #| eval: false
@@ -438,10 +465,12 @@ bfres <- build_figures(
 )
 
 names(bfres$rptfigs)
-bfres$rptfigs$dv_vs_pred$figure
-bfres$rptfigs$dv_vs_pred$title_proc
-bfres$rptfigs$dv_vs_pred$caption_proc
+bfres$rptfigs$dv_vs_pred_ipred$figure
+bfres$rptfigs$dv_vs_pred_ipred$title_proc
+bfres$rptfigs$dv_vs_pred_ipred$caption_proc
 ```
+
+Both functions build every figure or table defined in the YAML file, whether or not the `pptx` or `docx` content lists it. The default YAML file, for example, defines an `eta_matrix` figure that neither content list uses; it is still built. Remove definitions you do not need to save time. Each element of `rptfigs` (and `rpttabs`) also carries `isgood`, `skip`, and `msgs`, which show which elements failed or were skipped.
 
 `build_tables()` does the same for tables:
 
@@ -465,8 +494,8 @@ These return objects can be used in R Markdown, Quarto, Shiny, or any other work
 
 ```{r}
 #| eval: false
-fig_path <- bfres$rptfigs$dv_vs_pred$figure[[1]]
-fig_title <- bfres$rptfigs$dv_vs_pred$title_proc
+fig_path <- bfres$rptfigs$dv_vs_pred_ipred$figure[[1]]
+fig_title <- bfres$rptfigs$dv_vs_pred_ipred$title_proc
 
 tab_ft <- btres$rpttabs$pest_table$table$ft[[1]]
 tab_title <- btres$rpttabs$pest_table$title_proc
@@ -474,6 +503,34 @@ tab_ft <- flextable::set_caption(tab_ft, caption = tab_title)
 ```
 
 This is an important pattern. A team can standardize figure and table generation in one YAML file, but still reuse the generated components outside Word and PowerPoint.
+
+## Model Diagrams and Equations
+
+The default report starts with the model structure. The `model_diagram` figure draws a diagram of the compartments and flows with `nlmixr2plot::modelDiagram()` (@sec-model-diagrams), and the `model_equations` table lists the model equations:
+
+``` yaml
+figures:
+  model_diagram:
+    orientation: "portrait"
+    caption:     "Model structure"
+    title:       "Model structure"
+    cmd: |-
+      p_res <- nlmixr2plot::modelDiagram(fit, engine = "ggplot2", labels = TRUE)
+tables:
+  model_equations:
+    orientation: "portrait"
+    caption:     "Model equations"
+    title:       "Model equations"
+    cmd: |-
+      t_res <- list(ft = list(gen_eqn_table(fit, obnd)))
+```
+
+`gen_eqn_table()` takes the LaTeX that `knitr` produces for the fit, splits it into one equation per row, and returns a flextable in which each row is rendered as a native Word or PowerPoint equation. It uses the report type of `obnd` to set the spacing. Because it returns a flextable rather than a `t_res` list, the table command wraps it as shown. It can also be called directly:
+
+```{r}
+#| eval: false
+eqn_ft <- gen_eqn_table(fit = fit, obnd = obnd_docx)
+```
 
 ## Writing Figures
 
@@ -584,11 +641,11 @@ pptx:
   content:
     - table: pest_table
     - figure: ind_plots
-    - figure: dv_vs_pred
-    - figure: res_vs_pred
+    - figure: dv_vs_pred_ipred
+    - figure: res_vs_pred_idv
 ```
 
-The master and placeholder names must exist in the `onbrand` mapping for the PowerPoint template. When using an organizational deck, this is the point where the reporting workflow meets corporate template governance. If the master or placeholder names change in the PowerPoint template, the YAML file or mapping file must be updated.
+Each figure page and each table page becomes its own slide, with the title in the title placeholder. Only `figure` and `table` elements are allowed; a `text` element is reported as a bad element and skipped. The master and placeholder names must exist in the `onbrand` mapping for the PowerPoint template. When using an organizational deck, this is the point where the reporting workflow meets corporate template governance. If the master or placeholder names change in the PowerPoint template, the YAML file or mapping file must be updated.
 
 ## Word Layout
 
@@ -611,11 +668,11 @@ docx:
     - text:
         text: "Figures"
         style: Heading_1
-    - figure: dv_vs_pred
+    - figure: dv_vs_pred_ipred
     - figure: ind_plots
 ```
 
-Text entries use styles from the Word template. Figures and tables use the IDs defined in the `figures` and `tables` sections. This makes it possible to use the same figure definitions for both Word and PowerPoint while ordering them differently in each output.
+Text entries need both `text` and `style`, and the style must be one of the style names in the `onbrand` mapping for the Word template (such as `Heading_1`). A change of orientation between consecutive elements starts a new section, and figures and tables are otherwise separated by page breaks. Figures and tables use the IDs defined in the `figures` and `tables` sections. This makes it possible to use the same figure definitions for both Word and PowerPoint while ordering them differently in each output.
 
 ## Multiple Fits and Additional Content
 
@@ -640,13 +697,15 @@ obnd_docx <- report_fit(
 save_report(obnd_docx, "model_report.docx")
 ```
 
+Give each fit its own `RUN` value. The default `output_dir` includes `===RUN===`, and figure files are named only by figure ID and report type, so two fits written to the same directory would overwrite each other's figure files.
+
 Because the object is an ordinary `onbrand` report, additional content can be added before or after calling `report_fit()` using `onbrand` or `officer`. For example, a project might insert an executive-summary slide before the model diagnostics, or append manually curated interpretation text after the automated figures.
 
 ## Large Tables
 
 Large tables often need to span several pages or slides. `nlmixr2rpt` supports table results as lists of flextables or data frames. The package vignette demonstrates using `onbrand::span_table()` to split a table body into page-sized pieces while preserving common row labels and notes.
 
-The general pattern is:
+The general pattern is shown below with the example data from `onbrand::mk_lg_tbl()`. `span_table()` reports which of the `notes_detect` abbreviations appear on each page, and the loop turns them into notes for that page:
 
 ```{r}
 #| eval: false
@@ -664,10 +723,17 @@ spanned <- span_table(
   notes_detect = c("BQL", "NC")
 )
 
-t_res <- list()
+note_text <- c(
+  BQL = "below the limit of quantification",
+  NC  = "not calculated"
+)
+
+t_res <- list(ft = list(), notes = list())
 for (idx in seq_along(spanned$tables)) {
+  found <- spanned$tables[[idx]]$notes
   t_res$ft[[idx]] <- spanned$tables[[idx]]$ft
-  t_res$notes[[idx]] <- paste(spanned$tables[[idx]]$notes, collapse = ", ")
+  t_res$notes[[idx]] <- if (length(found) == 0) "" else
+    paste0(found, ": ", note_text[found], collapse = ", ")
 }
 ```
 
@@ -792,6 +858,6 @@ Finally, remember that `nlmixr2rpt` automates presentation, not scientific inter
 
 ## Summary
 
-`nlmixr2rpt` provides a templated workflow for turning nlmixr2 fit objects into Word and PowerPoint deliverables. The high-level function `report_fit()` appends fit-specific tables and figures to an `onbrand` report object. The YAML file controls placeholders, parameter labels, covariates, output options, figure commands, table commands, and document content. Lower-level functions such as `yaml_read_fit()`, `build_figures()`, `build_tables()`, `gen_pest_table()`, `write_figure()`, `fetch_fdim()`, `fetch_option()`, `process_ph()`, `eval_str()`, `safe_text()`, `mk_error_fig()`, and `mk_error_tab()` make the workflow inspectable and reusable.
+`nlmixr2rpt` provides a templated workflow for turning nlmixr2 fit objects into Word and PowerPoint deliverables. The high-level function `report_fit()` appends fit-specific tables and figures to an `onbrand` report object. The YAML file controls placeholders, parameter labels, covariates, output options, figure commands, table commands, and document content. Lower-level functions such as `yaml_read_fit()`, `build_figures()`, `build_tables()`, `gen_pest_table()`, `gen_eqn_table()`, `write_figure()`, `fetch_fdim()`, `fetch_option()`, `process_ph()`, `eval_str()`, `safe_text()`, `mk_error_fig()`, and `mk_error_tab()` make the workflow inspectable and reusable.
 
 The package is strongest when it is used as part of a reproducible reporting pipeline: fit models in nlmixr2, define report elements in YAML, use `onbrand` templates for Word and PowerPoint, and keep the generated reports as outputs rather than hand-edited sources.

@@ -196,132 +196,132 @@ test_that("function handles edge cases", {
 
 ## Creating Custom Estimation Methods {#sec-custom-estimators}
 
-### Understanding the Estimation Interface
+### How `nlmixr2()` finds an estimation method
 
-nlmixr2 estimators follow a standardized interface:
+`nlmixr2(model, data, est = "x", control = ...)` parses the model into its rxode2 user interface (the `ui` object), prepares the data, and then dispatches two S3 generics from `nlmixr2est` on the method name:
 
-```r
-# Estimator function signature
-my_estimator <- function(model, data, inits = NULL, control = list(), ...) {
+- `getValidNlmixrCtl.x(control)` receives the `control` argument wrapped in a list (`control[[1]]` is what the user passed, `NULL` if nothing) and returns a validated control object. This is where defaults are filled in and a plain `list()` is converted.
+- `nlmixr2Est.x(env, ...)` does the estimation. `env` is an environment holding the parsed model (`env$ui`), the prepared dataset (`env$data`), the validated control (`env$control`) and the table options (`env$table`). Whatever it returns is what `nlmixr2()` returns.
 
-  # 1. Parse model
-  # 2. Set up optimization
-  # 3. Run estimation
-  # 4. Return standardized fit object
+Every built-in method is written this way, and so are the babelmixr2 routes (`est = "nonmem"`, `"monolix"`, `"saemix"` and the others in @sec-babelmixr2-estimators). Any method that can be dispatched appears in `nlmixr2AllEst()`; there is no registration function to call. The babelmixr2 article *Creating a New Estimation Method* gives the same two steps in outline.
 
+### Example: a multistart wrapper
+
+A method does not have to implement an optimizer itself. The example below runs an existing method from several perturbed starting points and returns the fit with the lowest objective function value, which is a simple check for local minima.
+
+``` r
+library(nlmixr2)
+
+multistartControl <- function(n = 4, sd = 0.5, seed = 42,
+                              est = "focei",
+                              control = foceiControl(print = 0)) {
+  structure(list(n = n, sd = sd, seed = seed, est = est, control = control),
+            class = "multistartControl")
 }
-```
 
-### Example: Simple Grid Search Estimator
+getValidNlmixrCtl.multistart <- function(control) {
+  ctl <- control[[1]]
+  if (is.null(ctl)) ctl <- multistartControl()
+  if (!inherits(ctl, "multistartControl")) ctl <- do.call(multistartControl, ctl)
+  ctl
+}
 
-```r
-#' Grid Search Estimator
-#'
-#' Simple grid search over parameter space (educational example)
-#'
-#' @param model nlmixr2 model function
-#' @param data Dataset
-#' @param control Control list with grid settings
-#' @return nlmixr2 fit object
-#' @export
-nlmixr2_grid_search <- function(model, data, inits = NULL,
-                                 control = list(), ...) {
-
-  # Default control parameters
-  control <- do.call(grid_search_control, control)
-
-  # Parse model to get parameter names
-  ui <- nlmixr2(model)
-  theta_names <- names(ui$iniDf$est[ui$iniDf$fix == FALSE])
-
-  # Create parameter grid
-  param_grid <- expand.grid(
-    lapply(theta_names, function(p) {
-      seq(control$lower[p], control$upper[p], length.out = control$n_grid)
-    })
-  )
-  names(param_grid) <- theta_names
-
-  # Evaluate objective function for each grid point
-  ofv_values <- apply(param_grid, 1, function(params) {
-    # Set parameters in model
-    # Solve model
-    # Calculate -2 * log-likelihood
-    compute_ofv(params, model, data)
+nlmixr2Est.multistart <- function(env, ...) {
+  ui   <- env$ui
+  ctl  <- env$control
+  data <- env$data
+  iniDf <- ui$iniDf
+  # estimated population parameters, excluding residual error parameters
+  free <- which(!is.na(iniDf$ntheta) & !iniDf$fix & is.na(iniDf$err))
+  set.seed(ctl$seed)
+  fits <- lapply(seq_len(ctl$n), function(i) {
+    start <- iniDf
+    if (i > 1) {
+      start$est[free] <- start$est[free] + rnorm(length(free), 0, ctl$sd)
+    }
+    model <- ui
+    ini(model) <- start
+    tryCatch(nlmixr2(model, data, est = ctl$est, control = ctl$control),
+             error = function(e) NULL)
   })
-
-  # Find minimum
-  best_idx <- which.min(ofv_values)
-  best_params <- as.numeric(param_grid[best_idx, ])
-  names(best_params) <- theta_names
-
-  # Create standardized fit object
-  fit <- list(
-    objf = ofv_values[best_idx],
-    par = best_params,
-    parFixed = best_params,
-    parFixedDf = data.frame(
-      Estimate = best_params,
-      `Back-transformed` = exp(best_params),
-      SE = NA,  # Grid search doesn't provide SE
-      `%RSE` = NA,
-      `Back-transformed(95%CI)` = NA,
-      `BSV(CV%)` = NA,
-      `Shrink(SD)%` = NA
-    ),
-    omega = NULL,  # Simplified - no BSV in this example
-    message = "Grid search completed",
-    est = "grid_search",
-    ui = ui,
-    dataSav = data
-  )
-
-  class(fit) <- c("nlmixr2FitCore", "nlmixr2Fit")
-
-  return(fit)
+  ok  <- !vapply(fits, is.null, logical(1))
+  ofv <- vapply(fits[ok], function(f) f$objf, numeric(1))
+  message("multistart OFVs: ", paste(round(ofv, 2), collapse = ", "))
+  fits[ok][[which.min(ofv)]]
 }
-
-#' Control function for grid search
-#' @export
-grid_search_control <- function(n_grid = 10, lower = NULL, upper = NULL) {
-  list(
-    n_grid = n_grid,
-    lower = lower,
-    upper = upper
-  )
-}
-
-# Register estimator with nlmixr2
-.nlmixr2register("grid_search", nlmixr2_grid_search)
 ```
 
-### Using Custom Estimator
+Once these functions are defined, the method can be used like any other. Here it fits the one-compartment theophylline model:
 
-```r
-# Define model
-one_cpt <- function() {
+``` r
+one.cmt <- function() {
   ini({
-    tcl <- log(1)
-    tv <- log(20)
-    add.sd <- 0.5
+    tka <- 0.45; tcl <- 1; tv <- 3.45
+    eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+    add.sd <- 0.7
   })
   model({
-    CL <- exp(tcl)
-    V <- exp(tv)
-    d/dt(central) = -CL/V * central
-    cp = central/V
-    cp ~ add(add.sd)
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    linCmt() ~ add(add.sd)
   })
 }
 
-# Fit with custom estimator
-fit <- nlmixr(one_cpt, theo_sd, est = "grid_search",
-              control = grid_search_control(
-                n_grid = 20,
-                lower = c(tcl = -3, tv = 2),
-                upper = c(tcl = 2, tv = 4)
-              ))
+"multistart" %in% nlmixr2AllEst()
+#> [1] TRUE
+
+fit <- nlmixr2(one.cmt, theo_sd, est = "multistart",
+               control = multistartControl(n = 4))
+#> multistart OFVs: 116.81, 116.81, 116.81, 116.83
 ```
+
+With the one-compartment theophylline model all four starts reached the same minimum, and the returned object is the ordinary FOCEI fit from the best start.
+
+### Returning a full fit object
+
+The wrapper above lets an existing method build the fit object. A method with its own optimizer must return something the rest of the ecosystem understands: `print()`, `$parFixed`, the tables, the diagnostic plots. Building that by hand is not practical. The usual route, followed by babelmixr2, is to pass the final estimates back to nlmixr2est and let it compute the predictions, residuals and tables. For population-only optimizers, the babelmixr2 sources for `est = "pseudoOptim"` and `est = "fmeMcmc"` (files `R/pseudoOptim.R` and `R/fmeMcmc.R`) are the shortest complete examples. They set up the objective function with `nlmixr2est::.nlmSetupEnv()` and finish with `nlmixr2est::.nlmFinalizeList()`. These functions are exported for this purpose but are internal (their names start with a dot) and may change between releases.
+
+### Declaring prior support
+
+A model can declare priors in `ini()`. `nlmixr2Est()` does not let a method ignore them silently: a method that has not said what it supports is assumed to support none, and a model with priors is refused. A method declares its level with an attribute:
+
+``` r
+attr(nlmixr2Est.multistart, "nlmixr2Priors") <- "general"
+```
+
+The levels are:
+
+- `"none"`: the default.
+- `"theta"`: priors on population parameters only.
+- `"general"`: as `"theta"`, plus priors on omega elements and inverse-Wishart priors on omega blocks. This is the FOCEI family's level.
+- `"nwpri"`: NONMEM's `$PRIOR NWPRI` conventions.
+- `"tnpri"`: normal priors, including on omega elements.
+- `"all"`: no checking. This is for pseudo-methods such as `"posthoc"` that only evaluate a model.
+
+A wrapper that passes the model to another method can claim that method's level, because the inner call will check again.
+
+### Putting a method in a package
+
+In a package, the two methods are registered with the generics from `nlmixr2est` rather than exported as ordinary functions. With roxygen2:
+
+``` r
+#' @exportS3Method nlmixr2est::nlmixr2Est
+nlmixr2Est.multistart <- function(env, ...) {
+  # ...
+}
+
+#' @exportS3Method nlmixr2est::getValidNlmixrCtl
+getValidNlmixrCtl.multistart <- function(control) {
+  # ...
+}
+```
+
+`nlmixr2est` goes in `Imports`. The control function (`multistartControl()`) is exported normally. Once the package is loaded, `est = "multistart"` is available and appears in `nlmixr2AllEst()`.
+
+babelmixr2 also defines `nmObjHandleControlObject` and `nmObjGetControl` methods for its control classes, so that the control used is stored in the fit and can be retrieved later (for example by `fit$control`). Look at its `R/*Control.R` files for the pattern.
+
+If the new method passes the model to external software, the residual error model has to be written in that software's syntax. babelmixr2 does this with the S3 generics `nmGetDistributionNonmemLines()` and `nmGetDistributionMonolixLines()`, which dispatch on the distribution of each endpoint (`add`, `prop`, `lnorm` and so on). They are a useful model for the same job in another target language.
 
 ## Creating Diagnostic Tools {#sec-custom-diagnostics}
 
@@ -613,104 +613,50 @@ mod <- tmdd_full()
 
 ## Creating Translation Tools {#sec-translation-tools}
 
-### NONMEM to nlmixr2 Translator
+Translating a model between nlmixr2 and other software is harder than it looks: NONMEM's `ADVAN`/`TRANS` routines, `$ABBR` replacements, `IF` blocks, compartment numbering and record types all have to be handled, and the translation has to be checked against the original software's predictions. Before writing a translator, check whether the work is already done:
 
-```r
-#' Parse NONMEM Control Stream
-#'
-#' @param nm_file Path to NONMEM control file
-#' @return Parsed model structure
-#' @export
-parse_nonmem_model <- function(nm_file) {
+- **NONMEM to nlmixr2**: `nonmem2rx` reads a control stream and its output, builds the rxode2 model, and validates the translation by comparing predictions with NONMEM's tables (@sec-babelmixr2).
+- **Monolix to nlmixr2**: `monolix2rx` does the same for Monolix projects.
+- **nlmixr2 to NONMEM or Monolix**: babelmixr2 writes and runs the control stream or project (`est = "nonmem"`, `est = "monolix"`).
 
-  # Read file
-  lines <- readLines(nm_file)
+### Extending the `ui` object with `rxUiGet` methods
 
-  # Extract sections
-  model_structure <- list()
+Most translation and reporting tools work from the parsed model (`ui`). Its properties, such as `ui$iniDf`, `ui$muRefDataFrame` and `ui$predDf`, are computed by S3 methods of the generic `rxode2::rxUiGet()`, and a package can add new ones. `x[[1]]` is the `ui` object; the `desc` attribute is the description shown in the list of properties.
 
-  # Find $THETA
-  theta_start <- grep("^\\$THETA", lines)
-  theta_end <- grep("^\\$OMEGA", lines)[1] - 1
-  model_structure$theta <- lines[theta_start:theta_end]
+``` r
+library(rxode2)
 
-  # Find $OMEGA
-  omega_start <- grep("^\\$OMEGA", lines)
-  omega_end <- grep("^\\$SIGMA", lines)[1] - 1
-  model_structure$omega <- lines[omega_start:omega_end]
-
-  # Find $PK or $PRED
-  pk_start <- grep("^\\$(PK|PRED)", lines)
-  pk_end <- grep("^\\$ERROR", lines)[1] - 1
-  model_structure$pk <- lines[pk_start:pk_end]
-
-  # Find $ERROR
-  error_start <- grep("^\\$ERROR", lines)
-  error_end <- grep("^\\$EST", lines)[1] - 1
-  model_structure$error <- lines[error_start:error_end]
-
-  return(model_structure)
+rxUiGet.thetaTable <- function(x, ...) {
+  ui <- x[[1]]
+  df <- ui$iniDf
+  df <- df[!is.na(df$ntheta), c("ntheta", "name", "est", "fix")]
+  df$nonmem <- paste0("THETA(", df$ntheta, ")")
+  df
 }
+attr(rxUiGet.thetaTable, "desc") <- "theta table with NONMEM names"
 
-#' Convert NONMEM to nlmixr2
-#'
-#' @param nm_file NONMEM control file
-#' @return nlmixr2 model function
-#' @export
-nonmem_to_nlmixr2 <- function(nm_file) {
-
-  parsed <- parse_nonmem_model(nm_file)
-
-  # Convert THETA
-  theta_code <- convert_theta_section(parsed$theta)
-
-  # Convert OMEGA
-  omega_code <- convert_omega_section(parsed$omega)
-
-  # Convert PK
-  pk_code <- convert_pk_section(parsed$pk)
-
-  # Convert ERROR
-  error_code <- convert_error_section(parsed$error)
-
-  # Construct nlmixr2 function
-  nlmixr2_code <- sprintf('
-function() {
-  ini({
-    %s
-    %s
-  })
-  model({
-    %s
-    %s
-  })
-}', theta_code, omega_code, pk_code, error_code)
-
-  # Parse and return function
-  eval(parse(text = nlmixr2_code))
-}
-
-# Helper functions for conversion
-convert_theta_section <- function(theta_lines) {
-  # Parse NONMEM THETA and convert to nlmixr2 ini format
-  # Example: $THETA 1.5  →  theta1 <- 1.5
-  # (Simplified - full implementation more complex)
-}
-
-convert_omega_section <- function(omega_lines) {
-  # Parse NONMEM OMEGA and convert to nlmixr2 format
-  # Example: $OMEGA 0.1  →  eta.1 ~ 0.1
-}
-
-convert_pk_section <- function(pk_lines) {
-  # Parse NONMEM PK and convert to nlmixr2 model format
-  # Convert NONMEM syntax to R syntax
-}
-
-convert_error_section <- function(error_lines) {
-  # Parse NONMEM ERROR and convert to nlmixr2 observation model
-}
+ui <- rxode2(one.cmt)
+ui$thetaTable
+#>   ntheta   name  est   fix    nonmem
+#> 1      1    tka 0.45 FALSE  THETA(1)
+#> 2      2    tcl 1.00 FALSE  THETA(2)
+#> 3      3     tv 3.45 FALSE  THETA(3)
+#> 4      4 add.sd 0.70 FALSE  THETA(4)
 ```
+
+In a package, register it with `#' @exportS3Method rxode2::rxUiGet`. babelmixr2 builds its translations this way. With babelmixr2 loaded, `ui$nonmemModel` returns the complete NONMEM control stream as text and `ui$monolixModel` the Monolix model file, without running anything. For a `linCmt()` model such as `one.cmt`, `ui$nonmemModel` stops and asks for the model to be converted to ODEs first, with `rxode2::linToOde(ui)$nonmemModel`; the conversion happens automatically when the model is fitted with `est = "nonmem"`. Reading those methods (`R/nonmemRxUiGet*.R` and `R/monolixRxUiGet*.R`) is the quickest way to see how a full translation is organised.
+
+### Translating single expressions
+
+For a single expression, `babelmixr2::rxToNonmem()` and `rxToMonolix()` translate an rxode2 statement in the context of a `ui` object, so that parameters become `THETA(n)` and `ETA(n)`. Pass the expression as a character string:
+
+``` r
+library(babelmixr2)
+rxToNonmem("cl <- exp(tcl + eta.cl)", ui)
+#> [1] "  CL=DEXP(THETA(2)+ETA(2)) ; cl <- exp(tcl + eta.cl)"
+```
+
+This handles arithmetic, the usual mathematical functions and `if` blocks (written as NONMEM `IF (...) THEN ... END IF`). `else` branches and `ifelse()` are refused for NONMEM. Compartments, dosing and residual error are handled by the `rxUiGet` methods above.
 
 ## Creating Report Generation Tools {#sec-report-tools}
 

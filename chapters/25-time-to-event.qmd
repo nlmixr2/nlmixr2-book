@@ -6,7 +6,6 @@ Time-to-event (TTE) analysis models the time until a discrete event occurs: tumo
 
 In pharmacometrics, TTE models are often used for endpoints whose risk changes with treatment, exposure, disease state, or prior event history. They are close relatives of the categorical and count models in @sec-categorical-count-data: the likelihood is written on the observation scale, but now the observation scale is survival time rather than a count or category. Van Wijk and Simonsson emphasize that parametric pharmacometric TTE modeling is fundamentally hazard-function modeling: the modeler chooses a baseline hazard shape, then lets treatment, exposure, or covariates modify that hazard [@vanwijk_hazard_2022].
 
-
 ```{r}
 #| label: ch26-setup
 # Load packages used throughout the chapter.
@@ -59,29 +58,19 @@ survfit_to_df <- function(fit) {
 plot_tte_vpc <- function(obs, sim, title, rtte = FALSE, events = NULL,
                          stratify = NULL, xlab = "Time") {
   if (requireNamespace("vpc", quietly = TRUE)) {
-    # vpc_tte() handles custom column mappings for ordinary TTE, but some RTTE
-    # internals still expect lowercase NONMEM-like names. Normalize them here.
-    obs_extra <- setdiff(names(obs), c("ID", "TIME", "EVENT"))
-    sim_extra <- setdiff(names(sim), c("SIM", "ID", "TIME", "EVENT"))
-    obs_use <- data.frame(id = obs$ID, t = obs$TIME, dv = obs$EVENT)
-    sim_use <- data.frame(sim = sim$SIM, id = sim$ID, t = sim$TIME, dv = sim$EVENT)
-    obs_use[obs_extra] <- obs[obs_extra]
-    sim_use[sim_extra] <- sim[sim_extra]
-
     plot_obj <- NULL
     invisible(
       capture.output({
         plot_obj <- suppressWarnings(
           suppressMessages(
             vpc::vpc_tte(
-              obs = obs_use,
-              sim = sim_use,
-              obs_cols = list(id = "id", idv = "t", dv = "dv"),
-              sim_cols = list(id = "id", idv = "t", dv = "dv", sim = "sim"),
+              obs = obs,
+              sim = sim,
+              obs_cols = list(id = "ID", idv = "TIME", dv = "EVENT"),
+              sim_cols = list(id = "ID", idv = "TIME", dv = "EVENT", sim = "SIM"),
               rtte = rtte,
               events = events,
               stratify = stratify,
-              plot = FALSE,
               as_percentage = FALSE,
               xlab = xlab,
               ylab = "Survival probability",
@@ -169,58 +158,54 @@ simulate_weibull_tte_replicates <- function(dat, theta, n_sim) {
 }
 
 # Simulate recurrent event data as gap times with a terminal censored interval.
+# The history effect counts previous events only up to history_cap, so the
+# hazard stays bounded and every subject has a finite number of events.
 simulate_rtte_data <- function(n_id, study_end, h0, trt_log_hr,
-                               history_log_hr, sim_id = NULL) {
+                               history_log_hr, history_cap = 3,
+                               sim_id = NULL) {
   trt_by_id <- rep(c(0, 1), length.out = n_id)
-  rows <- list()
-  row_id <- 1
 
-  for (id in seq_len(n_id)) {
-    current_time <- 0
-    previous_events <- 0
-    trt <- trt_by_id[id]
+  out <- bind_rows(
+    lapply(seq_len(n_id), function(id) {
+      trt <- trt_by_id[id]
+      start <- numeric(0)
+      stop <- numeric(0)
+      current_time <- 0
+      previous_events <- 0
 
-    repeat {
-      # Conditional hazard for the next gap time.
-      h <- h0 * exp(trt_log_hr * trt + history_log_hr * previous_events)
-      gap_time <- rexp(1, rate = h)
-
-      if (current_time + gap_time <= study_end) {
-        rows[[row_id]] <- data.frame(
-          ID = id,
-          START = current_time,
-          TIME = current_time + gap_time,
-          DURATION = gap_time,
-          DV = gap_time,
-          EVID = 0,
-          EVENT = 1,
-          TRT = trt,
-          TRT_LABEL = factor(trt, levels = c(0, 1), labels = c("Control", "Treatment")),
-          PREV_EVENTS = previous_events
-        )
-        row_id <- row_id + 1
-        current_time <- current_time + gap_time
+      repeat {
+        # Conditional hazard for the next gap time.
+        history <- min(previous_events, history_cap)
+        h <- h0 * exp(trt_log_hr * trt + history_log_hr * history)
+        next_time <- current_time + rexp(1, rate = h)
+        start <- c(start, current_time)
+        if (next_time > study_end) {
+          stop <- c(stop, study_end)
+          break
+        }
+        stop <- c(stop, next_time)
+        current_time <- next_time
         previous_events <- previous_events + 1
-      } else {
-        rows[[row_id]] <- data.frame(
-          ID = id,
-          START = current_time,
-          TIME = study_end,
-          DURATION = study_end - current_time,
-          DV = study_end - current_time,
-          EVID = 0,
-          EVENT = 0,
-          TRT = trt,
-          TRT_LABEL = factor(trt, levels = c(0, 1), labels = c("Control", "Treatment")),
-          PREV_EVENTS = previous_events
-        )
-        row_id <- row_id + 1
-        break
       }
-    }
-  }
 
-  out <- bind_rows(rows)
+      n_rows <- length(stop)
+      prev <- seq_len(n_rows) - 1
+      data.frame(
+        ID = id,
+        START = start,
+        TIME = stop,
+        DURATION = stop - start,
+        DV = stop - start,
+        EVID = 0,
+        EVENT = c(rep(1, n_rows - 1), 0),
+        TRT = trt,
+        TRT_LABEL = factor(trt, levels = c(0, 1), labels = c("Control", "Treatment")),
+        PREV_EVENTS = prev,
+        HISTORY = pmin(prev, history_cap)
+      )
+    })
+  )
+
   if (!is.null(sim_id)) {
     out$SIM <- sim_id
   }
@@ -326,7 +311,7 @@ where $\delta_i = 1$ if the event was observed and $\delta_i = 0$ if the subject
 Parametric TTE models differ mainly in how they describe the baseline hazard. The table below summarizes common choices discussed by Van Wijk and Simonsson [@vanwijk_hazard_2022]. The names are helpful shorthand, but the exact formula matters. Different software, papers, and modelers may use different parameterizations under the same distribution name, especially for Weibull and log-logistic models. For reproducibility, report the hazard equation, not only the distribution label.
 
 | Model | Hazard $h(t)$ | Cumulative hazard $H(t)$ | Shape |
-|---|---|---|---|
+|------------------|------------------|------------------|------------------|
 | Exponential | $\lambda$ | $\lambda t$ | Constant hazard |
 | Weibull | $\frac{\gamma}{\lambda}(t/\lambda)^{\gamma - 1}$ | $(t/\lambda)^\gamma$ | Increasing if $\gamma > 1$, decreasing if $\gamma < 1$ |
 | Gompertz | $\lambda\exp(\alpha t)$ | $\lambda\{\exp(\alpha t) - 1\}/\alpha$ | Exponentially increasing or decreasing |
@@ -400,7 +385,7 @@ The log-normal and log-logistic examples illustrate a common practical point: a 
 The executable examples in this chapter use a custom log-likelihood with an `EVENT` column. This avoids overloading the `CENS` column, which `nlmixr2` also uses for censored continuous observations such as BLQ concentrations. The convention is simple: `EVENT = 1` means the event occurred at `TIME`; `EVENT = 0` means the subject was right-censored at `TIME`.
 
 | Column | Meaning |
-|---|---|
+|------------------------------------|------------------------------------|
 | `ID` | Subject identifier |
 | `TIME` | Observed event or censoring time |
 | `DV` | Copy of `TIME`, included because `nlmixr2` expects a dependent-variable column |
@@ -561,16 +546,16 @@ The binned hazard is noisier than the Kaplan-Meier curve, but it is more directl
 
 The TTE examples use `ll(name) ~ expression`, the same supported custom-likelihood syntax used for zero-inflated count models in @sec-categorical-count-data. For a right-censored TTE endpoint, the model block needs to compute:
 
--   `h`, the hazard at the observed time.
--   `H`, the cumulative hazard up to the observed time.
--   `tte_ll`, the log-likelihood contribution `EVENT * log(h) - H`.
+- `h`, the hazard at the observed time.
+- `H`, the cumulative hazard up to the observed time.
+- `tte_ll`, the log-likelihood contribution `EVENT * log(h) - H`.
 
 This is deliberately explicit. The fitted `IPRED` column for a custom likelihood is the log-likelihood contribution, not a predicted event time. Diagnostics should therefore use `h`, `H`, survival probabilities, Kaplan-Meier curves, and simulation-based checks rather than observed-versus-predicted time scatter plots.
 
 The exponential and Weibull examples below use the same data structure. The fitting columns have the following roles:
 
 | Column | Role in the fit |
-|---|---|
+|------------------------------------|------------------------------------|
 | `ID` | Identifies the subject and lets `nlmixr2` group records correctly. |
 | `TIME` | Supplies the observed event or censoring time used in `h(TIME)` and `H(TIME)`. |
 | `DV` | Provides the dependent-variable column expected by `nlmixr2`; here it is a copy of `TIME` because the likelihood is written explicitly. |
@@ -819,7 +804,7 @@ In a full joint PK-TTE model, `rxode2` can accumulate this integral with an ODE 
 The exposure-driven fit uses the ordinary single-event TTE columns plus the exposure driver. In this example, `AUC_CENTERED_10` is the column used directly in the likelihood. `AUC`, `DOSE`, and `AUC_GROUP` are retained to explain where the exposure metric came from and to make the plots interpretable, but they are not needed by the fitted model unless they are referenced in the model function.
 
 | Column | Role in this section |
-|---|---|
+|------------------------------------|------------------------------------|
 | `ID`, `TIME`, `DV`, `EVID`, `EVENT` | Core single-event TTE fitting columns. |
 | `AUC_CENTERED_10` | Exposure covariate used in the hazard model; one unit equals 10 AUC units above or below the median. |
 | `AUC` | Original exposure metric, used for summaries and grouping. |
@@ -1030,20 +1015,23 @@ when the hazard is constant within the interval. If the hazard changes within th
 The RTTE data set has one row per at-risk interval, not one row per subject. Rows should be ordered by `ID` and interval time. The fit below uses the following columns:
 
 | Column | Role in the fit |
-|---|---|
+|------------------------------------|------------------------------------|
 | `ID` | Identifies all intervals belonging to the same subject. |
 | `START` | Start time of the interval; useful for checks and for reconstructing event history. |
 | `TIME` | Absolute stop time of the interval; used for plotting, VPCs, and ordering. |
 | `DURATION` | Gap time, `TIME - START`, used directly in the interval cumulative hazard. |
-| `DV` | Dependent-variable column expected by `nlmixr2`; here it is a copy of `TIME`. |
+| `DV` | Dependent-variable column expected by `nlmixr2`; here it is a copy of `DURATION`. The likelihood does not use it. |
 | `EVID` | Marks the interval row as an observation record. |
 | `EVENT` | `1` if the interval ended with an event, `0` if it ended with censoring. |
 | `TRT` | Treatment covariate used in the interval hazard. |
-| `PREV_EVENTS` | Number of earlier events for that subject, used for the event-history effect. |
+| `PREV_EVENTS` | Number of earlier events for that subject, used for exploration and calibration. |
+| `HISTORY` | `PREV_EVENTS` capped at 3, used for the event-history effect. |
 
 Readable variables such as `TRT_LABEL` are useful for summaries but are not required by the model. The important distinction is between absolute time and gap time: `TIME` tells where the interval ended on the study clock, while `DURATION` tells how long the subject was at risk during that interval. The custom likelihood below uses `DURATION`.
 
-The example below simulates recurrent events over 24 time units. Treatment lowers the event hazard, while each previous event increases the hazard for the next event. This history effect is a simple Markov-type structure: the current risk depends on the number of events already observed.
+The example below simulates recurrent events over 24 time units. Treatment lowers the event hazard, while each previous event, up to three, increases the hazard for the next event. This history effect is a simple Markov-type structure: the current risk depends on the number of events already observed.
+
+The cap matters. If every previous event multiplied the hazard by the same factor without limit, gap times would shrink geometrically and the process could explode: a subject could have an unbounded number of events before the end of follow-up, and a simulation from the model would never finish. With the fitted values of an uncapped version of this model, roughly one simulated subject in a thousand runs away in this way, so a VPC with thousands of simulated subjects is almost certain to hit one. Capping the event count (or using an indicator of any previous event) keeps the hazard bounded. More generally, check that a history-dependent hazard stays bounded before simulating from it.
 
 ```{r}
 #| label: ch26-rtte-data
@@ -1125,7 +1113,7 @@ ggplot(rtte_history_summary, aes(x = previous_event_group, y = crude_rate)) +
   theme_bw()
 ```
 
-The crude rate increases with previous event count, which supports including a history effect in the hazard. This is not proof of a causal effect of previous events; it may also reflect unmodeled subject frailty. It is still useful exploratory evidence for a conditional model.
+The crude rate rises over the first three previous events and then levels off, which supports including a history effect in the hazard. This is not proof of a causal effect of previous events; it may also reflect unmodeled subject frailty. It is still useful exploratory evidence for a conditional model.
 
 ```{r}
 #| label: ch26-rtte-model
@@ -1138,12 +1126,12 @@ rtte_history_model <- function() {
     # Treatment log hazard ratio.
     trt_log_hr <- -0.3
 
-    # Log hazard ratio for each previous event.
+    # Log hazard ratio for each previous event, up to three.
     history_log_hr <- 0.1
   })
   model({
-    # PREV_EVENTS and DURATION are data columns.
-    log_h <- log_h0 + trt_log_hr * TRT + history_log_hr * PREV_EVENTS
+    # HISTORY (previous events, capped at 3) and DURATION are data columns.
+    log_h <- log_h0 + trt_log_hr * TRT + history_log_hr * HISTORY
     h <- exp(log_h)
 
     # Constant hazard within each gap-time interval.
@@ -1180,21 +1168,21 @@ rtte_parameter_interpretation <- data.frame(
   interpretation = c(
     "Control hazard for the first event",
     "Treatment versus control hazard multiplier",
-    "Hazard multiplier for each additional previous event"
+    "Hazard multiplier for each previous event, up to three"
   )
 )
 
 kable(rtte_parameter_interpretation, digits = 3)
 ```
 
-The fitted history hazard ratio is `r round(exp(rtte_theta["history_log_hr"]), 2)`. In this conditional model, each additional previous event multiplies the hazard for the next interval by that factor, after accounting for treatment.
+The fitted history hazard ratio is `r round(exp(rtte_theta["history_log_hr"]), 2)`. In this conditional model, each previous event, up to three, multiplies the hazard for the next interval by that factor, after accounting for treatment. The data were simulated with a treatment hazard ratio of `r round(exp(-0.55), 2)` and a history hazard ratio of `r round(exp(0.25), 2)`.
 
 ```{r}
 #| label: ch26-rtte-calibration
 # Compare observed event counts with fitted cumulative hazard by treatment and history.
 rtte_fit_df <- as.data.frame(fit_rtte_history) |>
   mutate(ID = as.integer(as.character(ID))) |>
-  select(-any_of(c("START", "DURATION", "TRT_LABEL", "PREV_EVENTS", "EVENT"))) |>
+  select(-any_of(c("START", "DURATION", "TRT_LABEL", "PREV_EVENTS", "HISTORY", "EVENT"))) |>
   bind_cols(
     rtte_data |> select(START, DURATION, TRT_LABEL, PREV_EVENTS, EVENT)
   )
@@ -1235,7 +1223,7 @@ ggplot(rtte_calibration, aes(x = expected_events, y = observed_events, color = T
   theme(legend.position = "bottom")
 ```
 
-For the RTTE VPC, the observed data only need `ID`, absolute `TIME`, and `EVENT`; the simulated data need the same columns plus `SIM`. Optional stratification columns can be added when the diagnostic should be faceted or colored by treatment, dose, or another covariate. The helper function in this chapter maps those columns to the lowercase `id`, `t`, and `dv` names expected by parts of `vpc::vpc_tte()`. Because `rtte = TRUE`, the VPC function reconstructs the first, second, and later event positions within each subject from the event sequence.
+For the RTTE VPC, the observed data only need `ID`, absolute `TIME`, and `EVENT`; the simulated data need the same columns plus `SIM`. Optional stratification columns can be added when the diagnostic should be faceted or colored by treatment, dose, or another covariate. The helper function in this chapter passes these names to `vpc::vpc_tte()` through its `obs_cols` and `sim_cols` arguments. Because `rtte = TRUE`, the VPC function reconstructs the first, second, and later event positions within each subject from the event sequence.
 
 ```{r}
 #| label: ch26-rtte-vpc
@@ -1293,7 +1281,7 @@ $$
 
 Frailty is most useful when subjects have repeated events or rich longitudinal risk information. With only one event or censoring time per subject, a random effect is weakly informed because there is little within-subject replication. In `nlmixr2`, frailty can be written by adding an ETA to the log hazard and fitting with a mixed-effects estimation method such as Laplace:
 
-The data columns for this frailty extension are the same RTTE fitting columns used above: `ID`, `TIME`, `DURATION`, `DV`, `EVID`, `EVENT`, `TRT`, and `PREV_EVENTS`. There is no `eta_frailty` column in the data. `nlmixr2` estimates one latent frailty value per subject from the repeated intervals associated with each `ID`, which is why recurrent-event data are much more informative for frailty than a single event or censoring time per subject.
+The data columns for this frailty extension are the same RTTE fitting columns used above: `ID`, `TIME`, `DURATION`, `DV`, `EVID`, `EVENT`, `TRT`, and `HISTORY`. There is no `eta_frailty` column in the data. `nlmixr2` estimates one latent frailty value per subject from the repeated intervals associated with each `ID`, which is why recurrent-event data are much more informative for frailty than a single event or censoring time per subject.
 
 ```{r}
 #| label: ch26-frailty-model-definition
@@ -1309,7 +1297,7 @@ rtte_frailty_model <- function() {
   })
   model({
     log_h <- log_h0 + trt_log_hr * TRT +
-      history_log_hr * PREV_EVENTS + eta_frailty
+      history_log_hr * HISTORY + eta_frailty
     h <- exp(log_h)
     H <- h * DURATION
     rt_ll <- EVENT * log_h - H
@@ -1325,17 +1313,165 @@ Covariates enter TTE models through the same hazard-ratio logic. A binary covari
 
 Time-varying covariates require more care. If concentration, biomarker response, or disease burden changes substantially within the risk interval, the cumulative hazard should be the integral of the instantaneous hazard over that interval. In `rxode2`, that often means adding a cumulative-hazard state and integrating it alongside the PK or disease states. The log-likelihood still has the same form: event rows use `log(h_at_event) - cumulative_hazard`, and censored rows use `-cumulative_hazard`.
 
+## Native `tte()` Endpoints {#sec-tte-native}
+
+::: {.callout-warning title="Development versions only"}
+At the time of writing, the `tte()` endpoint described in this section is available only in the development versions of `rxode2` (5.1.8.9000) and `nlmixr2est` on GitHub. It is not in the CRAN releases (`rxode2` 5.1.8, `nlmixr2est` 7.2.1). The code in this section is therefore not run when the book is built, and details may change before release. Everything earlier in the chapter uses the custom-likelihood approach, which works with the released packages.
+:::
+
+The development version of `rxode2` adds a time-to-event endpoint, written as
+
+``` r
+ev ~ tte(haz, ...)
+```
+
+where `haz` is the hazard. Unlike the custom-likelihood models above, the model supplies only the hazard: `rxode2` adds the cumulative hazard as a hidden state (named `rx_tteH_ev` for an endpoint called `ev`), integrates it alongside any other ODEs, and builds the event and censoring likelihood itself. A hazard that depends on a PK model, an effect compartment, or any other time-varying quantity therefore needs no hand-written cumulative hazard. The same model can simulate event times, which are found with a root finder rather than limited to a time grid, and be estimated with `nlmixr2()`. The options follow Monolix's `{type=event}` definitions:
+
+| Option | Default | Meaning |
+|------------------------|------------------------|------------------------|
+| `eventType` | `"exact"` | `"exact"` or `"intervalCensored"` event times |
+| `maxEventNumber` | `Inf` | Maximum number of events per subject; `1` for a single event |
+| `rightCensoringTime` | Last record of the endpoint | End of the observation window |
+| `intervalLength` | A tenth of the observation window | Interval length for `"intervalCensored"` |
+| `dropout` | `FALSE` | The event ends the subject's observations of every endpoint (needs `maxEventNumber = 1`) |
+| `origin` | `FALSE` | Count the cumulative hazard from the subject's start, with no start record |
+
+Two functions can be used in the model: `tteTime(ev)` is the time of the subject's last event (or the start of observation), and `tteCount(ev)` is the number of events so far. They make renewal hazards and event-history effects easy to write.
+
+### Data layout
+
+A `tte()` endpoint uses the layout of a NONMEM or Monolix time-to-event data set rather than one row per subject. Each subject has a record at the start of observation with `DV = 0`, then a record with `DV = 1` at each event, and a final record with `DV = 0` at censoring. The first record only marks the start of observation and contributes nothing to the likelihood, so late entry is handled by starting a subject's records later. The single-event data from earlier in the chapter convert as follows:
+
+```{r}
+#| label: ch26-native-tte-data
+#| eval: false
+# One start record per subject, then the event (DV = 1) or censoring (DV = 0).
+tte_native <- bind_rows(
+  tte_data |> transmute(ID, TIME = 0, DV = 0, TRT),
+  tte_data |> transmute(ID, TIME, DV = EVENT, TRT)
+) |>
+  arrange(ID, TIME)
+```
+
+Each record then contributes the change in cumulative hazard since the subject's previous record, `dH`: `log(h) - dH` for an exact event, `log(1 - exp(-dH))` for an interval holding an event, and `-dH` when no event occurred. For one event per subject this is exactly the likelihood written by hand earlier in the chapter.
+
+### Single-event model
+
+The Weibull proportional-hazards model from @sec-tte-nlmixr2 needs only its hazard:
+
+```{r}
+#| label: ch26-native-tte-weibull
+#| eval: false
+tte_weibull_native <- function() {
+  ini({
+    log_scale <- log(12)
+    log_shape <- log(1.2)
+    trt_log_hr <- -0.3
+  })
+  model({
+    scale <- exp(log_scale)
+    shape <- exp(log_shape)
+    haz <- (shape / scale) * (time / scale)^(shape - 1) * exp(trt_log_hr * TRT)
+    ev ~ tte(haz, maxEventNumber = 1)
+  })
+}
+
+fit_tte_native <- nlmixr2(
+  tte_weibull_native,
+  tte_native,
+  est = "bobyqa",
+  control = bobyqaControl(print = 0)
+)
+
+fit_tte_native$parFixedDf
+```
+
+With the development versions this fit gives the same estimates as the custom-likelihood Weibull fit, because the likelihood is the same. The likelihood-based estimation methods (`focei`, `laplace`, `agq`, `saem`, `nlm`, `bobyqa`, and others) accept `tte()` endpoints; `fo`, `foi`, `nls`, and `nlme` do not. A frailty term is added as an ETA on the log hazard and fitted with `laplace` or `agq`, as in @sec-tte-frailty-covariates.
+
+### Simulation
+
+Simulation uses the same model. The endpoint's records define each subject's observation window, so a design with a start record and a censoring record per subject reproduces the observed censoring times. The output has the same layout as the data: `sim = 0` at the start, `sim = 1` at each event, and `sim = 0` at censoring.
+
+```{r}
+#| label: ch26-native-tte-simulation
+#| eval: false
+# Observation window for each subject: start at 0, censor at CENSOR_TIME.
+sim_design <- bind_rows(
+  tte_data |> transmute(id = ID, time = 0, TRT),
+  tte_data |> transmute(id = ID, time = CENSOR_TIME, TRT)
+) |>
+  arrange(id, time)
+
+sim_native <- rxSolve(fit_tte_native$finalUi, sim_design) |>
+  as.data.frame()
+
+# The last record of each subject is the event or the censoring time.
+sim_last <- sim_native[!duplicated(sim_native$id, fromLast = TRUE), ]
+mean(sim_last$sim)
+```
+
+Repeating the simulation with different seeds and passing the last records (`id`, `time`, and `sim` as the event indicator) to `vpc::vpc_tte()` gives the VPC from @sec-tte-nlmixr2 without writing the inverse-CDF simulation by hand. This matters most for exposure-driven hazards, where the event-time distribution has no closed form.
+
+### Repeated events
+
+Without `maxEventNumber`, events repeat. The recurrent-event model of @sec-rtte becomes a hazard that uses `tteCount(ev)`, capped at three previous events as before. During estimation, `tteTime()` and `tteCount()` are taken from the `DV = 1` records in the data; during simulation they come from the simulated events.
+
+```{r}
+#| label: ch26-native-rtte
+#| eval: false
+# Start record, then each event (DV = 1) and the censoring time (DV = 0).
+rtte_native <- bind_rows(
+  rtte_data |> distinct(ID, TRT) |> mutate(TIME = 0, DV = 0),
+  rtte_data |> transmute(ID, TRT, TIME, DV = EVENT)
+) |>
+  arrange(ID, TIME)
+
+rtte_history_native <- function() {
+  ini({
+    log_h0 <- log(0.07)
+    trt_log_hr <- -0.3
+    history_log_hr <- 0.1
+  })
+  model({
+    # Number of previous events, capped at 3 so the hazard stays bounded.
+    n_prev <- tteCount(ev)
+    history <- n_prev
+    if (history > 3) history <- 3
+    haz <- exp(log_h0 + trt_log_hr * TRT + history_log_hr * history)
+    ev ~ tte(haz)
+  })
+}
+
+fit_rtte_native <- nlmixr2(
+  rtte_history_native,
+  rtte_native,
+  est = "bobyqa",
+  control = bobyqaControl(print = 0)
+)
+
+# Simulate 24 time units of follow-up for 80 subjects.
+rtte_design <- data.frame(
+  id = rep(1:80, each = 2),
+  time = rep(c(0, 24), 80),
+  TRT = rep(rep(c(0, 1), length.out = 80), each = 2)
+)
+rtte_sim_native <- rxSolve(fit_rtte_native$finalUi, rtte_design) |>
+  as.data.frame()
+```
+
+The model reaches the same maximum likelihood as the gap-time custom likelihood in @sec-rtte, and the simulated event counts per subject match the observed ones by treatment group. The gap-time data columns (`START`, `DURATION`, `PREV_EVENTS`, `HISTORY`) are no longer needed, because the cumulative hazard and the event history are tracked by `rxode2`. If a history-dependent hazard is not bounded, `rxode2` stops each simulated subject after a fixed number of events and warns that the endpoint ran out of event slots, rather than running indefinitely.
+
 ## Diagnostics for TTE Endpoints {#sec-tte-diagnostics}
 
 Diagnostics for TTE models should stay on the survival scale or hazard scale:
 
--   Use Kaplan-Meier curves to inspect observed survival by treatment, exposure group, or important baseline covariates.
--   Use individual follow-up plots to see censoring, follow-up duration, and event-time patterns directly.
--   Use cumulative-hazard and binned or smoothed hazard plots to assess whether the baseline hazard is plausibly constant, increasing, decreasing, non-monotone, or periodic.
--   Compare observed event counts with fitted cumulative hazards in clinically meaningful groups.
--   Use TTE VPCs to compare observed survival curves with simulated survival curves under the fitted model.
--   Consider hazard-based VPCs or kernel-based visual hazard comparisons when the modeling question is about the hazard shape itself.
--   For RTTE data, inspect event counts per subject, event rates by previous event count, and VPCs by event number.
+- Use Kaplan-Meier curves to inspect observed survival by treatment, exposure group, or important baseline covariates.
+- Use individual follow-up plots to see censoring, follow-up duration, and event-time patterns directly.
+- Use cumulative-hazard and binned or smoothed hazard plots to assess whether the baseline hazard is plausibly constant, increasing, decreasing, non-monotone, or periodic.
+- Compare observed event counts with fitted cumulative hazards in clinically meaningful groups.
+- Use TTE VPCs to compare observed survival curves with simulated survival curves under the fitted model.
+- Consider hazard-based VPCs or kernel-based visual hazard comparisons when the modeling question is about the hazard shape itself.
+- For RTTE data, inspect event counts per subject, event rates by previous event count, and VPCs by event number.
 
 Ordinary residual plots are less useful for TTE models than for continuous endpoints. A subject censored at 24 weeks did not have an observed event-time residual; the event time is only known to be greater than 24 weeks. Simulation-based diagnostics respect that partial information.
 
@@ -1353,8 +1489,8 @@ Finally, remember that `IPRED` from a custom likelihood is not a predicted event
 
 ## Summary {#sec-tte-summary}
 
-TTE models describe event timing through a hazard and cumulative hazard. In current `nlmixr2`, a direct and transparent way to fit these models is to write the event/censoring log-likelihood with `ll(name) ~ expression`. Event rows contribute `log(h) - H`; right-censored rows contribute `-H`. The same pattern works for single-event TTE models, exposure-driven hazards, and repeated-event gap-time models.
+TTE models describe event timing through a hazard and cumulative hazard. With the released packages, a direct and transparent way to fit these models is to write the event/censoring log-likelihood with `ll(name) ~ expression`. The development versions of `rxode2` and `nlmixr2est` add a `tte()` endpoint that needs only the hazard (@sec-tte-native). Event rows contribute `log(h) - H`; right-censored rows contribute `-H`. The same pattern works for single-event TTE models, exposure-driven hazards, and repeated-event gap-time models.
 
 The workflow mirrors the discrete-endpoint workflow in @sec-categorical-count-data: define the likelihood on the observation scale, interpret parameters on a clinically meaningful scale, and diagnose the model with response-scale and simulation-based checks. For TTE models, that means individual follow-up plots, Kaplan-Meier curves, cumulative-hazard and hazard-level exploration, observed-versus-expected event counts, and TTE VPCs. The key modeling choice is the hazard function, so the exact hazard formula, parameterization, and rationale for initial estimates should be part of the model record.
 
-The next chapter turns from endpoint-specific likelihoods to parallel computing, which becomes important once simulation-based diagnostics, bootstrap analyses, or stepwise model searches require many model runs.
+The next chapter turns from building and checking models to reporting them: documenting the model record, the analysis decisions, and the results so that others can review and reproduce the work.

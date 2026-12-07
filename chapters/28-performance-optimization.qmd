@@ -1,10 +1,10 @@
 # Performance Optimization {#sec-performance-optimization}
 
-A pharmacometric analysis that takes hours to run is not wrong, but it is expensive: slow turnaround discourages iteration, and iteration is how good models are built. This chapter collects the practical choices that make `nlmixr2` analyses faster — from solver settings and model structure through to caching and workflow design. Parallelisation at the multi-core and multi-session level is covered in @sec-parallel-computing; the focus here is on what you can do within a single fit and across a modelling workflow.
+A pharmacometric analysis that takes hours to run is not wrong, but it is expensive: slow turnaround discourages iteration, and iteration is how good models are built. This chapter collects the practical choices that make `nlmixr2` analyses faster — from model structure and solver settings through to caching and workflow design. The timings quoted below come from fitting a one-compartment oral model to the 120 single-dose subjects (2400 observations) of `nlmixr2data::Oral_1CPT` with one `rxode2` thread; absolute times depend on the machine, but the ratios show where the time goes. Parallelisation at the multi-core and multi-session level is covered in @sec-parallel-computing; the focus here is on what you can do within a single fit and across a modelling workflow.
 
 ## Analytical Solutions Instead of ODEs {#sec-lincmt-performance}
 
-The single largest performance gain available in `nlmixr2` is switching from numerical ODE solving to analytical solutions for linear compartmental models. `rxode2` provides `linCmt()`, which computes the exact solution for one-, two-, and three-compartment models with first-order absorption — no ODE solver involved.
+The single largest performance gain available in `nlmixr2` is switching from numerical ODE solving to analytical solutions for linear compartmental models. `rxode2` provides `linCmt()`, which computes the exact solution for one-, two-, and three-compartment models, with or without first-order absorption — no ODE solver involved.
 
 ```{r}
 #| eval: false
@@ -43,7 +43,7 @@ lincmt_model <- function() {
 }
 ```
 
-`linCmt()` infers the compartment structure from the parameter names in scope (`ka`, `cl`, `v`, `q`, `vp`, etc.) and selects the correct analytical solution automatically. For a one-compartment model with first-order absorption, the speedup over numerical ODE solving is typically 5–20× per likelihood evaluation — which compounds across hundreds of SAEM or FOCEI iterations.
+`linCmt()` infers the compartment structure from the parameter names in scope (`ka`, `cl`, `v`, `q`, `vp`, etc.) and selects the correct analytical solution automatically. For the `Oral_1CPT` data the two models give the same estimates, but the FOCEi fit took 2.4 s with `linCmt()` against 9.7 s with ODEs (about 4×), and the SAEM fit 36 s against 195 s (about 5×). The saving per likelihood evaluation compounds across every iteration, so it is largest for estimation methods that evaluate the model many times.
 
 Use `linCmt()` whenever your model is a linear compartment system with no nonlinear elements in the ODE (nonlinear PD can still be in the observation model). Switch back to explicit ODEs only when you need to model target-mediated disposition, indirect response, transit compartments, or other nonlinear dynamics.
 
@@ -55,29 +55,40 @@ When ODEs are unavoidable, the choice of solver and tolerance settings affects s
 
 ```{r}
 #| eval: false
-# liblsoda is usually fastest for non-stiff PK models
+# liblsoda is the default; other solvers are chosen the same way
 fit <- nlmixr(
   my_model, data, est = "focei",
   control = foceiControl(
-    rxControl = rxControl(method = "liblsoda")
+    rxControl = rxControl(method = "dop853")
   )
 )
 ```
 
-| Method       | Stiffness handling | Notes                                |
-|--------------|--------------------|--------------------------------------|
-| `"liblsoda"` | Auto-switches      | Default; fastest for most PK models  |
-| `"lsoda"`    | Auto-switches      | Good fallback                        |
-| `"dop853"`   | Non-stiff only     | High-order; avoids step-size chatter |
-| `"vode"`     | Stiff              | Use for stiff systems (e.g. TMDD)    |
+| Method | Type | Notes |
+|------------------|--------------------------------------|----------------|
+| `"liblsoda"` | Switches between stiff and non-stiff | Default; thread-safe, so subjects are solved in parallel |
+| `"lsoda"` | Switches between stiff and non-stiff | Single-threaded; honours a user-supplied Jacobian |
+| `"dop853"` | Explicit Runge–Kutta, non-stiff | Thread-safe; high order |
+| `"cvode"` | BDF (SUNDIALS), stiff | Thread-safe; per-compartment absolute tolerances |
+| `"ros4"` | Rosenbrock, implicit, stiff | Uses an analytical Jacobian generated from the model |
+
+`rxode2` offers many more solvers, listed under `method` in `?rxSolve`; `rxIsImplicit()` reports which ones are implicit. Because `liblsoda` already switches to a stiff method when it detects stiffness, it is a good choice for most PK and PK/PD models, and changing solver rarely speeds up a non-stiff model: for the `Oral_1CPT` ODE model, `liblsoda`, `lsoda` and `dop853` all took about 10 s. A different solver is worth trying when a model is strongly stiff (for example some TMDD or QSP models) and the default struggles, or when it fails to solve at all.
 
 ### Tolerances
 
-Absolute (`atol`) and relative (`rtol`) tolerances control how precisely the ODE is solved at each step. The defaults (`atol = 1e-8`, `rtol = 1e-6`) are conservative. For most PK models, looser tolerances are indistinguishable in the final estimates but materially faster.
+Absolute (`atol`) and relative (`rtol`) tolerances control how precisely the ODE is solved at each step. Their defaults depend on how the fit is set up. `rxControl()` on its own defaults to `atol = 1e-8` and `rtol = 1e-6`, and SAEM uses those values. `foceiControl()` instead derives the tolerances from its `sigdig` argument when you do not supply `rxControl`; check the values in use with:
 
 ```{r}
 #| eval: false
-# Development: loose tolerances for speed
+foceiControl()$rxControl$rtol
+foceiControl()$rxControl$atol
+```
+
+When you do pass `rxControl = rxControl(...)`, any tolerance you leave out takes the `rxControl()` default rather than the `sigdig`-derived value. Loosening the tolerances saves solver steps, but for well-behaved PK models the gain is usually modest: for the `Oral_1CPT` ODE model, `atol = 1e-6`, `rtol = 1e-4` took 8.2 s against 9.8 s with `atol = 1e-8`, `rtol = 1e-6`, with essentially the same estimates. Tolerances matter more for models with rapidly changing or very small state values, where loose settings can also change the estimates.
+
+```{r}
+#| eval: false
+# Development: looser tolerances
 fit_dev <- nlmixr(
   my_model, data, est = "focei",
   control = foceiControl(
@@ -85,7 +96,7 @@ fit_dev <- nlmixr(
   )
 )
 
-# Final: tighten before reporting
+# Final: tighter tolerances before reporting
 # (passing fit_dev starts from its estimates, with the same model and data)
 fit_final <- nlmixr(
   fit_dev, est = "focei",
@@ -95,7 +106,7 @@ fit_final <- nlmixr(
 )
 ```
 
-Verify that loosening tolerances does not change estimates materially before adopting them for a project:
+Verify that the tolerances do not change the estimates materially before adopting them for a project:
 
 ```{r}
 #| eval: false
@@ -108,15 +119,13 @@ fit_tight <- nlmixr(my_model, data_check, est = "focei",
 fit_loose <- nlmixr(my_model, data_check, est = "focei",
                     control = foceiControl(rxControl = rxControl(atol = 1e-6, rtol = 1e-4)))
 
-max(abs(fit_tight$parFixed - fit_loose$parFixed) /
-      abs(fit_tight$parFixed)) * 100   # % difference; aim for < 0.1%
+# Largest difference in the fixed effects, as a percentage; aim for < 0.1%
+max(abs(fixef(fit_tight) - fixef(fit_loose)) / abs(fixef(fit_tight))) * 100
 ```
 
 ## Mu-Referencing {#sec-mu-referencing-performance}
 
-SAEM uses a stochastic EM algorithm in which parameter updates depend on computing conditional means ("mu" in the SAEM literature). When a parameter is expressed as a linear function of its ETA, `nlmixr2` can compute these means analytically — a process called **mu-referencing** — which is substantially faster and more numerically stable than numerical integration.
-
-The standard mu-referenced form is:
+A parameter is **mu-referenced** when its random effect is added to a population parameter (and any covariate terms) on the scale where the parameter is normally distributed, typically inside a single `exp()`:
 
 ```{r}
 #| eval: false
@@ -127,24 +136,26 @@ model({
 })
 ```
 
-`nlmixr2` detects mu-referencing automatically and exploits it where possible. Avoid patterns that break the linear relationship between the typical value and the ETA:
+SAEM depends on this structure. For a mu-referenced parameter, the population value is the mean of the individual parameters on the transformed scale, so SAEM updates it from sufficient statistics of the simulated individual parameters at each iteration. A population parameter that is not mu-referenced has to be estimated by a separate optimisation of the likelihood within every iteration, which is slower and less stable.
+
+`nlmixr2` detects mu-referencing automatically; `ui$muRefTable` lists the theta–eta pairs it found. Only the additive form inside one `exp()` is detected—writing the same model as a product of exponentials is not:
 
 ```{r}
 #| eval: false
-# Good: mu-referenced, fast SAEM
+# Mu-referenced
 cl <- exp(tcl + eta.cl)
-cl <- exp(tcl) * (WT / 70)^0.75 * exp(eta.cl)   # covariate on log scale is fine
+cl <- exp(tcl + eta.cl + 0.75 * log(WT / 70))   # covariate inside exp(): still mu-referenced
 
-# Poor: ETA enters non-linearly; SAEM falls back to numerical integration
-cl <- tcl * exp(eta.cl) + eta.v   # ETA sum on different scales
-cl <- (tcl + eta.cl)^2             # quadratic
+# Not mu-referenced
+cl <- exp(tcl) * (WT / 70)^0.75 * exp(eta.cl)   # mathematically equivalent, but a product
+cl <- tcl * exp(eta.cl)                         # theta on the natural scale
 ```
 
-For FOCEI, mu-referencing has no special significance — the algorithm always uses numerical gradients — but the exp(typical + eta) parameterisation is still recommended for numerical stability.
+The difference is large. With the `Oral_1CPT` data, the mu-referenced `linCmt()` model fitted with SAEM in 36 s and reached an objective function of 19637, while the same model written as `cl <- exp(tcl) * exp(eta.cl)` and `v <- exp(tv) * exp(eta.v)` took 44 s and stopped at 19983, with a biased absorption rate constant. FOCEi does not rely on mu-referencing: both forms gave the same FOCEi fit in the same time (2.4 s). The `exp(theta + eta)` form is still the one to use, because it keeps parameters positive and lets the same model be estimated with every method.
 
 ## Initial Estimates and Warm-Starting {#sec-warm-start}
 
-SAEM is robust to poor initial estimates but still converges faster from a good starting point. FOCEI is sensitive to starting values and can fail entirely if they are far from the optimum. The standard workflow is to use SAEM first, then pass its estimates to FOCEI:
+SAEM is robust to poor initial estimates but still converges faster from a good starting point. FOCEI is sensitive to starting values and can fail entirely if they are far from the optimum. For maximum robustness, one could use SAEM first, then pass its estimates to FOCEI:
 
 ```{r}
 #| eval: false
@@ -180,7 +191,7 @@ The control functions have no argument for starting values. Passing a fit as the
 
 ## Omega Structure {#sec-omega-structure}
 
-A full, unstructured omega matrix (`block()`) requires estimating $p(p+1)/2$ parameters for $p$ ETAs and fitting each subject's joint ETA distribution at every iteration. Diagonal omega estimates only $p$ parameters and is dramatically cheaper.
+A full, unstructured omega block (`eta.cl + eta.v + eta.ka ~ c(...)`) requires estimating $p(p+1)/2$ parameters for $p$ ETAs and fitting each subject's joint ETA distribution at every iteration. Diagonal omega estimates only $p$ parameters and is usually cheaper.
 
 ```{r}
 #| eval: false
@@ -199,21 +210,27 @@ ini({
 })
 ```
 
-A practical strategy: fit with diagonal omega first, examine the ETA correlation matrix in the output (`fit$etaObf` or the correlation plot in `plot(fit)`), then add off-diagonal terms only where the empirical correlation exceeds ±0.3.
-
-## Skipping Expensive Post-Fit Steps During Development {#sec-skip-expensive}
-
-By default, `nlmixr2` computes the covariance matrix, calculates a full table of diagnostic quantities, and compresses the fit object after every estimation. These steps can be skipped during iterative model development:
+With FOCEi, the `Oral_1CPT` model with three random effects took 3.3 s with a diagonal omega and 5.6 s with a full block; with SAEM, the two took the same time (18 s). A practical strategy is to fit with a diagonal omega first and examine the correlations between the individual random effects:
 
 ```{r}
 #| eval: false
-# Fast development fit: no covariance, no tables, no compression
+round(cor(fit$eta[, -1]), 2)   # drop the ID column
+```
+
+Add off-diagonal terms where the correlation is substantial (a common rule of thumb is beyond ±0.3) and plausible. Remember that shrinkage distorts correlations between empirical Bayes estimates, so check the change in objective function after adding the block.
+
+## Skipping Expensive Post-Fit Steps During Development {#sec-skip-expensive}
+
+By default, `nlmixr2` computes the covariance matrix and calculates a full table of diagnostic quantities after every estimation; SAEM fits are also compressed by default (`saemControl(compress = TRUE)`), FOCEi fits are not. These steps can be skipped during iterative model development, if they're not being checked as you go:
+
+```{r}
+#| eval: false
+# Fast development fit: no covariance, no tables
 fit_dev <- nlmixr(
   my_model, data, est = "focei",
   control = foceiControl(
     covMethod   = "",      # skip covariance matrix
     calcTables  = FALSE,   # skip diagnostic tables
-    compress    = FALSE,   # skip object compression
     print       = 0        # suppress iteration output
   )
 )
@@ -226,28 +243,27 @@ Re-enable all steps for the final model before reporting:
 fit_final <- nlmixr(
   fit_dev, est = "focei",  # same model and data, starting from fit_dev
   control = foceiControl(
-    covMethod  = "r,s",    # sandwich covariance
-    calcTables = TRUE,
-    compress   = TRUE
+    covMethod  = "r,s",    # sandwich covariance (the FOCEi default)
+    calcTables = TRUE
   )
 )
 ```
 
-The time saved by `covMethod = ""` depends on model complexity but is often 10–30% of total runtime; `calcTables = FALSE` is smaller but still meaningful for very large datasets.
+The covariance step can be a large share of the run time: for the `Oral_1CPT` ODE model, skipping it can cut the FOCEi fit by 50%. That being said, knowing whether parameters are being fit with reasonable precision is a pretty important part of model-building, so it not recommended to do this unless you really need to.
+
+Skipping the tables saved almost nothing for this dataset, but matters more for large datasets, where the table calculation re-solves every subject.
 
 ## Fixing Poorly Identified Parameters {#sec-fixing-params}
 
-Parameters with large relative standard errors (RSE \> 50%) are poorly identified by the data. Estimating them anyway costs optimiser iterations and can destabilise the fit. Consider fixing them at literature values or at estimates from a richer dataset:
+Parameters with large relative standard errors (RSE \> 50%) are poorly identified by the data. Estimating them anyway costs optimiser iterations and can destabilise the fit. Consider fixing them at literature values or at estimates from a richer dataset. By default (`foceiControl(literalFix = TRUE)`), FOCEi substitutes fixed population parameters into the model as constants, so they cost nothing during estimation:
 
 ```{r}
 #| eval: false
 fit_full <- nlmixr(my_model, data, est = "focei")
 
 # Inspect RSE
-rse <- fit_full$parFixedDf |>
-  dplyr::mutate(RSE = `SE` / abs(Estimate) * 100) |>
-  dplyr::select(Parameter = names, Estimate, SE, RSE)
-print(rse)
+# parFixedDf has one row per parameter, with estimates, SE and %RSE
+fit_full$parFixedDf[, c("Estimate", "SE", "%RSE")]
 ```
 
 ```{r}
@@ -322,27 +338,27 @@ fit_full <- nlmixr(fit_dev, data, est = "saem")
 
 Choose subjects that cover the covariate space — random sampling from a large, balanced study is fine; for small or unbalanced studies, stratify by key covariates.
 
-## Numerical Summation and Product Options {#sec-sumprod}
+## Model Compilation Options {#sec-sumprod}
 
-`nlmixr2` exposes two options that trade numerical robustness for speed:
+Two control options change how the model is compiled:
 
--   **`sumProd = TRUE`**: Uses Kahan compensated summation and a numerically stable product, which reduces floating-point error in the log-likelihood. Useful for models with very small or very large state values. Slightly slower than the default.
--   **`optExpression = TRUE`** (default): Pre-simplifies model expressions symbolically before compilation. Disable with `optExpression = FALSE` only if compilation itself is the bottleneck.
+- **`optExpression = TRUE`** (the default): simplifies the model expressions before compilation, removing repeated sub-expressions so that each evaluation does less work. There is rarely a reason to turn it off.
+- **`sumProd = FALSE`** (the default): when `TRUE`, replaces the sums and products in the model with high-precision versions from the `PreciseSums` package. This guards against round-off when large and small quantities are added, at the cost of slower evaluation, so it is a robustness option rather than a speed option.
 
 ```{r}
 #| eval: false
 fit <- nlmixr(
   my_model, data, est = "focei",
   control = foceiControl(
-    sumProd       = FALSE,   # default; TRUE adds robustness at small cost
-    optExpression = TRUE     # default; symbolic pre-simplification
+    sumProd       = FALSE,   # default; TRUE for high-precision sums and products
+    optExpression = TRUE     # default; simplify expressions before compiling
   )
 )
 ```
 
 ## Multi-Core Fitting {#sec-perf-multicores}
 
-The `rxode2` ODE solver is multi-threaded: it solves subjects' ODEs in parallel within each likelihood evaluation. This is configured via `rxControl(cores = N)` or globally via `setRxThreads(N)`. Setting cores to the number of physical cores on your machine (leaving one free for the OS) is a reliable default:
+The `rxode2` ODE solver is multi-threaded: it solves subjects' ODEs in parallel within each likelihood evaluation. This is configured via `rxControl(cores = N)` or globally via `setRxThreads(N)` (@sec-rxthreads); by default `rxode2` uses half the logical CPUs. For the `Oral_1CPT` ODE model, the FOCEi fit took 9.6 s on one thread on our test system, 2.8 s on four and 1.9 s on eight—close to linear at first, then flattening as the serial parts of the fit start to dominate. Setting the thread count to the number of physical cores (leaving one free for the OS) is a reasonable choice:
 
 ```{r}
 #| eval: false
@@ -350,23 +366,41 @@ library(parallelly)
 
 setRxThreads(availableCores(omit = 1L))
 
-fit <- nlmixr(my_model, data, est = "focei")   # uses N-1 threads automatically
+fit <- nlmixr(my_model, data, est = "focei")   # uses the threads set above
 ```
 
 For running multiple independent fits or simulations concurrently, see the `future` framework in @sec-parallel-computing. The two mechanisms are complementary: use `setRxThreads()` to maximise throughput within each fit, and `future_lapply()` to run many fits simultaneously.
 
+## Other Options and Their Trade-offs {#sec-perf-tradeoffs}
+
+The settings below can also shorten run times, but each has a cost or a limitation, so whether they help depends on the model and the stage of the analysis. The timings use the same `Oral_1CPT` example, with FOCEi fits run without the covariance step and tables so that only the estimation is timed.
+
+**Analytic outer gradient (`foceiControl(fast = TRUE)`).** By default FOCEi computes the gradient of the objective with respect to the population parameters by finite differences, which needs extra model evaluations for every parameter. With `fast = TRUE`, it computes the gradient from sensitivity equations instead and uses it to extrapolate each subject's starting ETAs for the next inner optimisation. For the ODE model this cut the estimation from 5.1 s to 1.8 s; for the `linCmt()` model it made no difference (1.4 s either way). The estimates were essentially the same (objective function 19614.8 against 19614.6), but not identical, because the optimiser follows a different path. The option is off by default and only covers models within its analytic scope; the sensitivity equations also add work for each solve, which can outweigh the saving for models with many states.
+
+**Residual tables.** The default table includes the standard residuals. Requesting conditional weighted residuals and NPDEs at estimation time, with `table = tableControl(cwres = TRUE, npde = TRUE)`, added 1.7 s to a 4.7 s FOCEi fit. They can be added to a finished fit later with `addCwres()` and `addNpde()` (@sec-fitting-output); the cost is paid either way, so this only changes when it is paid.
+
+**SAEM likelihood calculation.** SAEM does not produce an objective function as part of its algorithm; after the iterations it computes one by Gaussian quadrature over the random effects, with `saemControl(nnodesGq = 3, nsdGq = 1.6)` by default. In this example the calculation took 0.2 s of a 35 s fit, so there is little to gain. Fewer nodes are faster for models with many random effects, where the quadrature grid grows quickly, but they change the value: with `nnodesGq = 1` (a Laplace approximation) the objective function was 19385 instead of 19637. Objective functions computed with different settings cannot be compared with each other, so keep the setting fixed across the models being compared.
+
+**The compiled-model cache.** `rxode2` compiles each model to C and keeps the compiled code in a cache directory (shown by `getOption("rxode2.cache.directory")`), so re-running an unchanged model skips compilation, also in a new R session. Any change to the model code means a new compilation, which can take a few seconds per model variant. Clearing the cache (`rxode2::rxClean()`) frees disk space but means every model is compiled again.
+
+**Reusing a previous fit's ETAs.** When a fit is passed to `nlmixr()`, FOCEi starts not only from its final population estimates but also from its individual ETAs (`foceiControl(etaMat = )`, which reuses them by default; `etaMat = NA` turns this off). Refitting the ODE model from its own fit took 3.0 s against 5.1 s from the initial estimates, but nearly all of the gain came from the population estimates: without the ETAs the refit took 3.1 s. Starting from ETAs that belong to a different model can also slow the inner optimisation rather than speed it up.
+
+**FOCE instead of FOCEi.** `est = "foce"` drops the interaction between the random effects and the residual error. It is not necessarily faster—5.0 s against 5.1 s here—and with a proportional error model it is a different approximation: the objective function was 20490 against 19615, with different estimates. It is a modelling choice rather than a speed setting.
+
+**Outer optimiser (`foceiControl(outerOpt = )`).** FOCEi offers several optimisers for the population parameters. The default, `"bobyqa"`, does not use gradients; the alternatives include the gradient-based `"nlminb"`, `"lbfgsb3c"` and `"L-BFGS-B"`. In this example the gradient-based optimisers finished in 1.7–2.0 s against 5.0 s for `"bobyqa"`, but they stopped early, at objective functions 31–69 points higher, with clearance and residual error estimates that had not converged. A faster optimiser is only an improvement if it reaches the same minimum, so a run with a different optimiser should be checked against the default before its results are used.
+
 ## Summary {#sec-perf-summary}
 
-| Optimisation | Applies to | Typical gain | Effort |
+| Optimisation | Applies to | Gain in the `Oral_1CPT` example | Effort |
 |------------------|------------------|------------------|------------------|
-| `linCmt()` instead of ODEs | Linear compartment models | 5–20× per evaluation | Low |
-| `method = "liblsoda"` | ODE models | 1.5–3× | Low |
-| Loose `atol`/`rtol` in development | ODE models | 1.5–2× | Low |
-| Mu-referenced parameterisation | SAEM | 2–5× | Low |
+| `linCmt()` instead of ODEs | Linear compartment models | Up to 4× (FOCEi), up to 5× (SAEM) | Low |
+| Solver choice (`method`) | Stiff ODE models | None for this non-stiff model | Low |
+| Looser `atol`/`rtol` in development | ODE models | 1.2× | Low |
+| Mu-referenced parameterisation | SAEM | 1.2× and a correct fit | Low |
 | SAEM → FOCEI warm-start | Any | Fewer FOCEI failures | Low |
-| Diagonal omega | Models with multiple ETAs | 1.3–2× | Low |
-| `covMethod = ""` / `calcTables = FALSE` | Development fits | 10–30% | Low |
+| Diagonal omega | FOCEi with several ETAs | 1.7× (none for SAEM) | Low |
+| `covMethod = ""` / `calcTables = FALSE` | Development fits | 2× (mostly the covariance step) | Low |
 | Fix poorly identified parameters | Unstable models | Stabilises + speeds | Low |
-| Subset data during development | Early development | Proportional to n_sub | Low |
-| Multi-core ODE solving (`setRxThreads`) | Any | Linear in cores | Low — see @sec-rxthreads |
+| Subset data during development | Early development | Proportional to the subjects dropped | Low |
+| Multi-core ODE solving (`setRxThreads`) | Any | 3.4× on 4 threads, 5× on 8 | Low — see @sec-rxthreads |
 | Disk caching of fit objects | Iterative workflows | Eliminates re-runs | Low |

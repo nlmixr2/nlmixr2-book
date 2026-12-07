@@ -2,15 +2,15 @@
 
 `nlmixr2shiny` is a Shiny interface for building and refining nlmixr2 models interactively. It sits close to `nlmixr2lib`: the package does not introduce a separate modeling language, and it does not replace the usual nlmixr2 workflow. Instead, it gives a graphical front end to common model-building choices and then turns those choices back into ordinary nlmixr2/rxode2 model code.
 
-That makes the package different from `shinyMixR`. `shinyMixR` is project-oriented: it helps manage model files, runs, metadata, and outputs. `nlmixr2shiny` is model-oriented: it helps construct the model itself. The user chooses a PK structure, optional PD structure, parameterization, residual error model, omega structure, initial estimates, and compartment properties, and the app keeps an rxode2 `rxUi` object behind the scenes. At the end, the model can be copied or inserted into an R script.
+That makes the package different from `shinyMixR`. `shinyMixR` is project-oriented: it helps manage model files, runs, metadata, and outputs. `nlmixr2shiny` is model-oriented: it helps construct the model itself. The user chooses a PK structure, optional PD structure, parameterization, residual error model, omega structure, initial estimates, and compartment properties, or imports an existing model, and the app keeps an rxode2 `rxUi` object behind the scenes. At the end, the model can be copied or inserted into an R script.
 
-This chapter describes the package as implemented in the local source tree. Some parts are more mature than others. The central model builder, model library selector, parameter table, statistical model editor, and Ace code editor are wired into the main app. The data exploration module exists in the source and tests, but is not currently shown in the main navigation; the corresponding tab is commented out in the application definition. Treat `nlmixr2shiny` as an interactive model-construction aid rather than as a full analysis environment.
+The package is under active development and is available only from GitHub at the time of writing, so details of the interface may change. Treat `nlmixr2shiny` as an interactive model-construction aid rather than as a full analysis environment.
 
 ## Installation and Launching
 
-The package depends on `nlmixr2lib`, `nlmixr2data`, `rxode2`, `nlmixr2est`, `shiny`, `shinyjs`, `waiter`, `shinyWidgets`, `DT`, `rhandsontable`, `shinyAce`, `clipr`, `lotri`, `ggplot2`, `checkmate`, `xgxr`, `xfun`, and `qs2`. It is designed to use the model database from `nlmixr2lib`, including the compiled `modeldb.qs2` index.
+`nlmixr2shiny` attaches `nlmixr2lib`, `nlmixr2data`, and `rxode2`, and imports `nlmixr2est`, `lotri`, `shiny`, `shinyjs`, `waiter`, `shinyWidgets`, `shinyFiles`, `DT`, `rhandsontable`, `shinyAce`, `clipr`, `rstudioapi`, `ggplot2`, `ggforce`, `xgxr`, `checkmate`, and `xfun`. It needs the development version of `nlmixr2lib` from GitHub, which `remotes` installs automatically, and uses its model database (`nlmixr2lib::modeldb`). The suggested packages `nonmem2rx`, `monolix2rx`, and `campsismod` are needed only for importing models from those sources.
 
-Install the development version from GitHub:
+Install the package from GitHub:
 
 ```{r}
 #| eval: false
@@ -24,64 +24,68 @@ Then load the package:
 library(nlmixr2shiny)
 ```
 
-The main entry point is `nlmixr2model()`. By default it launches as a Shiny gadget:
+The main entry point is `nlmixr2shiny()`. By default it launches as a Shiny gadget in a dialog window:
 
 ```{r}
 #| eval: false
-nlmixr2model()
+nlmixr2shiny()
 ```
 
-If you want a standard Shiny application object instead of a gadget, set `app = TRUE`:
+If you want a standard Shiny application object instead of a gadget, set `app = TRUE`; printing the object, or passing it to `shiny::runApp()`, starts the app:
 
 ```{r}
 #| eval: false
-app <- nlmixr2model(app = TRUE)
+app <- nlmixr2shiny(app = TRUE)
+shiny::runApp(app)
 ```
 
-The package also registers an RStudio add-in named "Build nlmixr2 model". The add-in binding is `nlmixr2model`, so in RStudio the package can be used from the Addins menu as well as from the console.
+The package also registers an RStudio add-in named "Build nlmixr2 model", bound to `nlmixr2shiny()`, so in RStudio the app can be started from the Addins menu as well as from the console.
 
 ## How the App Thinks About a Model
 
-The important internal object is an rxode2 `rxUi` model. The app starts from one of three sources:
+The important internal object is an rxode2 `rxUi` model. The app starts from one of four sources:
 
 1.  A generated model-building pipeline, assembled from UI choices.
 2.  A model selected from the `nlmixr2lib` model database.
-3.  Model code typed or edited in the Ace editor.
+3.  A model imported from NONMEM, Monolix, or the `campsismod` model library.
+4.  Model code typed or edited in the Ace editor.
 
 All modules share a reactive `results` object. In the source code, the most important fields are `pkpdm`, which stores the current PK/PD model; `parEstim`, which stores the model after parameter and statistical-model edits; `pkpdpipe`, the text pipeline generated by the model builder; `modProp`, the pipeline fragments for compartment properties; `iniDf`, the editable initial-estimate table; `rinfo`, the residual-error data structure; `betweenSubjectVaribility` and `triangleTable`, which store omega selections and matrix values; `ace`, the code editor contents; and `modelModified`, a flag indicating whether the current model has moved beyond the initial builder state.
 
-That architecture is useful to understand because changing tabs can trigger model updates. For example, moving to the population-estimates or statistical-model tabs forces the app to calculate the initial rxode2 model if it has not already done so. Moving to the editor tab triggers model construction, parameter table calculation, omega updates, residual error updates, and then displays the resulting model code.
+That architecture is useful to understand because changing tabs can trigger model updates. Moving to any tab after `PKPD Model` forces the app to calculate the initial rxode2 model from the builder or library choice if it has not already done so, and applies any pending edits to the estimates, omega matrix, and residual errors. Moving to `Statistical Model`, `Population Estimates`, `Edit/Insert`, or `Explore Data` also applies the compartment properties, and the editor tab then displays the resulting model code. Once a model has been calculated, the `PKPD Model` tab shows it as the "Current Model", with a "Reset Model" button to return to the builder and library.
 
 ## The Main Tabs
 
-The current application navigation contains five tabs:
+The application has six tabs:
 
 | Tab | Main purpose |
 |------------------------------------|------------------------------------|
-| `PKPD Model` | Choose a generated PK/PD structure or load a model from `nlmixr2lib`. |
+| `PKPD Model` | Choose a generated PK/PD structure or load a model from `nlmixr2lib` (`Model` sub-tab), or import a NONMEM, Monolix, or `campsismod` model (`Import Model` sub-tab). |
 | `Model Property` | Add compartment properties such as bioavailability, lag time, duration, rate, and initial value. |
 | `Statistical Model` | Edit residual error specifications and between-subject variability. |
 | `Population Estimates` | Edit initial estimates, choose transformed or back-transformed display, define simple dosing and sampling, and simulate. |
 | `Edit/Insert` | View, edit, copy, or insert the generated model code. |
+| `Explore Data` | Simulate the model against a dataset and adjust parameters with sliders. |
 
 These tabs follow the natural order of model construction. Start with a structural model, add administration properties, define the statistical model, tune initial estimates, simulate a quick profile to see whether the numbers are plausible, and then export the model code.
 
 ## Building a PK Model
 
-The `PKPD Model` tab starts with two ways to define a structural model: `Model Builder` and `Model Library`.
+The `Model` sub-tab of `PKPD Model` starts with two ways to define a structural model: `Model Builder` and `Model Library`.
 
 The model builder is a wrapper around `nlmixr2lib` helper calls. The PK choices are:
 
 | Choice | Options |
 |------------------------------------|------------------------------------|
-| Absorption method | `IV/Infusion/Bolus`, `First order`, `Transit`, `Weibull` |
+| Absorption method | `IV/Infusion/Bolus`, `First Order`, `Zero Order`, `Transit` (1 to 50 transit compartments), `Weibull` |
+| Second absorption path | Optional: first- or zero-order input, with no delay, a lag time, or transit compartments, and the fraction of the dose going to the first path |
 | Distribution model | `1 compartment`, `2 compartment`, `3 compartment` |
 | Elimination method | `Linear`, `Michaelis-Menten` |
 | Parameterization | Depends on the number of compartments |
 
-For a one-compartment model, the available parameterizations are `Cl/V`, `kel`, and `alpha`. For a two-compartment model, the app offers `Cl/V`, `Cl/Vss`, `alpha`, `k21`, `aob`, and `kel`. For a three-compartment model, it offers `Cl/V`, `alpha`, `k21`, and `kel`.
+For a one-compartment model, the available parameterizations are `Cl/V`, `kel`, and `alpha`. For a two-compartment model, the app offers `Cl/V`, `Cl/Vss`, `alpha`, `k21`, `aob`, and `kel`. For a three-compartment model, it offers `Cl/V`, `alpha`, `k21`, and `kel`. `Cl/V` is the default parameterization of the library models; the others are applied with `pkTrans()` (`kel` with `pkTrans("k")`).
 
-Internally, these selections are converted into a pipe string. For example, a two-compartment first-order absorption model with Michaelis-Menten elimination and `Cl/V` parameterization corresponds conceptually to:
+Internally, these selections are converted into a pipe string, in the order structural model, parameterization, elimination, absorption, and second absorption path. For example, a two-compartment first-order absorption model with Michaelis-Menten elimination and `Cl/V` parameterization corresponds to:
 
 ```{r}
 #| eval: false
@@ -105,12 +109,23 @@ readModelDb("PK_1cmt_des") |>
   addTransit(3)
 ```
 
-Choosing Weibull absorption adds the Weibull absorption model:
+Choosing Weibull absorption adds the Weibull absorption model, and zero-order absorption removes the depot and gives the central compartment a modelled infusion duration (`dur(central) <- tk0`):
 
 ```{r}
 #| eval: false
 readModelDb("PK_1cmt_des") |>
   addWeibullAbs()
+
+readModelDb("PK_1cmt_des") |>
+  addZeroOrderAbs()
+```
+
+A second absorption path splits each dose between `depot` and a second depot, `depot2`, with the fraction `f1` going to the first path on the logit scale:
+
+```{r}
+#| eval: false
+readModelDb("PK_1cmt_des") |>
+  addSecondAbsorption(type = "zero", delay = "lag", f1 = 0.7)
 ```
 
 Changing the parameterization uses `pkTrans()`:
@@ -150,7 +165,7 @@ readModelDb("PK_2cmt_no_depot") |>
   addEffectCmtLin()
 ```
 
-Drug action choices include `Emax`, `Imax`, `linear`, `logarithmic`, and `quadratic`. Emax and Imax can optionally include a Hill coefficient. These choices map to `nlmixr2lib` transformations:
+When a PK model is also selected, the PD steps are appended to the PK pipeline; the examples here start from an intravenous two-compartment model. Drug action choices include `Emax`, `Imax`, `linear`, `logarithmic`, and `quadratic`. Emax and Imax can optionally include a Hill coefficient, and Imax uses the Emax functions with the parameters renamed (`convertEmax(emax = "Imax", ec50 = "IC50")`). These choices map to `nlmixr2lib` transformations:
 
 ```{r}
 #| eval: false
@@ -171,14 +186,14 @@ readModelDb("PK_2cmt_no_depot") |>
   convertQuad()
 ```
 
-The direct and effect-compartment paths also expose baseline choices: `baseline = 0`, `constant`, `1-exp`, `linear`, and `exp`. These become baseline transformations:
+The direct and effect-compartment paths also expose baseline choices: `baseline = 0`, `constant`, `1-exp`, `linear`, and `exp`. These become `addBaselineConst()`, `addBaseline1exp()`, `addBaselineLin()`, and `addBaselineExp()`, applied before the drug-action conversion:
 
 ```{r}
 #| eval: false
 readModelDb("PK_2cmt_no_depot") |>
   addEffectCmtLin() |>
-  convertEmaxHill() |>
-  addBaselineConst()
+  addBaselineConst() |>
+  convertEmaxHill()
 
 readModelDb("PK_2cmt_no_depot") |>
   addDirectLin() |>
@@ -216,7 +231,7 @@ This is one of the clearest strengths of `nlmixr2shiny`: it teaches the relation
 
 ## Loading Models from nlmixr2lib
 
-The `Model Library` option reads the `nlmixr2lib` model database and presents the model names with descriptions. The source uses `qs2::qs_read(system.file("modeldb.qs2", package = "nlmixr2lib"))` to load the database and `nlmixr2lib::readModelDb()` to retrieve the selected model.
+The `Model Library` option reads the `nlmixr2lib` model database (`nlmixr2lib::modeldb`) and presents the model names with their descriptions in a searchable list. `nlmixr2lib::readModelDb()` then retrieves the selected model.
 
 The code equivalent is:
 
@@ -229,6 +244,10 @@ model <- rxode2::rxode2(model)
 ```
 
 This path is useful when the starting point is already in the model library: a standard PK model, a literature model, an oncology model, or another reusable template. Once loaded, the selected model can still be passed through the remaining tabs. You can add compartment properties, change initial estimates, edit the statistical model, and export the resulting code.
+
+## Importing Models
+
+The `Import Model` sub-tab brings in models written for other tools. For NONMEM and Monolix it opens a file chooser, starting in the working directory and, when they are installed, in the example folders of `nonmem2rx` and `monolix2rx`. A NONMEM control stream or output file (`.ctl`, `.nmctl`, `.txt`, `.lst`, `.res`, `.nmlst`) is converted with `nonmem2rx::nonmem2rx()`, and a Monolix project (`.mlxtran`) with `monolix2rx::monolix2rx()` (@sec-babelmixr2). For `campsismod`, the app lists the categories and models of the `campsismod` model suite and converts the selected model to an rxode2 model. The imported model becomes the current model and can be edited in the other tabs like any other.
 
 ## Adding Compartment Properties
 
@@ -294,7 +313,7 @@ You normally would not need to write this code by hand. It is shown here to make
 
 ## Quick Simulation from the Estimates
 
-The same tab includes a small simulation panel. Users provide plot options, sampling times, dose amount and rate, dosing start, interval, and number of doses. The app constructs an rxode2 event table and calls `rxode2::rxSolve()`.
+The same tab includes a small simulation panel. Users provide the number of subjects to simulate (`N.Sub`, default 1) and whether to use a log y-axis; the sampling start, end, and step (default 0 to 100 by 1); the dose amount, rate, and, for models with more than one compartment, the dosing compartment; and the dosing start, interval, and number of doses. Pressing "Update Plots" builds an rxode2 event table and calls `rxode2::rxSolve()`; with more than one subject, the random effects are drawn from the omega matrix. Each output variable gets its own plot tab.
 
 For a single endpoint and a simple dose, the underlying idea is:
 
@@ -327,9 +346,9 @@ For residual errors, the app uses `residInfo()` to inspect the current model and
 
 | Control | Examples |
 |------------------------------------|------------------------------------|
-| Residual error model | Additive, proportional, power, additive plus proportional, additive plus power |
+| Residual error model | Additive, proportional, power, additive plus proportional, additive plus power; the combined models in each of the `combined1`, `combined2`, and default forms |
 | Transformation | Untransformed, log-normal, logit-normal, Box-Cox, Yeo-Johnson, probit-normal, and combinations |
-| Distribution | Normal, t-distribution, Cauchy, Poisson, binomial, beta, chi-squared, geometric, uniform, Weibull, negative binomial, generalized log-likelihood |
+| Distribution | Normal, t-distribution, Cauchy, Poisson, binomial, beta, chi-squared, geometric, uniform, Weibull, negative binomial (in two parameterizations), generalized log-likelihood |
 
 For normal, t, and Cauchy models, the residual error model and transformation determine the generated rxode2 residual expression. Conceptually:
 
@@ -386,7 +405,7 @@ mod1 <- function() {
 }
 ```
 
-The editor is built with `shinyAce`, so it provides an R-oriented editing experience. The user can change the theme and font size. If RStudio is available, the tab shows both `Copy` and `Insert & Exit`. `Copy` writes the model code to the clipboard through `clipr`. `Insert & Exit` inserts the code into the current RStudio document with `rstudioapi::insertText()` and stops the app. Outside RStudio, the interface falls back to copying.
+The editor is built with `shinyAce`, so it provides an R-oriented editing experience with autocompletion. The user can change the theme and font size. If RStudio is available, the tab shows both `Copy` and `Insert & Exit`. `Copy` writes the model code to the clipboard through `clipr`. `Insert & Exit` inserts the code into the current RStudio document with `rstudioapi::insertText()` and stops the app. Outside RStudio, only `Copy` is shown.
 
 The editor can also be a source of model input. If model code is present in the editor, the app attempts to parse it in a fresh environment, checks that exactly one object was created, converts that object with `rxode2::rxode2()`, and uses it as the current model. If parsing fails, the app shows an error notification.
 
@@ -394,12 +413,12 @@ The editor can also be a source of model input. If model code is present in the 
 
 Although most of `nlmixr2shiny` is designed for interactive use, a few exported objects matter outside the app.
 
-`nlmixr2model()` is the launch function:
+`nlmixr2shiny()` is the launch function:
 
 ```{r}
 #| eval: false
-nlmixr2model()
-nlmixr2model(app = TRUE)
+nlmixr2shiny()
+nlmixr2shiny(app = TRUE)
 ```
 
 The package also reexports `ini()`, `model()`, and `lotri()`:
@@ -441,36 +460,30 @@ mod <- readModelDb("PK_1cmt_des") |>
 residInfo(mod)
 ```
 
-For normal-style residual models, `residInfo()` reports fields that can be edited into additive, proportional, power, transformation, or distribution components. For rxode2 UI objects with multiple endpoints, the app handles each endpoint separately.
+`residInfo()` returns a list with one element per endpoint, named after the endpoint (here `Cc`). Each element holds a small data frame with the residual-error parameters and the descriptions used by the app's pickers: for `PK_1cmt_des`, `resErrorModel = "Proportional"`, `transform = "Untransformed"`, and `distribution = "Normal"`. For rxode2 UI objects with multiple endpoints, the app handles each endpoint separately.
 
-## Data Exploration Module
+## Exploring Data with the Model
 
-The source tree includes an exploratory-data module in `Exploredata.R`. It searches the global environment for data frames and appends the built-in `theo_sd` and `theo_md` datasets. It expects event-style data with columns `ID`, `TIME`, `AMT`, `EVID`, `CMT`, and `DV`, and it can solve the current model against the selected dataset.
+The `Explore Data` tab compares the current model with a dataset. Its dataset list contains the data frames in the global environment, plus `theo_sd` and `theo_md` from `nlmixr2data`. The dataset must have the columns `ID`, `TIME`, `AMT`, `EVID`, `CMT`, and `DV`.
 
-The relevant helper behavior is:
+After "Load Dataset", the app solves the current model for every subject's doses and sampling times with `rxode2::rxSolve()`, keeping the observed `DV`, and plots the simulated individual predictions (`ipredSim`) as lines over the observations, four subjects per page. Because the model is simulated rather than fitted, the random effects are drawn from the omega matrix, so the lines show plausible individuals rather than each subject's best fit. A slider for each parameter in the `ini()` block, ranging over the parameter's bounds or 50% to 150% of its value, lets you change the estimates; "Update Model with Sliders" writes them into the model and solves it again.
 
-```{r}
-#| eval: false
-# Internal helpers used by the exploratory module
-getDataNamesForExploration()
-getDataForExploration("theo_sd")
-```
-
-At the time represented by the local source, the `Explore Data` tab is commented out in the main `nlmixr2model()` UI. That means users should not expect to see it in the launched app unless the package has been modified to enable it. It is still useful to know the module exists because it shows the intended direction: interactive parameter sliders, quick re-solving with updated estimates, and plotting model predictions against observed data.
+This is a quick visual check that the initial estimates and model structure are in the right range for the data, before any estimation. It supports models with a single endpoint only.
 
 ## A Practical Workflow
 
 A practical `nlmixr2shiny` workflow is short:
 
 1.  Launch the app from RStudio or the console.
-2.  Choose `Model Builder` for a generated model or `Model Library` for an existing `nlmixr2lib` model.
+2.  Choose `Model Builder` for a generated model, `Model Library` for an existing `nlmixr2lib` model, or `Import Model` for a NONMEM, Monolix, or `campsismod` model.
 3.  Add PK and PD components until the generated structure matches the scientific question.
 4.  Add compartment properties for bioavailability, lag time, duration, rate, or initial values.
 5.  Review the population estimates and back-transformed values.
 6.  Simulate with simple dosing and sampling to check whether the initial values are plausible.
 7.  Edit residual error models and omega structure.
-8.  Open the generated model in the editor, then copy or insert the model code into a script.
-9.  Fit and diagnose the model in ordinary nlmixr2 code.
+8.  Check the model against the data in `Explore Data`.
+9.  Open the generated model in the editor, then copy or insert the model code into a script.
+10. Fit and diagnose the model in ordinary nlmixr2 code.
 
 In code, the final step still looks familiar:
 
@@ -498,6 +511,6 @@ It is also worth separating model construction from model execution. `nlmixr2shi
 
 ## Summary
 
-`nlmixr2shiny` is a Shiny-based model-construction interface for the nlmixr2 ecosystem. Its main function, `nlmixr2model()`, runs as a gadget by default or as a regular Shiny app with `app = TRUE`. The app combines a PK/PD model builder, `nlmixr2lib` model selection, compartment-property editing, initial-estimate editing, quick rxode2 simulation, residual-error editing, omega editing, and Ace-based code export.
+`nlmixr2shiny` is a Shiny-based model-construction interface for the nlmixr2 ecosystem. Its main function, `nlmixr2shiny()`, runs as a gadget by default or as a regular Shiny app with `app = TRUE`. The app combines a PK/PD model builder, `nlmixr2lib` model selection, import of NONMEM, Monolix, and `campsismod` models, compartment-property editing, initial-estimate editing, quick rxode2 simulation, residual-error editing, omega editing, comparison with data, and Ace-based code export.
 
 The package is most useful when used as a bridge back to code. It lowers the friction of building a plausible model skeleton, but the model remains an ordinary nlmixr2/rxode2 model. That is exactly the right boundary: the interface can help you move faster, while the final analysis remains reproducible, inspectable, and scriptable.
