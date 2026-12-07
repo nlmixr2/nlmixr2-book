@@ -43,7 +43,7 @@ start_values
 
 This is statistically sensible, but it also means a small-looking mistake in `ini()` can be large on the natural scale. `log(4)` and `4` are not close as initial values; the second implies `exp(4)`, or about 55, before random effects. Similar problems arise with residual error. An additive error of `0.1` may be reasonable for concentrations in mg/L and absurd for concentrations in ng/mL.
 
-Poor starts commonly come from four places. The first is unit mismatch: dose, concentration, time, clearance, and volume units are not internally consistent. The second is scale mismatch: values are supplied on the natural scale when the model estimates them on the log scale, or vice versa. The third is structural mismatch: a one-compartment estimate is used as if it were a central-volume estimate in a multicompartment model without adjustment. The fourth is data mismatch: NCA is performed on sparse or multiple-dose data as if it were rich single-dose data.
+Poor starts commonly come from four places. The first is unit mismatch: dose, concentration, time, clearance, and volume units are not internally consistent. The second is scale mismatch: values are supplied on the natural scale when the model estimates them on the log scale, or vice versa. The third is structural mismatch: a one-compartment estimate is used as if it were a central-volume estimate in a multicompartment model without adjustment. The fourth is data mismatch: NCA is performed on sparse or poorly sampled data as if it were rich data.
 
 The goal of automatic initialisation is not to find the final model. It is to start the optimizer in a defensible region, make failures easier to diagnose, and reduce arbitrary hand tuning.
 
@@ -100,7 +100,7 @@ prepared <- nlmixr2(
 prepared
 ```
 
-The returned object has two pieces that matter most. `prepared$ui` is the updated rxode2/nlmixr2 model, including the new starting values and bounds. `prepared$nca` is the `PKNCAresults` object used to compute them. The fixed effects have moved from deliberately rough placeholders to data-informed values:
+The returned object has two pieces that matter most. `prepared$ui` is the updated rxode2/nlmixr2 model, including the new starting values and bounds. `prepared$nca` is the `PKNCAresults` object used to compute them. As each parameter is updated, a message reports the new value and bounds on the estimation (here, log) scale. The fixed effects have moved from deliberately rough placeholders to data-informed values:
 
 ```{r}
 #| label: pknca-updated-ini
@@ -114,23 +114,25 @@ The NCA results are retained for inspection and reporting:
 summary(prepared$nca)
 ```
 
-The next step in a modelling workflow is to pass the prepared model to a real estimator. The following chunk is a short screening fit, not a final analysis; its purpose is to show that the prepared model object can be used directly by nlmixr2.
+The next step in a modelling workflow is to pass the prepared model to a real estimator. The prepared object can be given to `nlmixr2()` directly; it uses `prepared$ui`:
 
 ```{r}
 #| label: pknca-screen-fit
-screen_fit <- nlmixr2(
+first_fit <- nlmixr2(
   prepared,
   data = theo_pk,
   est = "focei",
-  control = foceiControl(print = 0, maxOuterIterations = 3)
+  control = foceiControl(print = 0)
 )
 
-fixef(screen_fit)
+fixef(first_fit)
 ```
+
+The NCA starts are close: FOCEI moves `tcl` from 1.50 to about 1.03 and `tv` from 3.63 to about 3.47, and the fit takes a second or two. The largest change is in `tka`. NCA's ka rule is crude, and absorption is usually the least well-determined parameter in the data.
 
 ### What PKNCA Updates
 
-The PKNCA route looks for conventional parameter names in the model block and traces them back to fixed effects in `ini()`.
+The PKNCA route looks for conventional parameter names in the model block and traces them back to fixed effects in `ini()`. The central volume can also be called `v`, `V`, `Vc`, `VC`, `v1` or `V1`, provided the model has no `vc` and uses only one of these names.
 
 ```{r}
 #| label: pknca-parameter-map
@@ -148,9 +150,23 @@ data.frame(
 )
 ```
 
-The conversion rules are deliberately simple. `ka` is derived from `tmax`, assuming about four absorption half-lives to `tmax` and capped at an upper value of 3. `vc` is based on dose-normalized `Cmax`. `cl` is based on median NCA clearance. For multicompartment starts, `vp` and `vp2` are multiples of `vc`, while `q` and `q2` are multiples of `cl`. The default multipliers are set in `pkncaControl()`: `vpMult = 2`, `qMult = 1/2`, `vp2Mult = 4`, and `q2Mult = 1/4`.
+The conversion rules are deliberately simple. Each NCA quantity is summarised across the NCA intervals by its median, with the 1st and 99th percentiles used for the bounds:
 
-Because the update traces through the model expression, the fixed effects can still have descriptive transformed names. The important part is that the model block exposes the expected natural-scale parameter names:
+- `ka` is `log(2) / (tmax / 4)`, which assumes four absorption half-lives to `tmax`, capped at 3. Its lower bound is at most 0.03.
+- `vc` is the inverse of the dose-normalized `Cmax`.
+- `cl` is the clearance based on AUClast (`cl.last`).
+- The bounds are 10% of the 1st percentile and 10 times the 99th percentile, transformed to the estimation scale like the estimate.
+
+ For multicompartment starts, `vp` and `vp2` are multiples of `vc`, while `q` and `q2` are multiples of `cl`. The default multipliers are set in `pkncaControl()`: `vpMult = 2`, `qMult = 1/2`, `vp2Mult = 4`, and `q2Mult = 1/4`.
+
+Because the update traces through the model expression, the fixed effects can have descriptive names, and several parameterisations are recognised:
+
+- mu-referenced forms such as `exp(tcl + eta.cl)`;
+- forms that are not mu-referenced, such as `tcl * exp(eta.cl)` (the estimate is then put in on the natural scale);
+- `expit()` and `logit()` transformations with numeric bounds;
+- a population parameter named `cl` or `ka` used directly in the equations.
+
+Models written with `linCmt()` work too. The important part is that the model block exposes the expected natural-scale parameter names:
 
 ```{r}
 #| label: pknca-name-tracing
@@ -183,7 +199,18 @@ named_prepared <- nlmixr2(
 )
 ```
 
-If the model uses `v` rather than `vc`, or `clearance` rather than `cl`, the automatic update will not know that these are the same pharmacokinetic quantities. In that situation, either rename the model variables or update the `ini()` block manually from the NCA output.
+If the model uses a name that is not on the list, such as `clearance` rather than `cl`, the automatic update will not know that it is the same pharmacokinetic quantity. In that situation, either rename the model variable or update the `ini()` block manually from the NCA output.
+
+A parameter is also left alone when it is not a function of a single population parameter. The most common case is a covariate effect. With `cl <- exp(tcl + cl.wt * log(WT / 70) + eta.cl)`, `tcl` keeps its value and a message says that the NCA estimate was not applied to `cl`. Run `est = "pknca"` on the base model before adding covariates, or set `tcl` by hand from `prepared$nca`.
+
+### How the NCA Is Set Up
+
+`est = "pknca"` builds the PKNCA concentration, dose and interval objects from the model and the data, so the NCA matches the model's dosing:
+
+- **Single dose.** Each subject uses PKNCA's default single-dose intervals: AUClast from 0 to 24 and the remaining parameters from 0 to infinity. These are the two rows in the summary above.
+- **Multiple doses.** Each dosing interval with at least two concentrations is used. `vc` comes only from the first such interval of each subject, because later doses include accumulation. `cl` comes only from intervals whose concentrations cover at least 80% of the dosing interval, when there are any.
+- **Route.** Doses into a compartment the observations are computed from are intravascular; others are extravascular. For an intravascular bolus, the concentration at the time of dosing is back-extrapolated log-linearly. Other doses without a concentration at the time of dosing use the predose concentration (zero for the first dose).
+- **Mixed routes.** When a dataset has both intravascular and extravascular doses, `ka` comes from the extravascular doses and `vc` and `cl` from the intravascular ones. Without any extravascular-only doses, `ka` is not updated.
 
 ### Units and the Observation Scale
 
@@ -199,19 +226,24 @@ modelUnitConversion(
 )
 ```
 
-`dvParam` identifies the model variable that is assigned before the residual error line. It should appear on its own line:
+The conversion has two parts. The NCA clearance and volume are converted to the model's units before they become starting values. When the concentration unit differs from the model's amount/volume unit, the prediction is also rescaled in the model itself. `dvParam` (default `"cp"`) names the variable that is rescaled. It must be assigned on its own line, separate from the residual error line. In the example below the theophylline concentrations are re-expressed in ng/mL while doses stay in mg and volumes in L:
 
 ```{r}
 #| label: dv-param-example
-dv_lines <- c(
-  "cp <- center / vc",
-  "cp ~ prop(prop.err)"
+theo_ng <- theo_pk
+theo_ng$DV <- theo_ng$DV * 1000
+
+prepared_ng <- nlmixr2(
+  one_compartment,
+  data = theo_ng,
+  est = "pknca",
+  control = pkncaControl(concu = "ng/mL", doseu = "mg", timeu = "hr", volumeu = "L")
 )
 
-dv_lines
+rxode2::model(prepared_ng$ui)
 ```
 
-Keeping the prediction assignment separate from the residual model gives the PKNCA preparation step a clean location to apply concentration-unit scaling when needed.
+The starting values are the same as for the mg/L data, and the prediction line has become `cp <- 1000 * (center/vc)`, so the model predicts in the units of the data. Keeping the prediction assignment separate from the residual model gives the PKNCA step a clean place to make this change. If the variable has another name, set it with `dvParam`. In the development version of babelmixr2, `dvParam = NULL` uses the variable on the left of the residual error line.
 
 ### Dense, Sparse, and Precomputed NCA Inputs
 
@@ -260,7 +292,7 @@ sparse_control[c("sparse", "groups")]
 
 The sparse option delegates sparse-summary handling to `PKNCA`. In real sparse data, each group supplied through `groups` must have consistent dosing information; otherwise `PKNCA` correctly stops rather than calculating a misleading group-level NCA summary.
 
-If NCA has already been computed, pass the existing `PKNCAresults` object with `ncaResults`. The object must include at least `tmax`, `cmax.dn`, and `cl.last`, because those summaries drive the starting-value calculations.
+If NCA has already been computed, pass the existing `PKNCAresults` object with `ncaResults`. The object must include at least `cmax.dn` and `cl.last`, which give `vc` and `cl`. With `tmax` as well, `ka` is updated; without it, `ka` keeps its value. The units declared in `pkncaControl()` are still used to convert the results to model units, so they should match the units of the NCA.
 
 ```{r}
 #| label: pknca-existing-results
@@ -293,7 +325,7 @@ autoinit <- getPPKinits(dat = auto_pk, verbose = FALSE)
 autoinit$Recommended_initial_estimates
 ```
 
-The returned object includes the recommended initial estimates, information about the input data, run history, ETA variance suggestions, and parameter descriptions. The examples below inspect the same exported building blocks that `getPPKinits()` uses internally, which makes the high-level output easier to interpret.
+The returned object includes the recommended initial estimates (`Recommended_initial_estimates`), information about the input data (`Datainfo`), the run history (`Run.history`), ETA variance suggestions (`Omegas`), and parameter descriptions (`Parameter.descriptions`). The parameter sweeps for the multicompartment and Michaelis–Menten models run in parallel on `ncores = 2` cores by default. The examples below inspect the same exported building blocks that `getPPKinits()` uses internally, which makes the high-level output easier to interpret.
 
 ```{r}
 #| label: autoinit-process-data
@@ -377,13 +409,13 @@ data.frame(
 )
 ```
 
-The full `getPPKinits()` pipeline compares candidate starts using prediction-error metrics. A compact manual summary of the same one-compartment candidates is often enough to understand what is happening:
+The full `getPPKinits()` pipeline compares candidate starts using prediction-error metrics. A compact manual summary of the same one-compartment candidates is often enough to understand what is happening. `run_single_point_base()` returns only clearance and volume (`ka` comes from a separate step inside `getPPKinits()`), and pooled NCA does not estimate `ka`. In this run the single-point method also returned no volume, so those cells are `NA`:
 
 ```{r}
 #| label: autoinit-candidate-summary
 candidate_starts <- data.frame(
   method = c("adaptive single-point", "graphical", "pooled NCA: first dose"),
-  ka = c(NA_real_, graphical$ka, 1),
+  ka = c(NA_real_, graphical$ka, NA_real_),
   cl = c(
     single_point$summary$cl,
     graphical$cl,
@@ -454,7 +486,7 @@ ETA variances are initialized pragmatically. These values are not scientific con
 head(getOmegas(), 10)
 ```
 
-The `initsControl()` function collects controls for the full automated pipeline. It is the object supplied to `getPPKinits()` when you want to change steady-state detection, pooled-time binning, NCA settings, fallback behavior, or selection metrics.
+The `initsControl()` function collects controls for the full automated pipeline. It is the object supplied to `getPPKinits()` when you want to change steady-state detection, pooled-time binning, NCA settings, fallback behavior, or selection metrics. In the call below every argument is at its default except `nbins = 8` (the default is 10); the others are written out to show where each setting lives:
 
 ```{r}
 #| label: autoinit-control
@@ -484,13 +516,15 @@ controlled_autoinit <- getPPKinits(dat = auto_pk, control = ctrl, verbose = FALS
 controlled_autoinit$Recommended_initial_estimates
 ```
 
+Changing only the number of time bins for the pooled data changed the selected one-compartment method, from adaptive single-point and pooled NCA to the graphical method, and with it the multicompartment sweeps. With four subjects this is not surprising, but it is a reminder that automatic starts depend on tuning choices and should be checked, for example by simulating from them as below.
+
 ## Choosing Between PKNCA and nlmixr2autoinit
 
 The two tools overlap, but they are not interchangeable.
 
 Use `est = "pknca"` when you already have an nlmixr2 model and want its `ini()` values updated from NCA. This is the shortest path from data to a prepared model object. It is also convenient when units must be reconciled between dosing, concentration, time, and model volume.
 
-Use `nlmixr2autoinit` when the model structure is not yet settled, the data are sparse or mixed, or you want a broader set of candidate starts for one-, two-, three-compartment, or nonlinear-elimination models. It is especially useful before a systematic model search, because it can standardize starts rather than letting each candidate model inherit a different degree of manual attention.
+Use `nlmixr2autoinit` when the model structure is not yet settled, the data are sparse or mixed, or you want a broader set of candidate starts for one-, two-, three-compartment, or nonlinear-elimination models. It is especially useful before a systematic model search, because it can standardize starts rather than letting each candidate model inherit a different degree of manual attention. `nlmixr2auto` uses it in exactly this way for its automated searches (@sec-nlmixr2auto).
 
 In many projects, the best workflow uses both:
 
@@ -518,7 +552,7 @@ Before fitting, check the initial values on the natural scale:
 rxode2::ini(prepared$ui)
 ```
 
-Then simulate without estimation. The model should produce concentrations on the right order of magnitude, with peaks and terminal slopes that are at least plausible.
+Then simulate without estimation. The model should produce concentrations on the right order of magnitude, with peaks and terminal slopes that are at least plausible. For the one-compartment oral model the profile has a closed form; the dose of 320 mg is that of the first theophylline subject.
 
 ```{r}
 #| label: checklist-simulate

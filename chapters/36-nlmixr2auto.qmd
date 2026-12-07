@@ -1,0 +1,327 @@
+# Automated Model Selection with nlmixr2auto {#sec-nlmixr2auto}
+
+Building a population PK base model usually means fitting a sequence of candidates and choosing between them: one, two or three compartments; linear or saturable elimination; which parameters carry between-subject variability; whether the random effects are correlated; and what form the residual error takes. @sec-selection-workflow describes how this is done by hand. `nlmixr2auto` [@Huang2026nlmixr2auto], from the UCL Pharmacometrics group, automates the search. It generates each candidate model, fits it, scores it, and decides what to try next, using either a stepwise procedure or one of three metaheuristic algorithms: a genetic algorithm, ant colony optimization and tabu search.
+
+It builds on `nlmixr2autoinit` (@sec-initial-estimates): the starting values for every candidate come from the same automated pipeline [@Huang2025autoinit], so the comparison between candidates does not depend on how much care went into each one's `ini()` block.
+
+An automated search does not replace judgement. It explores a defined set of base models with a defined scoring rule, and the result is only as good as both. This chapter shows how the candidates are described and scored, how to run each search, and how to take the selected model back into an ordinary nlmixr2 workflow.
+
+```{r}
+#| label: setup-nlmixr2auto
+#| include: false
+library(nlmixr2)
+library(nlmixr2autoinit)
+library(nlmixr2auto)
+
+theo <- nlmixr2data::theo_sd
+```
+
+## How a Candidate Model Is Described
+
+A candidate model is a short vector of integer codes. The set of codes is called a *search space*. Two are built in: `"ivbase"` for intravenous bolus data and `"oralbase"` for first-order oral absorption, which adds a code for variability on `ka`.
+
+```{r}
+#| label: auto-space
+spaceConfig("oralbase")$params
+```
+
+| Code | Values | Meaning |
+|----|----|----|
+| `no.cmpt` | 1, 2, 3 | Number of compartments |
+| `eta.km` | 0, 1 | Between-subject variability on Km (only with `mm = 1`) |
+| `eta.vc`, `eta.vp`, `eta.vp2`, `eta.q`, `eta.q2` | 0, 1 | Variability on the central and peripheral volumes and intercompartmental clearances |
+| `eta.ka` | 0, 1 | Variability on `ka` (`"oralbase"` only) |
+| `mm` | 0, 1 | Linear (0) or Michaelis–Menten (1) elimination |
+| `mcorr` | 0, 1 | Uncorrelated (0) or correlated (1) random effects |
+| `rv` | 1, 2, 3 | Additive, proportional or combined residual error |
+
+: Elements of the `"oralbase"` search space {#tbl-nlmixr2auto-codes}
+
+Variability on elimination is always included: on `cl` for linear elimination and on `Vmax` for Michaelis–Menten elimination. Codes that do not apply to a structure, such as `eta.vp` in a one-compartment model, are reset when the code is validated. `base_model()` gives the starting point that the stepwise and tabu searches use, a one-compartment model with linear elimination, variability on clearance only, and combined residual error. `parseName()` turns a code into a readable name:
+
+```{r}
+#| label: auto-base-model
+start <- base_model("oralbase")
+start
+
+parseName(modcode = unname(start), search.space = "oralbase")
+```
+
+`ppkmodGen()` writes the model for a set of codes. With `return.func = TRUE` it returns an nlmixr2 model function. It needs a parameter table; `initialize_param_table()` gives a generic one with every initial value set to 1 on the log scale:
+
+```{r}
+#| label: auto-ppkmodgen
+two_cmt <- ppkmodGen(
+  route = "oral", no.cmpt = 2,
+  eta.ka = 1, eta.cl = 1, eta.vc = 1, mcorr = 1, rv = 2,
+  param_table = initialize_param_table(),
+  return.func = TRUE, out.dir = tempdir(), verbose = FALSE
+)
+two_cmt
+```
+
+With `mcorr = 1`, the random effects on clearance and the volumes form a correlated block; variability on `ka` stays separate. The searches use data-based starting values instead, from `auto_param_table()`, which runs the `nlmixr2autoinit` pipeline (@sec-initial-estimates) and returns the values for every structure at once:
+
+```{r}
+#| label: auto-param-table
+#| cache: true
+#| message: false
+theo_params <- auto_param_table(dat = theo, nlmixr2autoinits = TRUE)
+head(theo_params[, c("Name", "init")], 13)
+```
+
+Each search computes this table itself when `param_table` is not given. Passing it in saves repeating the work when several searches are run on the same data.
+
+The custom search space (`search.space = "custom"` with a `custom_config` list, documented in `?mod.run`) gives access to the other structures `ppkmodGen()` can write: zero-order and mixed absorption, lag times, transit compartments, bioavailability, and allometric scaling on weight, BMI or fat-free mass.
+
+## How Candidates Are Scored
+
+Every candidate is fitted with SAEM. Each fit runs in a separate R process, so that a fit that crashes or hangs cannot stop the search; `max_wall_time` (in seconds, default one day) limits how long a single fit may take. Unless `saem.control` is given, the fits use `saemControl(seed = 1234, nBurn = 200, nEm = 300, logLik = TRUE)`, and the tables include CWRES.
+
+The score, called *fitness*, is the BIC plus penalties for estimates that suggest the model is not supported by the data. Lower is better. The penalties are defined by `penaltyControl()`:
+
+| Check | Moderate (+10) | Critical (+10000) |
+|----|----|----|
+| Relative standard error of a fixed effect | 20–40% | above 40% |
+| Shrinkage of a random effect | 30–50% | above 50% |
+| Between-subject variability (CV%) | — | below 10% |
+| Correlation between random effects | outside 0.1–0.8 | outside 0.05–0.95 |
+| Residual error parameters | at or below 0.001 | — |
+| Fixed effect outside its bounds (`param.bounds()`), or Km above the highest observed concentration | — | +10000 |
+| Covariance step failed | — | +10000 |
+
+: Default penalties in `nlmixr2auto` {#tbl-nlmixr2auto-penalties}
+
+Bounds on the fixed effects can be added with `param.bounds()`, and each threshold can be changed or made a single cut-off:
+
+```{r}
+#| label: auto-penalty-control
+#| eval: false
+penaltyControl(
+  bounds = param.bounds(theta = list(lower = list(cl = 0.01, vc = 0.01))),
+  thresholds = list(
+    rse = list(method = "step", step.levels = c(30, 60)),
+    shrinkage = list(method = "binary", threshold = 40)
+  )
+)
+```
+
+A standard error that could not be estimated counts as a moderate violation. When a threshold is made a single cut-off (`method = "binary"`), exceeding it costs the full 10000. The critical penalty is large enough that a model with any critical violation loses to almost any model without one. In effect, the search chooses the lowest-BIC model among those whose estimates pass every check.
+
+::: callout-warning
+## Use `covMethod = "linFim"` for the SAEM fits
+
+`fitness()` treats the covariance step as successful only when the fit's covariance method is `"r"`, `"s"`, `"r,s"` or `"linFim"`. The default SAEM covariance in current nlmixr2est is `"sa"` (stochastic approximation), so with the default `saem.control` every candidate receives the 10000-point covariance penalty. The ranking is unchanged when every model is penalized equally, but the fitness values are misleading, and a model whose covariance step fails is no longer distinguished from one where it succeeds. Pass an SAEM control with `covMethod = "linFim"`:
+
+``` r
+saem.control = saemControl(seed = 1234, nBurn = 200, nEm = 300,
+                           logLik = TRUE, covMethod = "linFim")
+```
+:::
+
+::: callout-warning
+## Custom penalty settings are not used by the searches
+
+The search functions accept a `penalty.control` argument, but in most of their steps it is not passed on to the function that fits and scores each candidate, which then uses the default `penaltyControl()`. Custom thresholds and bounds therefore have no effect on which model is selected. For the same reason, the stepwise search's schedule of penalty terms (below) is reported in its output but not applied: every step scores with all penalties. `mod.run()` and `fitness()` called directly do use the settings they are given, which allows a finished search to be re-scored (see @sec-nlmixr2auto-rescore).
+:::
+
+## Stepwise Search {#sec-nlmixr2auto-stepwise}
+
+`sf.operator()` starts from `base_model()` and changes one component at a time. At each step it fits the current model and its alternatives and keeps the one with the lowest fitness:
+
+1. Number of compartments (1, 2 or 3).
+2. Elimination: linear or Michaelis–Menten.
+3. Variability on Km (only if Michaelis–Menten elimination was selected).
+4. Variability on `ka` (oral models).
+5. Forward selection of variability on the volumes and, for multicompartment models, on the intercompartmental clearances, adding one random effect at a time while fitness improves.
+6. Correlation between the random effects.
+7. Residual error model.
+
+The `steps` argument selects and orders the steps as a string of digits. The default, `123567`, leaves out step 4, so include it for oral data. With `dynamic_fitness = TRUE` (the default) the penalty terms are meant to grow with the steps, starting with RSE, fixed-effect bounds and the covariance step, adding shrinkage and variance checks from step 3, correlation from step 6 and residual error from step 7, so that early structural decisions are not driven by variance estimates of a model that is not yet complete. As noted above, the fits are currently scored with all penalties at every step.
+
+```{r}
+#| label: auto-stepwise
+#| cache: true
+#| message: false
+#| warning: false
+theo_saem <- saemControl(seed = 1234, nBurn = 200, nEm = 300, logLik = TRUE,
+                         covMethod = "linFim", print = 0)
+
+theo_sf <- sf.operator(
+  dat = theo,
+  search.space = "oralbase",
+  param_table = theo_params,
+  steps = 1234567,
+  saem.control = theo_saem,
+  foldername = file.path(tempdir(), "theo_sf"),
+  filename = "theo_sf",
+  verbose = FALSE
+)
+```
+
+The search fitted 14 models in about a minute. The result prints the selected model and the best model at each step:
+
+```{r}
+#| label: auto-stepwise-print
+theo_sf
+```
+
+Every step kept the starting model: one compartment, linear elimination, variability on clearance only, and combined residual error. The complete run history shows why:
+
+```{r}
+#| label: auto-stepwise-history
+history <- theo_sf[["Model Run History"]]
+flag_cols <- grep("^flag[.]", names(history), value = TRUE)
+history$flags <- apply(history[, flag_cols], 1, function(f) {
+  paste(sub("flag.", "", flag_cols[!is.na(f) & f != 0], fixed = TRUE), collapse = ", ")
+})
+history[, c("model.num", "no.cmpt", "mm", "eta.ka", "eta.vc", "mcorr", "rv",
+            "OBJFV", "BIC", "fitness", "flags")]
+```
+
+The two- and three-compartment models are rejected because their parameters are poorly estimated (RSEs of several hundred percent), and Michaelis–Menten elimination because Km is estimated above the highest observed concentration, where elimination is effectively linear. Both are the expected results for theophylline. The interesting case is model 7, which adds variability on `ka`. It lowers the objective function by 72 points and the BIC by 67, but the relative standard error of `ka` rises to about 49%, above the 40% critical level, and the 10000-point penalty removes it from contention. Most analysts would keep a random effect on `ka` for these data; with 12 subjects its typical value is imprecise, but the improvement in fit is large.
+
+This is the main point to understand about the default scoring: a precision problem in any parameter outweighs any improvement in fit. Whether that is the right rule depends on the purpose of the model.
+
+### Re-scoring a finished search {#sec-nlmixr2auto-rescore}
+
+The run history holds the estimates, standard errors, shrinkage and BIC of every model fitted, and `fitness()` can score them again under different rules without refitting. Here the RSE thresholds are relaxed to 30% (moderate) and 60% (critical):
+
+```{r}
+#| label: auto-rescore
+code_cols <- c("no.cmpt", "eta.km", "eta.vc", "eta.vp", "eta.vp2", "eta.q",
+               "eta.q2", "eta.ka", "mm", "mcorr", "rv")
+fit_cols <- names(history)[seq_len(which(names(history) == "rv"))]
+
+relaxed <- fitness(
+  search.space = "oralbase",
+  fit = history[, fit_cols],
+  dat = theo,
+  penalty.control = penaltyControl(
+    thresholds = list(rse = list(method = "step", step.levels = c(30, 60)))
+  )
+)
+relaxed$model <- vapply(seq_len(nrow(relaxed)), function(i) {
+  parseName(unlist(relaxed[i, code_cols]), search.space = "oralbase")
+}, character(1))
+
+ranked <- relaxed[order(relaxed$fitness), c("model.num", "model", "BIC", "fitness")]
+head(ranked[!duplicated(ranked$model), ], 3)
+```
+
+Under these rules the model with variability on `ka` ranks first. Re-scoring only ranks the models that were fitted, though. Had the search used these rules, it would have continued from that model, for example by testing variability on the volume with `ka` variability in place, and those candidates were never fitted. To search under different rules, start a new search from the better model with `start.mod`:
+
+```{r}
+#| label: auto-start-mod
+#| eval: false
+start_ka <- base_model("oralbase")
+start_ka["eta.ka"] <- 1
+
+sf.operator(dat = theo, search.space = "oralbase", param_table = theo_params,
+            start.mod = start_ka, steps = 567, saem.control = theo_saem,
+            foldername = "theo_sf_ka", filename = "theo_sf_ka")
+```
+
+## Metaheuristic Searches
+
+The stepwise search changes one component at a time and never goes back, so it can miss a combination of components that is only better together. The three metaheuristic searches explore the search space more widely, at the cost of many more fits. All three use the same codes, scoring and caching as the stepwise search, and return the selected code and name together with the run history.
+
+### Genetic algorithm
+
+`ga.operator()` encodes each model as a binary string and evolves a population of them. Each generation, parents are chosen by tournament selection, combined by crossover and randomly mutated; each new string is checked and corrected to a valid model, and the best model is carried into the next generation. Every `nls` generations a local search fits all single changes to the best model so far.
+
+``` r
+pheno_ga <- ga.operator(
+  dat = nlmixr2data::pheno_sd,
+  search.space = "ivbase",
+  ga.control = gaControl(npop = 20, niter = 20, pcross = 0.7, pmut = 0.1, nls = 3),
+  seed = 20,
+  saem.control = theo_saem,
+  foldername = "pheno_ga",
+  filename = "pheno_ga"
+)
+```
+
+::: callout-warning
+## The genetic algorithm fails on oral data
+
+`ga.operator()` decodes each candidate with the `"ivbase"` layout whatever `search.space` is. With `search.space = "oralbase"`, every candidate therefore fails to build. The errors are caught silently, no model is fitted, and the function returns within a second, reporting a "selected" model that was never fitted. Check that `nrow(result[["Model Run History"]])` is greater than zero. For oral data, use the stepwise, ant colony or tabu search.
+:::
+
+The defaults shown (`npop = 20`, `niter = 20`) allow up to 400 model evaluations. A model that has already been fitted is taken from the cache instead of being fitted again, so the number of fits is lower, but a genetic algorithm run is still measured in hours for realistic data. `diff_tol` (default 1) treats fitness values within one unit as equal when ranking.
+
+### Ant colony optimization
+
+`aco.operator()` treats each code as a node in a graph. Each iteration, `nants` ants (default 15) build candidate models by choosing a value for each code with probability proportional to its pheromone level. Good models deposit pheromone on the choices they made, and pheromone evaporates at rate `rho`, so the search concentrates on choices that keep producing good models without settling too early. `prob_min` keeps every choice possible. The settings are in `acoControl()`; the run history includes the pheromone levels at each iteration (`"Node Run History"`).
+
+``` r
+theo_aco <- aco.operator(
+  dat = theo, search.space = "oralbase", param_table = theo_params,
+  aco.control = acoControl(nants = 15, niter = 20, rho = 0.5),
+  seed = 20, saem.control = theo_saem,
+  foldername = "theo_aco", filename = "theo_aco"
+)
+```
+
+### Tabu search
+
+`tabu.operator()` starts from `base_model()` (or `start.mod`) and at each iteration fits all models that differ from the current one in one code, then moves to the best of them, even if it is worse than the current model. To stop it from immediately undoing a move, the move is made *tabu* for `tenure` iterations (default 3). With `policy = "move"` only the reverse transition is forbidden (for example `no.cmpt` from 2 back to 1); with `policy = "attribute"` the variable may not be set back to its previous value at all. `nsize` limits each iteration to a random sample of the neighbours. When a candidate has already been used as a starting point, the search perturbs it by changing two codes to avoid cycling.
+
+``` r
+theo_tabu <- tabu.operator(
+  dat = theo, search.space = "oralbase", param_table = theo_params,
+  tabu.control = tabuControl(tenure = 3, niter = 20, policy = "move"),
+  saem.control = theo_saem,
+  foldername = "theo_tabu", filename = "theo_tabu"
+)
+```
+
+On CRAN, `tabuControl()` defaults to `policy = "attribute"` and has an `aspiration` argument, which allows a tabu move when it would give the best model found so far. In the development version on GitHub the default is `policy = "move"` and the aspiration criterion has been removed. Setting `policy` explicitly, as above, gives the same behaviour in both.
+
+On the theophylline data, a tabu search limited to five iterations (`tabuControl(niter = 5)`) fitted 49 models in 5 minutes and selected the same model as the stepwise search. An ant colony search with 6 ants and 2 iterations fitted 12 models in a minute and selected the same structure with additive rather than combined residual error, which shows how far such a short run is from convergence: the defaults (15 ants, 20 iterations; 20 iterations for tabu) are not generous for a search space of this size.
+
+## Files, Caching and Run Time
+
+Each search writes its files to `foldername`: a model file for every candidate (`mod1.txt`, `mod2.txt`, ...) and a CSV file named after `filename` with one row per fitted model. When `foldername` is not given, the files go to the R session's temporary directory and are lost when the session ends. For anything longer than a demonstration, give a folder in the project:
+
+- **Resuming.** Before fitting a candidate, the search looks for it in the CSV file and reuses the stored result. A search that was interrupted can be run again with the same `foldername` and `filename` and continues where it stopped. `precomputed_results_file` points to a results CSV elsewhere.
+- **Keeping fits.** `mod.run()` has `save_fit_rds = TRUE` to save each fit object; the searches pass it through.
+- **Cores.** `no.cores` sets the threads used for each fit's ODE solving (default `rxode2::getRxThreads()`) when the default SAEM control is used; with your own `saem.control`, set `rxControl(cores = )` inside it. The candidates are fitted one after another, so the run time grows with the number of fits; see @sec-parallel-computing for other ways of using several cores.
+
+On the 12-subject theophylline data each SAEM fit took a few seconds, and the stepwise search finished in about a minute. For a larger dataset with multicompartment candidates, a single fit can take minutes, and a metaheuristic search hours to days.
+
+## Using the Selected Model
+
+The search returns a code, not a fitted model. The code's names match the arguments of `ppkmodGen()`, so the model can be regenerated with the data-based starting values and then fitted, evaluated and extended like any other nlmixr2 model:
+
+```{r}
+#| label: auto-selected-model
+best <- unlist(theo_sf[["Final Best Code"]])
+best
+
+selected <- do.call(ppkmodGen, c(
+  list(route = "oral", param_table = theo_params, return.func = TRUE,
+       out.dir = tempdir(), verbose = FALSE),
+  as.list(best)
+))
+
+selected_fit <- nlmixr2(selected, theo, est = "focei",
+                        control = foceiControl(print = 0))
+selected_fit$objf
+```
+
+From here the usual workflow applies: goodness-of-fit plots and VPCs (@sec-model-diagnostics), covariate modelling (@sec-covariate-modeling), and comparison with alternatives such as the model with variability on `ka` (@sec-model-comparison). The search covers only base models; covariates are not part of the built-in search spaces.
+
+## When to Use nlmixr2auto
+
+Automated selection is most useful when:
+
+- a new dataset needs a defensible base model quickly, and the candidates are standard compartmental structures;
+- many datasets need the same treatment, for example across studies or in simulation experiments, where a reproducible rule matters more than case-by-case judgement;
+- a manual analysis needs a check that no obviously better base structure was missed.
+
+It is less suited to models outside the built-in structures (absorption delays, target-mediated disposition, PK/PD), to small or sparse datasets where the penalties dominate the BIC (as with `ka` above), and to decisions that depend on how the model will be used. Treat the selected model as a well-documented starting point: check its diagnostics, look at the models that came close in the run history, and be ready to overrule the scoring rule when the data or the purpose call for it.
+
+## Summary
+
+`nlmixr2auto` describes base PK models as short integer codes, generates and fits each candidate with SAEM using `nlmixr2autoinit` starting values, and scores them by BIC plus penalties for poorly estimated parameters. The stepwise search changes one component at a time; the genetic algorithm, ant colony optimization and tabu search explore combinations at the cost of many more fits. Results are cached in a folder so that searches can be resumed, and the run history can be re-scored with `fitness()`. Use `covMethod = "linFim"` for the SAEM fits, and keep in mind that the searches score with the default penalties. The selected code is turned back into a model with `ppkmodGen()` and taken forward with the usual nlmixr2 tools.
