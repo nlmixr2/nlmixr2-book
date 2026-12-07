@@ -596,6 +596,52 @@ mlx_fit <- as.nlmixr2(mlx_rx)
 vpcPlot(mlx_fit)
 ```
 
+## Other Translation Routes {#sec-other-translation}
+
+`amp.sim` translates NONMEM control streams for simulation in R. It writes two files: the model and a short control script that runs a first simulation. The model can be written for `deSolve`, `rxode2`, `mrgsolve`, or, through `nonmem2rx`, as an rxode2 model function. Where `nonmem2rx` is built to reproduce a NONMEM run and validate the translation, `amp.sim` is built to get a model simulating quickly, and to turn it into a Shiny simulation app.
+
+`convert_nonmem()` takes the control stream and, optionally, the `.ext` file with the final estimates. The package includes a one-compartment oral model with weight on `KA`:
+
+```{r}
+#| label: ampsim-convert
+#| message: false
+library(amp.sim)
+
+nm_mod <- system.file("example_models/PK.1CMT.ORAL.COV.mod", package = "amp.sim")
+nm_ext <- system.file("example_models/PK.1CMT.ORAL.COV.ext", package = "amp.sim")
+out_file <- file.path(tempdir(), "pk_cov")
+
+ctl <- convert_nonmem(nm_mod, out_file, ext = nm_ext, type_return = "rxode2",
+                      overwrite = TRUE, control = "string", verbose = FALSE)
+cat(readLines(paste0(out_file, ".r")), sep = "\n")
+```
+
+The `rxode2` translation is close to the NONMEM code: `THETA(1)` becomes `THETA1`, `A(1)` becomes `A1`, and the residual error stays as `Y = F * (1 + EPS1)`, with `EPS1` drawn from the sigma matrix at simulation time. With `control = "string"`, the control script is returned instead of being written to a file:
+
+```{r}
+#| label: ampsim-control
+cat(sub(tempdir(), "<tempdir>", ctl, fixed = TRUE), sep = "\n")
+```
+
+The parameter values come from the `.ext` file. Covariates are not read from the data, so `WEIGHT` is set to the placeholder $-999$ and has to be replaced before simulating; with the placeholder, $(-999/70)^{0.354}$ is not a number, so `KA` and the concentrations come out missing. The script stores the simulation in `out`. With a real weight:
+
+```{r}
+#| label: fig-ampsim-sim
+#| fig-cap: "Simulation of 10 subjects from the translated NONMEM model, with weight set to 70 kg."
+#| fig-alt: "Ten concentration-time profiles over 48 hours after two daily doses, each rising after a dose and falling before the next."
+#| message: false
+ctl <- sub("WEIGHT = -999", "WEIGHT = 70", ctl, fixed = TRUE)
+set.seed(1)
+eval(parse(text = ctl[!grepl("^plot", ctl)]))
+plot(out, CP)
+```
+
+`type_return = "nonmem2rx"` calls `nonmem2rx()` and writes its model function, with tidier names (`t.KA`, `ETA.KA`), parameter bounds, labels, and the covariance matrix of the estimates from the `.cov` file as `thetaMat`; it is the same model that `nonmem2rx()` gives directly, and it can be used with `rxSolve(nStud = )` for simulations with parameter uncertainty (@sec-param-uncertainty). `type_return = "mrgsolve"` gives an `mrgsolve` model file, and `"deSolve"` a plain R function.
+
+The translation covers models written with `$DES`: the `$PK`, `$DES` and `$ERROR` code, `IF`/`ELSE IF` blocks, and the THETA, OMEGA and SIGMA blocks. Models using the built-in ADVAN subroutines without `$DES` are not translated. Time-varying covariates, mixture models, and inter-occasion variability need manual changes, which the package vignettes list. Bioavailability and lag times also need checking: `F1` and `ALAG1` are copied into the `rxode2` and `mrgsolve` models as ordinary variables, not applied to the dosing compartment, so add `f(A1) <- F1` and `alag(A1) <- ALAG1` (or `F_A1` and `ALAG_A1` in `mrgsolve`) by hand. The `nonmem2rx` route does apply them. The development version on GitHub also translates `ELSEIF` written without a space, and counts compartments correctly when `$MODEL` uses `COMP=` without spaces.
+
+`mod2shiny()` turns a translated model into a basic Shiny app for interactive simulation, with an input for each parameter and overlays to compare settings (@sec-pmx-apps).
+
 ## A Practical Migration Workflow
 
 Model migration should be done as a reproducible workflow, not as a one-off copy-and-paste exercise. A reliable migration usually has five steps.

@@ -1,0 +1,156 @@
+# ubiquity: Systems Written Once, Used in Many Tools {#sec-ubiquity}
+
+`ubiquity`, by John Harrold, is a workflow for building PK/PD and systems pharmacology models. A model is written once, in a plain-text system file, and `ubiquity` generates code for several tools from it: its own R and C simulation code, `mrgsolve`, Berkeley Madonna, ADAPT, and an rxode2 model function that can be fitted with nlmixr2. Around that it provides simulation with between-subject variability, naive-pooled parameter estimation, NCA through `PKNCA`, rule-based titration simulations, Shiny apps for model exploration, and Word and PowerPoint reporting.
+
+The parts that matter for nlmixr2 users are the system file, which is a compact way to write large ODE systems with their parameters, units and dosing, and the nlmixr2 output target, which turns that system into a model for nlmixr2. The rest of `ubiquity` overlaps with the rxode2 and nlmixr2 tools described elsewhere in this book, and this chapter only summarises it.
+
+## Installation
+
+`ubiquity` is on CRAN. The system file is parsed by a Perl script, so Perl must be installed (it is part of macOS and most Linux distributions; on Windows, use Strawberry Perl), along with a C compiler for the generated simulation code (Rtools on Windows).
+
+```{r}
+#| eval: false
+install.packages("ubiquity", dependencies = TRUE)
+```
+
+The development version is on GitHub (`john-harrold/ubiquity`). It adds the `ppso`, `parallelPSO` and `FME` optimizers for parameter estimation.
+
+## The System File {#sec-ubiquity-system}
+
+A system file is a set of descriptors, each starting with a tag in angle brackets. The one-compartment theophylline model, with between-subject variability and an additive residual error, is:
+
+```{r}
+#| label: ubiquity-system
+system_txt <- "
+# One-compartment model with first-order absorption
+# Units: mg, L, mg/L, hours
+
+#    name   value  lower  upper  units  editable  grouping
+<P>  ka     1.5    eps    Inf    1/hr   yes       System
+<P>  CL     2.7    eps    Inf    L/hr   yes       System
+<P>  Vc     31.5   eps    Inf    L      yes       System
+
+<B:times>;        [  0  ];   1;   hours
+<B:events>;  Ad;  [320.0];   1;   mg
+
+<ODE:Ad> -ka*Ad
+<ODE:Cc>  ka*Ad/Vc - CL/Vc*Cc
+
+<O> Cp = Cc
+
+<VP> add_err  0.7  eps  Inf  mg/L  yes  Variance
+<OE:Cp> add=add_err
+
+<IIV:ETAka>    0.6
+<IIV:ETAka:LN> ka
+<IIV:ETACL>    0.3
+<IIV:ETACL:LN> CL
+<IIV:ETAVc>    0.1
+<IIV:ETAVc:LN> Vc
+
+<AMTIFY> Cc; Ac; Vc
+<EST:LT> ka; CL; Vc
+
+<TS:hours> 1.0
+"
+system_file <- file.path(tempdir(), "system.txt")
+writeLines(system_txt, system_file)
+```
+
+The descriptors used here are:
+
+- `<P>`: a system parameter, with its value, bounds, units, whether it can be edited in the Shiny app, and a group.
+- `<B:times>` and `<B:events>`: default bolus doses, with the state they go into and a scaling factor.
+- `<ODE:state>`: the right-hand side of the differential equation for a state. States can be written as concentrations (`Cc`), as here.
+- `<O>`: a model output.
+- `<VP>` and `<OE:output>`: residual error parameters and the error model for an output.
+- `<IIV:name>` and `<IIV:name:LN>`: a between-subject variance and the parameter it applies to, here log-normally.
+- `<AMTIFY>`: rewrite the concentration state `Cc` as the amount `Ac = Cc * Vc` in generated code that needs doses into amounts, as nlmixr2 does.
+- `<EST:LT>`: parameters to estimate on the log scale in the generated nlmixr2 model.
+- `<TS:name>`: time scales, used for plotting and reporting.
+
+Other descriptors define infusion rates (`<R:...>`), covariates (`<CV:...>`) including time-varying ones, secondary parameters (`<As>`), alternative parameter sets (`<PSET:...>`), initial conditions, and options for the generated code; `vignette("Language", package = "ubiquity")` lists them all. `system_new()` copies one of the package's example systems, which include one- and two-compartment PK models, a monoclonal antibody PK model, a PBPK model of antibody disposition, a TMDD model and a tumour growth model, as a starting point.
+
+`build_system()` parses the file, writes code for every target, and compiles the C version for simulation in R:
+
+```{r}
+#| label: ubiquity-build
+#| message: false
+#| warning: false
+library(ubiquity)
+
+cfg <- build_system(system_file         = system_file,
+                    output_directory    = file.path(tempdir(), "output"),
+                    temporary_directory = file.path(tempdir(), "transient"))
+```
+
+## Simulating in ubiquity
+
+The `cfg` object holds the system. Simulations are set up by changing its options and dosing, and run with `run_simulation_ubiquity()`:
+
+```{r}
+#| label: fig-ubiquity-sim
+#| fig-cap: "Typical concentration-time profile of the theophylline system simulated with ubiquity."
+#| fig-alt: "A single concentration-time curve rising to about 8.5 mg/L at 2 hours and declining to about 1.4 mg/L at 24 hours."
+parameters <- system_fetch_parameters(cfg)
+cfg <- system_set_option(cfg, group = "simulation",
+                         option = "output_times", seq(0, 24, 0.25))
+som <- run_simulation_ubiquity(parameters, cfg)
+
+library(ggplot2)
+ggplot(som$simout, aes(ts.hours, Cp)) +
+  geom_line() +
+  labs(x = "Time (h)", y = "Concentration (mg/L)")
+```
+
+`simulate_subjects()` runs population simulations with the between-subject variability in the system file, or with subjects (parameters and covariates) sampled from a dataset, and summarises them with prediction intervals. `run_simulation_titrate()` runs simulations in which dosing depends on the simulated state at visits, with rules defined by `system_new_tt_rule()` and its companions; `ruminate`'s trial simulator (@sec-ruminate-cts) does the same for rxode2 models.
+
+## From ubiquity to nlmixr2 {#sec-ubiquity-nlmixr2}
+
+`system_fetch_template(template = "nlmixr2")` writes the nlmixr2 version of the system for the current parameter set, as a script that defines the model function `my_model`:
+
+```{r}
+#| label: ubiquity-template
+fr <- system_fetch_template(cfg, template = "nlmixr2",
+                            output_directory = tempdir(), overwrite = TRUE)
+cat(readLines(file.path(tempdir(), "system_nlmixr2.R")), sep = "\n")
+```
+
+The parameter bounds come from the `<P>` lines, the variance matrix from the `<IIV>` lines, and the error model from `<OE>`. Because of `<EST:LT>`, the parameters are estimated on the log scale and written in mu-referenced form, `exp(TV_ka + ETAka)`; without it, they are written as `TV_ka * exp(ETAka)` on the natural scale. `<AMTIFY>` has turned the concentration state into an amount, so that doses in mg go into the model correctly. The model can be fitted directly:
+
+```{r}
+#| label: ubiquity-fit
+#| cache: true
+#| message: false
+#| warning: false
+#| results: hide
+library(nlmixr2)
+source(file.path(tempdir(), "system_nlmixr2.R"))
+
+fit_ubq <- nlmixr2(my_model, theo_sd, est = "focei",
+                   control = foceiControl(print = 0))
+```
+
+```{r}
+#| label: ubiquity-fit-results
+fit_ubq$objf
+fit_ubq$parFixed
+```
+
+The estimates match the theophylline fits elsewhere in this book, which use the same model written with log-transformed parameters. The model function can be changed with piping like any other (@sec-rxode2-piping), so `ubiquity` can be used to write the structural model and nlmixr2 for the population analysis. Through `babelmixr2`, the same model function can be written out for NONMEM or Monolix: `ruminate::rx2other()` does this in one call (@sec-ruminate), or see @sec-babelmixr2.
+
+A few points to check in the generated model:
+
+- Every typical value keeps the bounds of its `<P>` line, so a parameter bounded below by `eps` gets a lower bound of `log(.Machine$double.eps)`, about $-36$, on the log scale. FOCEi handles these bounds, but SAEM does not: with a finite bound on a mu-referenced theta, SAEM in the current nlmixr2est converges to wrong estimates (for this model, `TV_ka` near 32 and an OFV above 290). Remove the bounds before fitting with SAEM, for example with `my_model |> ini(TV_ka = c(-Inf, log(1.5), Inf))` for each parameter. (A lower bound of `-Inf` in the `<P>` line does not help: `<EST:LT>` writes `log(c(lower, value, upper))`, and the logarithm of a negative bound is not a number.)
+- Only outputs with an `<OE>` line become endpoints, so every output to be fitted needs `<VP>` and `<OE>` lines.
+- `<EST:P>` lists the parameters to estimate; the others are fixed in the generated model.
+
+## Estimation, NCA, Reporting, and Apps
+
+`ubiquity`'s own estimation is naive-pooled: it fits one set of parameters to all the data, by least squares or maximum likelihood, with the data grouped into cohorts that share a dosing regimen. `system_fetch_template(cfg, "Estimation")` writes an estimation script to start from. The optimizers are those of `optim` and `optimx`, particle swarm (`pso`) and genetic algorithms (`GA`), with more in the development version. For population models with random effects, export the system to nlmixr2 as above.
+
+The other templates write an NCA script (`"NCA"`, using `PKNCA`), a Shiny app for the system (`"ShinyApp"`) in which users change parameters and dosing and see simulations with variability, and a report template. The reporting functions (`system_rpt_*`) build Word and PowerPoint documents with organisation templates through the `onbrand` package, and the NCA and estimation results can be added to them directly. The workshop materials, copied with `workshop_fetch()`, contain a script for each of these tasks.
+
+## Summary
+
+`ubiquity` is most useful to nlmixr2 users as a front end for writing ODE systems, particularly large systems pharmacology models, which can then be simulated in R, exported to other tools, and fitted with nlmixr2 through its nlmixr2 target. Its own estimation is naive-pooled, so population analyses belong in nlmixr2, and its simulation, NCA and reporting tools are alternatives to the rxode2, PKNCA and reporting workflows described elsewhere in the book.

@@ -350,11 +350,155 @@ vpc::vpc(
 )
 ```
 
-::: callout-tip
-## vpc and tidyvpc packages
+### VPCs with tidyvpc {#sec-tidyvpc}
 
-The `vpc` and `tidyvpc` packages automate stratified VPCs, binning, and confidence interval calculation around the percentile bands. Both work on data frames of observed and simulated data, such as the output of `vpcSim()`, rather than on fit objects; `vpcPlot()` is the nlmixr2 interface to `vpc`. With `tidyvpc`, the same simulations are used as `observed(obs, x = TIME, y = DV) |> simulated(sim_vpc, y = sim) |> binning(bin = "ntile", nbins = 6) |> vpcstats()`.
-:::
+`vpcPlot()` covers the common cases. The `tidyvpc` package, from Certara, gives finer control over how the VPC is built. It works on data frames of observed and simulated values, so it takes the output of `vpcSim()` directly, and it builds the VPC as a pipeline of steps:
+
+1. `observed()` takes the observed data and names the x and y columns.
+2. `simulated()` adds the simulations.
+3. Optional steps: `censoring()` for data below or above the limits of quantification, `stratify()` for strata, and `predcorrect()` for prediction correction.
+4. `binning()` (with a choice of binning methods) or `binless()` (no bins).
+5. `vpcstats()` computes the observed and simulated percentiles; `plot()` draws them.
+
+The example fits the theophylline model with weight groups as a stratification variable. `keep = "WTGRP"` carries the column into the simulations:
+
+```{r}
+#| label: tidyvpc-packages
+#| message: false
+library(nlmixr2)
+library(tidyvpc)
+```
+
+```{r}
+#| label: tidyvpc-setup
+#| cache: true
+#| results: hide
+#| message: false
+
+theo_vpc <- theo_sd
+theo_vpc$WTGRP <- ifelse(theo_vpc$WT < median(theo_vpc$WT),
+                         "WT below median", "WT above median")
+
+vpc_model <- function() {
+  ini({
+    tka <- log(1.57); tcl <- log(2.72); tv <- log(31.5)
+    eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    d/dt(depot)  <- -ka * depot
+    d/dt(center) <- ka * depot - cl / v * center
+    cp <- center / v
+    cp ~ add(add.sd)
+  })
+}
+vpc_fit <- nlmixr2(vpc_model, theo_vpc, est = "focei",
+                   control = foceiControl(print = 0))
+
+set.seed(42)
+vpc_sim <- vpcSim(vpc_fit, n = 200, keep = "WTGRP")
+
+vpc_obs <- theo_vpc[theo_vpc$EVID == 0, ]
+vpc_obs$PRED <- vpc_fit$PRED
+```
+
+The observed data are the observation rows of the original dataset, in the same order as the fit, so the population predictions `vpc_fit$PRED` can be added as a column for prediction correction. In the simulations, `vpcSim()` names the columns `time` and `sim`.
+
+A standard VPC with seven bins chosen by Jenks natural breaks:
+
+```{r}
+#| label: fig-tidyvpc-binned
+#| fig-cap: "VPC of the theophylline model with tidyvpc: observed 5th, 50th and 95th percentiles (black lines) and 95% confidence intervals of the simulated percentiles (shaded), in seven Jenks bins."
+#| fig-alt: "VPC plot of concentration against time with observed percentile lines lying within shaded simulated confidence bands, and bin boundaries marked along the top."
+vpc_binned <- observed(vpc_obs, x = TIME, y = DV) |>
+  simulated(vpc_sim, y = sim) |>
+  binning(bin = "jenks", nbins = 7) |>
+  vpcstats()
+
+plot(vpc_binned)
+```
+
+`bininfo()` lists the bins with the number of observations in each, which is the first thing to check when a percentile looks odd:
+
+```{r}
+#| label: tidyvpc-bininfo
+bininfo(vpc_binned)[, c("bin", "nobs", "xmedian", "xmin", "xmax")]
+```
+
+`binning()` accepts the methods of `classInt::classIntervals()` (`"jenks"`, `"kmeans"`, `"pam"`, `"quantile"` and others), `"ntile"` for equal-count bins, `"eqcut"`, or explicit `"breaks"` and `"centers"`. With `stratify()` the bins are chosen separately in each stratum. The stratified, prediction-corrected version:
+
+```{r}
+#| label: fig-tidyvpc-pcvpc
+#| fig-cap: "Prediction-corrected VPC stratified by body weight."
+#| fig-alt: "Two panels, one per weight group, each showing prediction-corrected observed percentile lines within shaded simulated confidence bands over 24 hours."
+vpc_pc <- observed(vpc_obs, x = TIME, y = DV) |>
+  simulated(vpc_sim, y = sim) |>
+  stratify(~ WTGRP) |>
+  binning(bin = "jenks", nbins = 6) |>
+  predcorrect(pred = PRED) |>
+  vpcstats()
+
+plot(vpc_pc)
+```
+
+`predcorrect()` normalises observations and simulations to the median population prediction in each bin, which removes the variation that comes from differences in dose and covariates within a bin [@Bergstrand2011]. Use `log = TRUE` when the model's dependent variable is on the log scale. `varcorr = TRUE` adds variability correction on top of prediction correction [@Bergstrand2011]. In the CRAN release this correction starts from the uncorrected values instead of the prediction-corrected ones, so use it only with the development version on GitHub, where this is fixed.
+
+#### Binless VPCs
+
+Binning is a source of arbitrariness: the plot can change noticeably with the number and placement of bins. `binless()` avoids bins altogether. It fits additive quantile regression curves to the observed and simulated data, with the smoothness of each curve chosen by AIC when `optimize = TRUE` (the default); with `predcorrect()`, the prediction correction uses a LOESS fit:
+
+```{r}
+#| label: tidyvpc-binless
+vpc_binless <- observed(vpc_obs, x = TIME, y = DV) |>
+  simulated(vpc_sim, y = sim) |>
+  binless() |>
+  vpcstats()
+
+vpc_binless$llam.qpred
+```
+
+`llam.qpred` holds the selected smoothing parameters (as log lambda) for the 5th, 50th and 95th percentile curves. To fix them instead, pass `optimize = FALSE` with `lambda`.
+
+#### Quantitative predictive check
+
+A VPC is judged by eye. `qpcstats()` turns it into numbers: a composite score (lower is better) built from penalties for how well the observed median and tails are covered by the simulated intervals, the mean absolute error between observed and simulated percentiles, systematic drift over time, and the width of the intervals:
+
+```{r}
+#| label: tidyvpc-qpc
+vpc_binless <- qpcstats(vpc_binless)
+vpc_binless$qpc.stats[, c("qpc_score", "coverage_penalty_med",
+                          "coverage_penalty_tails", "mae_penalty_all",
+                          "rho_penalty_all", "sharpness_penalty",
+                          "interval_penalty")]
+```
+
+Printing the VPC object after `qpcstats()` also shows the score with its breakdown. Here the composite score is about 0.16. The coverage penalties are small: the observed percentiles lie inside the simulated intervals. Most of the score comes from the drift penalty (`rho_penalty_all`, the correlation between the observed-minus-simulated differences and time) and from the two width penalties.
+
+The score is most useful for comparing candidate models on the same data. For comparisons across many models or runs, set `sharp_ref` and `interval_ref` so that the width penalties are on a common scale.
+
+#### Censored data
+
+When some observations are below the limit of quantification, a VPC of the remaining values is biased, because the lowest values have been removed from the observed data but not from the simulations. `censoring()` marks the censored observations. They still count when the observed percentiles are computed, as values below every quantified one, and an observed percentile that falls among them is not drawn: in @fig-tidyvpc-blq the observed 5th percentile stops after 12 hours. The simulated values are not censored. The plot can also show the observed and simulated percentage below the limit in each bin. As an illustration, with a hypothetical limit of 1 mg/L:
+
+```{r}
+#| label: fig-tidyvpc-blq
+#| fig-cap: "VPC with a hypothetical limit of quantification of 1 mg/L, with the percentage of observations below the limit in each bin."
+#| fig-alt: "A VPC panel above a smaller panel showing the observed and simulated percentage of values below the limit of quantification per time bin, about 28% in the first bin, zero in the middle bins and about 23% in the last bin, with the observed values inside the simulated intervals."
+vpc_obs$BLQ <- vpc_obs$DV < 1
+
+vpc_cens <- observed(vpc_obs, x = TIME, y = DV) |>
+  simulated(vpc_sim, y = sim) |>
+  censoring(blq = BLQ, lloq = 1) |>
+  binning(bin = "jenks", nbins = 7) |>
+  vpcstats()
+
+plot(vpc_cens, censoring.type = "blq")
+```
+
+`alq` and `uloq` do the same for an upper limit. For categorical endpoints, `vpcstats(vpc.type = "categorical")` gives the probability of each category over time; the `tidyvpc` vignettes cover this and the use of `npde()`.
 
 ## Summary {#sec-sim-summary}
 
