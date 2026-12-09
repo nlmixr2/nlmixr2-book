@@ -1,0 +1,2329 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>43&nbsp; Case Study: PK/PD Modeling – The nlmixr2 and rxode2 Guide</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+/* CSS for citations */
+div.csl-bib-body { }
+div.csl-entry {
+  clear: both;
+}
+.hanging-indent div.csl-entry {
+  margin-left:2em;
+  text-indent:-2em;
+}
+div.csl-left-margin {
+  min-width:2em;
+  float:left;
+}
+div.csl-right-inline {
+  margin-left:2em;
+  padding-left:1em;
+}
+div.csl-indent {
+  margin-left: 2em;
+}</style>
+
+
+<script src="../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../">
+<link href="../chapters/44-case-study-dose-selection.html" rel="next">
+<link href="../chapters/42-case-study-pk.html" rel="prev">
+<link href="../favicon.png" rel="icon" type="image/png">
+<script src="../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../site_libs/quarto-html/popper.min.js"></script>
+<script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-6b3e281bb7e56b650e08003d3dd84c8f.css" rel="stylesheet" class="quarto-color-scheme" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-dark-2f552b49f5e02f1b0e3e2943f79aacd5.css" rel="stylesheet" class="quarto-color-scheme quarto-color-alternate" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-6b3e281bb7e56b650e08003d3dd84c8f.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
+<script src="../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../site_libs/bootstrap/bootstrap-601e9f618acbf38fa0e6b9f215d5a877.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-f87bbfc5d96cabe1ee5cae7a72cba52f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-601e9f618acbf38fa0e6b9f215d5a877.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+</head>
+
+<body class="nav-sidebar floating quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a><script id="quarto-html-before-body" type="application/javascript">
+    const toggleBodyColorMode = (bsSheetEl) => {
+      const mode = bsSheetEl.getAttribute("data-mode");
+      const bodyEl = window.document.querySelector("body");
+      if (mode === "dark") {
+        bodyEl.classList.add("quarto-dark");
+        bodyEl.classList.remove("quarto-light");
+      } else {
+        bodyEl.classList.add("quarto-light");
+        bodyEl.classList.remove("quarto-dark");
+      }
+    }
+    const toggleBodyColorPrimary = () => {
+      const bsSheetEl = window.document.querySelector("link#quarto-bootstrap:not([rel=disabled-stylesheet])");
+      if (bsSheetEl) {
+        toggleBodyColorMode(bsSheetEl);
+      }
+    }
+    const setColorSchemeToggle = (alternate) => {
+      const toggles = window.document.querySelectorAll('.quarto-color-scheme-toggle');
+      for (let i=0; i < toggles.length; i++) {
+        const toggle = toggles[i];
+        if (toggle) {
+          toggle.setAttribute("aria-checked", alternate ? "true" : "false");
+          if (alternate) {
+            toggle.classList.add("alternate");
+          } else {
+            toggle.classList.remove("alternate");
+          }
+        }
+      }
+    };
+    const toggleColorMode = (alternate) => {
+      // Switch the stylesheets
+      const primaryStylesheets = window.document.querySelectorAll('link.quarto-color-scheme:not(.quarto-color-alternate)');
+      const alternateStylesheets = window.document.querySelectorAll('link.quarto-color-scheme.quarto-color-alternate');
+      manageTransitions('#quarto-margin-sidebar .nav-link', false);
+      if (alternate) {
+        // note: dark is layered on light, we don't disable primary!
+        enableStylesheet(alternateStylesheets);
+        for (const sheetNode of alternateStylesheets) {
+          if (sheetNode.id === "quarto-bootstrap") {
+            toggleBodyColorMode(sheetNode);
+          }
+        }
+      } else {
+        disableStylesheet(alternateStylesheets);
+        enableStylesheet(primaryStylesheets)
+        toggleBodyColorPrimary();
+      }
+      manageTransitions('#quarto-margin-sidebar .nav-link', true);
+      // Switch the toggles
+      setColorSchemeToggle(alternate)
+    }
+    // Hack to workaround the fact that safari doesn't
+    // properly recolor the scrollbar when toggling (#1455).
+    // Not run on load: stylesheets are set before first paint there, and
+    // scrolling would undo the scroll to a URL fragment (#14973).
+    // The one pixel nudge keeps the reader where they were.
+    const refreshSafariScrollbar = () => {
+      if (navigator.userAgent.indexOf('Safari') > 0 && navigator.userAgent.indexOf('Chrome') == -1) {
+        manageTransitions("body", false);
+        const scrollY = window.scrollY;
+        window.scrollTo(0, scrollY > 0 ? scrollY - 1 : 1);
+        setTimeout(() => {
+          window.scrollTo(0, scrollY);
+          manageTransitions("body", true);
+        }, 40);
+      }
+    }
+    const disableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        stylesheet.rel = 'disabled-stylesheet';
+      }
+    }
+    const enableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        if(stylesheet.rel !== 'stylesheet') { // for Chrome, which will still FOUC without this check
+          stylesheet.rel = 'stylesheet';
+        }
+      }
+    }
+    const manageTransitions = (selector, allowTransitions) => {
+      const els = window.document.querySelectorAll(selector);
+      for (let i=0; i < els.length; i++) {
+        const el = els[i];
+        if (allowTransitions) {
+          el.classList.remove('notransition');
+        } else {
+          el.classList.add('notransition');
+        }
+      }
+    }
+    const isFileUrl = () => {
+      return window.location.protocol === 'file:';
+    }
+    const hasAlternateSentinel = () => {
+      let styleSentinel = getColorSchemeSentinel();
+      if (styleSentinel !== null) {
+        return styleSentinel === "alternate";
+      } else {
+        return false;
+      }
+    }
+    const setStyleSentinel = (alternate) => {
+      const value = alternate ? "alternate" : "default";
+      if (!isFileUrl()) {
+        window.localStorage.setItem("quarto-color-scheme", value);
+      } else {
+        localAlternateSentinel = value;
+      }
+    }
+    const getColorSchemeSentinel = () => {
+      if (!isFileUrl()) {
+        const storageValue = window.localStorage.getItem("quarto-color-scheme");
+        return storageValue != null ? storageValue : localAlternateSentinel;
+      } else {
+        return localAlternateSentinel;
+      }
+    }
+    const toggleGiscusIfUsed = (isAlternate, darkModeDefault) => {
+      const baseTheme = document.querySelector('#giscus-base-theme')?.value ?? 'light';
+      const alternateTheme = document.querySelector('#giscus-alt-theme')?.value ?? 'dark';
+      let newTheme = '';
+      if(authorPrefersDark) {
+        newTheme = isAlternate ? baseTheme : alternateTheme;
+      } else {
+        newTheme = isAlternate ? alternateTheme : baseTheme;
+      }
+      const changeGiscusTheme = () => {
+        // From: https://github.com/giscus/giscus/issues/336
+        const sendMessage = (message) => {
+          const iframe = document.querySelector('iframe.giscus-frame');
+          if (!iframe) return;
+          iframe.contentWindow.postMessage({ giscus: message }, 'https://giscus.app');
+        }
+        sendMessage({
+          setConfig: {
+            theme: newTheme
+          }
+        });
+      }
+      const isGiscussLoaded = window.document.querySelector('iframe.giscus-frame') !== null;
+      if (isGiscussLoaded) {
+        changeGiscusTheme();
+      }
+    };
+    const authorPrefersDark = false;
+    const darkModeDefault = authorPrefersDark;
+      document.querySelector('link#quarto-text-highlighting-styles.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+      document.querySelector('link#quarto-bootstrap.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+    let localAlternateSentinel = darkModeDefault ? 'alternate' : 'default';
+    // Dark / light mode switch
+    window.quartoToggleColorScheme = () => {
+      // Read the current dark / light value
+      let toAlternate = !hasAlternateSentinel();
+      toggleColorMode(toAlternate);
+      refreshSafariScrollbar();
+      setStyleSentinel(toAlternate);
+      toggleGiscusIfUsed(toAlternate, darkModeDefault);
+      window.dispatchEvent(new Event('resize'));
+    };
+    // Switch to dark mode if need be
+    if (hasAlternateSentinel()) {
+      toggleColorMode(true);
+    } else {
+      toggleColorMode(false);
+    }
+  </script>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="Toolbar">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../chapters/42-case-study-pk.html">Case Studies</a></li><li class="breadcrumb-item"><a href="../chapters/43-case-study-pkpd.html"><span class="chapter-number">43</span>&nbsp; <span class="chapter-title">Case Study: PK/PD Modeling</span></a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation floating overflow-auto" aria-label="Site">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../">The nlmixr2 and rxode2 Guide</a> 
+        <div class="sidebar-tools-main">
+    <a href="https://github.com/nlmixr2/nlmixr2-book" title="Source Code" class="quarto-navigation-tool px-1" aria-label="Source Code"><i class="bi bi-github"></i></a>
+  <button type="button" role="switch" aria-checked="false" class="quarto-color-scheme-toggle quarto-navigation-tool  px-1" onclick="window.quartoToggleColorScheme(); return false;" title="Toggle dark mode" aria-label="Toggle dark mode"><i class="bi"></i></button>
+</div>
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="Search"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Welcome</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">Getting Started</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/01-introduction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">1</span>&nbsp; <span class="chapter-title">Introduction to Pharmacometric Modeling</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/02-installation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">2</span>&nbsp; <span class="chapter-title">Installation</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/03-quickstart.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">3</span>&nbsp; <span class="chapter-title">Quickstart Tutorial</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/04-ecosystem-overview.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">4</span>&nbsp; <span class="chapter-title">The nlmixr2 Ecosystem</span></span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">rxode2: Simulation Engine</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/05-rxode2-introduction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">5</span>&nbsp; <span class="chapter-title">Introduction to <code>rxode2</code></span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/06-rxode2-syntax.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">6</span>&nbsp; <span class="chapter-title">rxode2 Model Syntax</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/07-event-tables.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">7</span>&nbsp; <span class="chapter-title">Event Tables</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/08-solving-odes.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">8</span>&nbsp; <span class="chapter-title">Solving ODEs with <code>rxode2</code></span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/09-model-types.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">9</span>&nbsp; <span class="chapter-title">Model Types and Structures</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/10-variability.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">10</span>&nbsp; <span class="chapter-title">Variability in Pharmacometric Models</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/11-simulation-workflow.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">11</span>&nbsp; <span class="chapter-title">Case Studies</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/12-rxode2-advanced.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">12</span>&nbsp; <span class="chapter-title">Advanced <code>rxode2</code> Features</span></span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">nlmixr2: Parameter Estimation</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/13-nlmixr2-introduction.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">13</span>&nbsp; <span class="chapter-title">Introduction to nlmixr2</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/14-model-specification.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">14</span>&nbsp; <span class="chapter-title">Model Specification in nlmixr2</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/15-data-structures.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">15</span>&nbsp; <span class="chapter-title">Data Structures for Fitting</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/16-estimation-methods.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">16</span>&nbsp; <span class="chapter-title">Estimation Methods</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/17-exploratory-analysis.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">17</span>&nbsp; <span class="chapter-title">Exploratory Analysis</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/18-fitting-output.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">18</span>&nbsp; <span class="chapter-title">Model Fitting and Output Objects</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/19-model-diagnostics.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">19</span>&nbsp; <span class="chapter-title">Model Diagnostics</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/20-covariate-modeling.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">20</span>&nbsp; <span class="chapter-title">Covariate Modeling</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/21-model-evaluation.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">21</span>&nbsp; <span class="chapter-title">Model Evaluation and Validation</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/22-model-comparison.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">22</span>&nbsp; <span class="chapter-title">Model Comparison and Selection</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/23-model-based-simulations.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">23</span>&nbsp; <span class="chapter-title">Simulating from Fitted Models</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/24-categorical-count-data.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">24</span>&nbsp; <span class="chapter-title">Categorical and Count Data Models</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/25-time-to-event.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">25</span>&nbsp; <span class="chapter-title">Time-to-Event Models</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/26-reporting-results.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">26</span>&nbsp; <span class="chapter-title">Reporting and Documenting Results</span></span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Advanced Topics</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/27-parallel-computing.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">27</span>&nbsp; <span class="chapter-title">Parallel Computing with future</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/28-performance-optimization.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">28</span>&nbsp; <span class="chapter-title">Performance Optimization</span></span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">The nlmixr2 Ecosystem</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/29-nlmixr2-packages.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">29</span>&nbsp; <span class="chapter-title">The nlmixr2 Package Ecosystem</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/30-shinyMixR.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">30</span>&nbsp; <span class="chapter-title">shinyMixR: Project-Oriented Model Management</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/31-nlmixr2shiny.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">31</span>&nbsp; <span class="chapter-title">nlmixr2shiny: Interactive Model Construction</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/32-shiny-apps.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">32</span>&nbsp; <span class="chapter-title">ruminate and MVPapp: Exploration and Simulation Apps</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/33-nlmixr2lib.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">33</span>&nbsp; <span class="chapter-title">nlmixr2lib: Reusable Models and Model-Building Patterns</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/34-nlmixr2rpt.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">34</span>&nbsp; <span class="chapter-title">nlmixr2rpt: Templated Word and PowerPoint Reporting</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/35-babelmixr2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">35</span>&nbsp; <span class="chapter-title">babelmixr2, nonmem2rx, and monolix2rx</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/36-initial-estimates.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">36</span>&nbsp; <span class="chapter-title">Initial Estimates with nlmixr2autoinit and PKNCA</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/37-nlmixr2auto.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">37</span>&nbsp; <span class="chapter-title">Automated Model Selection with nlmixr2auto</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/38-optimal-design.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">38</span>&nbsp; <span class="chapter-title">Optimal Design with PopED and babelmixr2</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/39-posologyr.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">39</span>&nbsp; <span class="chapter-title">Bayesian Dose Individualization with posologyr</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/40-ubiquity.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">40</span>&nbsp; <span class="chapter-title">ubiquity: Systems Written Once, Used in Many Tools</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/41-workflows-targets.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">41</span>&nbsp; <span class="chapter-title">Reproducible Workflows with targets and nlmixr2targets</span></span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" aria-controls="quarto-sidebar-section-6" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-6-label">Case Studies</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-6" aria-labelledby="quarto-sidebar-section-6-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/42-case-study-pk.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">42</span>&nbsp; <span class="chapter-title">Case Study: Population Pharmacokinetics</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/43-case-study-pkpd.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text"><span class="chapter-number">43</span>&nbsp; <span class="chapter-title">Case Study: PK/PD Modeling</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/44-case-study-dose-selection.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">44</span>&nbsp; <span class="chapter-title">Case Study: Model-Based Dose Selection</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/45-case-study-regulatory.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">45</span>&nbsp; <span class="chapter-title">Case Study: Regulatory Submission</span></span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" aria-controls="quarto-sidebar-section-7" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-7-label">Appendices</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-7" aria-labelledby="quarto-sidebar-section-7-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/46-extending-ecosystem.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">46</span>&nbsp; <span class="chapter-title">Extending the nlmixr2 Ecosystem</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/47-model-syntax-reference.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">47</span>&nbsp; <span class="chapter-title">Model Syntax Reference</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/48-datasets-formats.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">48</span>&nbsp; <span class="chapter-title">Dataset Formats and Preparation</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../chapters/49-troubleshooting-faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">49</span>&nbsp; <span class="chapter-title">Troubleshooting and FAQ</span></span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../references.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">References</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">Table of contents</h2>
+   
+  <ul>
+  <li><a href="#sec-pkpd-model" id="toc-sec-pkpd-model" class="nav-link active" data-scroll-target="#sec-pkpd-model"><span class="header-section-number">43.1</span> The Model</a></li>
+  <li><a href="#sec-pkpd-data" id="toc-sec-pkpd-data" class="nav-link" data-scroll-target="#sec-pkpd-data"><span class="header-section-number">43.2</span> Simulated Study</a></li>
+  <li><a href="#sec-pkpd-exploration" id="toc-sec-pkpd-exploration" class="nav-link" data-scroll-target="#sec-pkpd-exploration"><span class="header-section-number">43.3</span> Exploratory Analysis</a></li>
+  <li><a href="#sec-pkpd-fit" id="toc-sec-pkpd-fit" class="nav-link" data-scroll-target="#sec-pkpd-fit"><span class="header-section-number">43.4</span> Joint Model Fit</a>
+  <ul class="collapse">
+  <li><a href="#parameter-estimates" id="toc-parameter-estimates" class="nav-link" data-scroll-target="#parameter-estimates"><span class="header-section-number">43.4.1</span> Parameter Estimates</a></li>
+  </ul></li>
+  <li><a href="#sec-pkpd-evaluation" id="toc-sec-pkpd-evaluation" class="nav-link" data-scroll-target="#sec-pkpd-evaluation"><span class="header-section-number">43.5</span> Model Evaluation</a>
+  <ul class="collapse">
+  <li><a href="#goodness-of-fit-by-endpoint" id="toc-goodness-of-fit-by-endpoint" class="nav-link" data-scroll-target="#goodness-of-fit-by-endpoint"><span class="header-section-number">43.5.1</span> Goodness of Fit by Endpoint</a></li>
+  <li><a href="#visual-predictive-check" id="toc-visual-predictive-check" class="nav-link" data-scroll-target="#visual-predictive-check"><span class="header-section-number">43.5.2</span> Visual Predictive Check</a></li>
+  </ul></li>
+  <li><a href="#sec-pkpd-alternatives" id="toc-sec-pkpd-alternatives" class="nav-link" data-scroll-target="#sec-pkpd-alternatives"><span class="header-section-number">43.6</span> Alternative Concentration-Response Models</a></li>
+  <li><a href="#sec-pkpd-joint-vs-sequential" id="toc-sec-pkpd-joint-vs-sequential" class="nav-link" data-scroll-target="#sec-pkpd-joint-vs-sequential"><span class="header-section-number">43.7</span> Joint or Sequential Estimation</a></li>
+  <li><a href="#sec-pkpd-dosing" id="toc-sec-pkpd-dosing" class="nav-link" data-scroll-target="#sec-pkpd-dosing"><span class="header-section-number">43.8</span> Dosing Simulations</a></li>
+  <li><a href="#sec-pkpd-summary" id="toc-sec-pkpd-summary" class="nav-link" data-scroll-target="#sec-pkpd-summary"><span class="header-section-number">43.9</span> Summary</a></li>
+  <li><a href="#further-reading" id="toc-further-reading" class="nav-link" data-scroll-target="#further-reading"><span class="header-section-number">43.10</span> Further Reading</a></li>
+  </ul>
+<div class="toc-actions"><ul><li><a href="https://github.com/nlmixr2/nlmixr2-book/edit/main/chapters/43-case-study-pkpd.qmd" class="toc-action"><i class="bi bi-github"></i>Edit this page</a></li><li><a href="https://github.com/nlmixr2/nlmixr2-book/issues/new" class="toc-action"><i class="bi empty"></i>Report an issue</a></li></ul></div></nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="Breadcrumbs"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../chapters/42-case-study-pk.html">Case Studies</a></li><li class="breadcrumb-item"><a href="../chapters/43-case-study-pkpd.html"><span class="chapter-number">43</span>&nbsp; <span class="chapter-title">Case Study: PK/PD Modeling</span></a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title"><span id="sec-case-study-pkpd" class="quarto-section-identifier"><span class="chapter-number">43</span>&nbsp; <span class="chapter-title">Case Study: PK/PD Modeling</span></span></h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p>This chapter works through a joint pharmacokinetic-pharmacodynamic (PK/PD) analysis in nlmixr2: a single model describes the drug concentration and the response, and both are estimated together from one dataset. The example is rivaroxaban, an oral factor Xa inhibitor, and its effect on prothrombin time (PT). The model comes from <code>nlmixr2lib</code>, where it is stored as <code>Ren_2026_rivaroxaban</code>, an implementation of the joint model published by <span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> for patients treated for pulmonary embolism.</p>
+<p>The published patient data are not available, so the chapter simulates a study with the same design from the library model and then fits the model to the simulated data. Because the true parameter values are known, every estimate in the chapter can be checked against the value that generated the data. That is not possible with real data, but it is a useful way to learn what a design can and cannot estimate.</p>
+<p><code>Ren_2026_rivaroxaban</code> is in the development version of <code>nlmixr2lib</code> only; the CRAN release (0.3.2) does not include it. Install the development version to run this chapter (see <a href="33-nlmixr2lib.html" class="quarto-xref"><span>Chapter 33</span></a>):</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>remotes<span class="sc">::</span><span class="fu">install_github</span>(<span class="st">"nlmixr2/nlmixr2lib"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<section id="sec-pkpd-model" class="level2" data-number="43.1">
+<h2 data-number="43.1" class="anchored" data-anchor-id="sec-pkpd-model"><span class="header-section-number">43.1</span> The Model</h2>
+<p><span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> described rivaroxaban PK with a one-compartment model with first-order absorption and elimination. Creatinine clearance (CRCL, Cockcroft-Gault, mL/min) affects apparent clearance and age affects apparent volume, both as power functions normalised to the cohort medians. Prothrombin time is a direct linear function of the plasma concentration, with alanine aminotransferase (ALT) affecting the slope:</p>
+<p><span class="math display">\[
+\begin{aligned}
+CL/F &amp;= \theta_{CL}\,(\mathrm{CRCL}/88.3)^{\theta_{CRCL}}\,e^{\eta_{CL}} \\
+V/F &amp;= \theta_{V}\,(\mathrm{AGE}/63)^{\theta_{AGE}}\,e^{\eta_{V}} \\
+\mathrm{PT} &amp;= \mathrm{BASE}\,e^{\eta_{BASE}} + \theta_{SLOPE}\,(\mathrm{ALT}/19)^{\theta_{ALT}}\,e^{\eta_{SLOPE}} \cdot C_c
+\end{aligned}
+\]</span></p>
+<p>The concentration <span class="math inline">\(C_c\)</span> is in ng/mL and PT is in seconds. Both endpoints have proportional residual error. The authors fitted the PD part sequentially on the PK estimates and then re-estimated the combined model; the library model declares both endpoints in one model, so <code>nlmixr()</code> estimates everything jointly.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>riva_true <span class="ot">&lt;-</span> <span class="fu">readModelDb</span>(<span class="st">"Ren_2026_rivaroxaban"</span>)</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>riva_ui <span class="ot">&lt;-</span> <span class="fu">rxode2</span>(riva_true)</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="co"># The parameter values from the publication; these generate the simulated data.</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>riva_ui<span class="sc">$</span>iniDf <span class="sc">|&gt;</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(name, est, fix, label) <span class="sc">|&gt;</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">kable</span>(<span class="at">digits =</span> <span class="dv">4</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 11%">
+<col style="width: 7%">
+<col style="width: 5%">
+<col style="width: 74%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">name</th>
+<th style="text-align: right;">est</th>
+<th style="text-align: left;">fix</th>
+<th style="text-align: left;">label</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">lka</td>
+<td style="text-align: right;">0.2231</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Absorption rate constant (1/h)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">lvc</td>
+<td style="text-align: right;">3.9703</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Apparent volume of distribution (L)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">lcl</td>
+<td style="text-align: right;">1.8132</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Apparent clearance (L/h)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">e_age_vc</td>
+<td style="text-align: right;">-0.2310</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Age power exponent on V/F (unitless)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">e_crcl_cl</td>
+<td style="text-align: right;">0.2700</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Creatinine clearance power exponent on CL/F (unitless)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">lrbase</td>
+<td style="text-align: right;">2.4248</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Baseline prothrombin time with no rivaroxaban present (s)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">lslope</td>
+<td style="text-align: right;">-3.9954</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Linear slope of prothrombin time on concentration (s per ug/L)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">e_alt_slope</td>
+<td style="text-align: right;">-0.2010</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Alanine aminotransferase power exponent on the PT slope (unitless)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">propSd</td>
+<td style="text-align: right;">0.2210</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Proportional residual SD on rivaroxaban concentration (fraction)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">propSd_PT</td>
+<td style="text-align: right;">0.0669</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Proportional residual SD on prothrombin time (fraction)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">etalvc</td>
+<td style="text-align: right;">0.0155</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Table 2: IIV on V/F, CV 12.5% (CV of estimate 16.8%, shrinkage 15.9%)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">etalcl</td>
+<td style="text-align: right;">0.0211</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Table 2: IIV on CL/F, CV 14.6% (CV of estimate 13.0%, shrinkage 6.6%)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">etalrbase</td>
+<td style="text-align: right;">0.0000</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Table 3: IIV on Baseline, CV 0.242% (CV of estimate 35.4%, shrinkage 46.7%)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">etalslope</td>
+<td style="text-align: right;">0.0108</td>
+<td style="text-align: left;">FALSE</td>
+<td style="text-align: left;">Table 3: IIV on Slope, CV 10.4% (CV of estimate 30.5%, shrinkage 31.7%)</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p>The endpoints are numbered in the order their residual error lines appear in the model. <code>Cc</code> is the first and <code>PT</code> the second, so in the data <code>DVID = 1</code> marks a concentration and <code>DVID = 2</code> a prothrombin time:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>riva_ui<span class="sc">$</span>predDf[, <span class="fu">c</span>(<span class="st">"var"</span>, <span class="st">"dvid"</span>)]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>  var dvid
+1  Cc    1
+2  PT    2</code></pre>
+</div>
+</div>
+<p>The direct relationship means that PT follows the concentration with no delay, so peaks in PT coincide with peaks in concentration. A delayed or indirect effect would need an effect compartment or a turnover model; <a href="#sec-pkpd-alternatives" class="quarto-xref"><span>Section 43.6</span></a> returns to that question.</p>
+</section>
+<section id="sec-pkpd-data" class="level2" data-number="43.2">
+<h2 data-number="43.2" class="anchored" data-anchor-id="sec-pkpd-data"><span class="header-section-number">43.2</span> Simulated Study</h2>
+<p>The simulated study follows the published design:</p>
+<ul>
+<li>187 patients, 5, 10, 15 or 20 mg rivaroxaban orally once daily, in the proportions of the published cohort (3.7%, 34.2%, 8.6% and 53.5%);</li>
+<li>sampling at steady state, here on day 7, with two to four samples per patient chosen from predose and 2, 4, 6 and 12 hours after the dose, each post-dose time varying by up to half an hour;</li>
+<li>a PT result for about 73% of the concentration samples, because the published study ran out of plasma for the coagulation assay in some samples (376 PT results against 517 concentrations);</li>
+<li>covariates drawn around the published cohort’s distributions: age around 59 years (21 to 92), CRCL with a median of 88 mL/min (30 to 180), and ALT with a median of 19 IU/L (10 to 157).</li>
+</ul>
+<p>The covariates are drawn independently of each other, which real patients are not (CRCL falls with age, for example). That does not matter for this exercise.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>n_pat <span class="ot">&lt;-</span> <span class="dv">187</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>patients <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">ID =</span> <span class="fu">seq_len</span>(n_pat),</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">DOSE =</span> <span class="fu">sample</span>(<span class="fu">c</span>(<span class="dv">5</span>, <span class="dv">10</span>, <span class="dv">15</span>, <span class="dv">20</span>), n_pat, <span class="at">replace =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>                <span class="at">prob =</span> <span class="fu">c</span>(<span class="fl">0.037</span>, <span class="fl">0.342</span>, <span class="fl">0.086</span>, <span class="fl">0.535</span>)),</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">AGE =</span> <span class="fu">round</span>(<span class="fu">pmin</span>(<span class="fu">pmax</span>(<span class="fu">rnorm</span>(n_pat, <span class="dv">59</span>, <span class="fl">15.8</span>), <span class="dv">21</span>), <span class="dv">92</span>)),</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">CRCL =</span> <span class="fu">round</span>(<span class="fu">pmin</span>(<span class="fu">pmax</span>(<span class="fu">exp</span>(<span class="fu">rnorm</span>(n_pat, <span class="fu">log</span>(<span class="fl">88.3</span>), <span class="fl">0.3</span>)), <span class="dv">30</span>), <span class="dv">180</span>), <span class="dv">1</span>),</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>  <span class="at">ALT =</span> <span class="fu">round</span>(<span class="fu">pmin</span>(<span class="fu">pmax</span>(<span class="fu">exp</span>(<span class="fu">rnorm</span>(n_pat, <span class="fu">log</span>(<span class="dv">19</span>), <span class="fl">0.45</span>)), <span class="dv">10</span>), <span class="dv">157</span>))</span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Once-daily dosing for 7 days; samples follow the day-7 dose at 144 h.</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>dose_rows <span class="ot">&lt;-</span> patients <span class="sc">|&gt;</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(ID, DOSE) <span class="sc">|&gt;</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">crossing</span>(<span class="at">TIME =</span> <span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">144</span>, <span class="at">by =</span> <span class="dv">24</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">EVID =</span> <span class="dv">1</span>L, <span class="at">AMT =</span> DOSE)</span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>nominal <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="sc">-</span><span class="fl">0.25</span>, <span class="dv">2</span>, <span class="dv">4</span>, <span class="dv">6</span>, <span class="dv">12</span>)</span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>sample_rows <span class="ot">&lt;-</span> <span class="fu">do.call</span>(rbind, <span class="fu">lapply</span>(patients<span class="sc">$</span>ID, <span class="cf">function</span>(id) {</span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>  k <span class="ot">&lt;-</span> <span class="fu">sample</span>(<span class="dv">2</span><span class="sc">:</span><span class="dv">4</span>, <span class="dv">1</span>)</span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a>  tt <span class="ot">&lt;-</span> <span class="fu">sort</span>(<span class="fu">sample</span>(nominal, k))</span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>  tt <span class="ot">&lt;-</span> tt <span class="sc">+</span> <span class="fu">ifelse</span>(tt <span class="sc">&gt;</span> <span class="dv">0</span>, <span class="fu">runif</span>(k, <span class="sc">-</span><span class="fl">0.5</span>, <span class="fl">0.5</span>), <span class="dv">0</span>)</span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>  <span class="fu">data.frame</span>(<span class="at">ID =</span> id, <span class="at">TIME =</span> <span class="dv">144</span> <span class="sc">+</span> tt)</span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>}))</span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a><span class="co"># One observation record per endpoint and sample.</span></span>
+<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a>sim_events <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(</span>
+<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a>  dose_rows <span class="sc">|&gt;</span> <span class="fu">transmute</span>(<span class="at">id =</span> ID, <span class="at">time =</span> TIME, <span class="at">evid =</span> <span class="dv">1</span>L, <span class="at">amt =</span> AMT, <span class="at">cmt =</span> <span class="st">"depot"</span>),</span>
+<span id="cb5-29"><a href="#cb5-29" aria-hidden="true" tabindex="-1"></a>  sample_rows <span class="sc">|&gt;</span> <span class="fu">transmute</span>(<span class="at">id =</span> ID, <span class="at">time =</span> TIME, <span class="at">evid =</span> <span class="dv">0</span>L, <span class="at">amt =</span> <span class="dv">0</span>, <span class="at">cmt =</span> <span class="st">"Cc"</span>),</span>
+<span id="cb5-30"><a href="#cb5-30" aria-hidden="true" tabindex="-1"></a>  sample_rows <span class="sc">|&gt;</span> <span class="fu">transmute</span>(<span class="at">id =</span> ID, <span class="at">time =</span> TIME, <span class="at">evid =</span> <span class="dv">0</span>L, <span class="at">amt =</span> <span class="dv">0</span>, <span class="at">cmt =</span> <span class="st">"PT"</span>)</span>
+<span id="cb5-31"><a href="#cb5-31" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
+<span id="cb5-32"><a href="#cb5-32" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(patients <span class="sc">|&gt;</span> <span class="fu">select</span>(<span class="at">id =</span> ID, AGE, CRCL, ALT), <span class="at">by =</span> <span class="st">"id"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb5-33"><a href="#cb5-33" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(id, time, <span class="fu">desc</span>(evid))</span>
+<span id="cb5-34"><a href="#cb5-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-35"><a href="#cb5-35" aria-hidden="true" tabindex="-1"></a><span class="co"># Simulating from the model draws the random effects and the residual errors;</span></span>
+<span id="cb5-36"><a href="#cb5-36" aria-hidden="true" tabindex="-1"></a><span class="co"># `sim` holds the simulated observation for each endpoint record.</span></span>
+<span id="cb5-37"><a href="#cb5-37" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(riva_true, sim_events, <span class="at">returnType =</span> <span class="st">"data.frame"</span>)</span>
+<span id="cb5-38"><a href="#cb5-38" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-39"><a href="#cb5-39" aria-hidden="true" tabindex="-1"></a>obs <span class="ot">&lt;-</span> sim <span class="sc">|&gt;</span></span>
+<span id="cb5-40"><a href="#cb5-40" aria-hidden="true" tabindex="-1"></a>  <span class="fu">transmute</span>(<span class="at">ID =</span> id, <span class="at">TIME =</span> <span class="fu">round</span>(time, <span class="dv">3</span>), <span class="at">DVID =</span> <span class="fu">ifelse</span>(CMT <span class="sc">==</span> <span class="dv">3</span>, <span class="dv">1</span>L, <span class="dv">2</span>L),</span>
+<span id="cb5-41"><a href="#cb5-41" aria-hidden="true" tabindex="-1"></a>            <span class="at">DV =</span> <span class="fu">signif</span>(sim, <span class="dv">4</span>))</span>
+<span id="cb5-42"><a href="#cb5-42" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-43"><a href="#cb5-43" aria-hidden="true" tabindex="-1"></a><span class="co"># Drop about 27% of the PT results.</span></span>
+<span id="cb5-44"><a href="#cb5-44" aria-hidden="true" tabindex="-1"></a>obs <span class="ot">&lt;-</span> obs[obs<span class="sc">$</span>DVID <span class="sc">==</span> <span class="dv">1</span> <span class="sc">|</span> <span class="fu">runif</span>(<span class="fu">nrow</span>(obs)) <span class="sc">&lt;</span> <span class="fl">0.73</span>, ]</span>
+<span id="cb5-45"><a href="#cb5-45" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-46"><a href="#cb5-46" aria-hidden="true" tabindex="-1"></a>riva_data <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(</span>
+<span id="cb5-47"><a href="#cb5-47" aria-hidden="true" tabindex="-1"></a>  dose_rows <span class="sc">|&gt;</span> <span class="fu">transmute</span>(ID, TIME, EVID, AMT),</span>
+<span id="cb5-48"><a href="#cb5-48" aria-hidden="true" tabindex="-1"></a>  obs <span class="sc">|&gt;</span> <span class="fu">mutate</span>(<span class="at">EVID =</span> <span class="dv">0</span>L, <span class="at">AMT =</span> <span class="dv">0</span>)</span>
+<span id="cb5-49"><a href="#cb5-49" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
+<span id="cb5-50"><a href="#cb5-50" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(patients, <span class="at">by =</span> <span class="st">"ID"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb5-51"><a href="#cb5-51" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(ID, TIME, <span class="fu">desc</span>(EVID)) <span class="sc">|&gt;</span></span>
+<span id="cb5-52"><a href="#cb5-52" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(ID, TIME, EVID, AMT, DVID, DV, DOSE, AGE, CRCL, ALT)</span>
+<span id="cb5-53"><a href="#cb5-53" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-54"><a href="#cb5-54" aria-hidden="true" tabindex="-1"></a><span class="fu">kable</span>(<span class="fu">head</span>(riva_data, <span class="dv">11</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: right;">ID</th>
+<th style="text-align: right;">TIME</th>
+<th style="text-align: right;">EVID</th>
+<th style="text-align: right;">AMT</th>
+<th style="text-align: right;">DVID</th>
+<th style="text-align: right;">DV</th>
+<th style="text-align: right;">DOSE</th>
+<th style="text-align: right;">AGE</th>
+<th style="text-align: right;">CRCL</th>
+<th style="text-align: right;">ALT</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">24.000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">48.000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">72.000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">96.000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">120.000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">144.000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">NA</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">146.500</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">309.80</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">146.500</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">16.52</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">147.805</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">312.20</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">147.805</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">16.45</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">69.4</td>
+<td style="text-align: right;">33</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p><code>CMT = 3</code> and <code>CMT = 4</code> in the simulation output are the compartment numbers rxode2 gives the two endpoints (after <code>depot</code> and <code>central</code>); the code converts them to <code>DVID</code> values. The fitting data have no <code>CMT</code> column at all: doses go to the first compartment, the depot, by default, and <code>DVID</code> selects the endpoint for each observation. Leaving <code>CMT</code> out also matters for <code>vpcPlot()</code>, which stratifies a multiple-endpoint fit by the data’s <code>CMT</code> column if there is one and by <code>DVID</code> otherwise. With a <code>CMT</code> column that is empty on observation records, the observations would end up in a separate panel from the simulations.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>riva_data <span class="sc">|&gt;</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(EVID <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(<span class="at">Endpoint =</span> <span class="fu">ifelse</span>(DVID <span class="sc">==</span> <span class="dv">1</span>, <span class="st">"Concentration (ng/mL)"</span>, <span class="st">"PT (s)"</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">Patients =</span> <span class="fu">n_distinct</span>(ID),</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">Observations =</span> <span class="fu">n</span>(),</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">Median =</span> <span class="fu">median</span>(DV),</span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="at">Min =</span> <span class="fu">min</span>(DV),</span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">Max =</span> <span class="fu">max</span>(DV),</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">kable</span>(<span class="at">digits =</span> <span class="dv">1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Endpoint</th>
+<th style="text-align: right;">Patients</th>
+<th style="text-align: right;">Observations</th>
+<th style="text-align: right;">Median</th>
+<th style="text-align: right;">Min</th>
+<th style="text-align: right;">Max</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Concentration (ng/mL)</td>
+<td style="text-align: right;">187</td>
+<td style="text-align: right;">580</td>
+<td style="text-align: right;">123.0</td>
+<td style="text-align: right;">2.0</td>
+<td style="text-align: right;">489.4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">PT (s)</td>
+<td style="text-align: right;">181</td>
+<td style="text-align: right;">408</td>
+<td style="text-align: right;">13.7</td>
+<td style="text-align: right;">9.8</td>
+<td style="text-align: right;">20.0</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+<section id="sec-pkpd-exploration" class="level2" data-number="43.3">
+<h2 data-number="43.3" class="anchored" data-anchor-id="sec-pkpd-exploration"><span class="header-section-number">43.3</span> Exploratory Analysis</h2>
+<p>With sparse samples, profiles for individual patients carry little information. Plotting the concentrations against time after dose for all patients shows the shape of the steady-state profile and the spread at each time:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>riva_obs <span class="ot">&lt;-</span> riva_data <span class="sc">|&gt;</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(EVID <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">TAD =</span> TIME <span class="sc">-</span> <span class="dv">144</span>)</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(<span class="fu">filter</span>(riva_obs, DVID <span class="sc">==</span> <span class="dv">1</span>), <span class="fu">aes</span>(TAD, DV, <span class="at">colour =</span> <span class="fu">factor</span>(DOSE))) <span class="sc">+</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">alpha =</span> <span class="fl">0.7</span>) <span class="sc">+</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Time after dose (h)"</span>, <span class="at">y =</span> <span class="st">"Rivaroxaban (ng/mL)"</span>, <span class="at">colour =</span> <span class="st">"Dose (mg)"</span>) <span class="sc">+</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="43-case-study-pkpd_files/figure-html/pkpd-explore-pk-1.png" class="img-fluid figure-img" width="672"></p>
+<figcaption>Steady-state rivaroxaban concentrations by time after dose and dose.</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>Plotting PT against the concentration measured in the same sample shows the exposure-response relationship directly. Colouring the points by time after dose is a quick check for hysteresis: if the effect lagged behind the concentration, samples taken while concentrations rise (around 2 hours) would lie below samples at the same concentration taken later, while concentrations fall.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>paired <span class="ot">&lt;-</span> riva_obs <span class="sc">|&gt;</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(ID, TAD, DVID, DV) <span class="sc">|&gt;</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">pivot_wider</span>(<span class="at">names_from =</span> DVID, <span class="at">values_from =</span> DV, <span class="at">names_prefix =</span> <span class="st">"dv"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(<span class="sc">!</span><span class="fu">is.na</span>(dv1), <span class="sc">!</span><span class="fu">is.na</span>(dv2))</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(paired, <span class="fu">aes</span>(dv1, dv2, <span class="at">colour =</span> TAD)) <span class="sc">+</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">alpha =</span> <span class="fl">0.8</span>) <span class="sc">+</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_smooth</span>(<span class="at">method =</span> <span class="st">"loess"</span>, <span class="at">se =</span> <span class="cn">FALSE</span>, <span class="at">colour =</span> <span class="st">"black"</span>, <span class="at">linewidth =</span> <span class="fl">0.7</span>) <span class="sc">+</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_colour_viridis_c</span>() <span class="sc">+</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Rivaroxaban (ng/mL)"</span>, <span class="at">y =</span> <span class="st">"Prothrombin time (s)"</span>,</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>       <span class="at">colour =</span> <span class="st">"Time after</span><span class="sc">\n</span><span class="st">dose (h)"</span>) <span class="sc">+</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="43-case-study-pkpd_files/figure-html/pkpd-explore-pd-1.png" class="img-fluid figure-img" width="672"></p>
+<figcaption>Prothrombin time against the rivaroxaban concentration in the same sample.</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>There is no sign of hysteresis: at a given concentration, early and late samples have similar PT, which supports a direct effect.</p>
+<p>The smooth curve flattens at high concentrations, although the data were simulated from a linear model. The flattening comes from the error in the measured concentrations (a proportional error of 22% in this model). The highest measured concentrations are more often overestimates than underestimates, so the PT measured with them is lower than the true concentrations would predict. Plotting a response against a noisy measured exposure always bends the relationship in this way. The model is not affected, because it relates PT to the predicted concentration rather than the measured one. Whether there is real curvature is a question for the model comparison in <a href="#sec-pkpd-alternatives" class="quarto-xref"><span>Section 43.6</span></a>.</p>
+</section>
+<section id="sec-pkpd-fit" class="level2" data-number="43.4">
+<h2 data-number="43.4" class="anchored" data-anchor-id="sec-pkpd-fit"><span class="header-section-number">43.4</span> Joint Model Fit</h2>
+<p>To make the exercise realistic, estimation starts from values that differ from the truth, as initial estimates for a new analysis would. <code>ini()</code> replaces them in the library model:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>riva_start <span class="ot">&lt;-</span> riva_true <span class="sc">|&gt;</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>(</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="at">lka =</span> <span class="fu">log</span>(<span class="dv">1</span>), <span class="at">lvc =</span> <span class="fu">log</span>(<span class="dv">40</span>), <span class="at">lcl =</span> <span class="fu">log</span>(<span class="dv">5</span>),</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="at">e_age_vc =</span> <span class="fl">0.1</span>, <span class="at">e_crcl_cl =</span> <span class="fl">0.1</span>,</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">lrbase =</span> <span class="fu">log</span>(<span class="dv">12</span>), <span class="at">lslope =</span> <span class="fu">log</span>(<span class="fl">0.02</span>), <span class="at">e_alt_slope =</span> <span class="fl">0.1</span>,</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">etalvc =</span> <span class="fl">0.1</span>, <span class="at">etalcl =</span> <span class="fl">0.1</span>, <span class="at">etalrbase =</span> <span class="fl">1e-4</span>, <span class="at">etalslope =</span> <span class="fl">0.1</span>,</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">propSd =</span> <span class="fl">0.3</span>, <span class="at">propSd_PT =</span> <span class="fl">0.1</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>  )</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p>Two of these starting values matter more than they appear to.</p>
+<ul>
+<li><strong>The covariate exponents start at 0.1, not 0.</strong> With all three starting at exactly 0 (no covariate effect), FOCEi left them there in this example, so the fit reported no covariate effects at all. A small non-zero start lets them move.</li>
+<li><strong>The variance of the PT baseline ETA starts at 1e-4.</strong> The true value is tiny (a CV of 0.24%), and when it starts at 0.01 the fit stops at a local minimum about 27 points worse than a fit started from the true values. Variances near zero are hard for the optimiser, so it helps to start them near the size you expect.</li>
+</ul>
+<p>Comparing fits from different starting values is a quick way to find problems like these in a real analysis. One call to <code>nlmixr()</code> fits the PK and PD parts together. Each observation contributes to the likelihood through its own endpoint, selected by <code>DVID</code>:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>fit_riva <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>  riva_start, riva_data, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>)</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>calculating covariance matrix
+[====|====|====|====|====|====|====|====|====|====] 0:04:31 
+done</code></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>fit_riva<span class="sc">$</span>objf</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>[1] 4922.534</code></pre>
+</div>
+</div>
+<section id="parameter-estimates" class="level3" data-number="43.4.1">
+<h3 data-number="43.4.1" class="anchored" data-anchor-id="parameter-estimates"><span class="header-section-number">43.4.1</span> Parameter Estimates</h3>
+<p>The table compares the estimates, on their natural scale, with the values that generated the data:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>est <span class="ot">&lt;-</span> fit_riva<span class="sc">$</span>parFixedDf</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>true_theta <span class="ot">&lt;-</span> <span class="fu">setNames</span>(riva_ui<span class="sc">$</span>iniDf<span class="sc">$</span>est, riva_ui<span class="sc">$</span>iniDf<span class="sc">$</span>name)[<span class="fu">rownames</span>(est)]</span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Parameters reported back-transformed by nlmixr2 are compared on that scale.</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>back <span class="ot">&lt;-</span> <span class="fu">abs</span>(est<span class="sc">$</span><span class="st">`</span><span class="at">Back-transformed</span><span class="st">`</span> <span class="sc">-</span> est<span class="sc">$</span>Estimate) <span class="sc">&gt;</span> <span class="fl">1e-12</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="fu">data.frame</span>(</span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">Parameter =</span> <span class="fu">rownames</span>(est),</span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">True =</span> <span class="fu">ifelse</span>(back, <span class="fu">exp</span>(true_theta), true_theta),</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>  <span class="at">Estimate =</span> est<span class="sc">$</span><span class="st">`</span><span class="at">Back-transformed</span><span class="st">`</span>,</span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>  <span class="st">`</span><span class="at">95% CI lower</span><span class="st">`</span> <span class="ot">=</span> est<span class="sc">$</span><span class="st">`</span><span class="at">CI Lower</span><span class="st">`</span>,</span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>  <span class="st">`</span><span class="at">95% CI upper</span><span class="st">`</span> <span class="ot">=</span> est<span class="sc">$</span><span class="st">`</span><span class="at">CI Upper</span><span class="st">`</span>,</span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">check.names =</span> <span class="cn">FALSE</span>,</span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>  <span class="at">row.names =</span> <span class="cn">NULL</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">kable</span>(<span class="at">digits =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">4</span>, <span class="dv">4</span>, <span class="dv">4</span>, <span class="dv">4</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Parameter</th>
+<th style="text-align: right;">True</th>
+<th style="text-align: right;">Estimate</th>
+<th style="text-align: right;">95% CI lower</th>
+<th style="text-align: right;">95% CI upper</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">lka</td>
+<td style="text-align: right;">1.2500</td>
+<td style="text-align: right;">1.1507</td>
+<td style="text-align: right;">0.9942</td>
+<td style="text-align: right;">1.3318</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">lvc</td>
+<td style="text-align: right;">53.0000</td>
+<td style="text-align: right;">53.6511</td>
+<td style="text-align: right;">51.3946</td>
+<td style="text-align: right;">56.0067</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">lcl</td>
+<td style="text-align: right;">6.1300</td>
+<td style="text-align: right;">6.2101</td>
+<td style="text-align: right;">6.0291</td>
+<td style="text-align: right;">6.3967</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">e_age_vc</td>
+<td style="text-align: right;">-0.2310</td>
+<td style="text-align: right;">-0.2183</td>
+<td style="text-align: right;">-0.3317</td>
+<td style="text-align: right;">-0.1049</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">e_crcl_cl</td>
+<td style="text-align: right;">0.2700</td>
+<td style="text-align: right;">0.2976</td>
+<td style="text-align: right;">0.2140</td>
+<td style="text-align: right;">0.3813</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">lrbase</td>
+<td style="text-align: right;">11.3000</td>
+<td style="text-align: right;">11.3132</td>
+<td style="text-align: right;">11.1561</td>
+<td style="text-align: right;">11.4725</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">lslope</td>
+<td style="text-align: right;">0.0184</td>
+<td style="text-align: right;">0.0183</td>
+<td style="text-align: right;">0.0172</td>
+<td style="text-align: right;">0.0194</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">e_alt_slope</td>
+<td style="text-align: right;">-0.2010</td>
+<td style="text-align: right;">-0.2120</td>
+<td style="text-align: right;">-0.3075</td>
+<td style="text-align: right;">-0.1165</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">propSd</td>
+<td style="text-align: right;">0.2210</td>
+<td style="text-align: right;">0.2266</td>
+<td style="text-align: right;">0.2087</td>
+<td style="text-align: right;">0.2444</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">propSd_PT</td>
+<td style="text-align: right;">0.0669</td>
+<td style="text-align: right;">0.0643</td>
+<td style="text-align: right;">0.0584</td>
+<td style="text-align: right;">0.0703</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>om <span class="ot">&lt;-</span> <span class="fu">diag</span>(fit_riva<span class="sc">$</span>omega)</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="fu">data.frame</span>(</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">ETA =</span> <span class="fu">names</span>(om),</span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">True =</span> <span class="fu">setNames</span>(riva_ui<span class="sc">$</span>iniDf<span class="sc">$</span>est, riva_ui<span class="sc">$</span>iniDf<span class="sc">$</span>name)[<span class="fu">names</span>(om)],</span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">Estimate =</span> om,</span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">row.names =</span> <span class="cn">NULL</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">kable</span>(<span class="at">digits =</span> <span class="dv">5</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">ETA</th>
+<th style="text-align: right;">True</th>
+<th style="text-align: right;">Estimate</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">etalvc</td>
+<td style="text-align: right;">0.01550</td>
+<td style="text-align: right;">0.01633</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">etalcl</td>
+<td style="text-align: right;">0.02109</td>
+<td style="text-align: right;">0.02247</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">etalrbase</td>
+<td style="text-align: right;">0.00001</td>
+<td style="text-align: right;">0.00010</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">etalslope</td>
+<td style="text-align: right;">0.01076</td>
+<td style="text-align: right;">0.01114</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p>The fixed effects are recovered closely, which is what a design with 187 patients and a direct linear effect should achieve. The table shows confidence intervals rather than the <code>%RSE</code> column, because for the log-scale parameters <code>%RSE</code> divides the standard error by the log of the estimate and is not a relative error of the parameter. The covariate exponents are the least precise, with standard errors of 0.04 to 0.06 for exponents whose true values are between 0.2 and 0.27 in absolute size. The structural parameters are well determined: the standard error of log ka is 0.075, roughly a 7% CV, even though most samples are taken after absorption is complete.</p>
+<p>The random effects are harder. The published variance for the PT baseline is tiny (a CV of 0.24%), far smaller than the 6.7% residual error on PT, so the data contain almost no information about it, and its estimate is unreliable. Its shrinkage shows this:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>fit_riva<span class="sc">$</span>parFixedDf[<span class="fu">c</span>(<span class="st">"lrbase"</span>, <span class="st">"lslope"</span>, <span class="st">"lcl"</span>, <span class="st">"lvc"</span>), <span class="st">"Shrink(SD)%"</span>, drop <span class="ot">=</span> <span class="cn">FALSE</span>]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>       Shrink(SD)%
+lrbase    82.47311
+lslope    63.55441
+lcl       18.54398
+lvc       40.78088</code></pre>
+</div>
+</div>
+<p><span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> reported 47% shrinkage for this ETA. A variance this small would usually be fixed or removed during model development; it is kept here because the published model includes it.</p>
+</section>
+</section>
+<section id="sec-pkpd-evaluation" class="level2" data-number="43.5">
+<h2 data-number="43.5" class="anchored" data-anchor-id="sec-pkpd-evaluation"><span class="header-section-number">43.5</span> Model Evaluation</h2>
+<section id="goodness-of-fit-by-endpoint" class="level3" data-number="43.5.1">
+<h3 data-number="43.5.1" class="anchored" data-anchor-id="goodness-of-fit-by-endpoint"><span class="header-section-number">43.5.1</span> Goodness of Fit by Endpoint</h3>
+<p>In a joint fit, every row of the fit data belongs to one endpoint, named in the <code>CMT</code> column. Diagnostics must be split by endpoint, because concentrations and PT are on different scales:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>fit_df <span class="ot">&lt;-</span> <span class="fu">as.data.frame</span>(fit_riva) <span class="sc">|&gt;</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">TAD =</span> TIME <span class="sc">-</span> <span class="dv">144</span>)</span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>p_ipred <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(fit_df, <span class="fu">aes</span>(IPRED, DV)) <span class="sc">+</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">alpha =</span> <span class="fl">0.5</span>) <span class="sc">+</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_abline</span>(<span class="at">colour =</span> <span class="st">"firebrick"</span>) <span class="sc">+</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span>CMT, <span class="at">scales =</span> <span class="st">"free"</span>) <span class="sc">+</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Individual prediction"</span>, <span class="at">y =</span> <span class="st">"Observation"</span>) <span class="sc">+</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>p_ipred</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="43-case-study-pkpd_files/figure-html/pkpd-gof-1.png" class="img-fluid figure-img" width="672"></p>
+<figcaption>Observations against individual predictions, by endpoint.</figcaption>
+</figure>
+</div>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>p_cwres <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(fit_df, <span class="fu">aes</span>(TAD, CWRES)) <span class="sc">+</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">alpha =</span> <span class="fl">0.5</span>) <span class="sc">+</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_hline</span>(<span class="at">yintercept =</span> <span class="dv">0</span>, <span class="at">colour =</span> <span class="st">"firebrick"</span>) <span class="sc">+</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_hline</span>(<span class="at">yintercept =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="dv">2</span>, <span class="dv">2</span>), <span class="at">linetype =</span> <span class="dv">2</span>, <span class="at">colour =</span> <span class="st">"firebrick"</span>) <span class="sc">+</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_smooth</span>(<span class="at">method =</span> <span class="st">"loess"</span>, <span class="at">se =</span> <span class="cn">FALSE</span>, <span class="at">linewidth =</span> <span class="fl">0.7</span>) <span class="sc">+</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span>CMT) <span class="sc">+</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Time after dose (h)"</span>, <span class="at">y =</span> <span class="st">"CWRES"</span>) <span class="sc">+</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a>p_cwres</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="43-case-study-pkpd_files/figure-html/pkpd-gof-2.png" class="img-fluid figure-img" width="672"></p>
+<figcaption>CWRES against time after dose, by endpoint.</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="visual-predictive-check" class="level3" data-number="43.5.2">
+<h3 data-number="43.5.2" class="anchored" data-anchor-id="visual-predictive-check"><span class="header-section-number">43.5.2</span> Visual Predictive Check</h3>
+<p><code>vpcPlot()</code> stratifies a multiple-endpoint fit by endpoint automatically. Plotting against time after dose (<code>idv = "tad"</code>) puts all the steady-state samples on one axis. The predose samples, taken just before the day-7 dose, appear at about 24 hours, because their time after dose is counted from the day-6 dose:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_riva, <span class="at">n =</span> <span class="dv">200</span>, <span class="at">idv =</span> <span class="st">"tad"</span>, <span class="at">scales =</span> <span class="st">"free_y"</span>,</span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>        <span class="at">xlab =</span> <span class="st">"Time after dose (h)"</span>, <span class="at">ylab =</span> <span class="st">"Observation"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>[====|====|====|====|====|====|====|====|====|====] 0:00:11 </code></pre>
+</div>
+<div class="cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="43-case-study-pkpd_files/figure-html/pkpd-vpc-1.png" class="img-fluid figure-img" width="672"></p>
+<figcaption>Visual predictive check by endpoint, against time after dose.</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+</section>
+<section id="sec-pkpd-alternatives" class="level2" data-number="43.6">
+<h2 data-number="43.6" class="anchored" data-anchor-id="sec-pkpd-alternatives"><span class="header-section-number">43.6</span> Alternative Concentration-Response Models</h2>
+<p>A linear relationship cannot hold indefinitely: PT must eventually level off. An Emax model tests whether the data show any sign of that within the observed concentrations. The library model is rewritten with PT as an Emax function of concentration, keeping the ALT effect on the potency:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>riva_emax <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>    lka <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">1</span>); lvc <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">40</span>); lcl <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">5</span>)</span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>    e_age_vc <span class="ot">&lt;-</span> <span class="fl">0.1</span>; e_crcl_cl <span class="ot">&lt;-</span> <span class="fl">0.1</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>    lrbase <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">12</span>)</span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>    lemax <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">40</span>); <span class="fu">label</span>(<span class="st">"Maximum PT increase (s)"</span>)</span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>    lec50 <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">2000</span>); <span class="fu">label</span>(<span class="st">"Concentration for half the maximum increase (ng/mL)"</span>)</span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>    e_alt_ec50 <span class="ot">&lt;-</span> <span class="fl">0.1</span></span>
+<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>    etalvc <span class="sc">~</span> <span class="fl">0.1</span>; etalcl <span class="sc">~</span> <span class="fl">0.1</span>; etalrbase <span class="sc">~</span> <span class="fl">1e-4</span>; etalec50 <span class="sc">~</span> <span class="fl">0.1</span></span>
+<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>    propSd <span class="ot">&lt;-</span> <span class="fl">0.3</span>; propSd_PT <span class="ot">&lt;-</span> <span class="fl">0.1</span></span>
+<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
+<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a>    ka <span class="ot">&lt;-</span> <span class="fu">exp</span>(lka)</span>
+<span id="cb22-14"><a href="#cb22-14" aria-hidden="true" tabindex="-1"></a>    vc <span class="ot">&lt;-</span> <span class="fu">exp</span>(lvc <span class="sc">+</span> etalvc) <span class="sc">*</span> (AGE <span class="sc">/</span> <span class="dv">63</span>)<span class="sc">^</span>e_age_vc</span>
+<span id="cb22-15"><a href="#cb22-15" aria-hidden="true" tabindex="-1"></a>    cl <span class="ot">&lt;-</span> <span class="fu">exp</span>(lcl <span class="sc">+</span> etalcl) <span class="sc">*</span> (CRCL <span class="sc">/</span> <span class="fl">88.3</span>)<span class="sc">^</span>e_crcl_cl</span>
+<span id="cb22-16"><a href="#cb22-16" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(depot) <span class="ot">&lt;-</span> <span class="sc">-</span>ka <span class="sc">*</span> depot</span>
+<span id="cb22-17"><a href="#cb22-17" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(central) <span class="ot">&lt;-</span> ka <span class="sc">*</span> depot <span class="sc">-</span> cl <span class="sc">/</span> vc <span class="sc">*</span> central</span>
+<span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a>    Cc <span class="ot">&lt;-</span> central <span class="sc">/</span> vc <span class="sc">*</span> <span class="dv">1000</span></span>
+<span id="cb22-19"><a href="#cb22-19" aria-hidden="true" tabindex="-1"></a>    rbase <span class="ot">&lt;-</span> <span class="fu">exp</span>(lrbase <span class="sc">+</span> etalrbase)</span>
+<span id="cb22-20"><a href="#cb22-20" aria-hidden="true" tabindex="-1"></a>    emax <span class="ot">&lt;-</span> <span class="fu">exp</span>(lemax)</span>
+<span id="cb22-21"><a href="#cb22-21" aria-hidden="true" tabindex="-1"></a>    ec50 <span class="ot">&lt;-</span> <span class="fu">exp</span>(lec50 <span class="sc">+</span> etalec50) <span class="sc">*</span> (ALT <span class="sc">/</span> <span class="dv">19</span>)<span class="sc">^</span>e_alt_ec50</span>
+<span id="cb22-22"><a href="#cb22-22" aria-hidden="true" tabindex="-1"></a>    PT <span class="ot">&lt;-</span> rbase <span class="sc">+</span> emax <span class="sc">*</span> Cc <span class="sc">/</span> (ec50 <span class="sc">+</span> Cc)</span>
+<span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a>    Cc <span class="sc">~</span> <span class="fu">prop</span>(propSd)</span>
+<span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a>    PT <span class="sc">~</span> <span class="fu">prop</span>(propSd_PT)</span>
+<span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb22-27"><a href="#cb22-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb22-28"><a href="#cb22-28" aria-hidden="true" tabindex="-1"></a>fit_emax <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(riva_emax, riva_data, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb22-29"><a href="#cb22-29" aria-hidden="true" tabindex="-1"></a>                   <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>calculating covariance matrix
+[====|====|====|====|====|====|====|====|====|====] 0:05:16 
+done</code></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb24"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a>max_conc <span class="ot">&lt;-</span> <span class="fu">max</span>(riva_data<span class="sc">$</span>DV[riva_data<span class="sc">$</span>DVID <span class="sc">==</span> <span class="dv">1</span>], <span class="at">na.rm =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a><span class="fu">data.frame</span>(</span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">Model =</span> <span class="fu">c</span>(<span class="st">"Linear"</span>, <span class="st">"Emax"</span>),</span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">OFV =</span> <span class="fu">c</span>(fit_riva<span class="sc">$</span>objf, fit_emax<span class="sc">$</span>objf),</span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">AIC =</span> <span class="fu">c</span>(<span class="fu">AIC</span>(fit_riva), <span class="fu">AIC</span>(fit_emax))</span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">kable</span>(<span class="at">digits =</span> <span class="dv">1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Model</th>
+<th style="text-align: right;">OFV</th>
+<th style="text-align: right;">AIC</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Linear</td>
+<td style="text-align: right;">4922.5</td>
+<td style="text-align: right;">6766.4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Emax</td>
+<td style="text-align: right;">4925.1</td>
+<td style="text-align: right;">6771.0</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb25"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a>fit_emax<span class="sc">$</span>parFixedDf[<span class="fu">c</span>(<span class="st">"lemax"</span>, <span class="st">"lec50"</span>), <span class="fu">c</span>(<span class="st">"Back-transformed"</span>, <span class="st">"SE"</span>, <span class="st">"CI Lower"</span>, <span class="st">"CI Upper"</span>)]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>      Back-transformed        SE  CI Lower   CI Upper
+lemax         51.21179 0.8317480  10.03194   261.4298
+lec50       2524.12929 0.9169881 418.37901 15228.3660</code></pre>
+</div>
+</div>
+<p>The two models are fitted to the same data, so their objective function values can be compared. The Emax model has one more parameter, and the linear model is its limit as EC50 grows large (with <span class="math inline">\(\mathrm{slope} = E_{max}/EC_{50}\)</span>). Here the Emax fit ends with an EC50 of 2524 ng/mL, 5.2 times the highest measured concentration. Its objective function is 2.6 points higher than the linear model’s. An extra parameter should never make the fit worse, so this means the best Emax fit lies at the linear limit, and the optimiser stopped at a large but finite EC50 on the way there. Either way, the data give no support for curvature, and the AIC favours the linear model. <span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> reached the same conclusion with real data.</p>
+<p>The same approach tests other structures. An effect compartment (<code>d/dt(Ce) &lt;- ke0 * (Cc - Ce)</code>, with PT driven by <code>Ce</code>) would test for a delay, and an indirect-response model would describe a response that turns over slowly. Neither is needed here: factor Xa inhibition acts directly on the clotting assay, so PT follows the concentration in the same sample.</p>
+</section>
+<section id="sec-pkpd-joint-vs-sequential" class="level2" data-number="43.7">
+<h2 data-number="43.7" class="anchored" data-anchor-id="sec-pkpd-joint-vs-sequential"><span class="header-section-number">43.7</span> Joint or Sequential Estimation</h2>
+<p>The joint fit uses all the data at once. The PK parameters are informed mainly by the concentrations, but PT also carries information about the concentration in samples where only PT is available, and the uncertainty in the individual PK parameters is carried into the PD estimates.</p>
+<p>In a sequential analysis, the PK model is fitted first and the individual PK parameters are then fixed in the PD fit. This is faster and keeps PD misspecification from distorting the PK estimates, but it treats the individual PK parameters as known. <span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> used sequential fitting to build the model and then re-estimated the final model jointly. When the PK data are rich and the PD model is simple, as here, the two approaches give similar estimates. They diverge when individual PK parameters are poorly determined (high ETA shrinkage) or when PD observations are taken at times without concentration samples.</p>
+</section>
+<section id="sec-pkpd-dosing" class="level2" data-number="43.8">
+<h2 data-number="43.8" class="anchored" data-anchor-id="sec-pkpd-dosing"><span class="header-section-number">43.8</span> Dosing Simulations</h2>
+<p>The fitted model can predict exposure and PT for patients who were not in the study. <span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> used their model to ask whether patients with reduced renal function need a lower dose. The same question can be asked of the fit:</p>
+<ul>
+<li>compare 20 mg once daily at CRCL values of 30, 50 and 88 mL/min with 15 mg at 30 and 50 mL/min;</li>
+<li>use 500 virtual patients per scenario, with age and ALT at the cohort medians;</li>
+<li>sample the random effects from the fitted variances and summarise the steady-state day.</li>
+</ul>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb27"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a>scenarios <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">dose =</span> <span class="fu">c</span>(<span class="dv">20</span>, <span class="dv">20</span>, <span class="dv">20</span>, <span class="dv">15</span>, <span class="dv">15</span>),</span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">CRCL =</span> <span class="fu">c</span>(<span class="fl">88.3</span>, <span class="dv">50</span>, <span class="dv">30</span>, <span class="dv">50</span>, <span class="dv">30</span>)</span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>simulate_scenario <span class="ot">&lt;-</span> <span class="cf">function</span>(dose, crcl, <span class="at">n =</span> <span class="dv">500</span>) {</span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>  doses <span class="ot">&lt;-</span> <span class="fu">crossing</span>(<span class="at">id =</span> <span class="fu">seq_len</span>(n), <span class="at">time =</span> <span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">144</span>, <span class="at">by =</span> <span class="dv">24</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">evid =</span> <span class="dv">1</span>L, <span class="at">amt =</span> dose, <span class="at">cmt =</span> <span class="st">"depot"</span>)</span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>  samples <span class="ot">&lt;-</span> <span class="fu">crossing</span>(<span class="at">id =</span> <span class="fu">seq_len</span>(n), <span class="at">time =</span> <span class="dv">144</span> <span class="sc">+</span> <span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">24</span>, <span class="at">by =</span> <span class="fl">0.25</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">evid =</span> <span class="dv">0</span>L, <span class="at">amt =</span> <span class="dv">0</span>, <span class="at">cmt =</span> <span class="st">"Cc"</span>)</span>
+<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>  ev <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(doses, samples) <span class="sc">|&gt;</span></span>
+<span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">AGE =</span> <span class="dv">63</span>, <span class="at">CRCL =</span> crcl, <span class="at">ALT =</span> <span class="dv">19</span>) <span class="sc">|&gt;</span></span>
+<span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(id, time, <span class="fu">desc</span>(evid))</span>
+<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">rxSolve</span>(fit_riva, ev, <span class="at">returnType =</span> <span class="st">"data.frame"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(id) <span class="sc">|&gt;</span></span>
+<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
+<span id="cb27-18"><a href="#cb27-18" aria-hidden="true" tabindex="-1"></a>      <span class="at">AUC =</span> <span class="fu">sum</span>(<span class="fu">diff</span>(time) <span class="sc">*</span> (<span class="fu">head</span>(Cc, <span class="sc">-</span><span class="dv">1</span>) <span class="sc">+</span> <span class="fu">tail</span>(Cc, <span class="sc">-</span><span class="dv">1</span>)) <span class="sc">/</span> <span class="dv">2</span>),</span>
+<span id="cb27-19"><a href="#cb27-19" aria-hidden="true" tabindex="-1"></a>      <span class="at">Cmax =</span> <span class="fu">max</span>(Cc),</span>
+<span id="cb27-20"><a href="#cb27-20" aria-hidden="true" tabindex="-1"></a>      <span class="at">Ctrough =</span> <span class="fu">last</span>(Cc),</span>
+<span id="cb27-21"><a href="#cb27-21" aria-hidden="true" tabindex="-1"></a>      <span class="at">PTmax =</span> <span class="fu">max</span>(PT),</span>
+<span id="cb27-22"><a href="#cb27-22" aria-hidden="true" tabindex="-1"></a>      <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb27-23"><a href="#cb27-23" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
+<span id="cb27-24"><a href="#cb27-24" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">dose =</span> dose, <span class="at">CRCL =</span> crcl)</span>
+<span id="cb27-25"><a href="#cb27-25" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb27-26"><a href="#cb27-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-27"><a href="#cb27-27" aria-hidden="true" tabindex="-1"></a>dose_sims <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(<span class="fu">Map</span>(simulate_scenario, scenarios<span class="sc">$</span>dose, scenarios<span class="sc">$</span>CRCL))</span>
+<span id="cb27-28"><a href="#cb27-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-29"><a href="#cb27-29" aria-hidden="true" tabindex="-1"></a>dose_summary <span class="ot">&lt;-</span> dose_sims <span class="sc">|&gt;</span></span>
+<span id="cb27-30"><a href="#cb27-30" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(<span class="at">Dose =</span> dose, CRCL) <span class="sc">|&gt;</span></span>
+<span id="cb27-31"><a href="#cb27-31" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(</span>
+<span id="cb27-32"><a href="#cb27-32" aria-hidden="true" tabindex="-1"></a>    <span class="st">`</span><span class="at">AUC0-24 (ng·h/mL)</span><span class="st">`</span> <span class="ot">=</span> <span class="fu">median</span>(AUC),</span>
+<span id="cb27-33"><a href="#cb27-33" aria-hidden="true" tabindex="-1"></a>    <span class="st">`</span><span class="at">Cmax (ng/mL)</span><span class="st">`</span> <span class="ot">=</span> <span class="fu">median</span>(Cmax),</span>
+<span id="cb27-34"><a href="#cb27-34" aria-hidden="true" tabindex="-1"></a>    <span class="st">`</span><span class="at">Ctrough (ng/mL)</span><span class="st">`</span> <span class="ot">=</span> <span class="fu">median</span>(Ctrough),</span>
+<span id="cb27-35"><a href="#cb27-35" aria-hidden="true" tabindex="-1"></a>    <span class="st">`</span><span class="at">Peak PT (s)</span><span class="st">`</span> <span class="ot">=</span> <span class="fu">median</span>(PTmax),</span>
+<span id="cb27-36"><a href="#cb27-36" aria-hidden="true" tabindex="-1"></a>    <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb27-37"><a href="#cb27-37" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
+<span id="cb27-38"><a href="#cb27-38" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">desc</span>(Dose), <span class="fu">desc</span>(CRCL))</span>
+<span id="cb27-39"><a href="#cb27-39" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-40"><a href="#cb27-40" aria-hidden="true" tabindex="-1"></a><span class="fu">kable</span>(dose_summary, <span class="at">digits =</span> <span class="dv">1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 7%">
+<col style="width: 7%">
+<col style="width: 26%">
+<col style="width: 18%">
+<col style="width: 23%">
+<col style="width: 17%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">Dose</th>
+<th style="text-align: right;">CRCL</th>
+<th style="text-align: right;">AUC0-24 (ng·h/mL)</th>
+<th style="text-align: right;">Cmax (ng/mL)</th>
+<th style="text-align: right;">Ctrough (ng/mL)</th>
+<th style="text-align: right;">Peak PT (s)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">88.3</td>
+<td style="text-align: right;">3258.3</td>
+<td style="text-align: right;">316.7</td>
+<td style="text-align: right;">27.4</td>
+<td style="text-align: right;">17.1</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">50.0</td>
+<td style="text-align: right;">3810.1</td>
+<td style="text-align: right;">333.8</td>
+<td style="text-align: right;">43.2</td>
+<td style="text-align: right;">17.4</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">30.0</td>
+<td style="text-align: right;">4542.9</td>
+<td style="text-align: right;">359.5</td>
+<td style="text-align: right;">62.5</td>
+<td style="text-align: right;">17.8</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">50.0</td>
+<td style="text-align: right;">2871.3</td>
+<td style="text-align: right;">248.8</td>
+<td style="text-align: right;">31.3</td>
+<td style="text-align: right;">15.9</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">30.0</td>
+<td style="text-align: right;">3327.5</td>
+<td style="text-align: right;">265.3</td>
+<td style="text-align: right;">46.1</td>
+<td style="text-align: right;">16.1</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p><code>rxSolve()</code> on a fit uses the fitted fixed effects and samples the random effects from the fitted <code>omega</code>. <code>Cc</code> and <code>PT</code> in the output are individual predictions without residual error, which is what an exposure comparison needs.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb28"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(dose_sims, <span class="fu">aes</span>(<span class="fu">factor</span>(CRCL), AUC, <span class="at">fill =</span> <span class="fu">factor</span>(dose))) <span class="sc">+</span></span>
+<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_boxplot</span>(<span class="at">outlier.alpha =</span> <span class="fl">0.2</span>) <span class="sc">+</span></span>
+<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Creatinine clearance (mL/min)"</span>, <span class="at">y =</span> <span class="st">"AUC0-24 at steady state (ng·h/mL)"</span>,</span>
+<span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a>       <span class="at">fill =</span> <span class="st">"Dose (mg)"</span>) <span class="sc">+</span></span>
+<span id="cb28-5"><a href="#cb28-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="43-case-study-pkpd_files/figure-html/pkpd-dose-plot-1.png" class="img-fluid figure-img" width="672"></p>
+<figcaption>Simulated steady-state AUC by dose and creatinine clearance; boxes show the 500 virtual patients in each scenario.</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>At a CRCL of 30 mL/min, the median AUC with 20 mg differs by +39% from the median at the reference CRCL of 88.3 mL/min, and with 15 mg by +2%. This matches the conclusion of <span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> that 15 mg in patients with moderate renal impairment gives exposure similar to 20 mg with normal renal function. The small exponent on CRCL (0.30 in this fit) keeps the effect of renal function modest.</p>
+<p>These simulations hold age and ALT at their medians and ignore the uncertainty in the fixed effects. A dosing recommendation would also sample the fixed effects from their covariance matrix, and would use realistic covariate combinations.</p>
+</section>
+<section id="sec-pkpd-summary" class="level2" data-number="43.9">
+<h2 data-number="43.9" class="anchored" data-anchor-id="sec-pkpd-summary"><span class="header-section-number">43.9</span> Summary</h2>
+<p>This chapter fitted a joint PK/PD model from <code>nlmixr2lib</code> to a simulated study:</p>
+<ol type="1">
+<li>The library model <code>Ren_2026_rivaroxaban</code> (development version) declares concentration and PT as two endpoints in one model. <code>DVID</code> in the data selects the endpoint for each observation, in the order the endpoints appear in the model.</li>
+<li>The study design followed the publication: sparse steady-state sampling in 187 patients, with PT missing for some samples.</li>
+<li>A single <code>nlmixr()</code> call estimated the PK and PD parameters together. The fixed effects were recovered well; the very small PT baseline variance was not, which a real analysis would fix or remove.</li>
+<li>Diagnostics were split by endpoint, using the <code>CMT</code> column of the fit data, and <code>vpcPlot()</code> stratified the VPC by endpoint automatically.</li>
+<li>An Emax alternative did not improve on the linear model, consistent with the publication. The flattening seen in the exploratory plot came from measurement error in the concentrations, not from the concentration-response relationship.</li>
+<li>Simulations from the fit reproduced the published conclusion on dosing in renal impairment.</li>
+</ol>
+</section>
+<section id="further-reading" class="level2" data-number="43.10">
+<h2 data-number="43.10" class="anchored" data-anchor-id="further-reading"><span class="header-section-number">43.10</span> Further Reading</h2>
+<p><span class="citation" data-cites="Ren2026">Ren et al. (<a href="../references.html#ref-Ren2026" role="doc-biblioref">2026</a>)</span> describes the rivaroxaban analysis, including the covariate search and the dose simulations. <span class="citation" data-cites="Mould2013">Mould and Upton (<a href="../references.html#ref-Mould2013" role="doc-biblioref">2013</a>)</span> and <span class="citation" data-cites="Upton2014">Upton and Mould (<a href="../references.html#ref-Upton2014" role="doc-biblioref">2014</a>)</span> introduce PK and PK/PD modelling for population analyses. <span class="citation" data-cites="Dayneka1993">Dayneka et al. (<a href="../references.html#ref-Dayneka1993" role="doc-biblioref">1993</a>)</span> describe the four basic indirect-response models used when the response has its own turnover. <a href="33-nlmixr2lib.html" class="quarto-xref"><span>Chapter 33</span></a> covers finding and modifying models in <code>nlmixr2lib</code>, and <a href="19-model-diagnostics.html" class="quarto-xref"><span>Chapter 19</span></a> covers the diagnostics used here.</p>
+
+
+<div id="refs" class="references csl-bib-body hanging-indent" role="list" style="display: none">
+<div id="ref-Dayneka1993" class="csl-entry" role="listitem">
+Dayneka, Natalie L., Varun Garg, and William J. Jusko. 1993. <span>“Comparison of Four Basic Models of Indirect Pharmacodynamic Responses.”</span> <em>Journal of Pharmacokinetics and Biopharmaceutics</em> 21 (4): 457–78. <a href="https://doi.org/10.1007/BF01061691">https://doi.org/10.1007/BF01061691</a>.
+</div>
+<div id="ref-Mould2013" class="csl-entry" role="listitem">
+Mould, D. R., and R. N. Upton. 2013. <span>“<span class="nocase">Basic concepts in population modeling, simulation, and model-based drug development - Part 2: Introduction to pharmacokinetic modeling methods</span>.”</span> <em>CPT: Pharmacometrics and Systems Pharmacology</em> 2 (4). <a href="https://doi.org/10.1038/PSP.2013.14">https://doi.org/10.1038/PSP.2013.14</a>.
+</div>
+<div id="ref-Ren2026" class="csl-entry" role="listitem">
+Ren, Jianwei, Yiyao Li, Xin Zheng, Zhen Wu, Juhong Shi, and Xiaohong Han. 2026. <span>“Population Pharmacokinetic and Pharmacodynamic Analysis of Rivaroxaban in Real-World Patients with Pulmonary Embolism in <span>China</span>.”</span> <em>Research and Practice in Thrombosis and Haemostasis</em> 10 (4): 106618. <a href="https://doi.org/10.1016/j.rpth.2026.106618">https://doi.org/10.1016/j.rpth.2026.106618</a>.
+</div>
+<div id="ref-Upton2014" class="csl-entry" role="listitem">
+Upton, R. N., and D. R. Mould. 2014. <span>“<span class="nocase">Basic concepts in population modeling, simulation, and model-based drug development: Part 3-introduction to pharmacodynamic modeling methods</span>.”</span> <em>CPT: Pharmacometrics and Systems Pharmacology</em> 3 (1). <a href="https://doi.org/10.1038/PSP.2013.71">https://doi.org/10.1038/PSP.2013.71</a>.
+</div>
+</div>
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    // Ensure there is a toggle, if there isn't float one in the top right
+    if (window.document.querySelector('.quarto-color-scheme-toggle') === null) {
+      const toggle = window.document.createElement('button');
+      toggle.type = "button";
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", "false");
+      toggle.classList.add('top-right');
+      toggle.classList.add('quarto-color-scheme-toggle');
+      toggle.setAttribute("aria-label", "Toggle dark mode");
+      toggle.onclick = function() { try { window.quartoToggleColorScheme(); } catch {} return false; };
+      const i = window.document.createElement("i");
+      i.classList.add('bi');
+      toggle.appendChild(i);
+      // Put the toggle in a landmark of its own, so that landmark navigation
+      // can reach it.
+      //
+      // The container is always a fresh direct child of body, and the toggle is
+      // never moved into page furniture that the theme or the author controls.
+      // The toggle is positioned against the page, so any ancestor that
+      // establishes a containing block captures it: a positioned element or a
+      // grid for position: absolute, and transform, filter, will-change or
+      // contain for position: fixed. A direct child of body has none of these
+      // to inherit, and the shift when one appears is silent and visual.
+      //
+      // ARIA says a document should have at most one banner, and axe reports a
+      // duplicate whether or not the banners carry distinct labels. So use a
+      // header when the page has no banner yet, and a named region otherwise.
+      //
+      // A header is a banner wherever it sits, unless it is inside sectioning
+      // content, so this cannot just look at the children of body: a custom
+      // page layout wraps the title block header in a plain div. An explicit
+      // role="banner" always counts.
+      const sectioning = 'article, aside, main, nav, section, [role="article"], [role="complementary"], [role="main"], [role="navigation"], [role="region"]';
+      const hasBanner = Array.from(
+        window.document.querySelectorAll('header:not([role]), [role="banner"]')
+      ).some(function(el) {
+        return el.hasAttribute("role") || el.closest(sectioning) === null;
+      });
+      const container = window.document.createElement(hasBanner ? "div" : "header");
+      if (hasBanner) {
+        container.setAttribute("role", "region");
+        container.setAttribute("aria-label", "Toggle dark mode");
+      }
+      container.classList.add('quarto-color-scheme-toggle-container');
+      container.appendChild(toggle);
+      window.document.body.appendChild(container);
+    }
+    setColorSchemeToggle(hasAlternateSentinel())
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/nlmixr2\.github\.io\/nlmixr2-book\/");
+      const newWindowLabel = "(opens in a new tab)";
+      const newWindowNoteId = "quarto-ext-newwindow-label";
+      // Links reference one hidden label through aria-describedby, so the
+      // announcement never changes their accessible name.
+      var describeNewWindow = (link) => {
+        if (!window.document.getElementById(newWindowNoteId)) {
+          var newWindowNote = window.document.createElement("span");
+          newWindowNote.id = newWindowNoteId;
+          newWindowNote.hidden = true;
+          newWindowNote.textContent = newWindowLabel;
+          window.document.body.appendChild(newWindowNote);
+        }
+        var describedBy = (link.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+        if (!describedBy.includes(newWindowNoteId)) {
+          describedBy.push(newWindowNoteId);
+          link.setAttribute("aria-describedby", describedBy.join(" "));
+        }
+      }
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+            // target, if specified
+            link.setAttribute("target", "_blank");
+            if (link.getAttribute("rel") === null) {
+              link.setAttribute("rel", "noopener");
+            }
+            describeNewWindow(link);
+          if (!link.classList.contains('no-external-icon')) {
+            // default icon
+            link.classList.add("external");
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+<nav class="page-navigation" aria-label="Page">
+  <div class="nav-page nav-page-previous">
+      <a href="../chapters/42-case-study-pk.html" class="pagination-link" aria-label="Case Study: Population Pharmacokinetics">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text"><span class="chapter-number">42</span>&nbsp; <span class="chapter-title">Case Study: Population Pharmacokinetics</span></span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../chapters/44-case-study-dose-selection.html" class="pagination-link" aria-label="Case Study: Model-Based Dose Selection">
+        <span class="nav-page-text"><span class="chapter-number">44</span>&nbsp; <span class="chapter-title">Case Study: Model-Based Dose Selection</span></span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/nlmixr2/nlmixr2-book/edit/main/chapters/43-case-study-pkpd.qmd" class="toc-action"><i class="bi bi-github"></i>Edit this page</a></li><li><a href="https://github.com/nlmixr2/nlmixr2-book/issues/new" class="toc-action"><i class="bi empty"></i>Report an issue</a></li></ul></div></div></div></footer><script src="../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>
