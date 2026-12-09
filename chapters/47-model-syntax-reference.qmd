@@ -1,775 +1,386 @@
 # Model Syntax Reference {#sec-syntax-reference}
 
-This appendix provides a comprehensive reference for rxode2 and nlmixr2 model syntax, including all supported operators, functions, and special constructs.
+This appendix is a compact reference to the model syntax of rxode2 and nlmixr2. Each entry shows the form that works, with a pointer to the chapter that explains it. The full lists of functions, reserved names and residual error forms are in three files shipped with the rxode2 sources (`inst/syntax-functions.csv`, `inst/reserved-keywords.csv` and `inst/residualErrors.csv`). @sec-rxode2-syntax and @sec-model-specification give the explanations.
 
-## nlmixr2 Model Structure {#sec-nlmixr2-structure}
+## Model Structure {#sec-nlmixr2-structure}
 
-### Complete Model Template
+An nlmixr2 model is an R function with an `ini()` block of parameters and initial estimates and a `model()` block of equations:
 
-```r
+``` r
 model_name <- function() {
   ini({
-    # Fixed effects (typical values)
-    theta1 <- value
-    theta2 <- log(value)  # Log-transformed
-    theta3 <- fix(value)  # Fixed parameter
-
-    # Between-subject variability (diagonal)
-    eta.param1 ~ variance
-    eta.param2 ~ variance
-
-    # Block structure (correlated)
-    eta.cl + eta.v ~ c(var_cl,
-                       cov_cl_v, var_v)
-
-    # Residual error
-    prop.sd <- value      # Proportional
-    add.sd <- value       # Additive
+    tka <- log(1.5)                 # population parameter (theta)
+    label("Absorption rate constant (1/h)")
+    tcl <- log(3)
+    tv <- log(30)
+    eta.ka ~ 0.5                    # between-subject variance (omega)
+    eta.cl + eta.v ~ c(0.1,         # correlated block: var(eta.cl),
+                       0.02, 0.1)   #   cov(eta.cl, eta.v), var(eta.v)
+    add.sd <- 0.5                   # residual error parameter
   })
-
   model({
-    # Individual parameters
-    param1 <- theta1 * exp(eta.param1)
-    param2 <- exp(theta2 + eta.param2)
-
-    # ODEs
-    d/dt(compartment1) = rate_in - rate_out
-    d/dt(compartment2) = rate_in - rate_out
-
-    # Initial conditions
-    compartment1(0) = IC_value
-
-    # Derived variables
-    Cp = compartment1 / Volume
-
-    # Observation model
-    Cp ~ prop(prop.sd) + add(add.sd)
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    cp <- central / v
+    cp ~ add(add.sd)                # residual error model
   })
 }
 ```
 
-## ini() Block Syntax {#sec-ini-syntax}
+Calling the function, or passing it to `rxode2()`, parses it into a `ui` object; `nlmixr2()` and `rxSolve()` accept the function directly. Assignments can use `<-` or `=`. The examples in this book use `<-`.
 
-### Fixed Effects
+## The `ini()` Block {#sec-ini-syntax}
 
-```r
-# Simple assignment
-theta <- 1.5
+### Population Parameters
 
-# Log-transformed parameter
-ltheta <- log(1.5)
-
-# With bounds
-theta <- c(0, 1.5, 10)  # lower, init, upper
-
-# Fixed parameter (not estimated)
-theta <- fix(1.5)
-
-# Label for output
-theta <- c(1.5, label = "Clearance (L/h)")
+``` r
+tcl <- 1.5                 # initial estimate
+tcl <- log(1.5)            # any R expression that gives a number
+tcl <- c(0, 1.5)           # lower bound, estimate
+tcl <- c(0, 1.5, 10)       # lower bound, estimate, upper bound
+tcl <- fix(1.5)            # fixed, not estimated; fixed() also works
+tcl <- 1.5; label("Clearance (L/h)")   # label shown in the output
 ```
 
-### Random Effects (Diagonal)
+A label is written with `label()` on its own line (or after a `;`) following the parameter; `c(1.5, label = "...")` is a syntax error. A comment after the parameter (`tcl <- 1.5 # Clearance`) also becomes its label, but only when the source of the model function is kept, as it is in an interactive session; with `Rscript` the comment is lost. Residual error parameters get a lower bound of 0 automatically.
 
-```r
-# Single random effect
-eta.cl ~ 0.1           # Variance = 0.1
-eta.cl ~ 0.1^2         # Variance = 0.01
-eta.cl ~ c(0.1)        # Variance = 0.1
+### Between-Subject Variability
 
-# With bounds
-eta.cl ~ c(0, 0.1, 1)  # lower, init, upper
+``` r
+eta.cl ~ 0.1               # variance 0.1 (SD 0.316)
+eta.cl ~ 0.3^2             # variance written as SD squared
+eta.cl ~ fix(0.1)          # fixed variance
 
-# Fixed variance
-eta.cl ~ fix(0.1)
-```
-
-### Random Effects (Block Structure)
-
-```r
-# 2x2 block (CL and V correlated)
-eta.cl + eta.v ~ c(0.1,           # var(eta.cl)
-                   0.01, 0.05)    # cov(eta.cl, eta.v), var(eta.v)
-
-# 3x3 block
-eta.cl + eta.v + eta.ka ~ c(
-  0.09,              # var(eta.cl)
-  0.01, 0.04,        # cov(eta.cl, eta.v), var(eta.v)
-  0.005, 0.01, 0.16  # cov(eta.cl, eta.ka), cov(eta.v, eta.ka), var(eta.ka)
-)
-
-# Same diagonal block (equal variances)
-eta.cl + eta.v ~ c(0.1)  # Both have variance 0.1
-
-# Block with some fixed elements
+# Correlated block, lower triangle by rows
 eta.cl + eta.v ~ c(0.1,
-                   fix(0), 0.05)  # Zero covariance
+                   0.02, 0.05)
+eta.cl + eta.v + eta.ka ~ c(0.09,
+                            0.01, 0.04,
+                            0.005, 0.01, 0.16)
+
+# The same block given as SDs and a correlation
+eta.cl + eta.v ~ cor(sd(0.3,
+                        0.5, 0.25))   # SD(eta.cl), corr, SD(eta.v)
+
+eta.cl + eta.v ~ fix(0.1, 0.02, 0.05) # whole block fixed
 ```
 
-### Residual Error
+The values are variances, not standard deviations: for a log-normal parameter with a CV of 30%, the variance is log(1 + 0.3²) = 0.086. A block needs every element of its lower triangle, so `eta.cl + eta.v ~ c(0.1)` is an error. Etas cannot have bounds. A zero off-diagonal element (`c(0.1, 0, 0.05)`) makes the two etas independent; `fix()` around an element inside `c()` does not fix that element, so fix the whole block instead.
 
-```r
-# Additive error
-add.sd <- 5
+### Inter-Occasion Variability
 
-# Proportional error
-prop.sd <- 0.2
-
-# Combined (used in model block)
-# Cp ~ add(add.sd) + prop(prop.sd)
-
-# Multiple error terms
-add.sd1 <- 5
-add.sd2 <- 2
-# Use in model: DV ~ add(add.sd1) or DV ~ add(add.sd2)
+``` r
+iov.cl ~ 0.05 | occ        # one eta per level of the data column occ
 ```
 
-## model() Block Syntax {#sec-model-syntax}
+The eta varies between the occasions given by the `occ` column of the data and is used in `model()` like any other eta (@sec-syntax-iov).
+
+## The `model()` Block {#sec-model-syntax}
 
 ### Individual Parameters
 
-```r
-# Exponential (log-normal)
-CL <- exp(tCL + eta.cl)
-
-# Linear
-V <- tV + eta.v
-
-# Logit
-p <- plogis(logit_p + eta.p)  # Bounded 0-1
-
-# With covariate effects
-CL <- exp(tCL + beta_WT * log(WT/70) + eta.cl)
-
-# Conditional parameters
-CL <- ifelse(SEX == 1,
-             exp(tCL_female + eta.cl),
-             exp(tCL_male + eta.cl))
+``` r
+cl <- exp(tcl + eta.cl)                         # log-normal
+v <- tv + eta.v                                 # normal (additive)
+f1 <- expit(logitf + eta.f)                     # bounded in (0, 1)
+f1 <- expit(logitf + eta.f, 0.2, 0.9)           # bounded in (0.2, 0.9)
+cl <- exp(tcl + e_wt_cl * log(WT / 70) + eta.cl) # with a covariate
 ```
 
-### Differential Equations
+Writing the parameter as `exp(theta + eta)`, with the eta added to a single theta, lets nlmixr2 *mu-reference* it, which SAEM needs and which speeds up FOCEi (@sec-model-block). `plogis()` is accepted as a synonym of `expit()` in a `model()` block, and `logit()`, `probit()` and `probitInv()` take the same optional range arguments as `expit()`.
 
-```r
-# First-order ODE
-d/dt(depot) = -ka * depot
+### Differential Equations and Compartments
 
-# Multiple compartments
-d/dt(central) = ka * depot - (CL/V) * central - Q/V * central + Q/V2 * peripheral
-d/dt(peripheral) = Q/V * central - Q/V2 * peripheral
-
-# With production term
-d/dt(response) = kin - kout * response
-
-# Michaelis-Menten
-d/dt(central) = -Vmax * central / (Km + central)
-
-# Dosing compartment
-d/dt(depot) = -ka * depot
-d/dt(central) = ka * depot - CL/V * central
+``` r
+d/dt(depot) <- -ka * depot
+d/dt(central) <- ka * depot - cl / v * central - q / v * central + q / vp * periph
+d/dt(periph) <- q / v * central - q / vp * periph
 ```
+
+Each `d/dt(name)` defines a state (a compartment). Compartments are numbered in the order they first appear, which is the order `cmt = 1, 2, ...` refers to in the data; `cmt(name)` before the equations fixes a compartment's position, for example to put `central` first (@sec-compartment-mapping). An assignment such as `depot <- -ka * depot` without `d/dt()` is an ordinary variable, not a differential equation. Variables are case-sensitive.
+
+### Analytical Solutions
+
+``` r
+cl <- exp(tcl + eta.cl)
+v <- exp(tv + eta.v)
+ka <- exp(tka + eta.ka)
+cp <- linCmt()             # one-compartment model with first-order absorption
+cp ~ add(add.sd)
+```
+
+`linCmt()` uses the closed-form solution of the 1-, 2- or 3-compartment linear model. It infers the structure from the parameter names (`cl`, `v`, `ka`, `q`, `vp`, and their accepted alternatives), so the names matter (@sec-lincmt).
 
 ### Initial Conditions
 
-```r
-# Default: all compartments start at 0
-
-# Specify non-zero initial condition
-depot(0) = 0
-central(0) = DOSE  # If dosing into central directly
-
-# Initial condition from parameter
-response(0) = BASE
-
-# Steady-state initial condition
-response(0) = kin / kout
+``` r
+response(0) <- base        # state starts at base instead of 0
+response(0) <- kin / kout  # or at its steady state
 ```
 
-### Lag Times
+States start at 0 unless an initial condition is given. A turnover model whose response should start at baseline needs one.
 
-```r
-# Absorption lag time
-alag(depot) = ALAG
+### Dosing Properties
 
-# Multiple compartments
-alag(depot) = lag_time
-alag(central) = 0
+``` r
+alag(depot) <- tlag        # absorption lag time; lag(depot) also works
+f(depot) <- fdepot         # bioavailability
+rate(central) <- r0        # modelled infusion rate, used when RATE = -1 in the data
+dur(central) <- d0         # modelled infusion duration, used when RATE = -2
 ```
 
-### Bioavailability
+`rate()` and `dur()` are only used for dose records that ask for them: a dose with `RATE = -1` takes its rate from `rate()`, and one with `RATE = -2` takes its duration from `dur()` (@sec-modelled-characteristics). `mtime(t1) <- value` adds a modelled event time, for example for a change point.
 
-```r
-# Relative bioavailability
-f(depot) = F1
+### Conditional Statements
 
-# Conditional bioavailability
-f(depot) = ifelse(FORMULATION == 1, F1, F2)
+``` r
+cl <- ifelse(SEX == 1, cl_f, cl_m)
+
+if (CRCL < 30) {
+  frenal <- 0.4
+} else if (CRCL < 60) {
+  frenal <- 0.7
+} else {
+  frenal <- 1
+}
 ```
 
-### Duration
+Values must be numbers: `ifelse()` cannot return strings. In an estimated model, logical expressions can also be used as numbers, as in `cl <- tcl * (1 + e_sex * (SEX == 1))` (@sec-syntax-conditionals).
 
-```r
-# Infusion duration (hours)
-dur(central) = DURATION
+### Covariates
 
-# Rate-based infusion
-rate(central) = -1  # Use AMT/rate from dataset
+``` r
+cl <- tcl * (WT / 70)^0.75                       # allometric (power) model
+cl <- tcl * (WT / 70)^e_wt_cl                    # estimated exponent
+cl <- tcl * (1 + e_age_cl * (AGE - 50))          # linear
+cl <- tcl * exp(e_sex_cl * SEXF)                 # binary, SEXF = 0 or 1
+cl <- tcl * exp(e_r1 * (RACE == 1) + e_r2 * (RACE == 2))  # categorical
 ```
 
-### Observation Models
-
-```r
-# Additive error
-Cp ~ add(add.sd)
-
-# Proportional error
-Cp ~ prop(prop.sd)
-
-# Combined error
-Cp ~ add(add.sd) + prop(prop.sd)
-
-# Log-normal (proportional on log scale)
-Cp ~ propT(prop.sd)  # T = transformed
-
-# Different errors for different DVIDs
-Cp ~ add(add.sd)
-Response ~ prop(prop.sd)
-
-# Custom likelihood
-Cp ~ dnorm(Cp_pred, sd = sigma)
-```
-
-### Special Observation Models
-
-```r
-# Categorical/count data
-
-# Binary (logistic regression)
-p <- plogis(logit_p + eta.p)
-DV ~ dbinom(1, p)
-
-# Poisson
-lambda <- exp(log_lambda + eta.lambda)
-DV ~ dpois(lambda)
-
-# Negative binomial
-mu <- exp(log_mu + eta.mu)
-size <- exp(log_size)
-DV ~ dnbinom(mu, size)
-
-# Ordered categorical
-logit1 <- theta1 + eta
-logit2 <- theta2 + eta
-logit3 <- theta3 + eta
-
-p1 <- plogis(logit1)
-p2 <- plogis(logit2) - plogis(logit1)
-p3 <- plogis(logit3) - plogis(logit2)
-p4 <- 1 - plogis(logit3)
-
-DV ~ dcat(c(p1, p2, p3, p4))
-```
-
-## rxode2-Specific Syntax {#sec-reference-rxode2-syntax}
-
-### Model Definition
-
-```r
-# Method 1: Using rxode2()
-mod <- rxode2({
-  # Model equations
-})
-
-# Method 2: String
-mod <- rxode2("
-  # Model equations
-")
-
-# Method 3: From file
-mod <- rxode2(filename = "model.txt")
-```
-
-### Parameter Types
-
-```r
-# In rxode2 model:
-
-# Parameters (from params argument)
-CL = 10
-V = 50
-
-# Covariates (from covariates or events)
-WT = 70
-AGE = 50
-
-# Calculated
-ke = CL / V
-
-# Time-varying covariate
-COV = tvCOV  # Interpolated from dataset
-```
-
-### Compartment Notation
-
-```r
-# Differential equation notation
-d/dt(depot) = -ka * depot
-d/dt(central) = ka * depot - ke * central
-
-# Equivalent compact notation
-depot = -ka * depot
-central = ka * depot - ke * central  # ONLY if using compact notation consistently
-```
-
-## Mathematical Operators {#sec-operators}
-
-### Arithmetic Operators
-
-```r
-# Basic
-a + b      # Addition
-a - b      # Subtraction
-a * b      # Multiplication
-a / b      # Division
-a ^ b      # Exponentiation
-a %% b     # Modulo
-
-# Precedence (high to low)
-# 1. ^
-# 2. * /
-# 3. + -
-```
-
-### Comparison Operators
-
-```r
-a == b     # Equal
-a != b     # Not equal
-a < b      # Less than
-a <= b     # Less than or equal
-a > b      # Greater than
-a >= b     # Greater than or equal
-```
-
-### Logical Operators
-
-```r
-a & b      # AND
-a | b      # OR
-!a         # NOT
-```
-
-### Special Operators
-
-```r
-# Conditional
-ifelse(condition, value_if_true, value_if_false)
-
-# Example
-CL <- ifelse(SEX == 1, CL_female, CL_male)
-
-# Nested ifelse
-dose_level <- ifelse(DOSE < 100, "low",
-                     ifelse(DOSE < 500, "medium", "high"))
-```
-
-## Mathematical Functions {#sec-math-functions}
-
-### Common Functions
-
-```r
-# Exponential and logarithmic
-exp(x)         # e^x
-log(x)         # Natural log
-log10(x)       # Base-10 log
-log2(x)        # Base-2 log
-expm1(x)       # exp(x) - 1 (accurate for small x)
-log1p(x)       # log(1 + x) (accurate for small x)
-
-# Trigonometric
-sin(x)
-cos(x)
-tan(x)
-asin(x)
-acos(x)
-atan(x)
-atan2(y, x)    # atan(y/x) with correct quadrant
-
-# Hyperbolic
-sinh(x)
-cosh(x)
-tanh(x)
-
-# Power and roots
-sqrt(x)        # Square root
-abs(x)         # Absolute value
-sign(x)        # Sign (-1, 0, 1)
-
-# Rounding
-floor(x)       # Round down
-ceiling(x)     # Round up
-round(x, n)    # Round to n decimals
-trunc(x)       # Truncate to integer
-
-# Min/max
-min(x, y)
-max(x, y)
-pmin(x, y)     # Element-wise minimum
-pmax(x, y)     # Element-wise maximum
-```
-
-### Statistical Functions
-
-```r
-# Distribution functions
-pnorm(q)           # Normal CDF
-qnorm(p)           # Normal quantile
-dnorm(x)           # Normal density
-
-# Other distributions
-plogis(q)          # Logistic CDF (inverse logit)
-qlogis(p)          # Logit
-pgamma(q, shape, scale)
-pbeta(q, shape1, shape2)
-
-# Random number generation (simulation only)
-rnorm(mean, sd)
-runif(min, max)
-rexp(rate)
-```
-
-### Special Functions
-
-```r
-# Gamma function
-gamma(x)
-lgamma(x)      # log(gamma(x))
-
-# Factorial
-factorial(n)   # n!
-```
-
-## Covariate Effects {#sec-covariate-effects}
-
-### Common Covariate Formulations
-
-```r
-# Power model (allometric scaling)
-CL <- tCL * (WT / 70)^0.75
-V <- tV * (WT / 70)^1
-
-# Linear
-CL <- tCL * (1 + beta * (WT - 70))
-
-# Exponential
-CL <- tCL * exp(beta * (WT - 70))
-
-# Categorical (reference coding)
-CL <- tCL * exp(beta_SEX * SEX)  # SEX: 0=male, 1=female
-
-# Categorical (multiple levels)
-CL <- tCL * exp(beta_RACE1 * (RACE == 1) +
-                beta_RACE2 * (RACE == 2))
-
-# Multiple covariates
-CL <- tCL * (WT/70)^0.75 * (CRCL/100)^beta_CRCL * exp(beta_SEX * SEX)
-```
-
-## Time-Varying Covariates {#sec-time-varying}
-
-### Constant Covariates
-
-```r
-# Set once per individual
-WT = 70
-AGE = 50
-
-# Used throughout simulation
-CL <- tCL * (WT / 70)^0.75
-```
-
-### Time-Varying Covariates
-
-```r
-# From dataset with interpolation
-# Dataset has columns: ID, TIME, COV
-# Specify in rxSolve:
-# covsInterpolation = "linear"  # Linear interpolation
-# covsInterpolation = "locf"    # Last observation carried forward
-# covsInterpolation = "nocb"    # Next observation carried backward
-
-# In model, use directly:
-effect <- Emax * COV / (EC50 + COV)
-```
-
-## Advanced Model Features {#sec-reference-advanced-features}
-
-### Stiff ODE Solver Control
-
-```r
-# In control object
-control <- list(
-  atol = 1e-8,      # Absolute tolerance
-  rtol = 1e-6,      # Relative tolerance
-  method = "liblsoda",  # Solver method
-  hmin = 0,         # Minimum step size
-  hmax = Inf        # Maximum step size
-)
-
-# Use in rxSolve
-sim <- rxSolve(mod, events, params,
-               atol = 1e-8, rtol = 1e-6)
-```
+Any variable used in `model()` that is neither defined in the model nor a parameter in `ini()` is read from the data, so covariates need no declaration. Time-varying covariates are interpolated between records by `covsInterpolation` in `rxSolve()` or `rxControl()`: `"locf"` (the default, last value carried forward), `"nocb"`, `"linear"` or `"midpoint"` (@sec-syntax-covariates).
 
 ### Transit Compartments
 
-```r
-# Transit compartment model
-MTT <- exp(lMTT)
-ktr <- (N + 1) / MTT
-
-d/dt(transit1) = -ktr * transit1
-d/dt(transit2) = ktr * transit1 - ktr * transit2
-d/dt(transit3) = ktr * transit2 - ktr * transit3
-d/dt(central) = ktr * transit3 - ke * central
-
-transit1(0) = DOSE
+``` r
+d/dt(depot) <- transit(ntr, mtt, bio) - ka * depot
 ```
 
-### Odeint (Analytical Solutions)
+`transit(n, mtt, bio)` is the analytical input of a chain of `n` transit compartments with mean transit time `mtt` and bioavailability `bio`, driven by the doses into `depot`. It needs no explicit compartments, and `n` can be estimated.
 
-```r
-# Not directly in nlmixr2, but concept:
-# Some ODEs have analytical solutions
+## Residual Error Models {#sec-reference-residual}
 
-# One-compartment, first-order absorption
-# C(t) = (F * D * ka)/(V * (ka - ke)) * (exp(-ke*t) - exp(-ka*t))
+| Form | Syntax | Variance or likelihood |
+|:-----------------|:-----------------------------|:-----------------------|
+| Additive | `cp ~ add(add.sd)` | add.sd² |
+| Proportional | `cp ~ prop(prop.sd)` | (prop.sd · f)² |
+| Power | `cp ~ pow(pow.sd, exponent)` | (pow.sd · f\^exponent)² |
+| Combined | `cp ~ add(add.sd) + prop(prop.sd)` | add.sd² + (prop.sd · f)² (`combined2`, the default) |
+| Combined, SDs added | `... + combined1()` | (add.sd + prop.sd · f)² |
+| Log-normal | `cp ~ lnorm(lnorm.sd)` | log(y) normal with SD lnorm.sd |
+| Box-Cox | `cp ~ boxCox(lambda) + add(add.sd)` | Box-Cox-transformed y normal |
+| Yeo-Johnson | `cp ~ yeoJohnson(lambda) + add(add.sd)` | Yeo-Johnson-transformed y normal |
+| Logit-normal | `cp ~ logitNorm(sd, low, high)` | logit-transformed y normal on (low, high) |
+| Probit-normal | `cp ~ probitNorm(sd, low, high)` | probit-transformed y normal on (low, high) |
+| Student's t | `cp ~ add(add.sd) + dt(df)` | t distribution instead of normal |
+| Cauchy | `cp ~ add(add.sd) + dcauchy()` | Cauchy distribution instead of normal |
 
-# Can implement directly instead of ODE:
-Cp = (F * DOSE * ka) / (V * (ka - ke)) *
-     (exp(-ke * t) - exp(-ka * t))
+: Residual error models. f is the model prediction.
+
+The default for combined error, `combined2`, can be changed for a fit with `addProp = "combined1"` in the estimation control. A transformation can be combined with the other terms, for example `lnorm(NA) + prop(prop.sd)` for proportional error on the log scale. `propT()` and `powT()` make the proportional or power term use the transformed prediction, which only differs from `prop()` and `pow()` when a transformation is present; `propT()` is not the log-normal model.
+
+With several endpoints, each gets its own line, and each line needs its own parameters:
+
+``` r
+cp ~ prop(prop.sd)
+effect ~ add(pd.sd)
 ```
 
-## Event Table Syntax {#sec-event-table}
+The endpoint is matched to the data by its name in the `CMT` column or by `DVID` (@sec-compartment-mapping). `cp ~ add(add.sd) | central` attaches the endpoint to a named compartment instead.
 
-### Basic Events
+## Discrete and Other Likelihoods {#sec-reference-likelihoods}
 
-```r
+``` r
+resp ~ dbinom(1, p)                    # binary; dbinom(n, p) for n trials
+count ~ dpois(lambda)                  # Poisson
+count ~ dnbinomMu(size, mu)            # negative binomial with mean mu
+count ~ dnbinom(size, prob)            # negative binomial, size and probability
+score ~ c(p1, p2, p3)                  # categories 1 to 4: P(DV = 1) = p1, ...,
+                                       #   P(DV = 4) = 1 - p1 - p2 - p3
+score ~ c(p0 = 0, p1 = 1, 2)           # categories 0, 1, 2 with their DV values given
+ll(resp) ~ DV * log(p) + (1 - DV) * log(1 - p)   # any log-likelihood
+```
+
+The other discrete and continuous distributions with this syntax are `dbeta`, `dchisq`, `dexp`, `dunif`, `dweibull`, `dgamma` and `dgeom`. There is no `dcat()`; categorical endpoints use the `c()` form. Time-to-event models are written with `ll()`; the development versions of rxode2 and nlmixr2est also have a native `event ~ tte(hazard)` endpoint (@sec-tte-native). `ll()` gives the log-likelihood of each observation directly and is the most general form; discrete and custom likelihoods are usually fitted with `est = "laplace"` or `est = "agq"`. @sec-categorical-count-data and @sec-tte cover these models.
+
+## Operators {#sec-operators}
+
+| Operator          | Meaning    |
+|:------------------|:-----------|
+| `+ - * /`         | Arithmetic |
+| `^` or `**`       | Power      |
+| `%%`              | Modulo     |
+| `== != < <= > >=` | Comparison |
+
+: Operators. Precedence is as in R.
+
+The logical operators are `&` and `&&` (and), `|` and `||` (or), and `!` (not). Comparisons and logical expressions give 1 or 0, so they can be used in arithmetic.
+
+## Functions {#sec-math-functions}
+
+| Group | Functions |
+|:-----------------|:----------------------------------------------------|
+| Exponential and logarithm | `exp`, `log`, `log10`, `log2`, `expm1`, `log1p`, `log1pexp`, `sqrt` |
+| Trigonometric and hyperbolic | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sinpi`, `cospi`, `tanpi` |
+| Rounding and sign | `abs`, `sign`, `floor`, `ceil`, `ceiling`, `round`, `trunc` |
+| Several arguments | `min(...)`, `max(...)`, `sum(...)`, `prod(...)` |
+| Logit and probit | `logit`, `expit`, `probit`, `probitInv`, each with optional `low` and `high` arguments |
+| Gamma and beta | `gamma`, `lgamma`, `digamma`, `trigamma`, `beta`, `lbeta`, `factorial`, `lfactorial` |
+| Normal distribution | `dnorm`, `pnorm`, `qnorm` (with `mean` and `sd`), `phi` |
+| Other distribution functions | `gammap` and `gammaq` (regularised incomplete gamma, i.e. the gamma CDF), `gammapInv`, `ibeta` (the beta CDF), `ibetaInv`, `studentTCdf`, `studentTInv`, `studentTDen` |
+| Bessel functions | `bessel_i`, `bessel_j`, `bessel_k`, `bessel_y` |
+| Missing values | `is.na`, `is.nan`, `is.infinite` |
+
+: Functions available in models.
+
+Functions are scalar: `min()` and `max()` take several arguments, and there is no `pmin()` or `pmax()`. `round()` takes no `digits` argument. Most of R's `d*`, `p*` and `q*` functions—`plogis()` apart—are not available; use the functions in the table (for example `gammap(shape, rate * x)` for `pgamma(x, shape, rate)`) or write the formula. User-defined functions can be added with `rxFun()` (@sec-rxode2-advanced).
+
+### Dosing History and Time Functions
+
+| Function | Value |
+|:-------------------|:---------------------------------------------------|
+| `time` or `t` | Current time |
+| `tad()`, `tad(cmt)` | Time after the last dose (into `cmt`); `NA` before the first dose. `tad0()` gives 0 instead |
+| `tafd()`, `tafd(cmt)` | Time after the first dose; `tafd0()` gives 0 before it |
+| `tlast()`, `tfirst()` | Time of the last or first dose |
+| `dosenum()` | Number of doses so far |
+| `podo` | Amount of the last dose |
+| `lag(x, n)`, `lead(x, n)`, `diff(x, n)` | Value of a data column at an earlier or later record, or its change |
+| `first(x)`, `last(x)` | First or last value of a data column for the subject |
+
+: Time and dosing-history functions.
+
+### Random Numbers
+
+`rxnorm()`, `rxunif()`, `rxexp()`, `rxgamma()`, `rxbeta()`, `rxpois()`, `rxbinom()`, `rxt()`, `rxchisq()`, `rxcauchy()`, `rxgeom()` and `rxweibull()` draw a new value at each evaluation; the R names (`rnorm()`, `runif()` and so on) are accepted as synonyms. The `ri*` versions (`rinorm()`, `riunif()`, ...) draw one value per subject. They are for simulation; @sec-rxode2-advanced explains how they behave with the solver.
+
+## Reserved Names {#sec-reserved-names}
+
+These names cannot be assigned in a model:
+
+- Time and dosing: `time`, `t`, `tlast`, `newind`.
+- Data items: `id`, `evid`, `cmt`, `dvid`, `amt`, `rate`, `dur`, `ii`, `addl`, `ss`. `id` can only be compared with a value (`id == "5"`).
+- Constants: `M_E`, `M_PI`, `M_LN2`, `M_SQRT2` and the other `M_*` constants of the C math library, plus `pi`, `NA`, `NaN` and `Inf`.
+- Internal flags: `rxFlag`, `rxSsAdvance`.
+
+Parameters should also not reuse the names of functions such as `exp` or `lag`, or of the data columns that nlmixr2 reads, such as `DV`.
+
+## Event Tables {#sec-event-table}
+
+``` r
 library(rxode2)
 
-# Create event table
-ev <- et()
-
-# Add dose
-ev <- ev |> et(amt = 100, time = 0, cmt = 1)
-
-# Multiple doses
-ev <- ev |> et(amt = 100, ii = 24, addl = 6)  # 7 doses total
-
-# Observations
-ev <- ev |> et(seq(0, 168, by = 1))  # Every hour for 1 week
-
-# Infusions
-ev <- ev |> et(amt = 1000, rate = 100, cmt = 1)  # 10-hour infusion
-```
-
-### Advanced Event Features
-
-```r
-# Multiple dose groups
+ev <- et(amt = 100)                               # one dose at time 0
+ev <- et(amt = 100, ii = 24, addl = 6)            # 7 doses every 24 h
+ev <- et(amt = 100, ii = 24, ss = 1)              # dose at steady state
+ev <- et(amt = 1000, rate = 100, cmt = "central") # 10-hour infusion
 ev <- et(amt = 100, ii = 24, addl = 6) |>
-      et(seq(0, 168, by = 1))
+  et(seq(0, 168, by = 1))                         # add observation times
+ev <- et(amt = 100) |> et(id = 1:20)              # 20 subjects
 
-# SS dosing (steady state)
-ev <- et(amt = 100, ii = 24, ss = 1)
-
-# Combining event tables
-ev1 <- et(amt = 100, time = 0)
-ev2 <- et(amt = 200, time = 24)
-ev_combined <- ev1 |> et(ev2)
-
-# Reset events (turn compartment off)
-ev <- et(amt = 100, time = 0, cmt = 1) |>
-      et(amt = 0, time = 12, evid = 2, cmt = 1)  # Reset depot at t=12
+etRbind(et(amt = 100, time = 0), et(amt = 200, time = 24))  # keep both times
+etSeq(et(amt = 100), et(amt = 200))   # second table after the first ends
 ```
 
-## Example: Complete Model
+Combining tables with `c()` or `et(ev1, ev2)` sequences them like `etSeq()`, shifting the second; use `etRbind()` (or `rbind()`) to merge them at their own times.
 
-```r
-# Two-compartment PK with indirect PD
+| EVID | Meaning |
+|:------------|:----------------------------------------------------------|
+| 0 | Observation |
+| 1 | Dose |
+| 2 | Other event: the model is evaluated, nothing is dosed or observed (for example a covariate change) |
+| 3 | Reset: all compartments are set back to their initial state |
+| 4 | Reset and then dose |
+| 5 | Replace the compartment amount with `amt` |
+| 6 | Multiply the compartment amount by `amt` |
+| 7 | Phantom dose that drives `transit()` and the dosing-history functions without entering a compartment |
+
+: EVID values.
+
+@sec-event-tables describes event tables and @sec-evid the data format nlmixr2 reads.
+
+## Example: Two-Compartment PK with Indirect-Response PD
+
+``` r
 pk_pd_model <- function() {
   ini({
-    # PK parameters
-    lka <- log(0.5)
-    lcl <- log(10)
-    lvc <- log(50)
-    lq <- log(5)
-    lvp <- log(100)
-
-    # PD parameters
-    baseline <- 100
-    imax <- 0.9
-    ic50 <- 500
-    kout <- 0.1
-
-    # Covariate effects
-    beta_wt_cl <- 0.75
-    beta_crcl_cl <- 0.6
-
-    # BSV
+    tka <- log(0.5); label("Absorption rate constant (1/h)")
+    tcl <- log(10); label("Clearance (L/h)")
+    tvc <- log(50); label("Central volume (L)")
+    tq <- log(5); label("Intercompartmental clearance (L/h)")
+    tvp <- log(100); label("Peripheral volume (L)")
+    e_wt_cl <- 0.75; label("Weight exponent on CL")
+    e_crcl_cl <- 0.6; label("CrCL exponent on CL")
+    tbase <- log(100); label("Baseline response")
+    logitimax <- 2; label("Maximum inhibition (logit)")
+    tic50 <- log(0.5); label("IC50 (mg/L)")
+    tkout <- log(0.1); label("Response turnover rate (1/h)")
     eta.ka ~ 0.3
-    eta.cl ~ 0.2
-    eta.vc ~ 0.1
-    eta.baseline ~ 100
-
-    # Residual error
-    prop.sd.pk <- 0.2
-    add.sd.pk <- 10
-    add.sd.pd <- 5
+    eta.cl + eta.vc ~ c(0.2,
+                        0.05, 0.1)
+    eta.base ~ 0.05
+    prop.sd <- 0.2
+    add.sd <- 0.05
+    pd.sd <- 5
   })
-
   model({
-    # Individual PK parameters
-    ka <- exp(lka + eta.ka)
-    CL <- exp(lcl) * (WT/70)^beta_wt_cl * (CRCL/100)^beta_crcl_cl * exp(eta.cl)
-    Vc <- exp(lvc + eta.vc)
-    Q <- exp(lq)
-    Vp <- exp(lvp)
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl) * (WT / 70)^e_wt_cl * (CRCL / 100)^e_crcl_cl
+    vc <- exp(tvc + eta.vc)
+    q <- exp(tq)
+    vp <- exp(tvp)
+    base <- exp(tbase + eta.base)
+    imax <- expit(logitimax)
+    ic50 <- exp(tic50)
+    kout <- exp(tkout)
+    kin <- base * kout
 
-    # PK ODEs
-    d/dt(depot) = -ka * depot
-    d/dt(central) = ka * depot - (CL/Vc) * central - (Q/Vc) * central + (Q/Vp) * peripheral
-    d/dt(peripheral) = (Q/Vc) * central - (Q/Vp) * peripheral
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / vc * central - q / vc * central +
+      q / vp * periph
+    d/dt(periph) <- q / vc * central - q / vp * periph
+    cp <- central / vc
 
-    # PK observation
-    Cp = central / Vc
+    response(0) <- base
+    d/dt(response) <- kin * (1 - imax * cp / (ic50 + cp)) - kout * response
 
-    # PD model
-    BASE <- baseline + eta.baseline
-    kin <- kout * BASE
-
-    # Drug effect
-    inhibition <- imax * Cp / (ic50 + Cp)
-
-    # PD ODE
-    d/dt(response) = kin * (1 - inhibition) - kout * response
-    response(0) = BASE
-
-    # Observations
-    Cp ~ prop(prop.sd.pk) + add(add.sd.pk)
-    response ~ add(add.sd.pd)
+    cp ~ add(add.sd) + prop(prop.sd)
+    response ~ add(pd.sd)
   })
 }
 
-# Fit model
-fit <- nlmixr(pk_pd_model, data, est = "focei")
+fit <- nlmixr2(pk_pd_model, data, est = "focei")
 ```
 
-## Common Pitfalls and Tips {#sec-pitfalls}
+The data need `WT` and `CRCL` columns, doses into `depot`, and observations with `CMT` set to `cp` or `response` (or `DVID` 1 and 2) to say which endpoint each one belongs to.
 
-### Parameter Naming
+## Common Mistakes {#sec-pitfalls}
 
-```r
-# ❌ Don't use reserved words
-time <- log(5)    # 'time' is reserved
-cmt <- log(2)     # 'cmt' is reserved
+| Mistake | Correction |
+|:-------------------------------|:---------------------------------------|
+| Standard deviation given for an eta (`eta.cl ~ 0.3` meant as CV 30%) | Give the variance: `eta.cl ~ 0.09` (or `0.3^2`) |
+| Variance given for a residual error parameter (`prop.sd <- 0.09` meant as 30%, or a NONMEM `$SIGMA` copied as is) | Residual error parameters are standard deviations, unlike etas: `prop.sd <- 0.3` (or `sqrt(0.09)`) |
+| `tcl <- c(1.5, label = "CL")` | `tcl <- 1.5; label("CL")` |
+| A reserved name as a parameter (`time`, `cmt`, `amt`, `rate`) | Rename it (`ttime`, `tcmt`) |
+| A state used without its `d/dt()` (a typo such as `center` for `central`) | rxode2 treats the unknown name as a covariate to be read from the data; check `rxode2(model)$params` for unexpected names |
+| Turnover model without an initial condition | Add `response(0) <- base` |
+| `pmin()`, `pmax()`, `round(x, 2)`, `pgamma()` in a model | Use `min()`, `max()`, `round(x)`, `gammap()` |
+| `cp ~ propT(prop.sd)` for log-normal error | `cp ~ lnorm(lnorm.sd)` |
+| `ifelse(x, "a", "b")` | Return numbers |
+| Combining event tables with `c()` when both should keep their times | `etRbind()` |
 
-# ✓ Use descriptive names
-ttime <- log(5)
-tcmt <- log(2)
-```
+: Common syntax mistakes.
 
-### Compartment Indexing
-
-```r
-# ❌ Inconsistent compartment references
-d/dt(depot) = -ka * depot
-Cp = center / V  # Typo: should be 'depot' or 'central'
-
-# ✓ Consistent naming
-d/dt(depot) = -ka * depot
-d/dt(central) = ka * depot - ke * central
-Cp = central / V
-```
-
-### Variance vs SD
-
-```r
-# In ini() block, specify VARIANCE not SD
-eta.cl ~ 0.1      # ✓ Variance = 0.1 (SD = 0.316)
-eta.cl ~ 0.316    # ❌ Don't specify SD directly
-
-# For %CV to variance:
-# CV = 30% → variance = log(1 + (0.30)^2) = 0.0862
-```
-
-### Initial Conditions
-
-```r
-# ✓ Specify initial conditions when needed
-response(0) = baseline
-
-# ❌ Forgetting IC for indirect response
-# Will start at 0, not baseline!
-```
-
-## Summary Tables {#sec-summary-tables}
-
-### Supported ODE Solvers
-
-| Solver | Speed | Stiffness | Recommended For |
-|--------|-------|-----------|-----------------|
-| liblsoda | Fast | Auto-detect | Most models |
-| lsoda | Medium | Auto-detect | Complex models |
-| dop853 | Fast | Non-stiff | Simple PK |
-| vode | Slow | Stiff | Very stiff systems |
-
-### Error Models
-
-| Model | Syntax | Interpretation |
-|-------|--------|----------------|
-| Additive | `add(sd)` | Y ~ N(f, sd²) |
-| Proportional | `prop(sd)` | Y ~ N(f, (f×sd)²) |
-| Combined | `add(sd1) + prop(sd2)` | Y ~ N(f, sd1² + (f×sd2)²) |
-| Log-normal | `propT(sd)` | log(Y) ~ N(log(f), sd²) |
-
-### Common Distribution Functions
-
-| Distribution | PDF | CDF | Quantile | Random |
-|--------------|-----|-----|----------|--------|
-| Normal | dnorm | pnorm | qnorm | rnorm |
-| Logistic | dlogis | plogis | qlogis | rlogis |
-| Gamma | dgamma | pgamma | qgamma | rgamma |
-| Beta | dbeta | pbeta | qbeta | rbeta |
-| Poisson | dpois | ppois | qpois | rpois |
-
-## Quick Reference Card {#sec-quick-reference}
-
-```r
-# Minimal working example
-my_model <- function() {
-  ini({
-    # Fixed effects
-    theta <- value
-
-    # Random effects
-    eta.param ~ variance
-
-    # Residual error
-    add.sd <- value
-  })
-
-  model({
-    # Individual parameter
-    param <- exp(theta + eta.param)
-
-    # ODE
-    d/dt(compartment) = rate_in - rate_out
-
-    # Observation
-    DV = compartment
-    DV ~ add(add.sd)
-  })
-}
-```
-
-For additional details, see the full nlmixr2 documentation at https://nlmixr2.org
+The rxode2 parser reports the line and position of a syntax error with a caret under the offending token; @sec-syntax-errors and @sec-specification-errors list more errors and their messages.

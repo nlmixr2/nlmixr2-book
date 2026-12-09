@@ -1,856 +1,231 @@
 # Troubleshooting and FAQ {#sec-faq-troubleshooting}
 
-This appendix addresses common problems, error messages, and frequently asked questions about rxode2 and nlmixr2.
-
-## Installation and Setup Issues {#sec-install-issues}
-
-### Q: Package installation fails with compilation errors
-
-**Problem**: Error messages about missing compilers or libraries
-
-**Solutions**:
-
-**Windows**:
-```r
-# Install Rtools from https://cran.r-project.org/bin/windows/Rtools/
-# Then verify:
-Sys.which("make")
-
-# If empty, add Rtools to PATH and restart R
-```
-
-**macOS**:
-```bash
-# Install Xcode Command Line Tools
-xcode-select --install
-
-# Install gfortran from https://mac.r-project.org/tools/
-```
-
-**Linux (Ubuntu/Debian)**:
-```bash
-sudo apt install build-essential gfortran r-base-dev \
-  libcurl4-openssl-dev libssl-dev libxml2-dev
-```
-
-### Q: nlmixr2 loads but crashes on first use
-
-**Problem**: R crashes or freezes when running `nlmixr()`
-
-**Solutions**:
-
-```r
-# 1. Update all packages
-update.packages(ask = FALSE)
-
-# 2. Reinstall from source
-remove.packages(c("rxode2", "nlmixr2"))
-install.packages(c("rxode2", "nlmixr2"), type = "source")
-
-# 3. Check for conflicts
-conflicts(package:nlmixr2)
-
-# 4. Start fresh R session
-# .rs.restartR()  # In RStudio
-```
-
-### Q: "Cannot find nlmixr2" after installation
-
-**Problem**: `library(nlmixr2)` fails even after installation
-
-**Solutions**:
-
-```r
-# Check where packages are installed
-.libPaths()
-
-# Check if installed
-"nlmixr2" %in% installed.packages()[, "Package"]
-
-# Install to specific library
-install.packages("nlmixr2", lib = .libPaths()[1])
-
-# Set library path permanently in .Renviron
-# R_LIBS_USER=~/R/library
-```
-
-## Model Specification Errors {#sec-model-errors}
-
-### Q: "gradient problems" or "Hessian is singular"
-
-**Problem**: Model has parameter identifiability issues
-
-**Solutions**:
-
-```r
-# 1. Simplify model - remove parameters
-# Bad: Too many random effects
-eta.cl + eta.v + eta.ka + eta.q ~ c(0.1, 0.01, 0.1, 0.01, 0.01, 0.1, ...)
-
-# Good: Diagonal only
-eta.cl ~ 0.1
-eta.v ~ 0.1
-eta.ka ~ 0.1
-
-# 2. Fix poorly estimated parameters
-# Check RSE from previous run
-fit$parFixedDf$`%RSE`
-
-# Fix parameters with RSE > 50%
-theta <- fix(value)
-
-# 3. Use better initial estimates
-# Run SAEM first, then use for FOCEI
-fit_saem <- nlmixr(model, data, est = "saem")
-fit_focei <- nlmixr(fit_saem, est = "focei")  # starts from the SAEM estimates
-
-# 4. Check data
-# Insufficient observations? Too sparse?
-table(data$ID)  # Observations per subject
-```
-
-### Q: "Compartment 'X' not found"
-
-**Problem**: Mismatch between model and dataset compartments
-
-**Solutions**:
-
-```r
-# Ensure compartment names match between model and data
-
-# In model:
-d/dt(depot) = -ka * depot
-d/dt(central) = ka * depot - ke * central
-
-# In dataset CMT values:
-# CMT = 1: depot
-# CMT = 2: central
-
-# Or explicitly in model:
-d/dt(A1) = -ka * A1  # depot
-d/dt(A2) = ka * A1 - ke * A2  # central
-
-# Check compartment used in observations
-table(data$CMT[data$EVID == 0])
-```
-
-### Q: "initial values are not finite"
-
-**Problem**: Bad starting values (NA, Inf, or -Inf)
-
-**Solutions**:
-
-```r
-# Check initial values
-model_function <- my_model()  # Call function to see ini block
-
-# Common causes:
-# 1. Log of negative number
-theta <- log(-1)  # ❌ Wrong
-theta <- log(1)   # ✓ Correct
-
-# 2. Division by zero
-theta <- 10/0     # ❌ Wrong
-theta <- 10/1     # ✓ Correct
-
-# 3. Using fit object that failed
-theta <- fit$parFixed["theta"]  # May be NA if fit failed
-
-# Always check:
-is.finite(theta)
-```
-
-### Q: Model runs but gives unrealistic estimates
-
-**Problem**: Parameters estimated at boundaries or nonsensical values
-
-**Solutions**:
-
-```r
-# 1. Check bounds on parameters
-ini({
-  # Add reasonable bounds
-  tcl <- c(-5, log(10), 5)  # Lower, init, upper
-  tv <- c(-3, log(50), 3)
-})
-
-# 2. Review starting values
-# Use literature values or simple estimates
-# For clearance: CL ≈ Dose / AUC
-# For volume: V ≈ Dose / C0
-
-# 3. Check model structure
-# Is 2-compartment really better than 1?
-# Run diagnostic plots to verify
-
-# 4. Check data
-# Outliers? Unit errors?
-summary(data$DV[data$EVID == 0])
-plot(data$TIME, data$DV)
-```
-
-## Convergence Problems {#sec-faq-convergence}
-
-### Q: "maximum iterations exceeded"
-
-**Problem**: Model didn't converge within iteration limit
-
-**Solutions**:
-
-```r
-# 1. Increase iteration limit
-fit <- nlmixr(model, data, est = "focei",
-              control = foceiControl(maxOuterIterations = 1000))
-
-# 2. Use SAEM first (more robust)
-fit_saem <- nlmixr(model, data, est = "saem",
-                   control = saemControl(nBurn = 500, nEm = 1000))
-
-fit_focei <- nlmixr(fit_saem, est = "focei")  # starts from the SAEM estimates
-
-# 3. Relax convergence criteria
-fit <- nlmixr(model, data, est = "focei",
-              control = foceiControl(
-                sigdig = 2  # less strict than the default 3
-              ))
-
-# 4. Check if actually converged
-# Sometimes "max iterations" but parameters stable
-plot(fit)  # Diagnostic plots
-fit$message  # Convergence message
-```
-
-### Q: SAEM oscillates and doesn't stabilize
-
-**Problem**: SAEM chains haven't converged
-
-**Solutions**:
-
-```r
-# 1. Increase burn-in and EM iterations
-fit <- nlmixr(model, data, est = "saem",
-              control = saemControl(
-                nBurn = 500,   # More burn-in
-                nEm = 1000,    # More EM iterations
-                print = 50
-              ))
-
-# 2. Adjust MCMC parameters
-fit <- nlmixr(model, data, est = "saem",
-              control = saemControl(
-                nBurn = 500,
-                nEm = 1000,
-                nmc = 5,       # More MCMC chains
-                nu = c(2, 2, 2)  # Adjust step sizes
-              ))
-
-# 3. Better initial estimates
-# Start from simpler model
-fit_simple <- nlmixr(simple_model, data, est = "saem")
-# Use estimates for complex model initial values
-
-# 4. Check trace plots (if available)
-# Look for convergence in parameter traces
-```
-
-### Q: "Objective function increased"
-
-**Problem**: Model getting worse instead of better
-
-**Solutions**:
-
-```r
-# This can be normal during SAEM
-# Check final vs initial objective function
-
-# If FOCEI:
-# 1. Start from SAEM
-fit_saem <- nlmixr(model, data, est = "saem")
-fit_focei <- nlmixr(fit_saem, est = "focei")  # starts from the SAEM estimates
-
-# 2. Use different optimization
-fit <- nlmixr(model, data, est = "focei",
-              control = foceiControl(
-                optExpression = TRUE,  # Different optimizer
-                sumProd = TRUE
-              ))
-```
-
-## Runtime and Performance Issues {#sec-performance-issues}
-
-### Q: Model takes forever to run
-
-**Problem**: Very slow estimation
-
-**Solutions**:
-
-```r
-# 1. Use faster estimation method for initial fit
-fit_quick <- nlmixr(model, data, est = "saem",
-                    control = saemControl(print = 0))
-
-# 2. Reduce ODE solving precision (carefully!)
-fit <- nlmixr(model, data, est = "focei",
-              control = foceiControl(
-                rxControl = rxControl(
-                  atol = 1e-6,  # Less strict
-                  rtol = 1e-4
-                )
-              ))
-
-# 3. Try different ODE solver
-fit <- nlmixr(model, data, est = "focei",
-              control = foceiControl(
-                rxControl = rxControl(method = "dop853")
-              ))
-
-# 4. Simplify model
-# Remove BSV on poorly estimated parameters
-# Use diagonal omega instead of block
-
-# 5. Check for inefficient model code
-# Avoid repeated calculations
-# Bad:
-Cp = central / exp(tv + eta.v)
-
-# Good:
-V = exp(tv + eta.v)
-Cp = central / V
-
-# 6. Use parallel processing
-library(future)
-plan(multisession, workers = 4)
-```
-
-### Q: R runs out of memory
-
-**Problem**: "cannot allocate vector of size X"
-
-**Solutions**:
-
-```r
-# 1. Increase memory limit (Windows)
-memory.limit(size = 16000)  # 16 GB
-
-# 2. Clear workspace
-rm(list = ls())
-gc()
-
-# 3. Don't store large objects
-# Instead of:
-all_sims <- list()
-for (i in 1:1000) {
-  all_sims[[i]] <- rxSolve(...)
+This appendix is organised by symptom: an error message, a warning stored in the fit, a fit that will not converge, or a result that looks wrong. The messages quoted are the ones the CRAN releases of rxode2 and nlmixr2est print, so searching this page for the text of a message is a quick way in. Most entries are short and point to the chapter that treats the problem in full; @sec-convergence-diagnostics, @sec-specification-errors and @sec-datasets are the most relevant.
+
+## Where to Look First {#sec-debugging-workflow}
+
+A fit that finishes without an error can still be a poor one. nlmixr2 does not stop for most problems; it records them in the fit. Five properties show what happened:
+
+| Property | What it shows |
+|:---------------------|:-------------------------------------------------|
+| `fit$warnings` | Every warning raised during estimation and the covariance step |
+| `fit$message` | How the optimiser stopped, for example `"Normal exit from bobyqa"` |
+| `fit$covMethod` | How the covariance matrix was obtained (`"r,s"`, `"r"`, `"s"`, …), or empty if it failed |
+| `fit$parFixedDf` | Estimates with standard errors, %RSE and shrinkage |
+| `fit$conditionNumberCov` | Condition number of the covariance matrix; large values mean poorly identified parameters |
+
+A two-compartment model with random effects on every parameter, fitted to the theophylline data, which has no information about a peripheral compartment, shows what an over-parameterised fit looks like:
+
+```{r}
+#| label: faq-overparam
+#| message: false
+#| warning: false
+library(nlmixr2)
+
+two_cmt <- function() {
+  ini({
+    tka <- 0.45; tcl <- 1; tv <- 3.45; tq <- 0; tvp <- 3
+    eta.ka ~ 0.6; eta.cl ~ 0.3; eta.v ~ 0.1; eta.q ~ 0.1; eta.vp ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+    q <- exp(tq + eta.q); vp <- exp(tvp + eta.vp)
+    linCmt() ~ add(add.sd)
+  })
 }
+fit2 <- nlmixr2(two_cmt, theo_sd, est = "focei", control = foceiControl(print = 0))
 
-# Do:
-for (i in 1:1000) {
-  sim <- rxSolve(...)
-  # Extract what you need
-  results[i, ] <- summarize(sim)
-  # sim is garbage collected
-}
-
-# 4. Process in chunks
-ids <- unique(data$ID)
-chunks <- split(ids, ceiling(seq_along(ids) / 100))
-
-for (chunk in chunks) {
-  subset <- data[data$ID %in% chunk, ]
-  fit_chunk <- nlmixr(model, subset, est = "saem")
-  # Save results
-  saveRDS(fit_chunk, paste0("fit_chunk_", i, ".rds"))
-  rm(fit_chunk)
-  gc()
-}
+fit2$message
+fit2$warnings
+fit2$covMethod
+fit2$conditionNumberCov
+fit2$parFixedDf[, c("Estimate", "%RSE", "BSV(CV%)", "Shrink(SD)%")]
 ```
 
-## Diagnostic and Output Issues {#sec-diagnostic-issues}
+The optimiser reports a normal exit, yet the full covariance matrix could not be used, the relative standard errors of the clearance and peripheral parameters run to thousands of percent, the condition number is enormous, and the shrinkage of `eta.vp` is near 100%. Each of these on its own says that the data cannot support the model; together they are unambiguous. The remedy is a simpler model, not different estimation settings.
 
-### Q: VPC plots look wrong
+When a model fails outright, work from something that runs towards what does not:
 
-**Problem**: VPC doesn't match observations
+1.  **Check the data** as rxode2 reads it: `etTrans(data, model)` and the checks in @sec-data-validation.
+2.  **Evaluate the model at its initial estimates** without estimating: `nlmixr2(model, data, est = "focei", control = foceiControl(maxOuterIterations = 0))`, and plot the predictions against the data (@sec-initial-estimates). Predictions that are nowhere near the observations point to wrong units, a dose in the wrong compartment, or poor initial estimates.
+3.  **Simplify**: remove covariates, use a diagonal omega, remove random effects that the data are unlikely to support, then add them back one at a time.
+4.  **Fit a known case**: if the model structure is standard, fit it to a dataset from nlmixr2data first, to separate a model problem from a data problem.
 
-**Solutions**:
+## Installation and Loading {#sec-install-issues}
 
-```r
-# 1. Check stratification
-# Make sure stratification variables match data
-vpc(fit, stratify = "DOSE")  # DOSE must be in dataset
+rxode2 translates every model into C and compiles it when the model is created, so **a working compiler is needed to use rxode2 and nlmixr2 at all**, not only to install them. Binary packages from CRAN install without a compiler, and `library(nlmixr2)` succeeds, but the first model then fails. @sec-installation gives the setup for each platform. Two functions check it:
 
-# 2. Check binning
-# Try different binning methods
-vpc(fit, bins = "jenks")      # Automatic
-vpc(fit, bins = "kmeans")     # K-means
-vpc(fit, bins = c(0, 2, 4, 8, 12, 24))  # Manual
-
-# 3. Increase simulations
-vpc(fit, n = 1000)  # More simulations for smoother prediction intervals
-
-# 4. Use prediction correction
-vpc(fit, pred_corr = TRUE)  # Removes between-subject variability
-
-# 5. Check for data issues
-# Observations at wrong times?
-# Missing doses?
-table(data$EVID)
-range(data$TIME[data$EVID == 0])
+```{r}
+#| eval: false
+nlmixr2::nlmixr2CheckInstall()       # compiler, make, and whether the packages are current
+pkgbuild::has_build_tools(debug = TRUE)
 ```
 
-### Q: Bootstrap fails or gives strange results
+When a model fails to compile, rxode2 prints `Error building the model`, the compiler's error lines, and on Windows `this could be because your Rtools is not set up correctly`. `rxode2::rxLastCompile("stderr")` shows the complete compiler output, which is what to include in a request for help.
 
-**Problem**: Bootstrap runs but results are nonsensical
+### Rtools on Windows {#sec-faq-rtools}
 
-**Solutions**:
+Most installation problems on Windows come from Rtools. They manifest as weird DLL errors or segmentation faults when attempting to compile models. These are the usual ones, roughly in order of frequency:
 
-```r
-# 1. Check success rate
-boot_results <- run_bootstrap(fit, data, n = 200)
-success <- sum(!sapply(boot_results, is.null))
-cat("Success rate:", success, "/ 200\n")
+- **No Rtools, or R started before it was installed.** `Sys.which("make")` and `Sys.which("gcc")` return `""`. Install Rtools and restart R—in RStudio, restart the whole program, not just the R session, so that it picks up the new environment.
+- **The wrong version.** Each Rtools serves a range of R versions: Rtools 4.0 for R 4.0–4.1, Rtools 4.2, 4.3 and 4.4 for the R version of the same number, and Rtools 4.5 for R 4.5 and later. An Rtools that is too old for the R version is not found, or compiles with headers and libraries that do not match R's, which can fail at compile time, at load time, or as a crash later. After installing a new R, check that the Rtools matches it; several versions can be installed side by side.
+- **Installed in a non-default folder.** R looks for Rtools 4.5 in `C:\rtools45`. If it is somewhere else, set the environment variable `RTOOLS45_HOME` to its folder (for example in `~/.Renviron`: `RTOOLS45_HOME=D:/tools/rtools45`); editing `PATH` by hand is not needed with current R and is a common source of the next problem.
+- **Another toolchain found first.** A `gcc` or `make` from another program—an older Rtools, MSYS2, Cygwin, Strawberry Perl, Anaconda or a MinGW install—that comes earlier on the `PATH` is used instead of Rtools, and compiles code that does not match R. `Sys.which("gcc")` should point into the Rtools folder (`C:\rtools45\x86_64-w64-mingw32.static.posix\bin\gcc.exe`); if it does not, remove the other entry from `PATH` or the old `PATH` setting from `~/.Renviron`.
+- **R from conda.** R installed with conda uses conda's compilers, not Rtools, and mixing conda and CRAN builds of compiled packages is a frequent cause of crashes. Use either conda for everything or the CRAN installer and Rtools.
+- **Windows on ARM.** The ARM build of R and its Rtools are experimental, have no CRAN binary packages, and do not yet compile all Fortran code. The x64 build of R, which runs under emulation, is the safer choice.
 
-# If < 75%, investigate why bootstraps fail
+Problems that are not Rtools itself, but show up as compile or load failures on Windows:
 
-# 2. Use more robust estimation settings
-bootstrap_fit <- function(data_boot) {
-  nlmixr(model, data_boot, est = "focei",
-         control = foceiControl(
-           print = 0,
-           maxOuterIterations = 500,
-           sigdig = 2  # more lenient than the default 3
-         ))
-}
+- **Antivirus or endpoint security software** that scans or quarantines newly created DLLs makes compilation fail intermittently, or the compiled model fail to load with an access-denied error. rxode2 compiles in its cache directory (`rxode2::rxTempDir()`); ask for that folder to be excluded from scanning, or move it to one that is, by setting the environment variable `rxTempDir` in `~/.Renviron`.
+- **Unusual paths.** A user folder or temporary directory with non-ASCII characters, or one synchronised by OneDrive, can break compilation. Setting `rxTempDir` (and `TMPDIR`, which sets R's `tempdir()`) to a plain local path such as `C:/Rtemp` avoids it.
+- **A locked package during an update.** Windows cannot replace a DLL that is in use, so updating rxode2 or nlmixr2est while they are loaded—in any open R session—fails partway, sometimes leaving a `00LOCK-rxode2` folder in the library that blocks later installs. Close every R session, start a fresh one without loading the packages, delete any `00LOCK-*` folder, and install again.
 
-# 3. Start from SAEM
-bootstrap_fit <- function(data_boot) {
-  fit_saem <- nlmixr(model, data_boot, est = "saem",
-                     control = saemControl(print = 0))
-  nlmixr(fit_saem, est = "focei",
-         control = foceiControl(print = 0))
-}
+### Crashes and Version Mismatches {#sec-faq-crashes}
 
-# 4. Check for influential subjects
-# Remove subjects one at a time, refit
-# Large changes suggest influential subject
+A crash of R—a segfault on Linux or macOS, or "R Session Aborted" in RStudio—while loading nlmixr2 or fitting a model is almost always a mismatch between compiled code, not a problem with the model:
+
+- **Packages built for another version of R.** A library carried over from an older R, or packages built with a different Rtools, can load and then crash. Rebuild everything compiled for the current R with `update.packages(checkBuilt = TRUE, ask = FALSE)`, or reinstall rxode2, lotri, rxode2ll, nlmixr2est and the other compiled packages.
+- **rxode2 and nlmixr2est out of step.** nlmixr2est is compiled against rxode2's C interface, so a new rxode2 with an older nlmixr2est (or the reverse) can crash. Update them together—`update.packages()`, or reinstall nlmixr2 with its dependencies—and when a development version of one is installed from GitHub or r-universe, install the development versions of the others too; the `DESCRIPTION` of each package says which version of the others it needs.
+- **Old code still loaded.** A package updated in a running session keeps its old compiled code until R restarts. Restart R after every update. rxode2 clears its cache of compiled models when it detects a new version (`detected new version of rxode2, cleaning cache`); `rxode2::rxClean()` unloads the models compiled in the current session.
+
+If a crash persists after a clean reinstall in a fresh session, reduce it to a minimal example and report it (@sec-more-help); crashes are treated as bugs.
+
+### Library Paths {#sec-faq-libpaths}
+
+**`library(nlmixr2)` fails after installation.** Check that the package went to a library that R searches: `.libPaths()` lists them, and `find.package("nlmixr2")` shows where it was found. Installing as one user and running as another, or running a different R version, is the usual cause.
+
+## Model and Data Errors {#sec-model-errors}
+
+These errors stop the fit before estimation starts. The model can be checked on its own with `rxode2(model)` or `nlmixr2(model)`, which parse it without data. @sec-specification-errors has more.
+
+| Message | Cause and fix |
+|:------------------------------|:----------------------------------------|
+| `add covariate 'CRCL'` followed by `Assertion on '.newNames' failed: Names must include the elements {'TIME','CRCL'}, but is missing elements {'CRCL'}` | The model uses a name that is neither defined in the model nor a column of the data. Either the column is missing or the name is misspelled—`centr` for `central` produces the same error. Data columns are matched ignoring case, so `crcl` in the data does match `CRCL` in the model. |
+| `the following parameter(s) were in the ini block but not in the model block: tq` | Every parameter in `ini()` must be used in `model()`. Remove it, or use it. |
+| `NaNs produced`, then `Assertion on 'tcl' failed: Contains missing values` | An initial estimate is not finite, typically `log()` of zero or a negative number. |
+| `the 'tcl' piping lower, estimate, and/or upper estimate is in the wrong order` | The initial estimate is outside its bounds, as in `c(2, 1, 5)`. |
+| `lotri syntax error` … `number named variables and lower triangular matrix size do not match` | Bounds were given for an eta (`eta.cl ~ c(0, 0.1, 1)`), or a block has the wrong number of values. Etas take a variance only; a block of *n* etas takes *n*(*n*+1)/2 values. |
+| `NaN while evaluating initial objective function` | The model cannot be evaluated at the initial estimates for some subject: a division by zero, a negative value under `log()` or `sqrt()`, or an ODE system that fails to solve. Evaluate the model at the initial estimates (above) to find where. |
+| `NaN in prediction; Consider: relax atol & rtol; change initials; change seed; change structural model` | The ODE solver failed during estimation, usually because a parameter has wandered to an extreme value. Better initial estimates, bounds on parameters that must stay in a range, or a different solver (@sec-solver-settings) help. |
+
+Two data problems give no error at all, only a warning stored in `fit$warnings` and a fit that makes no sense:
+
+- `dose to compartment 5 ignored (not in system; 'id=1')`: the doses went to a compartment the model does not have, so every prediction is zero. A misspelled compartment name in `CMT` (`"deopt"`) gives the same message with a new compartment number. Check `fit$warnings` whenever the OFV is far larger than expected.
+- Observations recorded at the same time as a dose are read as post-dose, so pre-dose troughs at the dose time are predicted wrongly (@sec-datasets-ties).
+
+## Convergence and Estimation Warnings {#sec-faq-convergence}
+
+The FOCEi family records warnings in `fit$warnings`. Some describe routine events; others mean the result needs checking.
+
+| Warning | Meaning |
+|:-------------------------------|:---------------------------------------|
+| `initial ETAs were nudged; (can control by foceiControl(etaNudge=., etaNudge2=))` | The inner optimisation for some subjects did not move from eta = 0, so it was restarted from a nearby point. Usually harmless. |
+| `ETAs were reset to zero during optimization; (Can control by foceiControl(resetEtaP=.))` | Some individual etas drifted to implausible values and were reset. Occasional resets are common; many suggest an omega that is too large or a poorly identified random effect. |
+| `Hessian reset during optimization; (can control by foceiControl(resetHessianAndEta=.))` | The inner problem for a subject was restarted. As above. |
+| `mu-referenced Thetas were reset during optimization; …` | A population parameter was re-centred on its individual etas. Check that the final estimates are stable. |
+| `last objective function was not at minimum, possible problems in optimization` | The best OFV seen during the search was lower than the final one. Refit from the final estimates (`nlmixr2(fit, est = "focei")`) and check that the OFV and estimates do not change. |
+| `gradient problems with initial estimate and covariance; see $scaleInfo` | Finite-difference gradients were unreliable for some parameters, at the start or in the covariance step. Often a sign of a parameter with little influence on the predictions. |
+
+**A parameter has no effect on the predictions**—a parameter of a compartment that is never dosed, a covariate effect on a covariate that is constant, or a term multiplied by zero. With a gradient-based outer optimiser (`outerOpt = "nlminb"`, `"lbfgsb3c"` and others) the fit stops with `On initial gradient evaluation, one or more parameters have a zero gradient`. With the default, the derivative-free `"bobyqa"`, it runs: the parameter drifts to an arbitrary value, and the covariance step then fails with `gradient problems with covariance; see $scaleInfo` and `covariance step failed`. Either way the model needs to be changed.
+
+**The optimiser stopped at its iteration limit.** `fit$message` then says so instead of reporting a normal exit. The FOCEi limit (`maxOuterIterations`) is 5000, so reaching it usually means the model is poorly identified rather than that more iterations are needed. Start from better estimates—a SAEM fit, `nlmixr2(fit_saem, est = "focei")`, or the methods in @sec-initial-estimates—and simplify the model if the problem persists. A different outer optimiser can also be tried with `foceiControl(outerOpt = "nlminb")` (the choices are `"bobyqa"`, the default, `"nlminb"`, `"lbfgsb3c"`, `"L-BFGS-B"`, `"mma"`, `"lbfgsbLG"`, `"slsqp"`, `"uobyqa"`, `"newuoa"` and `"trust"`).
+
+**Relaxing the convergence criterion.** `foceiControl(sigdig = 2)` (the default is 3) stops sooner. It is useful for quick exploratory fits and bootstraps, but final estimates should be obtained with the default.
+
+**SAEM traces have not settled.** Plot the fit (`plot(fit_saem)` shows the parameter traces) and check that each parameter is flat by the end of the burn-in phase. If not, lengthen the phases—`saemControl(nBurn = 500, nEm = 500)`; the defaults are 200 and 300—or increase the number of Markov chains, `nmc` (default 3). `nu`, a vector of three integers, is the number of transitions of each of the three Metropolis–Hastings kernels per iteration (default `c(2, 2, 2)`); it rarely needs changing. Traces that drift steadily, or end at extreme values, usually reflect the model, not the settings. Running SAEM with two different seeds is a quick stability check (@sec-convergence-diagnostics).
+
+**Parameters at or near their bounds.** A bound that the estimate sits on is either too tight or a sign that the model is over-parameterised. A variance estimated near zero means that the data do not support that random effect; remove it rather than fixing it at a small value.
+
+## Standard Errors and the Covariance Step {#sec-faq-covariance}
+
+nlmixr2 tries the sandwich estimator `"r,s"` first and falls back to `"r"` or `"s"` alone when one of the matrices is not positive definite, recording the reason in `fit$warnings`:
+
+- `full R matrix non-positive definite; using s (full)`: the Hessian could not be used, so the standard errors come from the gradient cross-product only.
+- `R matrix non-positive definite but corrected by R = sqrtm(R%*%R)`: the Hessian was made positive definite. The standard errors are approximate.
+- `covariance step failed` and `"r,s" not usable (R not PD; S not PD); no covariance`: no standard errors at all.
+
+`fit$covMethod` shows which method was used in the end. A failed or corrected covariance step usually means that some parameter is not identifiable from the data: look for the parameters with the largest %RSE, near-zero variances, or shrinkage near 100%, and remove or fix them. A covariance step can be requested explicitly with `foceiControl(covMethod = "r")` and so on, or skipped during model development with `covMethod = ""`. Bootstrap confidence intervals (@sec-bootstrap) do not depend on the covariance step and are the better measure of uncertainty when it is in doubt.
+
+## Speed and Memory {#sec-performance-issues}
+
+**A fit takes a long time.** @sec-performance-optimization covers this in detail. In order of effect:
+
+- Use the analytical solution `linCmt()` instead of ODEs for one- to three-compartment models (@sec-lincmt-performance).
+- Skip the covariance step and tables while developing a model: `foceiControl(covMethod = "", calcTables = FALSE)` (@sec-skip-expensive).
+- Start from good estimates (@sec-warm-start), and remove random effects that the data do not support (@sec-omega-structure).
+- Use several threads for the ODE solving within a fit (@sec-rxthreads). The future framework runs *separate* fits in parallel (@sec-parallel-fits); setting a `future::plan()` does not speed up a single fit.
+- Loosen the solver tolerances only with care, since tolerances that are too loose make the gradients noisy and convergence harder (@sec-solver-settings).
+
+**R runs out of memory.** Large simulations are the usual cause, since `rxSolve()` keeps every variable for every subject and time. Simulate only the times that are needed, keep only the needed columns, and for many studies simulate in batches and summarise each batch before the next (@sec-parallel-sims). Fit objects are also large, because they contain the data and the compiled models; save them to disk with `saveFit()` and keep only the ones in use in the session. `memory.limit()` no longer exists in current versions of R.
+
+## Diagnostics and Evaluation {#sec-diagnostic-issues}
+
+**The VPC looks wrong.** Check first that the observed data in the plot are the ones expected; then:
+
+- Stratify by any variable that changes the shape of the profile (dose, route, study), with `vpcPlot(fit, stratify = "DOSE")`; the column must be in the fit's data.
+- When doses or covariates differ widely within a bin, use a prediction-corrected VPC, `vpcPlot(fit, pred_corr = TRUE)`, which normalises observations and simulations by the population prediction in each bin.
+- Choose bins that match the sampling design: `bins = "jenks"` (the default) or explicit bin edges, `bins = c(0, 1, 2, 4, 8, 12, 24)`.
+- Censored data need `vpcPlot(fit, cens = TRUE)` or a VPC of the censored fraction (@sec-model-diagnostics).
+- Increase `n`, the number of simulated replicates, if the prediction intervals are ragged.
+
+**A bootstrap gives strange results.** Look at how many of the bootstrap fits failed; `bootstrapFit()` stores a failed fit as `NA` and reports the error. A large fraction of failures, or a bimodal distribution of an estimate, means that the model is unstable on resampled data, which is itself evidence of poor identifiability (@sec-bootstrap).
+
+**Some subjects are fitted poorly.** Rank subjects by how far their observations are from their individual predictions, and look at their data:
+
+```{r}
+#| eval: false
+library(dplyr)
+as.data.frame(fit) |>
+  summarise(rmse = sqrt(mean((DV - IPRED)^2)), .by = ID) |>
+  arrange(desc(rmse)) |>
+  head()
 ```
 
-### Q: Individual plots show poor fits for some subjects
+Errors in dose times, units or sample times are the most common reason. If the poorly fitted subjects have something in common—a covariate, a study, a formulation—that is a candidate covariate or structural feature (@sec-covariate-modeling).
 
-**Problem**: Model fits poorly for subset of subjects
+## Simulation {#sec-simulation-issues}
 
-**Solutions**:
+**Simulating from a fit.** `rxSolve(fit, events, nSub = 100)` draws new subjects from the estimated omega and adds residual error, so the `sim` column varies between subjects, and `ipredSim` is the prediction without residual error. Passing `params = fit$parFixed` is a mistake: `parFixed` is a formatted table for printing, not a parameter vector. To add parameter uncertainty, simulate several studies with `nStud`; each study then gets a different set of population parameters drawn from the covariance matrix of the estimates (@sec-param-uncertainty).
 
-```r
-# 1. Check which subjects fit poorly
-fit_df <- as.data.frame(fit)
+**Simulations do not look like the data.** Compare first the dosing (`print(events)`) and the units with those of the fitted data; most surprises come from a dose in different units or into a different compartment than in the data. Then simulate the observed design itself—the fitted data as the event table—and compare with the observations, which is what a VPC does.
 
-poor_fit_ids <- fit_df |>
-  group_by(ID) |>
-  summarise(rmse = sqrt(mean((DV - IPRED)^2, na.rm = TRUE))) |>
-  filter(rmse > threshold) |>
-  pull(ID)
+## Model Comparison {#sec-model-selection-issues}
 
-# 2. Investigate those subjects
-subset_data <- data |> filter(ID %in% poor_fit_ids)
-# Check for data errors, unusual dosing, etc.
+**OFV differences that do not make sense.** OFVs are comparable only when they are computed in the same way (@sec-model-comparison). `fit$ofvType` gives the type of each: `"focei"` for a FOCEi fit, `"foce"` for FOCE, and for a SAEM fit an OFV calculated afterwards by Gaussian quadrature (`"gauss3_1.6"`). Put SAEM fits on the FOCEi objective with `setOfv(fit, "focei")` before comparing them with FOCEi fits. The two models must also have been fitted to exactly the same observations.
 
-# 3. Consider mixture models
-# If two distinct populations exist
-
-# 4. Check for missing covariates
-# Do poorly fit subjects share characteristics?
-demographics |> filter(ID %in% poor_fit_ids)
-
-# 5. Review outliers
-# Are some observations just outliers?
-# Consider robust error models
-```
-
-## Data and Dataset Issues {#sec-data-issues}
-
-### Q: "No observations for some subjects"
-
-**Problem**: Some subjects have only dosing records
-
-**Solutions**:
-
-```r
-# Check subjects with no observations
-obs_count <- data |>
-  filter(EVID == 0) |>
-  group_by(ID) |>
-  summarise(n_obs = n())
-
-subjects_no_obs <- setdiff(unique(data$ID), obs_count$ID)
-
-# Either remove these subjects or investigate
-data_clean <- data |>
-  filter(!(ID %in% subjects_no_obs))
-```
-
-### Q: "Time-varying covariate not found"
-
-**Problem**: Covariate specified but not in dataset
-
-**Solutions**:
-
-```r
-# Check column names
-names(data)
-
-# Check spelling in model
-# Model uses: CRCL
-# Data has: CrCL
-# R is case-sensitive!
-
-# Rename if needed
-data <- data |> rename(CRCL = CrCL)
-
-# Or fix model to match data
-```
-
-### Q: BLQ data causes problems
-
-**Problem**: Many BLQ observations affecting fit
-
-**Solutions**:
-
-```r
-# 1. Use M3 method (nlmixr2 default with BLQ flag)
-data$BLQ <- ifelse(data$DV < LLOQ & data$EVID == 0, 1, 0)
-
-# nlmixr2 handles automatically
-
-# 2. Exclude BLQ if too many
-data_no_blq <- data |>
-  filter(BLQ == 0 | EVID == 1)
-
-# 3. Set BLQ to LLOQ/2
-data <- data |>
-  mutate(DV = ifelse(BLQ == 1, LLOQ/2, DV))
-
-# Compare methods to assess impact
-```
-
-## Model Comparison and Selection {#sec-model-selection-issues}
-
-### Q: Likelihood ratio test gives unexpected results
-
-**Problem**: LRT suggests no difference when visually different
-
-**Solutions**:
-
-```r
-# 1. Check if models are nested
-# LRT only valid for nested models
-# Model 1 must be subset of Model 2
-
-# 2. Check degrees of freedom
-df <- n_params_complex - n_params_simple
-
-# Count all estimated parameters:
-# Fixed effects + random effects + residual error
-
-# 3. Check OFV calculation
-# OFVs are only comparable when both fits used the same likelihood
-# approximation (e.g. both FOCEi). SAEM's default OFV is computed by
-# Gaussian quadrature; put it on the FOCEi objective first
-fit1$ofvType  # e.g. "focei" or "gauss3_1.6"
-fit2$ofvType
-fit1 <- setOfv(fit1, "focei")  # only if the types differ (e.g. a SAEM fit)
-fit1$objf  # -2 * log-likelihood (without the n*log(2*pi) constant)
-fit2$objf
-
-delta_ofv <- fit1$objf - fit2$objf
-p_value <- pchisq(delta_ofv, df = df, lower.tail = FALSE)
-
-# 4. Use AIC/BIC as alternatives
-AIC(fit1); AIC(fit2)
-BIC(fit1); BIC(fit2)
-```
-
-### Q: All models have similar OFV
-
-**Problem**: Can't distinguish between structural models
-
-**Solutions**:
-
-```r
-# 1. Use VPC to assess prediction quality
-vpc_1cpt <- vpc(fit_1cpt, n = 1000)
-vpc_2cpt <- vpc(fit_2cpt, n = 1000)
-
-# Visual comparison often more informative than OFV
-
-# 2. Check parameter precision
-fit_1cpt$parFixedDf$`%RSE`
-fit_2cpt$parFixedDf$`%RSE`
-
-# Prefer simpler model if similar fit
-
-# 3. Consider external validation
-# Test on independent dataset
-
-# 4. Use parsimony principle
-# If OFV difference < 4, prefer simpler model
-```
-
-## Simulation Issues {#sec-simulation-issues}
-
-### Q: rxSolve gives unexpected results
-
-**Problem**: Simulations don't match expectations
-
-**Solutions**:
-
-```r
-# 1. Check parameters
-params <- c(ka = 0.5, CL = 10, V = 50)
-# Are these in the right units?
-
-# 2. Check event table
-print(ev)  # Verify dosing schedule
-
-# 3. Check model
-mod$model  # Review model equations
-
-# 4. Check initial conditions
-# Are compartments starting at 0?
-# If not, specify initial conditions
-
-# 5. Compare to analytical solution (if available)
-# For simple models, calculate expected values
-```
-
-### Q: Simulated observations show no variability
-
-**Problem**: All simulated subjects have identical profiles
-
-**Solutions**:
-
-```r
-# Need to specify omega (BSV) and sigma (residual error)
-
-# Wrong:
-sim <- rxSolve(fit, ev, params = fit$parFixed, nSub = 100)
-
-# Correct:
-sim <- rxSolve(fit, ev,
-               params = fit$parFixed,
-               omega = fit$omega,      # BSV
-               sigma = fit$sigma,      # Residual error
-               nSub = 100)
-
-# Or for simulation from uncertainty:
-sim <- rxSolve(fit, ev, nSub = 100,
-               simulateB = TRUE)  # Sample from parameter uncertainty
-```
+**The likelihood ratio test.** It applies only to nested models; the degrees of freedom are the number of parameters, fixed effects, variances and residual error parameters together, that differ between them. A difference of 3.84 corresponds to *p* = 0.05 for one parameter. For non-nested models use AIC or BIC (`AIC(fit)`, `BIC(fit)`), and weigh the statistical evidence together with diagnostic plots, VPCs and the plausibility of the estimates (@sec-selection-workflow).
 
 ## Frequently Asked Questions {#sec-faq}
 
-### General Questions
+**What is the difference between rxode2 and nlmixr2?** rxode2 specifies and solves models: ODEs, event tables and simulation. nlmixr2 estimates their parameters from data with population methods, using rxode2 to solve the model. A model written for nlmixr2 can be simulated with rxode2 directly (@sec-ecosystem).
 
-**Q: What's the difference between rxode2 and nlmixr2?**
+**Can I use my NONMEM or Monolix models?** nonmem2rx and monolix2rx translate NONMEM control streams and Monolix projects to rxode2/nlmixr2 models, and can check the translation against the original software's predictions. babelmixr2 works the other way, running nlmixr2 models in NONMEM or Monolix (@sec-babelmixr2).
 
-A: rxode2 is for ODE-based simulation. nlmixr2 uses rxode2 for simulation but adds population parameter estimation (like NONMEM).
+**Which estimation method should I use?** FOCEi is the default for continuous data and gives standard errors and an OFV directly. SAEM is more robust for complex models, such as ODE models with many random effects, and is often a good way to get estimates to start FOCEi from. FOCE differs from FOCEi in leaving out the interaction between the random effects and the residual error, which matters when the error model is proportional. @sec-estimation-methods compares the methods.
 
-**Q: Can I run NONMEM models in nlmixr2?**
+**How many subjects and samples do I need?** It depends on the model and the design: a few well-timed samples per subject can support a model that many poorly timed ones cannot. Optimal design (@sec-optimal-design) and stochastic simulation and estimation (@sec-sse) answer the question for a particular model.
 
-A: Not directly, but babelmixr2 can translate many NONMEM models to nlmixr2 format.
+**Can nlmixr2 fit PK/PD and other multiple-endpoint models?** Yes; each endpoint has its own error line, and the data identify the endpoint of each observation (@sec-multiple-endpoints, @sec-datasets-endpoints, @sec-case-study-pkpd).
 
-**Q: Which estimation method should I use?**
+**Can nlmixr2 be used for regulatory submissions?** Regulatory guidance on population PK analysis does not prescribe software; it asks for an analysis that is documented, reproducible and supported by diagnostics. @sec-case-study-regulatory and @sec-reporting-results describe what that requires.
 
-A:
-- SAEM: Fast, robust, good starting point
-- FOCEi: Faster than FOCEI, good for sparse data
-- FOCEI: Slower but more precise, standard for submission
-- Workflow: SAEM → FOCEi or FOCEI
+**How do I cite nlmixr2?** `citation("nlmixr2")` gives the package reference and the 2019 *CPT: Pharmacometrics & Systems Pharmacology* papers describing the software and comparing SAEM with FOCEi. Cite the version used, from `packageVersion("nlmixr2")`, and the other packages the analysis depended on.
 
-**Q: How many subjects do I need?**
+## Getting Help {#sec-more-help}
 
-A: Rule of thumb:
-- Minimum: 50-100 for simple models
-- Preferred: 100-500 for typical PK
-- Complex models: 200+
-- More critical: observations per subject (4-8 minimum)
+Before asking, reduce the problem to a **minimal reproducible example**: the smallest model and dataset that show it, preferably one of the nlmixr2data datasets, so that others can run it. `reprex::reprex()` runs the code in a clean session and formats the result for posting. Include the exact error message or the contents of `fit$warnings`, what you expected to happen, and `sessionInfo()`.
 
-**Q: Can I fit PK/PD models?**
-
-A: Yes! nlmixr2 handles joint PK/PD models with multiple DVs using DVID.
-
-### Technical Questions
-
-**Q: How do I cite nlmixr2?**
-
-A:
-```r
-citation("nlmixr2")
-# And cite the original papers
-```
-
-**Q: Can I use nlmixr2 for regulatory submissions?**
-
-A: Yes, nlmixr2 is increasingly accepted by FDA and EMA. Include:
-- Complete code and data
-- Model validation (VPC, bootstrap)
-- Diagnostic plots
-- Session info for reproducibility
-
-**Q: How do I report a bug?**
-
-A:
-```r
-# Create reproducible example
-reprex::reprex({
-  library(nlmixr2)
-  # Minimal code showing the bug
-})
-
-# Report at: https://github.com/nlmixr2/nlmixr2/issues
-# Include:
-# - Reprex
-# - Session info
-# - Expected vs actual behavior
-```
-
-**Q: Where can I get help?**
-
-A:
-- Documentation: https://nlmixr2.org
-- Discussion forum: https://github.com/nlmixr2/nlmixr2/discussions
-- Stack Overflow: Tag `nlmixr2`
-- Email lists: See nlmixr2 website
-
-## Error Message Reference {#sec-error-reference}
-
-### Common Error Messages
-
-| Error | Cause | Solution |
-|-------|-------|----------|
-| "gradient problems" | Identifiability issues | Simplify model, fix parameters |
-| "Hessian singular" | Too complex model | Reduce random effects |
-| "initial values not finite" | Bad starting values | Check log of negative, divide by zero |
-| "compartment not found" | CMT mismatch | Check model vs data CMT |
-| "maximum iterations" | Didn't converge | Increase iterations, use SAEM first |
-| "cannot allocate vector" | Out of memory | Increase memory, process in chunks |
-| "duplicate times" | Multiple records at same time | Offset slightly or use MDV |
-| "parameters on boundary" | Hit bound | Widen bounds or fix parameter |
-
-## Debugging Workflow {#sec-debugging-workflow}
-
-When model won't work:
-
-1. **Check data**
-```r
-summary(data)
-table(data$EVID)
-table(data$ID)
-validate_nlmixr_data(data)
-```
-
-2. **Test model with simple data**
-```r
-# Use built-in dataset
-fit_test <- nlmixr(model, theo_sd, est = "saem")
-```
-
-3. **Simplify model**
-```r
-# Remove BSV
-# Remove covariates
-# Use diagonal omega
-# Fix parameters
-```
-
-4. **Check initial values**
-```r
-# Extract and verify
-inits <- model()$iniDf
-print(inits)
-```
-
-5. **Try different estimation**
-```r
-# SAEM most robust
-fit <- nlmixr(model, data, est = "saem")
-```
-
-6. **Review diagnostics**
-```r
-plot(fit)
-vpc(fit, n = 500)
-summary(fit)
-```
-
-## Getting More Help {#sec-more-help}
-
-### Before Asking for Help
-
-Prepare:
-1. **Minimal reproducible example**
-2. **Session info**: `sessionInfo()`
-3. **What you've tried**
-4. **Expected vs actual behavior**
-
-### Where to Ask
-
-- **GitHub Discussions**: Best for "how to" questions
-- **GitHub Issues**: For bugs only
-- **Stack Overflow**: General R/nlmixr2 questions
-- **Email list**: Community support
-
-### Good Question Template
-
-```
-**Problem**: [Brief description]
-
-**Reproducible example**:
-```r
-library(nlmixr2)
-
-# Minimal code that shows the problem
-model <- function() { ... }
-fit <- nlmixr(model, data, est = "focei")
-```
-
-**Expected**: [What should happen]
-
-**Actual**: [What actually happens]
-
-**What I've tried**:
-- [Thing 1]
-- [Thing 2]
-
-**Session info**:
-```r
-sessionInfo()
-```
-```
+- **Questions** about how to do something: the GitHub discussions of [nlmixr2](https://github.com/nlmixr2/nlmixr2/discussions) or [rxode2](https://github.com/nlmixr2/rxode2/discussions).
+- **Bugs**: the issue tracker of the package concerned—rxode2 for model parsing and simulation, nlmixr2est for estimation and fit output, nlmixr2plot for plots, and so on (@sec-ecosystem-architecture).
+- **Documentation**: <https://nlmixr2.org> and the pkgdown sites of each package, which include their help pages and articles.
 
 ## Summary {#sec-troubleshooting-summary}
 
-**Most common issues**:
-1. Bad initial values
-2. Too complex model
-3. Data formatting errors
-4. Convergence problems
-5. Memory issues
-
-**General solutions**:
-1. Start simple, add complexity gradually
-2. Use SAEM before FOCEI
-3. Validate data carefully
-4. Check diagnostics at each step
-5. Ask for help with good reprex
-
-**When stuck**:
-- Step back to simpler model
-- Check data again
-- Review model equations
-- Try different estimation method
-- Seek help with reproducible example
-
-For comprehensive troubleshooting, also consult:
-- nlmixr2 documentation
-- GitHub discussions
-- This book's case studies for working examples
+- **rxode2 compiles every model**, so a working compiler—on Windows, the Rtools that matches the R version, found before any other toolchain—is needed to use it, not only to install it. Crashes are almost always mismatched compiled code: rebuild with `update.packages(checkBuilt = TRUE)`, keep rxode2 and nlmixr2est in step, and restart R after updating.
+- **Read the fit, not just the absence of an error**: `fit$warnings`, `fit$message`, `fit$covMethod`, the %RSE and shrinkage in `fit$parFixedDf`, and `fit$conditionNumberCov`.
+- **Errors before estimation** are usually a name used in the model that is not in the data, an `ini()` parameter not used in the model, or an initial estimate that is not finite or not within its bounds.
+- **Silent data problems** show as warnings in the fit—doses to a compartment that does not exist—or as wrong predictions at times shared by a dose and an observation; check the data with `etTrans()`.
+- **Convergence and covariance problems** almost always mean that the model asks more of the data than they can give. Start from better estimates and simplify before changing optimiser settings.
+- **Compare OFVs only of the same type**, using `setOfv()` for SAEM fits.
+- **Ask for help with a minimal reproducible example**, in the discussions for questions and in the right package's issue tracker for bugs.

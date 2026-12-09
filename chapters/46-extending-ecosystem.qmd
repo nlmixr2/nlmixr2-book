@@ -1,198 +1,64 @@
 # Extending the nlmixr2 Ecosystem {#sec-extending-ecosystem}
 
-This appendix provides guidance on contributing to, modifying, and extending the nlmixr2/rxode2 ecosystem, including creating custom estimation methods, new diagnostic tools, and integration with other packages.
+This appendix is for readers who want to change the nlmixr2 packages or build on them: fixing a bug or adding a feature in one of the core packages, adding an estimation method, giving fit objects new properties, adding functions and macros to the model language, and packaging the result. The examples were run against the CRAN releases of rxode2 and nlmixr2est. Most of the mechanisms are S3 generics, so an extension is a set of methods in your own package rather than a change to the core code.
 
-## Understanding the Ecosystem Architecture {#sec-ecosystem-architecture}
+## Where the Code Lives {#sec-ecosystem-architecture}
 
-### Core Components
+@sec-ecosystem describes the packages from a user's point of view. For a developer the question is which repository a change belongs in. `nlmixr2` itself is a metapackage: it loads the others and contains almost no code of its own, so nearly every fix or feature goes into one of the packages below.
 
-The nlmixr2 ecosystem is built on a modular architecture:
+| Package | What it contains | Typical contributions |
+|:--------------|:------------------------------------------|:------------------------|
+| **rxode2** | Model language and parser front end, the user-interface (`ui`) object and model piping, event tables, the ODE solvers and `rxSolve()` | Model syntax, solving and simulation, `ui` properties, model-building functions |
+| **nlmixr2est** | `nlmixr2()`, every built-in estimation method, the fit object and its properties | Estimation methods, fit output, residuals, tables |
+| **nlmixr2extra** | Bootstrap, covariate selection, profiling, and other tools that run on fits | Fit-level analyses |
+| **nlmixr2plot** | Goodness-of-fit plots, `vpcPlot()`, `modelDiagram()` | Plots |
+| **nlmixr2data**, **nlmixr2save** | Example datasets; `saveFit()` and `loadFit()` | Datasets, fit storage |
+| **lotri**, **dparser**, **PreciseSums**, **rxode2ll**, **rxode2lincmt** | Lower-level pieces that rxode2 is built on: matrix specification, the grammar parser, accurate summation, log-likelihoods of the residual distributions, and the linear compartment solutions | Rarely touched directly |
 
-```
-┌─────────────────────────────────────────────────┐
-│              User-Facing Tools                  │
-│  (shinyMixR, ggPMX, xpose.nlmixr2, babelmixr2) │
-└───────────────────┬─────────────────────────────┘
-                    │
-┌───────────────────▼─────────────────────────────┐
-│              nlmixr2 Core                       │
-│  (Model specification, estimation interface)    │
-└───────────────────┬─────────────────────────────┘
-                    │
-        ┌───────────┴──────────┐
-        │                      │
-┌───────▼────────┐    ┌────────▼────────┐
-│    rxode2      │    │   Estimators    │
-│  (ODE solver)  │    │ (SAEM, FOCEI)   │
-└────────────────┘    └─────────────────┘
-```
-
-### Key Packages and Roles
-
-| Package | Role | Extensibility |
-|---------|------|---------------|
-| **rxode2** | ODE solving engine | Add solvers, models |
-| **nlmixr2est** | Estimation methods | Add new estimators |
-| **nlmixr2** | User interface | Add workflows |
-| **lotri** | Matrix utilities | Internal use |
-| **nlmixr2plot** | Basic plotting | Add plot types |
+The companion packages—babelmixr2, nonmem2rx, monolix2rx, nlmixr2lib, nlmixr2rpt, nlmixr2targets and others—each have their own repository in the [nlmixr2 GitHub organisation](https://github.com/nlmixr2). A problem that shows up in `nlmixr2()` output is usually in nlmixr2est; a problem in the model code, or in a simulation, is usually in rxode2. If you are not sure, open an issue or a discussion first and the maintainers will move it to the right place.
 
 ## Contributing to Existing Packages {#sec-contributing}
 
-### Setting Up Development Environment
+### Setting Up
 
-```r
-# 1. Install development tools
-install.packages(c("devtools", "usethis", "testthat", "roxygen2"))
+The core packages contain C and C++ code, so a working compiler toolchain is needed: Rtools on Windows, the Xcode command-line tools on macOS, or the usual build tools on Linux. `devtools::has_devel()` checks that R can build packages.
 
-# 2. Fork repository on GitHub
-# Visit https://github.com/nlmixr2/nlmixr2
-# Click "Fork"
-
-# 3. Clone your fork
-# In terminal/command prompt:
-```
+Fork the repository on GitHub, clone your fork, and install the development dependencies. rxode2 and nlmixr2est often depend on the development versions of each other, so install those from GitHub too when the `DESCRIPTION` asks for a version newer than CRAN's:
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/nlmixr2.git
-cd nlmixr2
+git clone https://github.com/YOUR-USERNAME/nlmixr2est.git
+cd nlmixr2est
+git checkout -b fix-short-description
 ```
 
 ```r
-# 4. Install package in development mode
+install.packages(c("devtools", "testthat", "roxygen2"))
 devtools::install_dev_deps()
-devtools::load_all()
+# If DESCRIPTION needs a newer rxode2 than CRAN has:
+# remotes::install_github("nlmixr2/rxode2")
 
-# 5. Set up git
-usethis::use_git_config(
-  user.name = "Your Name",
-  user.email = "your.email@example.com"
-)
+devtools::load_all()   # compiles the C/C++ code and loads the package
 ```
 
-### Making Contributions
+### Making and Testing a Change
 
-#### 1. Create a New Branch
-
-```bash
-git checkout -b feature/my-new-feature
-```
-
-#### 2. Make Changes
+Each change should come with a test that fails before the change and passes after it. Tests live in `tests/testthat/`, one file per area. The test suites are large and some files compile many models, so run the file you are working on rather than the whole suite while developing:
 
 ```r
-# Edit R files
-# For example, add a new function to R/utils.R
-
-#' Calculate AIC on the OFV scale
-#'
-#' @param objf Objective function value as reported by nlmixr2 (`fit$objf`),
-#'   which omits the constant n * log(2 * pi) from -2 * log-likelihood
-#' @param n_params Number of estimated parameters
-#' @return AIC on the OFV scale. It differs from `stats::AIC()` by the
-#'   constant n * log(2 * pi), which cancels when comparing models fitted to
-#'   the same data
-#' @export
-#' @examples
-#' calculate_aic(1000, 10)
-calculate_aic <- function(objf, n_params) {
-  if (n_params < 0) stop("`n_params` must be non-negative", call. = FALSE)
-  objf + 2 * n_params
-}
+devtools::document()                      # after editing roxygen comments
+testthat::test_file("tests/testthat/test-focei-1.R")
+devtools::test(filter = "focei")          # all test files matching a pattern
 ```
 
-#### 3. Document Your Changes
+Some tests are skipped on CRAN; set the environment variable `NOT_CRAN=true` to run them locally. Before opening a pull request, run `devtools::check()` once; the repositories' GitHub Actions workflows then run the tests on several platforms when the pull request is opened.
 
-```r
-# Update documentation
-devtools::document()
+Follow the style of the file you are editing. The core packages use roxygen2 for documentation and name internal functions with a leading dot (`.nlmSetupEnv()`), which keeps them out of the user's way even when they are exported for use by other packages.
 
-# Add tests
-usethis::use_test("utils")
-```
+### Opening a Pull Request
 
-Edit `tests/testthat/test-utils.R`:
-```r
-test_that("calculate_aic works correctly", {
-  expect_equal(calculate_aic(1000, 10), 1020)
-  expect_equal(calculate_aic(500, 5), 510)
-})
-```
+Commit with a message that says what changed and why, push the branch to your fork, and open a pull request against the main repository. Reference the issue it fixes (`Fixes #123`), describe how you tested it, and add a line to `NEWS.md` for any change a user would notice. Small, focused pull requests are reviewed faster than large ones.
 
-#### 4. Run Checks
-
-```r
-# Run tests
-devtools::test()
-
-# Check package
-devtools::check()
-
-# Check code style
-lintr::lint_package()
-```
-
-#### 5. Commit and Push
-
-```bash
-git add .
-git commit -m "Add calculate_aic function"
-git push origin feature/my-new-feature
-```
-
-#### 6. Create Pull Request
-
-- Go to your fork on GitHub
-- Click "Pull Request"
-- Describe your changes
-- Reference any related issues
-
-### Contribution Guidelines
-
-**Code Style**:
-```r
-# Follow tidyverse style guide
-# https://style.tidyverse.org/
-
-# Good
-calculate_aic <- function(objf, n_params) {
-  objf + 2 * n_params
-}
-
-# Bad (inconsistent spacing)
-calculate_aic<-function(objf,n_params){
-objf+2*n_params
-}
-```
-
-**Documentation**:
-```r
-# Use roxygen2 format
-#' Brief description
-#'
-#' Detailed description with more information about what
-#' the function does and how to use it.
-#'
-#' @param param1 Description of first parameter
-#' @param param2 Description of second parameter
-#' @return Description of return value
-#' @export
-#' @examples
-#' my_function(1, 2)
-my_function <- function(param1, param2) {
-  # Implementation
-}
-```
-
-**Testing**:
-```r
-# Test edge cases
-test_that("function handles edge cases", {
-  expect_equal(calculate_aic(-1, 10), 19)  # OFVs can be negative
-  expect_error(calculate_aic(1000, -5))  # Negative params
-  expect_equal(calculate_aic(0, 0), 0)  # Zero case
-})
-```
+Contributions that are not code are just as useful: a minimal reproducible example in a bug report, a corrected help page, or a vignette for a feature that lacks one. A good bug report includes the model, a small dataset (one of the nlmixr2data sets if the problem reproduces with it), the exact error, and `sessionInfo()`.
 
 ## Creating Custom Estimation Methods {#sec-custom-estimators}
 
@@ -323,293 +189,214 @@ babelmixr2 also defines `nmObjHandleControlObject` and `nmObjGetControl` methods
 
 If the new method passes the model to external software, the residual error model has to be written in that software's syntax. babelmixr2 does this with the S3 generics `nmGetDistributionNonmemLines()` and `nmGetDistributionMonolixLines()`, which dispatch on the distribution of each endpoint (`add`, `prop`, `lnorm` and so on). They are a useful model for the same job in another target language.
 
-## Creating Diagnostic Tools {#sec-custom-diagnostics}
+## Adding Properties to Fit Objects {#sec-fit-properties}
 
-### Custom Diagnostic Function
+Everything read from a fit with `$`—`fit$parFixedDf`, `fit$shrink`, `fit$objDf` and the rest—is computed by a method of one of two S3 generics in nlmixr2est, dispatched on the name after the `$`:
 
-```r
-#' Calculate Prediction-Based Diagnostics
-#'
-#' @param fit nlmixr2 fit object
-#' @return Data frame with diagnostics
-#' @export
-calculate_pred_diagnostics <- function(fit) {
+- `nmObjGet.name(x, ...)` receives the fit object as `x[[1]]`. Use it for properties computed from the estimates, the `ui`, or other properties of the fit.
+- `nmObjGetData.name(x, ...)` receives the fit's data table as `x[[1]]`—the data frame of `ID`, `TIME`, `DV`, predictions, residuals and individual parameters that `as.data.frame(fit)` returns. Use it for properties computed from the rows of the fit.
 
-  # Extract predictions
-  fit_df <- as.data.frame(fit)
+Defining a method is enough to create a new property. The `desc` attribute is the description shown in the list of properties when the fit is printed in RStudio. Here are two, one of each kind, for the one-compartment theophylline fit used in the previous section:
 
-  # Calculate diagnostics
-  diagnostics <- fit_df |>
-    filter(EVID == 0) |>
-    mutate(
-      # Prediction errors
-      PE = (IPRED - DV) / DV * 100,
-      APE = abs(PE),
-
-      # Residuals
-      RES = DV - PRED,
-      WRES = RES / sqrt(sigma_sq),
-
-      # Bias
-      BIAS = PRED - DV,
-
-      # Within acceptable range (±30%)
-      within_30 = abs(PE) <= 30
-    )
-
-  # Summary statistics
-  summary_stats <- diagnostics |>
-    summarise(
-      MPE = mean(PE, na.rm = TRUE),
-      MAPE = mean(APE, na.rm = TRUE),
-      RMSE = sqrt(mean((DV - PRED)^2, na.rm = TRUE)),
-      Pct_within_30 = mean(within_30, na.rm = TRUE) * 100
-    )
-
-  list(
-    individual = diagnostics,
-    summary = summary_stats
-  )
+``` r
+# Number of estimated (not fixed) parameters
+nmObjGet.nEst <- function(x, ...) {
+  fit <- x[[1]]
+  sum(!fit$iniDf$fix)
 }
+attr(nmObjGet.nEst, "desc") <- "number of estimated parameters"
 
-#' Plot Prediction Error Distribution
-#'
-#' @param fit nlmixr2 fit object
-#' @return ggplot object
-#' @export
-plot_prediction_error <- function(fit) {
-
-  diag <- calculate_pred_diagnostics(fit)
-
-  library(ggplot2)
-
-  ggplot(diag$individual, aes(x = PE)) +
-    geom_histogram(bins = 30, fill = "steelblue", alpha = 0.7) +
-    geom_vline(xintercept = c(-30, 0, 30),
-               linetype = c(2, 1, 2),
-               color = "red") +
-    labs(
-      x = "Prediction Error (%)",
-      y = "Frequency",
-      title = "Distribution of Prediction Errors",
-      subtitle = sprintf("MPE = %.1f%%, MAPE = %.1f%%",
-                        diag$summary$MPE,
-                        diag$summary$MAPE)
-    ) +
-    theme_bw()
+# Prediction-error summary from the rows of the fit
+nmObjGetData.predErr <- function(x, ...) {
+  d <- as.data.frame(x[[1]])
+  pe <- 100 * (d$IPRED - d$DV) / d$DV
+  pe <- pe[is.finite(pe)]                  # drop DV == 0
+  data.frame(MPE  = mean(pe),              # bias of IPRED, %
+             MAPE = mean(abs(pe)),         # imprecision of IPRED, %
+             RMSE = sqrt(mean((d$DV - d$PRED)^2)))
 }
+attr(nmObjGetData.predErr, "desc") <- "prediction-error summary"
+
+# Outside a package, register the methods for this session
+rxode2::.s3register("nlmixr2est::nmObjGet", "nEst")
+rxode2::.s3register("nlmixr2est::nmObjGetData", "predErr")
+
+fit$nEst
+#> [1] 7
+fit$predErr
+#>        MPE     MAPE    RMSE
+#> 1 2.831987 13.75963 1.38576
 ```
 
-### Extending ggPMX
+In a package, use `#' @exportS3Method nlmixr2est::nmObjGet` (or `nlmixr2est::nmObjGetData`) instead of `.s3register()`. Choose a name that is not already a property: the built-in properties are methods of the same generics, so a method with the same name would replace one of them. nlmixr2est itself uses this pattern for `fit$shrink` and `fit$etaNormality` (in `R/etaNormality.R`), which are short examples to read.
 
-```r
-#' Custom ggPMX Plot: Time-Varying Covariates
-#'
-#' @param ctr ggPMX controller
-#' @param covariate Name of covariate
-#' @export
-pmx_plot_covariate_time <- function(ctr, covariate) {
+The same idea works one level down, on the model. Properties of the `ui` object such as `ui$iniDf` are methods of `rxode2::rxUiGet()`, and @sec-translation-tools shows how to add one.
 
-  # Extract data from controller
-  data <- ctr$data
+## Diagnostics and Plots from Fits {#sec-custom-diagnostics}
 
-  # Check covariate exists
-  if (!covariate %in% names(data)) {
-    stop(paste("Covariate", covariate, "not found in data"))
-  }
+Most custom diagnostics only need the fit's data table and its parameter tables. The columns of `as.data.frame(fit)` for a FOCEi fit are `ID`, `TIME`, `DV`, `PRED`, `RES`, `WRES`, `IPRED`, `IRES`, `IWRES`, `CPRED`, `CRES`, `CWRES`, the etas, the compartment amounts, the individual parameters, `tad` and `dosenum`. The table contains observation rows only, so there is no `EVID` column to filter on. Other columns can be added: `addNpde(fit)` adds NPDE, and `tableControl(keep = ...)` carries data columns such as covariates or study identifiers into the table (@sec-model-diagnostics).
 
-  # Create plot
-  p <- ggplot(data, aes_string(x = "TIME", y = covariate, group = "ID")) +
-    geom_line(alpha = 0.3) +
-    geom_smooth(aes(group = 1), method = "loess",
-                se = TRUE, color = "blue", size = 1.5) +
-    labs(
-      x = "Time",
-      y = covariate,
-      title = paste(covariate, "Over Time")
-    ) +
+The parameter tables give everything needed for plots across fits. `fit$parFixedDf` is numeric, with the estimate and standard error on the estimation scale and the back-transformed estimate and 95% confidence interval; `fit$parFixed` is the formatted version for printing and should not be used for calculations. The function below compares parameters across several fits, such as a base and a final model:
+
+``` r
+library(ggplot2)
+
+plot_parameter_comparison <- function(fits, parameters = NULL) {
+  rows <- lapply(names(fits), function(nm) {
+    p <- fits[[nm]]$parFixedDf
+    data.frame(Model = nm, Parameter = rownames(p),
+               Estimate = p[["Back-transformed"]],
+               Lower = p[["CI Lower"]], Upper = p[["CI Upper"]])
+  })
+  d <- do.call(rbind, rows)
+  if (!is.null(parameters)) d <- d[d$Parameter %in% parameters, , drop = FALSE]
+  ggplot(d, aes(x = Estimate, y = Model)) +
+    geom_point(size = 2) +
+    geom_errorbar(aes(xmin = Lower, xmax = Upper), width = 0.2,
+                  orientation = "y") +
+    facet_wrap(~Parameter, scales = "free_x") +
+    labs(x = "Estimate (95% CI)", y = NULL) +
     theme_bw()
-
-  return(p)
 }
 
-# Use with ggPMX
+plot_parameter_comparison(list(Base = fit_base, Final = fit_final),
+                          c("tka", "tcl", "tv"))
+```
+
+Packages built on ggPMX can work from its controller instead of the fit. `get_data(ctr, "predictions")`, `get_data(ctr, "eta")` and `get_data(ctr, "input")` return the data the ggPMX plots are drawn from, so a new plot drawn from them uses the same data as the standard ggPMX panels:
+
+``` r
 library(ggPMX)
 ctr <- pmx_nlmixr(fit)
-pmx_plot_covariate_time(ctr, "CRCL")
+eta <- get_data(ctr, "eta")
+head(eta)
 ```
 
-## Creating New Visualization Packages {#sec-custom-viz}
+## Extending the Model Language {#sec-custom-rxode2}
 
-### Package Structure
+rxode2 can be extended at several levels, from a function used in one script to compiled code shipped in a package. @sec-rxode2-advanced covers the first two levels, R functions called from a model and `rxFun()`, which converts an R function, or registers a C function, for use in models with derivatives for estimation. This section covers the levels above them.
 
-```r
-# Create new package
-usethis::create_package("nlmixr2viz")
+### Model Macros with `rxUdfUi()`
 
-# Set up infrastructure
-usethis::use_mit_license()
-usethis::use_roxygen_md()
-usethis::use_testthat()
-usethis::use_package("ggplot2")
-usethis::use_package("nlmixr2")
-usethis::use_package("dplyr")
-```
+A *model macro* is a function that rewrites the model when the model is parsed, instead of being called when it is solved. It can replace its own call with model code, add lines before or after it, and add parameters to `ini()`. rxode2 uses this mechanism for `linMod()`, which inserts a polynomial with its own parameters, and for the in-model dosing functions such as `bolus()`.
 
-### Example: Forest Plot for Parameter Comparison
+A macro is an S3 method of `rxode2::rxUdfUi()` named after the function, which evaluates the call and returns a list. Its `replace` element is the code that replaces the call; `before` and `after` add lines around it; and `iniDf` is a new `ini()` table. While the macro runs, a few functions tell it about the parse: `rxUdfUiParsing()` is `TRUE`, `rxUdfUiNum()` is the number of this call among the calls to the same macro (1 for the first), and `rxUdfUiIniDf()` is the current `ini()` table.
 
-```r
-#' Create Forest Plot for Parameter Estimates
-#'
-#' @param fits Named list of nlmixr2 fit objects
-#' @param parameters Vector of parameter names to plot
-#' @return ggplot object
-#' @export
-#' @examples
-#' fits <- list(
-#'   "Model 1" = fit1,
-#'   "Model 2" = fit2,
-#'   "Model 3" = fit3
-#' )
-#' plot_parameter_forest(fits, c("CL", "V"))
-plot_parameter_forest <- function(fits, parameters = NULL) {
+The macro below turns `emaxEffect(cp)` into an Emax model on `cp` with two new estimated parameters, numbered so that a model can use the macro more than once:
 
-  # Extract parameters from all fits
-  param_data <- lapply(names(fits), function(model_name) {
-    fit <- fits[[model_name]]
+``` r
+library(rxode2)
 
-    # Get fixed effects
-    params <- fit$parFixed
-    se <- fit$parFixedDf$SE
-
-    # Calculate CI
-    ci_lower <- params - 1.96 * se
-    ci_upper <- params + 1.96 * se
-
-    data.frame(
-      Model = model_name,
-      Parameter = names(params),
-      Estimate = params,
-      CI_lower = ci_lower,
-      CI_upper = ci_upper,
-      stringsAsFactors = FALSE
-    )
-  })
-
-  param_data <- do.call(rbind, param_data)
-
-  # Filter parameters if specified
-  if (!is.null(parameters)) {
-    param_data <- param_data |>
-      filter(Parameter %in% parameters)
+emaxEffect <- function(conc) {
+  if (!rxUdfUiParsing()) {
+    stop("emaxEffect() can only be used in a model", call. = FALSE)
   }
-
-  # Create plot
-  ggplot(param_data, aes(x = Estimate, y = Model, color = Model)) +
-    geom_point(size = 3) +
-    geom_errorbarh(aes(xmin = CI_lower, xmax = CI_upper), height = 0.2) +
-    geom_vline(xintercept = 0, linetype = "dashed", alpha = 0.5) +
-    facet_wrap(~Parameter, scales = "free_x") +
-    labs(
-      x = "Estimate (95% CI)",
-      y = "Model",
-      title = "Parameter Estimates Across Models"
-    ) +
-    theme_bw() +
-    theme(legend.position = "none")
+  conc <- deparse1(substitute(conc))
+  n <- rxUdfUiNum()
+  par <- paste0(c("lemax", "lec50"), n)
+  iniDf <- rxUdfUiIniDf()
+  theta <- iniDf[!is.na(iniDf$ntheta), , drop = FALSE]
+  eta <- iniDf[is.na(iniDf$ntheta), , drop = FALSE]
+  new <- theta[c(1, 1), ]                     # copy the columns of a theta row
+  new$ntheta <- max(theta$ntheta) + 1:2
+  new$name <- par
+  new$est <- c(log(100), log(1))
+  new$lower <- -Inf
+  new$upper <- Inf
+  new$fix <- FALSE
+  new$label <- c("Log Emax", "Log EC50")
+  new$backTransform <- NA_character_
+  new$condition <- NA_character_
+  new$err <- NA_character_
+  iniDf <- rbind(theta, new, eta)
+  rownames(iniDf) <- NULL
+  list(replace = sprintf("exp(%s) * %s / (exp(%s) + %s)",
+                         par[1], conc, par[2], conc),
+       iniDf = iniDf)
 }
+
+rxUdfUi.emaxEffect <- function(fun) eval(fun)
+rxode2::.s3register("rxode2::rxUdfUi", "emaxEffect")   # not needed in a package
+
+pkpd <- function() {
+  ini({
+    tcl <- log(2); tv <- log(20); eta.cl ~ 0.1
+    add.sd <- 0.1; eff.sd <- 2
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv)
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
+    eff <- emaxEffect(cp)
+    cp ~ add(add.sd)
+    eff ~ add(eff.sd)
+  })
+}
+
+ui <- pkpd()
+ui$lstExpr[[5]]
+#> eff <- (exp(lemax1) * cp/(exp(lec501) + cp))
+ui$iniDf[!is.na(ui$iniDf$ntheta), c("ntheta", "name", "est", "label")]
+#>   ntheta   name       est    label
+#> 1      1    tcl 0.6931472     <NA>
+#> 2      2     tv 2.9957323     <NA>
+#> 3      3 add.sd 0.1000000     <NA>
+#> 4      4 eff.sd 2.0000000     <NA>
+#> 5      5 lemax1 4.6051702 Log Emax
+#> 6      6 lec501 0.0000000 Log EC50
 ```
 
-## Extending rxode2 with Custom Models {#sec-custom-rxode2}
+The expanded model is an ordinary model: it can be printed, piped, simulated, and fitted, and the macro call is gone from it. Fitted with FOCEi to 30 simulated subjects with Emax 80 and EC50 2, it gave estimates of 78.8 (95% CI 76.7–80.9) and 1.91 (1.78–2.06). A macro can also wait for more information before it expands. Returning `uiUseMv = TRUE` asks rxode2 to call it again once the model variables (the parameters, states and calculated variables, from `rxUdfUiMv()`) are known; `uiUseData = TRUE` asks for it to be called again when the data are available (from `rxUdfUiData()`), which is how `linMod()` computes initial estimates from the data. Both need the method to declare how many arguments the placeholder call has, with `attr(rxUdfUi.name, "nargs")`. The rxode2 article [Integrating User Defined Functions into rxode2](https://nlmixr2.github.io/rxode2/articles/Integrating-User-Defined-Functions-into-rxode2.html) works through these cases, and `rxode2:::rxUdfUi.linMod` is a complete example.
 
-### Adding Custom ODE Solvers
+Macros are a good way to share model components across an organisation: an absorption model, a covariate parameterisation, or a PD submodel can be written once, tested, and inserted into any model by one call.
 
-```r
-#' Wrapper for Custom ODE Solver
-#'
-#' Example: Using sundials solver directly
-#'
-#' @param model rxode2 model
-#' @param params Parameters
-#' @param events Event table
-#' @return Simulation results
-#' @export
-solve_with_custom_solver <- function(model, params, events) {
+### Compiled Functions in a Package
 
-  # Extract model information
-  model_code <- model$model
+`rxFun()` registers a function for the current session. A package can instead make C functions available to every model, with analytical derivatives for estimation, whenever the package is loaded. The package registers each scalar C function with `R_RegisterCCallable()` in its initialisation routine, then, in `.onAttach()`, adds a row for each function to rxode2's translation table and gives the derivatives with `rxode2::rxD()`:
 
-  # Set up solver options
-  solver_opts <- list(
-    method = "CVODE",  # Custom solver
-    atol = 1e-10,
-    rtol = 1e-8,
-    maxsteps = 10000
+``` r
+.onAttach <- function(libname, pkgname) {
+  cur <- rxode2::rxode2parseGetTranslation()
+  cur <- cur[cur$package != "mm", , drop = FALSE]      # in case of a reload
+  new <- data.frame(
+    rxFun = c("mm", "mm_dC", "mm_dVmax", "mm_dKm"),     # name in model code
+    fun = c("mm", "mm_dC", "mm_dVmax", "mm_dKm"),       # name in generated C
+    type = "rxode2_fn3",                                # double f(double, double, double)
+    package = "mm",                                     # R_GetCCallable("mm", ...)
+    packageFun = c("mm", "mm_dC", "mm_dVmax", "mm_dKm"),
+    argMin = 3L, argMax = 3L, threadSafe = 1L
   )
-
-  # Call rxode2 with custom options
-  rxSolve(model, events, params,
-          method = solver_opts$method,
-          atol = solver_opts$atol,
-          rtol = solver_opts$rtol,
-          maxsteps = solver_opts$maxsteps)
+  rxode2::rxode2parseAssignTranslation(rbind(cur, new))
+  rxode2::rxD("mm", list(
+    function(C, Vmax, Km) paste0("mm_dC(", C, ",", Vmax, ",", Km, ")"),
+    function(C, Vmax, Km) paste0("mm_dVmax(", C, ",", Vmax, ",", Km, ")"),
+    function(C, Vmax, Km) paste0("mm_dKm(", C, ",", Vmax, ",", Km, ")")
+  ))
 }
 ```
 
-### Creating Model Templates
+Models can then call `mm(cp, vmax, km)` like a built-in function. The package declares `LinkingTo: rxode2` and `Imports: rxode2`. The rxode2 article [C/C++ functions from a package](https://nlmixr2.github.io/rxode2/articles/rxode2-pkg-exported-funs.html) gives the complete package, including the C sources, second derivatives, and a check for name clashes with other packages.
 
-```r
-#' Template for TMDD Models
-#'
-#' @param type TMDD approximation: "full", "QSS", "QE", "wagner"
-#' @return Function that generates rxode2 model
-#' @export
-tmdd_template <- function(type = "full") {
+### Solve-Time Hooks
 
-  switch(type,
+Some extensions need to change what a solve sees without changing the model text: injecting a block of externally owned parameters, such as trained neural-network weights or a lookup table, or adding a forcing term to a state's derivative. rxode2 provides hooks for this:
 
-    "full" = function() {
-      rxode2({
-        # Full TMDD
-        ksyn = ksyn0
-        Rtot = ksyn / kdeg
+- `rxForcedPars(ui) <- c(cl = 1.2, v = 8)` sets parameter values that override `params`, the data and the initial estimates on every solve of that model. They are stored on the `ui`, so they survive piping and are carried into an nlmixr2 fit built from the model.
+- `rxRegisterUiPrep(name, fn)` calls `fn(ui)` at the start of every solve of a `ui`, so that a package can rebuild state that a saved and reloaded model no longer has.
+- At the C level, a package can register a *par-loader* that fills in a parameter block once per solve (`rxRegisterParLoader()`, or `rxRegisterParLoaderNamed()` together with `rxParLoader(ui) <-` to limit it to the models that ask for it) and a *dydt forcing* callback that adds a term to a state derivative (`rxRegisterDydtForce()`).
 
-        d/dt(C) = -CL * C - kon * C * R + koff * RC
-        d/dt(R) = ksyn - kdeg * R - kon * C * R + koff * RC
-        d/dt(RC) = kon * C * R - koff * RC - kint * RC
+Each registration should be removed again in the package's `.onUnload()`.
 
-        Ctot = C + RC
-      })
-    },
+These are for package authors writing compiled code; the rxode2 article [Solve-time hooks](https://nlmixr2.github.io/rxode2/articles/rxode2-solve-hooks.html) describes the C interface.
 
-    "QSS" = function() {
-      rxode2({
-        # Quasi-steady-state approximation
-        KD = koff / kon
-        ksyn = ksyn0
-        Rtot = ksyn / kdeg
+### ODE Solvers
 
-        # QSS approximation
-        a = 1
-        b = Rtot + KD - C
-        c = -C * Rtot
-        R = (-b + sqrt(b^2 - 4*a*c)) / (2*a)
-        RC = C * R / KD
+The ODE solvers are part of rxode2's compiled code and cannot be added from another package, but rxode2 already provides a large set. `rxSolve()` chooses among them with `method =`: `"liblsoda"` (the default, which switches between stiff and non-stiff methods and solves subjects in parallel), `"lsoda"`, `"dop853"`, `"indLin"`, the SUNDIALS solver `"cvode"`, Rosenbrock, Radau and SDIRK methods for stiff systems such as `"ros4"`, `"radauiia5"` and `"sdirk43"`, and many explicit Runge–Kutta methods—174 names in all, listed in `?rxSolve`. Tolerances are set with `atol`, `rtol` and `maxsteps` (@sec-solving-odes). Estimation uses the same solver settings through the estimation control, for example `foceiControl(rxControl = rxControl(method = "dop853"))`. A new solver is a contribution to rxode2 itself.
 
-        d/dt(C) = -CL * C - kint * RC
+### Reusable Model Templates
 
-        Ctot = C + RC
-      })
-    },
-
-    stop("Unknown TMDD type")
-  )
-}
-
-# Use template
-tmdd_full <- tmdd_template("full")
-mod <- tmdd_full()
-```
+For whole models rather than model components, the usual approach is a library of model functions modified by piping (@sec-rxode2-piping) or by nlmixr2lib's model-building functions such as `addTransit()`, `addIndirect()` and `addEffectCmtLin()` (@sec-nlmixr2lib). nlmixr2lib is itself such a library, and its *Model library conventions* article describes how to write a model in the form it accepts, so that a model can be contributed back. The development version of nlmixr2lib also includes target-mediated drug disposition archetypes—`PK_1cmt_tmdd_full`, `PK_1cmt_tmdd_qss`, `PK_1cmt_tmdd_mm`, `PK_2cmt_tmdd_qss` and `PK_2cmt_tmdd_mm`—which are better starting points than writing the approximations by hand.
 
 ## Creating Translation Tools {#sec-translation-tools}
 
@@ -658,289 +445,112 @@ rxToNonmem("cl <- exp(tcl + eta.cl)", ui)
 
 This handles arithmetic, the usual mathematical functions and `if` blocks (written as NONMEM `IF (...) THEN ... END IF`). `else` branches and `ifelse()` are refused for NONMEM. Compartments, dosing and residual error are handled by the `rxUiGet` methods above.
 
-## Creating Report Generation Tools {#sec-report-tools}
+## Report Generation Tools {#sec-report-tools}
 
-### Custom Report Template
+Before writing a report generator, look at nlmixr2rpt (@sec-nlmixr2rpt), which builds Word and PowerPoint reports from a fit with templates and a YAML file listing the tables and figures, and at the Quarto approaches in @sec-quarto-reports. A custom tool is most useful as a thin layer over them: a parameterised Quarto template that an organisation maintains once and renders for every fit.
 
-```r
-#' Generate Custom Analysis Report
-#'
-#' @param fit nlmixr2 fit object
-#' @param output_file Output filename
-#' @param format Output format ("html", "pdf", "word")
-#' @export
-generate_custom_report <- function(fit, output_file, format = "html") {
+A fit cannot be passed to a Quarto document as a parameter, because parameters are plain values. Save the fit with `saveFit()` from nlmixr2save and pass the file name instead. `saveFit(fit, "fit")` writes `fit.zip`, and `loadFit("fit")` reads it back. The template, `fit-report.qmd`, is:
 
-  # Create temporary Rmd file
-  rmd_file <- tempfile(fileext = ".Rmd")
-
-  # Template content
-  template <- '
+````markdown
 ---
-title: "nlmixr2 Analysis Report"
-date: "`r Sys.Date()`"
-output: %s
+title: "Population PK fit report"
+format: html
 params:
-  fit: NULL
+  fit_file: "fit"
 ---
 
-```{r setup, include=FALSE}
-#| eval: false
-knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+```{{r}}
+#| include: false
 library(nlmixr2)
-library(ggplot2)
-library(knitr)
-fit <- params$fit
+fit <- nlmixr2save::loadFit(params$fit_file)
 ```
 
-# Model Summary
+## Parameter estimates
 
-## Parameter Estimates
-
-```{r parameters}
-#| eval: false
-kable(fit$parFixedDf, caption = "Fixed Effect Parameters")
+```{{r}}
+knitr::kable(fit$parFixedDf, digits = 3)
 ```
 
-## Diagnostic Plots
+## Goodness of fit
 
-```{r diagnostics, fig.width=10, fig.height=8}
-#| eval: false
+```{{r}}
 plot(fit)
 ```
 
-## VPC
+## Visual predictive check
 
-```{r vpc, fig.width=10, fig.height=6}
-#| eval: false
-library(vpc)
-vpc_result <- vpc(fit, n = 1000)
-plot(vpc_result)
+```{{r}}
+vpcPlot(fit, n = 300, show = list(obs_dv = TRUE))
 ```
-'
+````
 
-  # Format-specific output
-  output_format <- switch(format,
-    "html" = "html_document",
-    "pdf" = "pdf_document",
-    "word" = "word_document",
-    stop("Unknown format")
-  )
+The function that renders it saves the fit next to the template and passes the file name with the `quarto` R package:
 
-  # Write template
-  writeLines(sprintf(template, output_format), rmd_file)
-
-  # Render
-  rmarkdown::render(
-    rmd_file,
-    output_file = output_file,
-    params = list(fit = fit),
-    envir = new.env()
-  )
-
-  message("Report generated: ", output_file)
+``` r
+render_fit_report <- function(fit, template = "fit-report.qmd",
+                              output_file = "fit-report.html") {
+  fit_file <- file.path(dirname(template), "fit")   # saveFit() adds .zip
+  nlmixr2save::saveFit(fit, fit_file)
+  quarto::quarto_render(template, output_file = output_file,
+                        execute_params = list(fit_file = basename(fit_file)))
+  invisible(output_file)
 }
 ```
 
-## Best Practices for Extensions {#sec-extension-best-practices}
+Saving the fit is also what makes the report reproducible: the same file can be reloaded later to regenerate or extend the report without refitting.
 
-### Package Development
+## Packaging and Publishing an Extension {#sec-publishing}
 
-1. **Version Control**
-```bash
-# Use semantic versioning: MAJOR.MINOR.PATCH
-# 1.0.0 - Initial release
-# 1.1.0 - New features, backward compatible
-# 2.0.0 - Breaking changes
+An extension that is used in more than one project belongs in a package. The S3 methods in this chapter—`nlmixr2Est`, `getValidNlmixrCtl`, `nmObjGet`, `nmObjGetData`, `rxUiGet` and `rxUdfUi`—are registered with roxygen2's `@exportS3Method` tag, naming the generic's package:
+
+``` r
+#' @exportS3Method rxode2::rxUdfUi
+rxUdfUi.emaxEffect <- function(fun) eval(fun)
+
+#' @exportS3Method nlmixr2est::nmObjGetData
+nmObjGetData.predErr <- function(x, ...) {
+  # ...
+}
 ```
 
-2. **Testing**
-```r
-# Aim for >80% code coverage
-covr::package_coverage()
+The packages that own the generics go in `Imports`, and compiled code that uses rxode2's headers adds `LinkingTo: rxode2`. A model library—a set of model functions—can be shipped as an ordinary package, or as compiled rxode2 models with `rxPkg()` (@sec-rxode2-advanced).
 
-# Test edge cases
-test_that("handles missing data", {
-  expect_error(my_function(NULL))
-  expect_warning(my_function(data_with_na))
-})
-```
+The usual R package tooling applies:
 
-3. **Documentation**
-```r
-# Comprehensive examples
-#' @examples
-#' # Basic usage
-#' result <- my_function(data)
-#'
-#' # Advanced usage
-#' result <- my_function(
-#'   data,
-#'   option1 = TRUE,
-#'   option2 = "custom"
-#' )
-#'
-#' # With pipe
-#' data |>
-#'   prepare() |>
-#'   my_function()
-```
-
-4. **Dependencies**
-```r
-# Minimize dependencies
-# Use Imports, not Depends
-# Document why each dependency is needed
-```
-
-### Code Quality
-
-```r
-# Use consistent style
-styler::style_pkg()
-
-# Check for issues
-lintr::lint_package()
-
-# Continuous integration
-usethis::use_github_actions()
-```
-
-### Community Engagement
-
-```r
-# 1. Create vignettes
-usethis::use_vignette("introduction")
-
-# 2. Write blog posts
-# Share on nlmixr2 blog or personal blog
-
-# 3. Present at conferences
-# PAGE, ACoP, etc.
-
-# 4. Engage on GitHub
-# Answer questions in Discussions
-# Help triage Issues
-```
-
-## Publishing Your Extension {#sec-publishing}
-
-### CRAN Submission
-
-```r
-# 1. Final checks
-devtools::check()
-rcmdcheck::rcmdcheck()
-
-# 2. Check on multiple platforms
-rhub::check_for_cran()
-
-# 3. Update NEWS.md
+``` r
+usethis::create_package("nlmixr2myext")
+usethis::use_mit_license()
+usethis::use_testthat()
+usethis::use_package("nlmixr2est")
+usethis::use_package("rxode2")
+usethis::use_github_action("check-standard")   # R CMD check on several platforms
+usethis::use_pkgdown_github_pages()           # documentation website
 usethis::use_news_md()
 
-# 4. Submit to CRAN
-devtools::release()
+devtools::check()                             # before every release
+rhub::rhub_check()                            # more platforms, via GitHub Actions
+devtools::release()                           # submit to CRAN
 ```
 
-### GitHub Release
+Tests for an extension should fit small models to the datasets in nlmixr2data, so that they run in seconds, and should compare against known values rather than only checking that no error occurred. An estimation method can be checked against FOCEi on the same model and data; a model macro can be checked by comparing the expanded model with the same model written by hand.
 
-```r
-# 1. Tag version
-usethis::use_version()
-
-# 2. Build pkgdown site
-pkgdown::build_site()
-
-# 3. Create GitHub release
-# Via GitHub web interface or:
-usethis::use_github_release()
-```
-
-### Documentation Website
-
-```r
-# Set up pkgdown
-usethis::use_pkgdown()
-
-# Customize
-# Edit _pkgdown.yml
-
-# Build and deploy
-pkgdown::build_site()
-usethis::use_github_action("pkgdown")
-```
-
-## Example: Complete Extension Package {#sec-extension-complete-example}
-
-See `examples/nlmixr2ext-template/` for a complete example package that includes:
-
-- Custom estimation method
-- Diagnostic functions
-- Plotting utilities
-- Tests
-- Documentation
-- Vignettes
-- CI/CD setup
+If the extension would be useful to others, tell the community about it in the nlmixr2 GitHub discussions. Some extensions have started as separate packages and moved into the nlmixr2 organisation.
 
 ## Resources for Developers {#sec-developer-resources}
 
-### Documentation
-
-- **R Packages book**: https://r-pkgs.org/
-- **Advanced R**: https://adv-r.hadley.nz/
-- **nlmixr2 API docs**: https://nlmixr2.org/dev
-
-### Communities
-
-- **GitHub Discussions**: https://github.com/nlmixr2/nlmixr2/discussions
-- **nlmixr2 Slack**: Request invite via GitHub
-- **R4DS Community**: https://www.rfordatasci.com/
-
-### Development Tools
-
-```r
-# Essential packages for developers
-dev_packages <- c(
-  "devtools",      # Package development
-  "usethis",       # Package setup helpers
-  "testthat",      # Testing framework
-  "roxygen2",      # Documentation
-  "pkgdown",       # Website generation
-  "covr",          # Code coverage
-  "lintr",         # Code linting
-  "styler",        # Code styling
-  "rhub",          # CRAN checks
-  "rcmdcheck"      # R CMD check
-)
-
-install.packages(dev_packages)
-```
+- Package documentation: the pkgdown sites of [rxode2](https://nlmixr2.github.io/rxode2/) and [nlmixr2est](https://nlmixr2.github.io/nlmixr2est/), and the other packages at `https://nlmixr2.github.io/<package>/`.
+- rxode2 articles on extension: [Integrating User Defined Functions into rxode2](https://nlmixr2.github.io/rxode2/articles/Integrating-User-Defined-Functions-into-rxode2.html), [C/C++ functions from a package](https://nlmixr2.github.io/rxode2/articles/rxode2-pkg-exported-funs.html), and [Solve-time hooks](https://nlmixr2.github.io/rxode2/articles/rxode2-solve-hooks.html).
+- The babelmixr2 article [Creating a New Estimation Method](https://nlmixr2.github.io/babelmixr2/articles/new-estimation.html), and the babelmixr2 sources as worked examples of estimation methods and translators.
+- nlmixr2lib's [Model library conventions](https://nlmixr2.github.io/nlmixr2lib/articles/create-model-library.html) for contributing models.
+- Questions and ideas: GitHub discussions for [nlmixr2](https://github.com/nlmixr2/nlmixr2/discussions) and [rxode2](https://github.com/nlmixr2/rxode2/discussions); bugs go to the issue tracker of the package concerned.
+- General R package development: *R Packages* (<https://r-pkgs.org/>) and *Advanced R* (<https://adv-r.hadley.nz/>), in particular its chapter on S3.
 
 ## Summary {#sec-extending-summary}
 
-**Key Points**:
-
-1. **Contribute**: Fork, modify, test, submit PR
-2. **Extend**: Create custom estimators, diagnostics, visualizations
-3. **Integrate**: Build tools that work with nlmixr2
-4. **Document**: Write clear docs and examples
-5. **Test**: Comprehensive tests ensure reliability
-6. **Share**: Publish on CRAN or GitHub
-
-**Getting Started**:
-
-1. Read R Packages book
-2. Study existing nlmixr2 packages
-3. Start with small contribution
-4. Build up to full package
-5. Engage with community
-
-**Support**:
-
-The nlmixr2 community welcomes contributions! Don't hesitate to:
-- Ask questions in GitHub Discussions
-- Submit bug reports
-- Propose new features
-- Share your extensions
-
-Together we make pharmacometrics more accessible!
+- **Find the right package.** nlmixr2 is a metapackage; model and simulation code is in rxode2, estimation and fit objects are in nlmixr2est, and the companion packages each have their own repository.
+- **Contribute with tests.** Fork, branch, add a test that fails without the change, run the relevant test files, and open a pull request that references the issue and updates `NEWS.md`.
+- **Estimation methods** are two S3 methods, `nlmixr2Est.x()` and `getValidNlmixrCtl.x()`; a method that wraps another one is the simplest kind, and one with its own optimiser hands its estimates back to nlmixr2est to build the fit.
+- **Fit properties** are `nmObjGet` and `nmObjGetData` methods; **model properties** are `rxUiGet` methods.
+- **The model language** is extended with R and C functions (`rxFun()`), model macros (`rxUdfUi` methods) that rewrite the model and add parameters, compiled functions registered by a package, and solve-time hooks.
+- **Reports** are best built on nlmixr2rpt or parameterised Quarto templates, passing a saved fit rather than the fit object.
+- **Publish** extensions as packages that register their methods with `@exportS3Method`, and tell the community about them.
