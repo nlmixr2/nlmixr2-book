@@ -1,838 +1,553 @@
 # Case Study: Model-Based Dose Selection {#sec-case-study-dose}
 
-This chapter demonstrates using population PK/PD modeling and simulation to support dose selection for a Phase 2 trial, incorporating optimal design principles and uncertainty quantification.
+This chapter uses population PK modelling and simulation to choose doses for a Phase 2 trial. It combines a healthy-volunteer study and a patient study into one model, tests whether the two populations differ, simulates steady-state exposure across a range of doses, and finds the doses that meet exposure targets, with and without parameter uncertainty.
+
+The drug is osimertinib, an oral EGFR tyrosine kinase inhibitor for non-small cell lung cancer (NSCLC). The model is `Brown_2017_osimertinib` from `nlmixr2lib`, an implementation of the population PK model of @Brown2017, who pooled healthy volunteers and NSCLC patients given 20 to 240 mg once daily. The individual data are not public, so the chapter simulates a Phase 1 programme from the library model and then analyses it as if it were new data. Because the true parameters are known, the estimates can be checked against them.
+
+`Brown_2017_osimertinib` is in the development version of `nlmixr2lib` only; the CRAN release (0.3.2) does not include it. Install the development version to run this chapter (see @sec-nlmixr2lib):
+
+```{r}
+#| label: dose-install-nlmixr2lib
+#| eval: false
+
+remotes::install_github("nlmixr2/nlmixr2lib")
+```
+
+```{r}
+#| label: setup-case-study-dose
+#| include: false
+
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(knitr)
+  library(nlmixr2)
+  library(nlmixr2lib)
+  library(rxode2)
+})
+
+set.seed(20260708)
+```
 
 ## Project Overview {#sec-dose-project-overview}
 
-### Background
+**Available data** (simulated in this chapter):
 
-**Compound**: Novel oral tyrosine kinase inhibitor (TKI) for oncology
+- Phase 1a: single ascending doses of 20, 40, 80 and 160 mg in 40 healthy volunteers, with rich sampling to 7 days after the dose;
+- Phase 1b: 20, 40, 80, 160 and 240 mg once daily for 28 days in 60 NSCLC patients, with sparse sampling.
 
-**Development Stage**: Transitioning from Phase 1 to Phase 2
+**Objective**: choose doses for a Phase 2 trial in NSCLC patients.
 
-**Available Data**:
-- Phase 1a: Single ascending dose (SAD) in healthy volunteers (N=40)
-- Phase 1b: Multiple ascending dose (MAD) in cancer patients (N=24)
-- Preclinical: In vitro IC50, in vivo efficacy models
+**Decision criteria** (hypothetical, for this exercise):
 
-**Objective**: Select optimal dose(s) for Phase 2 efficacy trial
+- efficacy: steady-state trough concentration $C_{trough} \geq 100$ ng/mL;
+- safety: steady-state $AUC_{0-24} \leq 12000$ ng·h/mL;
+- a dose is acceptable if at least 80% of patients reach the efficacy target and no more than 10% exceed the safety limit.
 
-**Decision Criteria**:
-- Target trough concentration (Ctrough) > 500 ng/mL for efficacy
-- Target AUC < 5000 ng·h/mL for safety (QTc prolongation concern)
-- Probability of target attainment (PTA) > 80%
-- Acceptable inter-patient variability
+These targets are invented for the exercise; they are not osimertinib targets. @Brown2017 found no relationship between exposure and efficacy over 20 to 240 mg, and linear relationships between exposure and rash, diarrhoea and QTcF, so the real dose decision was driven by safety and by the absence of extra benefit at higher doses. The method shown here applies whenever exposure targets can be defined, for example from preclinical potency or from exposure-response analyses of earlier trials.
 
-## Data Integration {#sec-dose-data-integration}
+## The Model {#sec-dose-model}
 
-### Phase 1a: Healthy Volunteers
+@Brown2017 described osimertinib and its active metabolite AZ5104 jointly. Osimertinib has one-compartment disposition with first-order absorption; 25% of its clearance forms AZ5104. Body weight affects apparent clearance and volume, albumin affects volume, and healthy volunteers have higher clearance than patients:
 
-```r
-library(nlmixr2)
-library(rxode2)
-library(ggplot2)
-library(dplyr)
-library(vpc)
+$$
+CL/F = \theta_{CL}\left(\frac{WT}{62}\right)^{0.56}(1 + 0.44\cdot\mathrm{HEALTHY})\,e^{\eta_{CL}}, \qquad
+V/F = \theta_{V}\left(\frac{WT}{62}\right)^{0.65}\left(\frac{ALB}{39}\right)^{1.33}e^{\eta_{V}}
+$$
 
-# Load Phase 1a data
-phase1a <- read.csv("data/tki_phase1a.csv")
+with $\theta_{CL} = 14.2$ L/h and $\theta_V = 986$ L for a 62 kg patient with albumin 39 g/L. The healthy-volunteer effect means 44% higher clearance in healthy volunteers. Ethnicity affects only the metabolite. This chapter analyses the parent drug only.
 
-# Doses tested: 50, 100, 200, 400, 800 mg single dose
-# Rich PK sampling: 0, 0.5, 1, 2, 4, 6, 8, 12, 24, 48, 72 h
+```{r}
+#| label: dose-load-model
 
-str(phase1a)
+osi_true <- readModelDb("Brown_2017_osimertinib")
+osi_ui <- rxode2(osi_true)
 
-# Visualize
-ggplot(phase1a |> filter(EVID == 0),
-       aes(x = TIME, y = DV, group = ID, color = factor(DOSE))) +
-  geom_line(alpha = 0.5) +
-  geom_point(alpha = 0.7, size = 1.5) +
-  facet_wrap(~DOSE, scales = "free_y") +
-  scale_y_log10() +
-  labs(x = "Time (h)", y = "Concentration (ng/mL)",
-       title = "Phase 1a: Single Dose PK in Healthy Volunteers",
-       color = "Dose (mg)") +
-  theme_bw()
+osi_ui$iniDf |>
+  filter(!grepl("az5104|race", name)) |>
+  select(name, est, label) |>
+  kable(digits = 4)
 ```
 
-### Phase 1b: Cancer Patients
+## Simulated Phase 1 Data {#sec-dose-data}
 
-```r
-# Load Phase 1b data
-phase1b <- read.csv("data/tki_phase1b.csv")
+The simulated studies draw body weight and albumin for each subject, with healthy volunteers heavier and with higher albumin than patients. All subjects are of the reference ethnicity. Concentrations below 1 ng/mL are treated as below the limit of quantification and removed.
 
-# Doses tested: 200, 400, 600 mg QD for 28 days
-# Sparse PK sampling: Day 1 (0, 4, 8h), Day 15 (pre-dose, 4h), Day 28 (pre-dose, 4h)
+```{r}
+#| label: dose-simulate-phase1
 
-str(phase1b)
+hv <- data.frame(
+  ID = 1:40, DOSE = rep(c(20, 40, 80, 160), each = 10), DIS_HEALTHY = 1L,
+  WT = round(exp(rnorm(40, log(75), 0.15)), 1), ALB = round(rnorm(40, 44, 3))
+)
+pts <- data.frame(
+  ID = 41:100, DOSE = rep(c(20, 40, 80, 160, 240), each = 12), DIS_HEALTHY = 0L,
+  WT = round(exp(rnorm(60, log(62), 0.2)), 1), ALB = round(rnorm(60, 39, 4))
+)
+subjects <- bind_rows(hv, pts) |>
+  mutate(RACE_CHINESE = 0L, RACE_JAPANESE = 0L, RACE_ASIAN_OTH = 0L, RACE_OTHER = 0L)
 
-# Visualize
-ggplot(phase1b |> filter(EVID == 0),
-       aes(x = TIME, y = DV, color = factor(ID))) +
-  geom_line(alpha = 0.5) +
-  geom_point(alpha = 0.7, size = 1.5) +
-  facet_wrap(~DOSE) +
-  scale_y_log10() +
-  labs(x = "Time (h)", y = "Concentration (ng/mL)",
-       title = "Phase 1b: Multiple Dose PK in Cancer Patients") +
-  theme_bw() +
-  theme(legend.position = "none")
+# Phase 1a: single dose, rich sampling to 168 h.
+# Phase 1b: once daily for 28 days; samples on days 1, 15, 22 and 28.
+hv_times <- c(0.5, 1, 2, 4, 6, 8, 12, 24, 48, 72, 120, 168)
+pt_times <- c(2, 6, 14 * 24 - 0.25, 14 * 24 + 6, 21 * 24 - 0.25, 27 * 24 - 0.25, 27 * 24 + 6)
 
-# Compare healthy vs patients (dose-normalized)
-phase1a_norm <- phase1a |>
-  filter(EVID == 0, TIME <= 24) |>
-  mutate(DV_norm = DV / DOSE * 400, Population = "Healthy")
-
-phase1b_day1 <- phase1b |>
-  filter(EVID == 0, TIME <= 24) |>
-  mutate(DV_norm = DV / DOSE * 400, Population = "Patients")
-
-combined <- rbind(
-  phase1a_norm[, c("TIME", "DV_norm", "Population")],
-  phase1b_day1[, c("TIME", "DV_norm", "Population")]
+dose_rows <- bind_rows(
+  hv |> transmute(ID, TIME = 0),
+  pts |> select(ID) |> crossing(TIME = seq(0, 27 * 24, by = 24))
+)
+sample_rows <- bind_rows(
+  hv |> select(ID) |> crossing(TIME = hv_times),
+  pts |> select(ID) |> crossing(TIME = pt_times)
 )
 
-ggplot(combined, aes(x = TIME, y = DV_norm, color = Population)) +
-  geom_point(alpha = 0.5) +
-  geom_smooth(se = TRUE) +
+sim_events <- bind_rows(
+  dose_rows |> mutate(evid = 1L, cmt = "depot"),
+  sample_rows |> mutate(evid = 0L, cmt = "Cc")
+) |>
+  left_join(subjects, by = "ID") |>
+  mutate(amt = ifelse(evid == 1, DOSE, 0)) |>
+  rename(id = ID, time = TIME) |>
+  arrange(id, time, desc(evid))
+
+sim <- rxSolve(osi_true, sim_events, returnType = "data.frame")
+
+# The library model predicts mg/L; the analysis uses ng/mL.
+obs <- sim |>
+  transmute(ID = id, TIME = time, DV = signif(sim * 1000, 4)) |>
+  filter(DV >= 1)
+
+phase1 <- bind_rows(dose_rows |> mutate(EVID = 1L), obs |> mutate(EVID = 0L)) |>
+  left_join(select(subjects, ID, DOSE, DIS_HEALTHY, WT, ALB), by = "ID") |>
+  mutate(AMT = ifelse(EVID == 1, DOSE, 0)) |>
+  arrange(ID, TIME, desc(EVID)) |>
+  select(ID, TIME, EVID, AMT, DV, DOSE, DIS_HEALTHY, WT, ALB)
+
+phase1 |>
+  filter(EVID == 0) |>
+  group_by(Population = ifelse(DIS_HEALTHY == 1, "Healthy", "NSCLC")) |>
+  summarise(
+    Subjects = n_distinct(ID),
+    Samples = n(),
+    `Median WT (kg)` = median(WT),
+    `Median ALB (g/L)` = median(ALB),
+    .groups = "drop"
+  ) |>
+  kable(digits = 1)
+```
+
+## Exploratory Analysis {#sec-dose-exploration}
+
+Dose-normalised concentrations in the healthy volunteers overlap across the four doses, which suggests linear PK over 20 to 160 mg:
+
+```{r}
+#| label: dose-explore-hv
+#| fig-cap: "Dose-normalised concentrations after a single dose in healthy volunteers."
+
+ggplot(filter(phase1, EVID == 0, DIS_HEALTHY == 1),
+       aes(TIME, DV / DOSE, group = ID, colour = factor(DOSE))) +
+  geom_line(alpha = 0.5) +
+  geom_point(size = 1) +
   scale_y_log10() +
-  labs(x = "Time (h)", y = "Dose-Normalized Concentration (ng/mL per 400mg)",
-       title = "Healthy Volunteers vs Cancer Patients",
-       subtitle = "Day 1, dose-normalized to 400 mg") +
+  labs(x = "Time after dose (h)", y = "Concentration / dose (ng/mL per mg)",
+       colour = "Dose (mg)") +
   theme_bw()
 ```
 
-## Population PK Model Development {#sec-dose-pk-model}
+For the patients, the predose samples on days 15, 22 and 28 should be near steady state; the half-life is about two days. Dose-normalised troughs that do not change with dose are again consistent with linear PK:
 
-### Base Model: Combined Phase 1a and 1b
+```{r}
+#| label: dose-explore-pt
+#| fig-cap: "Dose-normalised predose concentrations in patients on days 15, 22 and 28."
 
-```r
-# Combine datasets
-phase1_combined <- rbind(
-  phase1a |> mutate(STUDY = 1, DAY = 1),
-  phase1b |> mutate(STUDY = 2, DAY = ifelse(TIME < 24, 1,
-                                             ifelse(TIME < 360, 15, 28)))
-)
+phase1 |>
+  filter(EVID == 0, DIS_HEALTHY == 0, TIME > 300, TIME %% 24 > 23) |>
+  ggplot(aes(factor(DOSE), DV / DOSE)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.5) +
+  scale_y_log10() +
+  labs(x = "Dose (mg)", y = "Trough / dose (ng/mL per mg)") +
+  theme_bw()
+```
 
-# Add patient vs healthy indicator
-phase1_combined <- phase1_combined |>
-  mutate(
-    HEALTHY = ifelse(STUDY == 1, 1, 0),
-    PATIENT = 1 - HEALTHY
-  )
+## Population PK Model {#sec-dose-pk-model}
 
-# Two-compartment model with first-order absorption
-pk_model_base <- function() {
+### Base Model
+
+The base model is the parent part of the published model: one compartment, first-order absorption, and the weight and albumin effects. With 100 subjects, the covariate exponents cannot be estimated precisely, so they are fixed at the published values with `fixed()`. Fixing covariate effects from a larger analysis is common when a new dataset is small. The base model has no difference between healthy volunteers and patients, and its starting values are deliberately away from the truth:
+
+```{r}
+#| label: dose-base-model
+
+pk_base <- function() {
   ini({
-    # Fixed effects (log-scale)
-    tka <- log(0.8)       # Absorption rate (1/h)
-    tcl <- log(20)        # Clearance (L/h)
-    tv1 <- log(150)       # Central volume (L)
-    tq <- log(15)         # Inter-compartmental clearance (L/h)
-    tv2 <- log(200)       # Peripheral volume (L)
-
-    # Between-subject variability
-    eta.ka ~ 0.3
-    eta.cl ~ 0.2
-    eta.v1 ~ 0.2
-    eta.q ~ 0.2
-
-    # Residual error
-    prop.sd <- 0.3
-    add.sd <- 10
+    lka <- log(0.5); label("Absorption rate constant (1/h)")
+    lcl <- log(10); label("CL/F for a 62 kg patient (L/h)")
+    lvc <- log(700); label("V/F for a 62 kg patient with albumin 39 g/L (L)")
+    e_wt_cl <- fixed(0.56)
+    e_wt_vc <- fixed(0.65)
+    e_alb_vc <- fixed(1.33)
+    etalka ~ 0.5
+    etalcl ~ 0.2
+    etalvc ~ 0.2
+    propSd <- 0.3
   })
   model({
-    ka <- exp(tka + eta.ka)
-    CL <- exp(tcl + eta.cl)
-    V1 <- exp(tv1 + eta.v1)
-    Q <- exp(tq + eta.q)
-    V2 <- exp(tv2)
-
-    d/dt(depot) = -ka * depot
-    d/dt(central) = ka * depot - (CL/V1) * central - (Q/V1) * central + (Q/V2) * peripheral
-    d/dt(peripheral) = (Q/V1) * central - (Q/V2) * peripheral
-
-    cp = central / V1
-    cp ~ prop(prop.sd) + add(add.sd)
+    ka <- exp(lka + etalka)
+    cl <- exp(lcl + etalcl) * (WT / 62)^e_wt_cl
+    vc <- exp(lvc + etalvc) * (WT / 62)^e_wt_vc * (ALB / 39)^e_alb_vc
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / vc * central
+    Cc <- central / vc * 1000
+    Cc ~ prop(propSd)
   })
 }
 
-# Fit with SAEM
-fit_base_saem <- nlmixr(pk_model_base, phase1_combined, est = "saem",
-                        control = saemControl(nBurn = 500, nEm = 800, print = 100))
+fit_base <- nlmixr(pk_base, phase1, est = "focei",
+                   control = foceiControl(print = 0))
+```
 
-# Refine with FOCEI
-fit_base <- nlmixr(fit_base_saem, est = "focei",
-                   control = foceiControl(print = 20))
+The residual error is proportional only. The published model also has a small additive term, which matters only near the limit of quantification.
 
-print(fit_base)
+Plotting the clearance ETAs by population checks whether healthy volunteers and patients differ. If the base model is right, both groups should be centred on zero:
 
-# Check for population differences
-fit_base_df <- as.data.frame(fit_base)
+```{r}
+#| label: dose-eta-population
+#| fig-cap: "Clearance ETAs from the base model, by population."
 
-ggplot(fit_base_df, aes(x = PRED, y = CWRES, color = factor(HEALTHY))) +
-  geom_point(alpha = 0.5) +
-  geom_hline(yintercept = c(-2, 0, 2), linetype = c(2, 1, 2)) +
-  labs(x = "PRED", y = "CWRES", color = "Population",
-       title = "CWRES by Population") +
-  scale_color_manual(values = c("red", "blue"),
-                     labels = c("Patients", "Healthy")) +
+as.data.frame(fit_base$eta) |>
+  mutate(ID = as.integer(as.character(ID))) |>
+  left_join(subjects |> select(ID, DIS_HEALTHY), by = "ID") |>
+  ggplot(aes(ifelse(DIS_HEALTHY == 1, "Healthy", "NSCLC"), etalcl)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.6) +
+  geom_hline(yintercept = 0, linetype = 2) +
+  labs(x = NULL, y = "ETA on clearance") +
   theme_bw()
 ```
 
-### Covariate Model: Population Effect
+### Population Effect on Clearance
 
-```r
-# Test if clearance differs between healthy and patients
-pk_model_cov <- function() {
-  ini({
-    tka <- fit_base$parFixed["tka"]
-    tcl <- fit_base$parFixed["tcl"]
-    tv1 <- fit_base$parFixed["tv1"]
-    tq <- fit_base$parFixed["tq"]
-    tv2 <- fit_base$parFixed["tv2"]
+The ETAs of healthy volunteers are higher, so the next model adds the published form of the effect. Piping a model through `model()` replaces the line that assigns the same variable, and `ini()` adds the new parameter:
 
-    # Covariate effect: patient vs healthy
-    dCLdPATIENT <- -0.3    # Patients have lower CL
+```{r}
+#| label: dose-cov-model
 
-    eta.ka ~ fit_base$omega["eta.ka", "eta.ka"]
-    eta.cl ~ fit_base$omega["eta.cl", "eta.cl"]
-    eta.v1 ~ fit_base$omega["eta.v1", "eta.v1"]
-    eta.q ~ fit_base$omega["eta.q", "eta.q"]
+pk_hv <- pk_base |>
+  model(cl <- exp(lcl + etalcl) * (WT / 62)^e_wt_cl * (1 + e_healthy_cl * DIS_HEALTHY)) |>
+  ini(e_healthy_cl = 0.1)
 
-    prop.sd <- sqrt(fit_base$sigma[1,1])
-    add.sd <- sqrt(fit_base$sigma[2,2])
-  })
-  model({
-    ka <- exp(tka + eta.ka)
-    CL <- exp(tcl + eta.cl + dCLdPATIENT * PATIENT)
-    V1 <- exp(tv1 + eta.v1)
-    Q <- exp(tq + eta.q)
-    V2 <- exp(tv2)
+fit_hv <- nlmixr(pk_hv, phase1, est = "focei",
+                 control = foceiControl(print = 0))
 
-    d/dt(depot) = -ka * depot
-    d/dt(central) = ka * depot - (CL/V1) * central - (Q/V1) * central + (Q/V2) * peripheral
-    d/dt(peripheral) = (Q/V1) * central - (Q/V2) * peripheral
-
-    cp = central / V1
-    cp ~ prop(prop.sd) + add(add.sd)
-  })
-}
-
-fit_cov <- nlmixr(pk_model_cov, phase1_combined, est = "focei",
-                  control = foceiControl(print = 20))
-
-# Test significance
-delta_ofv <- fit_base$objf - fit_cov$objf
-p_val <- pchisq(delta_ofv, df = 1, lower.tail = FALSE)
-
-cat("ΔOFV (patient effect on CL):", round(delta_ofv, 2), "\n")
-cat("p-value:", format.pval(p_val), "\n")
-
-# If significant, use covariate model
-if (p_val < 0.01) {
-  fit_final <- fit_cov
-  cat("Patient effect significant, using covariate model\n")
-} else {
-  fit_final <- fit_base
-  cat("Patient effect not significant, using base model\n")
-}
+delta_ofv <- fit_base$objf - fit_hv$objf
+data.frame(
+  Model = c("Base", "Healthy-volunteer effect on CL"),
+  OFV = c(fit_base$objf, fit_hv$objf),
+  `ΔOFV` = c(NA, -delta_ofv),
+  `p-value` = c(NA, pchisq(delta_ofv, df = 1, lower.tail = FALSE)),
+  check.names = FALSE
+) |>
+  kable(digits = c(0, 1, 1, 5))
 ```
 
-### Model Validation
+The models are nested and differ by one parameter, so the drop in OFV is compared with a $\chi^2_1$ distribution. A drop of `r round(delta_ofv, 1)` is significant at any conventional level, and the effect is kept. The final model is `fit_hv`.
 
-```r
-# VPC stratified by population
-vpc_result <- vpc(fit_final, n = 1000,
-                  stratify = c("HEALTHY", "DOSE"),
-                  bins = "jenks")
+### Parameter Estimates
 
-plot(vpc_result) +
-  labs(title = "VPC: Stratified by Population and Dose") +
-  theme_bw()
+```{r}
+#| label: dose-estimates
 
-# Bootstrap
-library(future.apply)
-plan(multisession, workers = 8)
+est <- fit_hv$parFixedDf
+true_val <- c(lka = 0.24, lcl = 14.2, lvc = 986, e_wt_cl = 0.56, e_wt_vc = 0.65,
+              e_alb_vc = 1.33, propSd = 0.244, e_healthy_cl = 0.44)
 
-boot_function <- function(i, data, model) {
-  ids <- unique(data$ID)
-  boot_ids <- sample(ids, replace = TRUE)
+data.frame(
+  Parameter = rownames(est),
+  True = true_val[rownames(est)],
+  Estimate = est$`Back-transformed`,
+  SE = est$SE,
+  `95% CI lower` = est$`CI Lower`,
+  `95% CI upper` = est$`CI Upper`,
+  `Shrinkage (%)` = est$`Shrink(SD)%`,
+  check.names = FALSE,
+  row.names = NULL
+) |>
+  kable(digits = c(0, 3, 3, 3, 3, 3, 1))
+```
 
-  boot_data <- lapply(seq_along(boot_ids), function(j) {
-    subset <- data[data$ID == boot_ids[j], ]
-    subset$ID <- j
-    subset
-  })
-  boot_data <- do.call(rbind, boot_data)
+The SE column is on the estimation scale, so for `lka`, `lcl` and `lvc` it is the standard error of the log, roughly the CV of the estimate; the confidence intervals are back-transformed. (The `%RSE` column of `parFixedDf` is left out: for log-scale parameters it divides the SE by the log of the estimate, which is not a relative error of the parameter.)
 
-  fit_boot <- try(
-    nlmixr(model, boot_data, est = "focei",
-           control = foceiControl(print = 0)),
-    silent = TRUE
-  )
+Clearance for a typical patient and the absorption rate constant are estimated close to their true values. The volume is about `r round(100 * (est["lvc", "Back-transformed"] / 986 - 1))`% high, which is about `r round((est["lvc", "Estimate"] - log(986)) / est["lvc", "SE"], 1)` standard errors on the log scale and well within what one simulated data set can give. The healthy-volunteer effect is the least precise parameter: its estimate of `r round(est["e_healthy_cl", "Estimate"], 2)` against a true value of 0.44 is within its wide confidence interval, because only 40 volunteers with single doses inform it. The true residual error (24.4%) also includes the additive part that this model leaves out. Clearance is what drives the steady-state exposure used for dose selection, and it is among the best-determined parameters, with a standard error of about 7% on the log scale.
 
-  if (inherits(fit_boot, "try-error")) return(NULL)
+### Model Evaluation
 
-  # Extract key parameters for dose selection
-  c(
-    CL_healthy = exp(fit_boot$parFixed["tcl"]),
-    CL_patient = exp(fit_boot$parFixed["tcl"] + fit_boot$parFixed["dCLdPATIENT"]),
-    V1 = exp(fit_boot$parFixed["tv1"]),
-    ka = exp(fit_boot$parFixed["tka"])
-  )
-}
+A visual predictive check stratified by population shows whether the model describes both groups. Plotting against time after dose puts the single-dose and steady-state data on one axis:
 
-boot_results <- future_lapply(1:200, boot_function,
-                               data = phase1_combined,
-                               model = pk_model_cov,
-                               future.seed = TRUE)
+```{r}
+#| label: dose-vpc
+#| fig-cap: "Visual predictive check by population, against time after dose."
 
-boot_results <- boot_results[!sapply(boot_results, is.null)]
-boot_mat <- do.call(rbind, boot_results)
+vpcPlot(fit_hv, n = 200, stratify = "DIS_HEALTHY", idv = "tad", log_y = TRUE,
+        xlab = "Time after dose (h)", ylab = "Osimertinib (ng/mL)")
+```
 
-# Bootstrap confidence intervals
-boot_ci <- apply(boot_mat, 2, quantile, probs = c(0.025, 0.5, 0.975), na.rm = TRUE)
-print(boot_ci)
+The observed percentiles fall inside the simulated intervals in both populations. In the healthy-volunteer panel the interval for the 5th percentile widens sharply after about 48 hours. Concentrations below 1 ng/mL were removed from the data, but the simulated concentrations are not censored, so in the late bins the simulated 5th percentile can fall far below anything that could be observed. With more samples below the limit, a censored VPC (`cens = TRUE` with an `lloq`, @sec-model-diagnostics) would be the better check.
+
+In a real analysis, the uncertainty of the final estimates would also be checked with a nonparametric bootstrap, using `bootstrapFit()` from `nlmixr2extra` or `runBootstrap()` from `nlmixr2boot` (@sec-model-evaluation). It is not run here because it refits the model hundreds of times:
+
+```{r}
+#| label: dose-bootstrap
+#| eval: false
+
+fit_boot <- bootstrapFit(fit_hv, nboot = 200)
 ```
 
 ## Dose-Exposure Simulations {#sec-dose-exposure-sims}
 
-### Steady-State Predictions
+The Phase 2 population is NSCLC patients, so the simulations use the patient clearance (`DIS_HEALTHY = 0`) and draw weight and albumin for each virtual patient from the Phase 1b distributions. Each dose is given once daily for 28 days, and the last dosing interval gives the steady-state trough, peak and AUC.
 
-```r
-# Simulate range of doses at steady state
-dose_range <- seq(100, 800, by = 50)
+`rxSolve()` on a fit uses the final estimates, draws the random effects from the estimated `omega`, and takes covariates from the event table, one value per virtual patient. `Cc` in the output is the individual prediction without residual error.
 
-# Function to simulate steady-state for one dose
-simulate_steady_state <- function(dose, fit, n_subjects = 1000, patient = TRUE) {
-  # Event table: 28 days of dosing
-  ev <- et(amt = dose, ii = 24, addl = 27, cmt = 1) |>
-       et(seq(0, 28*24, by = 0.5))
+```{r}
+#| label: dose-steady-state
 
-  # Individual covariates
-  covariate_df <- data.frame(
-    ID = 1:n_subjects,
-    PATIENT = patient,
-    HEALTHY = 1 - patient
-  )
-
-  # Simulate
-  sim <- rxSolve(fit, ev,
-                 params = fit$parFixed,
-                 omega = fit$omega,
-                 nSub = n_subjects,
-                 covsInterpolation = "locf")
-
-  sim_df <- as.data.frame(sim)
-
-  # Extract Day 28 (steady state)
-  ss_df <- sim_df |>
-    filter(time >= 27*24, time < 28*24) |>
-    group_by(sim.id) |>
-    summarise(
-      Cmax = max(cp),
-      Cmin = min(cp),
-      Cavg = mean(cp),
-      .groups = "drop"
-    )
-
-  # Calculate AUC(0-24) at steady state
-  ss_day <- sim_df |>
-    filter(time >= 27*24, time <= 28*24)
-
-  auc_list <- lapply(unique(ss_day$sim.id), function(id) {
-    ind_data <- ss_day |> filter(sim.id == id) |> arrange(time)
-    auc <- sum(diff(ind_data$time) * (head(ind_data$cp, -1) + tail(ind_data$cp, -1)) / 2)
-    data.frame(sim.id = id, AUC = auc)
-  })
-
-  auc_df <- do.call(rbind, auc_list)
-
-  ss_df <- ss_df |>
-    left_join(auc_df, by = "sim.id") |>
-    mutate(dose = dose)
-
-  ss_df
-}
-
-# Simulate for cancer patients
-sim_results_patient <- lapply(dose_range, simulate_steady_state,
-                               fit = fit_final,
-                               n_subjects = 1000,
-                               patient = TRUE)
-
-sim_df_patient <- do.call(rbind, sim_results_patient)
-
-# Summary statistics
-dose_summary <- sim_df_patient |>
-  group_by(dose) |>
-  summarise(
-    median_Cmin = median(Cmin),
-    q25_Cmin = quantile(Cmin, 0.25),
-    q75_Cmin = quantile(Cmin, 0.75),
-    median_AUC = median(AUC),
-    q25_AUC = quantile(AUC, 0.25),
-    q75_AUC = quantile(AUC, 0.75),
-    .groups = "drop"
-  )
-
-print(dose_summary)
-```
-
-### Target Attainment Analysis
-
-```r
-# Define targets
-target_Cmin <- 500   # ng/mL (efficacy)
-target_AUC_max <- 5000  # ng·h/mL (safety)
-
-# Calculate probability of target attainment
-pta_results <- sim_df_patient |>
-  group_by(dose) |>
-  summarise(
-    # Efficacy
-    PTA_Cmin = mean(Cmin >= target_Cmin),
-
-    # Safety
-    PTA_AUC_safe = mean(AUC <= target_AUC_max),
-
-    # Combined (efficacy AND safety)
-    PTA_both = mean(Cmin >= target_Cmin & AUC <= target_AUC_max),
-
-    # Too low
-    PTA_subtherapeutic = mean(Cmin < target_Cmin),
-
-    # Too high
-    PTA_unsafe = mean(AUC > target_AUC_max),
-
-    .groups = "drop"
-  )
-
-print(pta_results)
-
-# Visualize PTA
-pta_long <- pta_results |>
-  select(dose, PTA_Cmin, PTA_AUC_safe, PTA_both) |>
-  pivot_longer(cols = starts_with("PTA"),
-               names_to = "Target",
-               values_to = "Probability") |>
-  mutate(Target = recode(Target,
-                        PTA_Cmin = "Efficacy (Cmin ≥ 500)",
-                        PTA_AUC_safe = "Safety (AUC ≤ 5000)",
-                        PTA_both = "Both targets"))
-
-ggplot(pta_long, aes(x = dose, y = Probability, color = Target)) +
-  geom_line(size = 1.2) +
-  geom_point(size = 2) +
-  geom_hline(yintercept = 0.8, linetype = "dashed", color = "black") +
-  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
-  labs(x = "Dose (mg)", y = "Probability of Target Attainment",
-       title = "Target Attainment by Dose",
-       subtitle = "Dashed line: 80% threshold",
-       color = "Target") +
-  theme_bw()
-```
-
-### Therapeutic Window
-
-```r
-# Plot Cmin and AUC distributions by dose
-# Identify therapeutic window
-
-p1 <- ggplot(sim_df_patient, aes(x = factor(dose), y = Cmin)) +
-  geom_boxplot(fill = "lightblue") +
-  geom_hline(yintercept = target_Cmin, color = "red", linetype = "dashed", size = 1) +
-  labs(x = "Dose (mg)", y = "Cmin (ng/mL)",
-       title = "Trough Concentration Distribution",
-       subtitle = "Red line: efficacy target (500 ng/mL)") +
-  theme_bw()
-
-p2 <- ggplot(sim_df_patient, aes(x = factor(dose), y = AUC)) +
-  geom_boxplot(fill = "lightgreen") +
-  geom_hline(yintercept = target_AUC_max, color = "red", linetype = "dashed", size = 1) +
-  labs(x = "Dose (mg)", y = "AUC (ng·h/mL)",
-       title = "AUC Distribution",
-       subtitle = "Red line: safety threshold (5000 ng·h/mL)") +
-  theme_bw()
-
-gridExtra::grid.arrange(p1, p2, ncol = 2)
-
-# Identify optimal dose range
-optimal_doses <- pta_results |>
-  filter(PTA_both >= 0.8) |>
-  pull(dose)
-
-cat("Doses with ≥80% PTA for both targets:", optimal_doses, "mg\n")
-
-# Characterize therapeutic window
-if (length(optimal_doses) > 0) {
-  cat("Therapeutic window:", min(optimal_doses), "-", max(optimal_doses), "mg\n")
-} else {
-  cat("No dose achieves 80% PTA for both targets\n")
-  cat("Need to reassess targets or formulation\n")
-}
-```
-
-## Optimal Dose Selection {#sec-optimal-dose}
-
-### Risk-Benefit Analysis
-
-```r
-# Calculate benefit-risk score for each dose
-# Benefit: PTA for efficacy
-# Risk: PTA for exceeding safety threshold
-
-br_analysis <- pta_results |>
-  mutate(
-    # Benefit score (0-1): PTA for Cmin target
-    benefit = PTA_Cmin,
-
-    # Risk score (0-1): PTA for exceeding AUC threshold
-    risk = PTA_unsafe,
-
-    # Net benefit-risk ratio
-    br_ratio = benefit / (risk + 0.01),  # Add small constant to avoid division by zero
-
-    # Composite score: benefit - risk
-    composite = benefit - risk,
-
-    # Flag optimal region
-    optimal = PTA_both >= 0.8
-  )
-
-print(br_analysis[, c("dose", "benefit", "risk", "br_ratio", "composite", "optimal")])
-
-# Visualize benefit-risk
-ggplot(br_analysis, aes(x = risk, y = benefit, color = dose, size = optimal)) +
-  geom_point() +
-  geom_text(aes(label = dose), nudge_y = 0.02, size = 3) +
-  scale_size_manual(values = c(3, 6)) +
-  scale_color_viridis_c() +
-  labs(x = "Risk (Prob AUC > 5000)", y = "Benefit (Prob Cmin ≥ 500)",
-       title = "Benefit-Risk Analysis",
-       subtitle = "Larger points: ≥80% PTA for both targets",
-       color = "Dose (mg)") +
-  guides(size = "none") +
-  theme_bw()
-```
-
-### Dose Recommendation
-
-```r
-# Select 2-3 doses for Phase 2 based on criteria:
-# 1. Cover range of therapeutic window
-# 2. Include dose with highest PTA_both
-# 3. Consider feasibility of tablet strengths
-
-# Find dose with maximum PTA_both
-best_dose <- br_analysis |>
-  filter(PTA_both == max(PTA_both)) |>
-  pull(dose) |>
-  first()
-
-# Find lowest dose with acceptable PTA
-low_dose <- br_analysis |>
-  filter(PTA_both >= 0.7) |>  # Slightly lower threshold for low dose
-  pull(dose) |>
-  min()
-
-# Find high dose (balance efficacy vs safety)
-high_dose <- br_analysis |>
-  filter(PTA_Cmin >= 0.9, PTA_AUC_safe >= 0.8) |>
-  pull(dose) |>
-  max()
-
-# Round to practical tablet strengths
-practical_doses <- c(
-  plyr::round_any(low_dose, 50, floor),
-  plyr::round_any(best_dose, 50, round),
-  plyr::round_any(high_dose, 50, ceiling)
+n_virtual <- 1000
+virtual_patients <- data.frame(
+  id = seq_len(n_virtual),
+  WT = round(exp(rnorm(n_virtual, log(62), 0.2)), 1),
+  ALB = round(rnorm(n_virtual, 39, 4)),
+  DIS_HEALTHY = 0L
 )
 
-practical_doses <- unique(practical_doses)
-
-cat("Recommended Phase 2 doses:", practical_doses, "mg\n")
-
-# Detailed predictions for recommended doses
-rec_summary <- sim_df_patient |>
-  filter(dose %in% practical_doses) |>
-  group_by(dose) |>
-  summarise(
-    Cmin_median = median(Cmin),
-    Cmin_Q25 = quantile(Cmin, 0.25),
-    Cmin_Q75 = quantile(Cmin, 0.75),
-    AUC_median = median(AUC),
-    AUC_Q25 = quantile(AUC, 0.25),
-    AUC_Q75 = quantile(AUC, 0.75),
-    PTA_target = mean(Cmin >= 500 & AUC <= 5000),
-    .groups = "drop"
-  )
-
-print(rec_summary)
-```
-
-## Uncertainty Quantification {#sec-dose-uncertainty}
-
-### Parameter Uncertainty
-
-```r
-# Use bootstrap results to simulate with parameter uncertainty
-
-# Function to simulate one bootstrap replicate
-sim_with_uncertainty <- function(boot_params, dose, n_subjects = 500) {
-  # Event table
-  ev <- et(amt = dose, ii = 24, addl = 27, cmt = 1) |>
-       et(seq(27*24, 28*24, by = 0.5))
-
-  # Use bootstrapped parameters
-  params <- c(
-    tka = log(boot_params["ka"]),
-    tcl = log(boot_params["CL_patient"]),
-    tv1 = log(boot_params["V1"]),
-    tq = fit_final$parFixed["tq"],
-    tv2 = fit_final$parFixed["tv2"],
-    dCLdPATIENT = 0  # Already in CL_patient
-  )
-
-  # Simulate
-  sim <- rxSolve(fit_final, ev,
-                 params = params,
-                 omega = fit_final$omega,
-                 nSub = n_subjects)
-
-  sim_df <- as.data.frame(sim) |>
-    group_by(sim.id) |>
-    summarise(
-      Cmin = min(cp),
-      AUC = sum(diff(time) * (head(cp, -1) + tail(cp, -1)) / 2),
-      .groups = "drop"
-    )
-
-  mean(sim_df$Cmin >= 500 & sim_df$AUC <= 5000)
-}
-
-# Calculate PTA with uncertainty for recommended doses
-pta_with_uncertainty <- lapply(practical_doses, function(dose) {
-  pta_dist <- apply(boot_mat, 1, sim_with_uncertainty, dose = dose, n_subjects = 200)
-
-  data.frame(
-    dose = dose,
-    PTA_median = median(pta_dist),
-    PTA_Q25 = quantile(pta_dist, 0.25),
-    PTA_Q75 = quantile(pta_dist, 0.75),
-    PTA_min = min(pta_dist),
-    PTA_max = max(pta_dist)
-  )
-})
-
-pta_uncertainty <- do.call(rbind, pta_with_uncertainty)
-print(pta_uncertainty)
-
-# Visualize
-ggplot(pta_uncertainty, aes(x = factor(dose), y = PTA_median)) +
-  geom_col(fill = "steelblue", alpha = 0.7) +
-  geom_errorbar(aes(ymin = PTA_Q25, ymax = PTA_Q75), width = 0.2, size = 1) +
-  geom_hline(yintercept = 0.8, linetype = "dashed", color = "red") +
-  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
-  labs(x = "Dose (mg)", y = "Probability of Target Attainment",
-       title = "PTA with Parameter Uncertainty",
-       subtitle = "Bars: median; Error bars: IQR from bootstrap") +
-  theme_bw()
-```
-
-## Phase 2 Design Recommendations {#sec-phase2-design}
-
-### Sample Size Considerations
-
-```r
-# Estimate sample size needed to characterize dose-response
-
-# Assume primary endpoint: PFS or ORR at 12 weeks
-# Want to detect difference between doses
-
-# Based on PK simulations, estimate exposure quartiles at each dose
-exposure_quartiles <- sim_df_patient |>
-  filter(dose %in% practical_doses) |>
-  group_by(dose) |>
-  summarise(
-    Q1 = quantile(Cmin, 0.25),
-    Q2 = quantile(Cmin, 0.50),
-    Q3 = quantile(Cmin, 0.75),
-    .groups = "drop"
-  )
-
-print(exposure_quartiles)
-
-# Recommendation: Enroll sufficient patients to have adequate exposure distribution
-# Rule of thumb: 20-30 patients per dose arm for PK characterization
-# More if PD variability is high
-
-cat("\nPhase 2 Design Recommendations:\n")
-cat("Number of dose arms:", length(practical_doses), "\n")
-cat("Patients per arm: 25-40\n")
-cat("Total sample size:", length(practical_doses) * 30, "\n")
-cat("\nPK sampling strategy:\n")
-cat("- Day 1: Pre-dose, 4h post-dose (all patients)\n")
-cat("- Day 15: Pre-dose (all patients), 4h post-dose (subset)\n")
-cat("- Day 28: Pre-dose (all patients), full profile (subset, n=5-8 per arm)\n")
-```
-
-### Adaptive Design Option
-
-```r
-# Consider adaptive design: start with wider dose range, narrow based on interim PK
-
-cat("\nAdaptive Design Option:\n")
-cat("Stage 1: Enroll 15-20 patients per arm at", practical_doses, "mg\n")
-cat("Interim Analysis: After all Stage 1 patients complete Day 15\n")
-cat("  - Estimate steady-state exposures\n")
-cat("  - Calculate PTA for each dose\n")
-cat("  - Drop futile doses (PTA_Cmin < 0.6)\n")
-cat("  - Add intermediate dose if gap between doses is large\n")
-cat("Stage 2: Enroll additional 15-20 patients in selected arms\n")
-cat("\nBenefits:\n")
-cat("  - More efficient use of patients\n")
-cat("  - Can adapt to unexpected PK differences\n")
-cat("  - Better characterization of optimal dose range\n")
-```
-
-## Supporting Simulations {#sec-supporting-sims}
-
-### Special Populations
-
-```r
-# Simulate potential PK in special populations for planning
-
-# Hepatic impairment: assume 30% reduction in clearance
-sim_hepatic <- simulate_steady_state(
-  dose = best_dose,
-  fit = fit_final,
-  n_subjects = 1000,
-  patient = TRUE
-)
-
-# Manually adjust for reduced CL (simplified approach)
-# In practice, would modify model parameters
-sim_hepatic <- sim_hepatic |>
-  mutate(
-    Cmin_adjusted = Cmin * 1.3,  # Approximate increase
-    AUC_adjusted = AUC * 1.3
-  )
-
-hepatic_pta <- mean(sim_hepatic$Cmin_adjusted >= 500 &
-                    sim_hepatic$AUC_adjusted <= 5000)
-
-cat("Estimated PTA in hepatic impairment (30% CL reduction):", round(hepatic_pta * 100, 1), "%\n")
-
-if (hepatic_pta < 0.7) {
-  cat("Recommendation: Exclude hepatic impairment or reduce dose\n")
-} else {
-  cat("Recommendation: Standard dose likely acceptable, monitor closely\n")
-}
-```
-
-### Drug-Drug Interactions
-
-```r
-# Simulate potential DDI with strong CYP3A4 inhibitor
-# Assume inhibitor reduces CL by 60%
-
-sim_ddi_inhibitor <- simulate_steady_state(
-  dose = best_dose,
-  fit = fit_final,
-  n_subjects = 1000,
-  patient = TRUE
-) |>
-  mutate(
-    Cmin_ddi = Cmin * 2.5,  # Approximate increase
-    AUC_ddi = AUC * 2.5
-  )
-
-ddi_safety <- mean(sim_ddi_inhibitor$AUC_ddi <= 5000)
-
-cat("Probability of safe exposure with strong CYP3A4 inhibitor:", round(ddi_safety * 100, 1), "%\n")
-
-if (ddi_safety < 0.8) {
-  cat("Recommendation: Avoid concomitant strong CYP3A4 inhibitors or reduce dose by 50%\n")
-
-  # Test reduced dose
-  sim_ddi_reduced <- simulate_steady_state(
-    dose = best_dose * 0.5,
-    fit = fit_final,
-    n_subjects = 1000,
-    patient = TRUE
+steady_state_events <- function(dose, patients) {
+  bind_rows(
+    crossing(id = patients$id, time = seq(0, 27 * 24, by = 24)) |>
+      mutate(evid = 1L, amt = dose, cmt = "depot"),
+    crossing(id = patients$id, time = 27 * 24 + seq(0, 24, by = 0.5)) |>
+      mutate(evid = 0L, amt = 0, cmt = "Cc")
   ) |>
-    mutate(
-      Cmin_ddi = Cmin * 2.5,
-      AUC_ddi = AUC * 2.5
+    left_join(patients, by = "id") |>
+    arrange(id, time, desc(evid))
+}
+
+exposure_metrics <- function(sim) {
+  sim |>
+    group_by(across(any_of(c("sim.id", "id")))) |>
+    summarise(
+      Ctrough = last(Cc),
+      Cmax = max(Cc),
+      AUC = sum(diff(time) * (head(Cc, -1) + tail(Cc, -1)) / 2),
+      .groups = "drop"
     )
-
-  ddi_pta_reduced <- mean(sim_ddi_reduced$Cmin_ddi >= 500 &
-                          sim_ddi_reduced$AUC_ddi <= 5000)
-
-  cat("PTA with 50% dose reduction during DDI:", round(ddi_pta_reduced * 100, 1), "%\n")
-}
-```
-
-## Final Recommendations {#sec-final-recommendations}
-
-### Summary of Dose Selection
-
-```r
-cat("========================================\n")
-cat("PHASE 2 DOSE SELECTION RECOMMENDATIONS\n")
-cat("========================================\n\n")
-
-cat("Model-Selected Doses for Phase 2:\n")
-for (dose in practical_doses) {
-  dose_info <- rec_summary |> filter(dose == !!dose)
-  cat(sprintf("\n%d mg QD:\n", dose))
-  cat(sprintf("  Cmin (median [IQR]): %.0f [%.0f-%.0f] ng/mL\n",
-              dose_info$Cmin_median, dose_info$Cmin_Q25, dose_info$Cmin_Q75))
-  cat(sprintf("  AUC (median [IQR]): %.0f [%.0f-%.0f] ng·h/mL\n",
-              dose_info$AUC_median, dose_info$AUC_Q25, dose_info$AUC_Q75))
-  cat(sprintf("  PTA (efficacy + safety): %.1f%%\n", dose_info$PTA_target * 100))
 }
 
-cat("\nRationale:\n")
-cat("- Doses selected to span therapeutic window\n")
-cat("- All doses achieve >70% PTA for dual targets\n")
-cat("- Sufficient separation to characterize dose-response\n")
-cat("- Practical tablet strengths\n")
+doses <- c(20, 40, 80, 120, 160, 240)
 
-cat("\nKey Uncertainties:\n")
-cat("- PK in target patient population may differ from Phase 1b\n")
-cat("- Exposure-efficacy relationship based on preclinical data\n")
-cat("- Safety threshold (QTc) conservative estimate\n")
+ss <- bind_rows(lapply(doses, function(dose) {
+  rxSolve(fit_hv, steady_state_events(dose, virtual_patients),
+          returnType = "data.frame") |>
+    exposure_metrics() |>
+    mutate(dose = dose)
+}))
 
-cat("\nMitigation Strategies:\n")
-cat("- Intensive PK sampling in subset of patients\n")
-cat("- Exploratory exposure-response analysis at interim\n")
-cat("- Cardiac safety monitoring (ECGs)\n")
-cat("- Option for adaptive dose selection based on interim PK\n")
-
-cat("\nSpecial Populations:\n")
-cat("- Hepatic impairment: Standard dose likely acceptable, monitor\n")
-cat("- CYP3A4 inhibitors: Avoid or reduce dose by 50%\n")
-cat("- Renal impairment: Data pending, exclude from Phase 2\n")
+ss |>
+  group_by(Dose = dose) |>
+  summarise(
+    `Ctrough median (ng/mL)` = median(Ctrough),
+    `Ctrough 5-95%` = sprintf("%.0f-%.0f", quantile(Ctrough, 0.05), quantile(Ctrough, 0.95)),
+    `AUC median (ng·h/mL)` = median(AUC),
+    `AUC 5-95%` = sprintf("%.0f-%.0f", quantile(AUC, 0.05), quantile(AUC, 0.95)),
+    .groups = "drop"
+  ) |>
+  kable(digits = 0)
 ```
 
-## Code Repository
+### Target Attainment
 
-Complete dose selection analysis: `case_studies/tki_dose_selection/`
+```{r}
+#| label: dose-pta
 
-Files include:
-- `01_data_preparation.R`: Data loading and cleaning
-- `02_pk_model.R`: Population PK model development
-- `03_simulations.R`: Dose-exposure simulations
-- `04_target_attainment.R`: PTA calculations
-- `05_uncertainty.R`: Bootstrap and uncertainty analysis
-- `06_report.Rmd`: Comprehensive report generation
+target_ctrough <- 100
+limit_auc <- 12000
+
+pta <- ss |>
+  group_by(dose) |>
+  summarise(
+    efficacy = mean(Ctrough >= target_ctrough),
+    over_limit = mean(AUC > limit_auc),
+    both = mean(Ctrough >= target_ctrough & AUC <= limit_auc),
+    .groups = "drop"
+  ) |>
+  mutate(acceptable = efficacy >= 0.8 & over_limit <= 0.1)
+
+kable(pta, digits = 3,
+      col.names = c("Dose (mg)", "P(Ctrough ≥ 100)", "P(AUC > 12000)",
+                    "P(both targets)", "Acceptable"))
+```
+
+```{r}
+#| label: dose-pta-plot
+#| fig-cap: "Probability of reaching the efficacy target and of exceeding the safety limit, by dose."
+
+pta |>
+  select(dose, `Ctrough ≥ 100 ng/mL` = efficacy, `AUC > 12000 ng·h/mL` = over_limit) |>
+  pivot_longer(-dose, names_to = "Criterion", values_to = "Probability") |>
+  ggplot(aes(dose, Probability, colour = Criterion)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  geom_hline(yintercept = c(0.1, 0.8), linetype = 2) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(x = "Dose (mg)") +
+  theme_bw()
+```
+
+The efficacy probability rises with dose and the probability of exceeding the safety limit rises too. The acceptable doses are those above the 80% line for efficacy and below the 10% line for safety. The distributions of trough and AUC show the same window:
+
+```{r}
+#| label: dose-window
+#| fig-cap:
+#|   - "Steady-state trough concentrations by dose; the dashed line is the efficacy target."
+#|   - "Steady-state AUC by dose; the dashed line is the safety limit."
+
+ggplot(ss, aes(factor(dose), Ctrough)) +
+  geom_boxplot(outlier.alpha = 0.2) +
+  geom_hline(yintercept = target_ctrough, linetype = 2, colour = "firebrick") +
+  scale_y_log10() +
+  labs(x = "Dose (mg)", y = "Ctrough (ng/mL)") +
+  theme_bw()
+
+ggplot(ss, aes(factor(dose), AUC)) +
+  geom_boxplot(outlier.alpha = 0.2) +
+  geom_hline(yintercept = limit_auc, linetype = 2, colour = "firebrick") +
+  scale_y_log10() +
+  labs(x = "Dose (mg)", y = "AUC0-24 (ng·h/mL)") +
+  theme_bw()
+```
+
+## Dose Selection {#sec-optimal-dose}
+
+```{r}
+#| label: dose-choice
+
+acceptable_doses <- pta$dose[pta$acceptable]
+best_dose <- pta$dose[which.max(pta$both)]
+acceptable_doses
+best_dose
+```
+
+The acceptable doses are `r paste(acceptable_doses, collapse = ", ")` mg, and `r best_dose` mg gives the highest probability of meeting both criteria. A Phase 2 trial that also tests dose-response would typically take the dose with the best balance and one other acceptable dose, so that an exposure-response relationship can be estimated if one exists. Tablet strengths constrain the choice; osimertinib is marketed as 40 and 80 mg tablets.
+
+## Parameter Uncertainty {#sec-dose-uncertainty}
+
+The probabilities above use the final estimates as if they were exact. With 100 subjects they are not, and a dose that just passes a criterion may fail it if clearance is a little lower than estimated. Simulating many trials, each with parameters drawn from their estimated uncertainty, shows how robust the decision is.
+
+`rxSolve()` does this with `nStud`, the number of simulated studies, and `thetaMat`, the covariance matrix of the fixed effects. `fit_hv$cov` also contains the variances of the omega estimates (`om.*` rows); `thetaMat` takes only the fixed effects. In the output, `sim.id` numbers the simulated studies and `id` the patients within each study. For each study, rxode2 also draws a new `omega` from an inverse Wishart distribution with degrees of freedom set by the number of subjects in the fit, so the between-subject variability is uncertain too.
+
+```{r}
+#| label: dose-uncertainty
+
+theta_cov <- fit_hv$cov[!grepl("^om\\.", rownames(fit_hv$cov)),
+                        !grepl("^om\\.", colnames(fit_hv$cov))]
+
+n_trials <- 100
+trial_patients <- virtual_patients[1:200, ]
+
+pta_trials <- bind_rows(lapply(c(40, 80, 160), function(dose) {
+  rxSolve(fit_hv, steady_state_events(dose, trial_patients),
+          nStud = n_trials, thetaMat = theta_cov,
+          returnType = "data.frame") |>
+    group_by(study = sim.id, id) |>
+    summarise(
+      Ctrough = last(Cc),
+      AUC = sum(diff(time) * (head(Cc, -1) + tail(Cc, -1)) / 2),
+      .groups = "drop"
+    ) |>
+    group_by(study) |>
+    summarise(
+      efficacy = mean(Ctrough >= target_ctrough),
+      over_limit = mean(AUC > limit_auc),
+      .groups = "drop"
+    ) |>
+    mutate(dose = dose)
+}))
+
+pta_trials |>
+  group_by(Dose = dose) |>
+  summarise(
+    `P(Ctrough ≥ 100), median` = median(efficacy),
+    `90% interval` = sprintf("%.2f-%.2f", quantile(efficacy, 0.05), quantile(efficacy, 0.95)),
+    `P(AUC > 12000), median` = median(over_limit),
+    `90% interval ` = sprintf("%.2f-%.2f", quantile(over_limit, 0.05), quantile(over_limit, 0.95)),
+    `Trials meeting both criteria` = mean(efficacy >= 0.8 & over_limit <= 0.1),
+    .groups = "drop"
+  ) |>
+  kable(digits = 2)
+```
+
+The last column is the fraction of simulated trials in which a dose meets both criteria. A dose whose point estimate passes but which passes in only half of the simulated trials is a weaker choice than one that passes in nearly all of them.
+
+## Special Populations {#sec-supporting-sims}
+
+The model can also predict exposure in patients outside the Phase 1 population, as long as the change can be expressed through the model's parameters or covariates.
+
+**Body weight** is in the model, so low-weight and high-weight patients are simulated by setting `WT`.
+
+**Reduced clearance**, for example from an interacting drug or organ impairment, can be simulated by changing the clearance estimate. `params` in `rxSolve()` replaces individual estimates from the fit. The 50% reduction below is a hypothetical scenario, not an osimertinib interaction:
+
+```{r}
+#| label: dose-special-populations
+
+scenario_patients <- function(wt) {
+  virtual_patients[1:500, ] |> mutate(WT = wt)
+}
+
+special <- bind_rows(
+  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(45)),
+          returnType = "data.frame") |>
+    exposure_metrics() |> mutate(Scenario = "Weight 45 kg"),
+  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(62)),
+          returnType = "data.frame") |>
+    exposure_metrics() |> mutate(Scenario = "Weight 62 kg (reference)"),
+  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(90)),
+          returnType = "data.frame") |>
+    exposure_metrics() |> mutate(Scenario = "Weight 90 kg"),
+  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(62)),
+          params = c(lcl = unname(fit_hv$theta["lcl"]) + log(0.5)),
+          returnType = "data.frame") |>
+    exposure_metrics() |> mutate(Scenario = "Clearance halved")
+)
+
+special |>
+  group_by(Scenario) |>
+  summarise(
+    `Median AUC (ng·h/mL)` = median(AUC),
+    `P(Ctrough ≥ 100)` = mean(Ctrough >= target_ctrough),
+    `P(AUC > 12000)` = mean(AUC > limit_auc),
+    .groups = "drop"
+  ) |>
+  kable(digits = c(0, 0, 2, 2))
+```
+
+The weight effect on clearance (exponent 0.56) is modest, so exposure changes less than in proportion to weight. Halving clearance roughly doubles AUC and pushes many patients over the safety limit, which would argue for a lower dose with an interacting drug of that strength.
+
+## Phase 2 Design Considerations {#sec-phase2-design}
+
+The simulations also inform the design of the Phase 2 trial:
+
+- **Doses**: take the acceptable dose with the best target attainment and at least one other dose, so that exposure-response can be estimated. Two doses that differ twofold give a twofold range in typical exposure; between-patient variability in clearance widens the range of individual exposures further.
+- **PK sampling**: with a half-life of about two days, steady state is reached after about 10 days, so predose samples from day 15 onwards measure the steady-state trough directly. One or two samples after the dose in each patient, combined with the population model, give individual AUC estimates for exposure-response analysis.
+- **Interim analysis**: an interim population PK analysis can check that clearance in Phase 2 patients matches the Phase 1b estimate before doses are finalised.
+
+## Summary {#sec-final-recommendations}
+
+1. Healthy-volunteer and patient data were combined in one population PK model. A one-parameter effect showed `r round(100 * fit_hv$parFixedDf["e_healthy_cl", "Estimate"])`% higher clearance in healthy volunteers (ΔOFV `r round(delta_ofv, 1)`), so the simulations used patient clearance.
+2. Covariate effects that the small dataset could not estimate were fixed at published values.
+3. Steady-state simulations in 1000 virtual patients per dose gave the probability of reaching the efficacy target and of exceeding the safety limit. The acceptable doses were `r paste(acceptable_doses, collapse = ", ")` mg.
+4. Simulating 100 trials with parameter uncertainty showed how often each dose would meet both criteria if the trial were repeated.
+5. Special populations were simulated through the model's covariates and parameters, not by scaling the outputs.
 
 ## Further Reading
 
-- FDA guidance on dose selection for cancer drugs
-- Musuamba et al. (2020): Scientific and regulatory evaluation of mechanistic in silico drug and disease models
-- Mould & Upton (2012): Basic concepts in population modeling, simulation, and model-based drug development
-- Wang et al. (2019): Model-informed drug development: Current US regulatory practice and future considerations
+@Brown2017 describes the osimertinib model and its exposure-response analyses. @Wang2019 reviews model-informed drug development at the FDA, including dose optimisation. @Mould2012 introduces population modelling and simulation for drug development. @sec-simulating-from-fits covers simulation with parameter uncertainty in more detail.

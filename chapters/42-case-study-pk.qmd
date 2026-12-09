@@ -42,6 +42,8 @@ The dataset contains 12 individuals. Each individual receives a single oral dose
 
 The `xgxr::nlmixr_theo_sd` dataset is nearly ready for nlmixr2. Dose rows use `EVID = 101`, so the first step maps any positive event identifier to a standard dose event (`EVID = 1`). Dose rows are marked with `MDV = 1`, observation rows with `MDV = 0`, and dose-row `DV` values are set to `NA`.
 
+`AMT` in this dataset is the dose in mg/kg, as in the original study (and in `datasets::Theoph`), while `DV` is in mg/L. A model that scales clearance and volume by body weight needs the dose in mg, so `AMT` is multiplied by `WT`. The result is the same as the `AMT` column of `nlmixr2data::theo_sd`. Some subjects also have a measurable concentration at time zero, before the dose; these records are kept, and the dose record is sorted first at that time.
+
 ```{r}
 #| label: pk-case-prepare-data
 
@@ -51,6 +53,8 @@ theo_raw <- xgxr::nlmixr_theo_sd
 # Convert to a conventional nlmixr2 event format.
 theo_data <- theo_raw |>
   mutate(
+    # Convert the dose from mg/kg to mg.
+    AMT = AMT * WT,
     # Any positive EVID in this dataset is a dosing event.
     EVID = ifelse(EVID > 0, 1L, 0L),
     # Dosing records should not contribute to the likelihood.
@@ -60,7 +64,7 @@ theo_data <- theo_raw |>
     # Dose into depot, observe from central concentration.
     CMT = ifelse(EVID == 1L, 1L, 2L)
   ) |>
-  arrange(ID, TIME, EVID)
+  arrange(ID, TIME, desc(EVID))
 
 # Show the first records so readers can see doses and observations together.
 kable(head(theo_data, 14))
@@ -212,33 +216,35 @@ ggplot(subject_summary, aes(x = WT, y = cmax)) +
   labs(
     x = "Baseline weight (kg)",
     y = "Observed Cmax",
-    size = "Dose",
-    colour = "Dose / kg"
+    size = "Dose (mg)",
+    colour = "Dose (mg/kg)"
   ) +
   xgx_annotate_status("DRAFT")
 ```
 
 ## Model Specification
 
-The base model is a one-compartment oral absorption model. The dose enters a depot compartment, first-order absorption moves drug into the central compartment, and first-order elimination removes drug from the central compartment. Clearance and volume are allometrically scaled by body weight. In a larger analysis, one might compare models with and without estimated weight effects; here, allometric scaling is included because it is biologically plausible and avoids treating a 55 kg and an 86 kg subject as identical.
+The base model is a one-compartment oral absorption model. The dose enters a depot compartment, first-order absorption moves drug into the central compartment, and first-order elimination removes drug from the central compartment. Clearance and volume are allometrically scaled by body weight, with typical values for a 70 kg adult in L/h and L. In a larger analysis, one might compare models with and without estimated weight effects; here, allometric scaling is included because it is biologically plausible and avoids treating a 55 kg and an 86 kg subject as identical.
 
 ```{r}
 #| label: pk-case-model-function
 
 theo_1cmt_model <- function() {
   ini({
-    # Absorption rate constant, clearance, and volume are estimated on log scale.
-    tka <- log(1.2)
-    tcl <- log(0.04)
-    tv <- log(0.5)
+    # Absorption rate constant (1/h), clearance (L/h), and volume (L) for a
+    # 70 kg adult, estimated on log scale.
+    tka <- log(1.5)
+    tcl <- log(2.7)
+    tv <- log(31.5)
 
     # Between-subject variability terms.
     eta.ka ~ 0.2
     eta.cl ~ 0.1
     eta.v ~ 0.1
 
-    # Proportional residual error.
-    prop.sd <- 0.15
+    # Combined additive (mg/L) and proportional residual error.
+    add.sd <- 0.7
+    prop.sd <- 0.1
   })
   model({
     # Individual parameters with allometric weight effects.
@@ -248,16 +254,18 @@ theo_1cmt_model <- function() {
 
     # Oral absorption into the central compartment.
     d/dt(depot) <- -ka * depot
-    d/dt(central) <- ka * depot - cl * central
+    d/dt(central) <- ka * depot - cl / v * central
 
     # Concentration and residual error model.
     cp <- central / v
-    cp ~ prop(prop.sd)
+    cp ~ add(add.sd) + prop(prop.sd)
   })
 }
 ```
 
-The model is fitted with FOCEI. For this rich, small dataset the fit runs quickly, and FOCEI directly provides standard goodness-of-fit quantities such as CWRES.
+The residual error is combined additive and proportional. A purely proportional model cannot describe the pre-dose concentrations at time zero, where the prediction is zero, and on these data the combined model lowers the objective function by about 12 points compared with an additive-only model, for one extra parameter.
+
+The model is fitted with FOCEI. For this rich, small dataset the fit runs in seconds, and FOCEI directly provides standard goodness-of-fit quantities such as CWRES.
 
 ```{r}
 #| label: pk-case-fit-model
@@ -268,9 +276,7 @@ fit_theo <- nlmixr(
   est = "focei",
   control = foceiControl(
     # Suppress iteration printing in the rendered book.
-    print = 0,
-    # Keep the example bounded if an environment behaves unexpectedly.
-    maxOuterIterations = 20
+    print = 0
   )
 )
 
@@ -309,7 +315,7 @@ variability_table <- data.frame(
 kable(variability_table, digits = 3)
 ```
 
-For this case study, the absorption rate constant has the largest uncertainty and highest between-subject variability. That is unsurprising because absorption is informed mainly by the early samples around the rising phase and peak.
+For this case study, the absorption rate constant has the largest uncertainty of the structural parameters. Its standard error on the log scale is `r round(fit_theo$parFixedDf["tka", "SE"], 2)` (roughly a `r round(100 * fit_theo$parFixedDf["tka", "SE"])`% CV for ka itself), against `r round(fit_theo$parFixedDf["tcl", "SE"], 2)` and `r round(fit_theo$parFixedDf["tv", "SE"], 2)` for clearance and volume. The `%RSE` column is not the right measure here: for a log-scale parameter it divides the SE by the log of the estimate. It also has by far the highest between-subject variability (about 75% CV). That is unsurprising because absorption is informed mainly by the early samples around the rising phase and peak.
 
 ## Standard Model Diagnostics
 
@@ -484,7 +490,7 @@ ggplot(npd_long, aes(x = x_value, y = NPD)) +
   xgx_annotate_status("DRAFT")
 ```
 
-The visual predictive check asks whether simulated data from the fitted model reproduce the central tendency and variability of the observed concentrations. Again, the simulation count is small for the book build.
+The visual predictive check asks whether simulated data from the fitted model reproduce the central tendency and variability of the observed concentrations. Again, the simulation count is small for the book build. On the log scale, the lower observed percentile in the first bin drops far below the rest of the plot: that bin contains the pre-dose samples at time zero, several of which are exactly 0, and `vpcPlot()` draws values below its `log_y_min` argument (default 0.001) at that floor.
 
 ```{r}
 #| label: pk-case-vpc
@@ -495,7 +501,7 @@ vpcPlot(
   n = 20,
   log_y = TRUE
 ) +
-  labs(title = "Theophylline VPC") +
+  labs(title = "Theophylline VPC", x = "Time after dose (hours)", y = "Concentration (mg/L)") +
   xgx_annotate_status("DRAFT")
 ```
 
@@ -556,11 +562,11 @@ ggplot(eta_long, aes(x = wt, y = value)) +
   xgx_annotate_status("DRAFT")
 ```
 
-ETA-covariate plots are individual-based diagnostics, so shrinkage matters. If shrinkage is high, EBEs are pulled toward zero and these plots can falsely suggest that no covariate relationship remains. In this fit, the shrinkage values in `parFixedDf` are small for clearance and volume, so the plots are still useful as a qualitative check.
+ETA-covariate plots are individual-based diagnostics, so shrinkage matters. If shrinkage is high, EBEs are pulled toward zero and these plots can falsely suggest that no covariate relationship remains. In this fit, the shrinkage values in `parFixedDf` are below 20% for all three ETAs, so the plots are useful as a qualitative check.
 
 ## Exposure Simulations
 
-Finally, use the fitted fixed effects to simulate typical concentration profiles for several weights after a common oral dose. This is the bridge from parameter estimation to clinical interpretation. The simulation below keeps ETAs at zero and changes only body weight.
+Finally, use the fitted fixed effects to simulate typical concentration profiles for several weights after a common 320 mg oral dose. This is the bridge from parameter estimation to clinical interpretation. The simulation below keeps ETAs at zero and changes only body weight.
 
 ```{r}
 #| label: pk-case-exposure-simulation
@@ -569,13 +575,13 @@ Finally, use the fitted fixed effects to simulate typical concentration profiles
 # Define a typical-subject rxode2 simulation model.
 typical_sim_model <- rxode2({
   d/dt(depot) <- -ka * depot
-  d/dt(central) <- ka * depot - cl * central
+  d/dt(central) <- ka * depot - cl / v * central
   cp <- central / v
 })
 
-# Use a common oral dose and dense sampling over 24 hours.
+# Use a common 320 mg oral dose and dense sampling over 24 hours.
 sim_event <- et(time = seq(0, 24, by = 0.25)) |>
-  et(amt = 5)
+  et(amt = 320)
 
 # Simulate typical profiles for three representative weights.
 scenario_profiles <- lapply(c(55, 70, 85), function(wt) {

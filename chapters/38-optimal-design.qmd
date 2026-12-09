@@ -151,7 +151,7 @@ comparison <- data.frame(
 kable(comparison)
 ```
 
-The objective function values can also be translated into design efficiency. In this comparison, the sparse schedule would require substantially more subjects to recover the same information content as the five-sample design.
+The objective function values can also be translated into design efficiency. For D-optimality, PopED's objective function is the log determinant of the Fisher information matrix, and `efficiency()` compares two designs as the ratio of the determinants raised to the power of one over the number of estimated parameters. Because the information matrix grows in proportion to the number of subjects, the efficiency can be read as a ratio of sample sizes.
 
 ```{r}
 #| label: design-efficiency
@@ -163,13 +163,16 @@ efficiency(
 )
 ```
 
+The five-sample design is about four times as efficient as the three-sample design: the sparse schedule would need roughly four times as many subjects to give the same information.
+
 ## Optimizing Sampling Times
 
-Once a candidate design has been checked, the next step is to ask PopED to search inside the allowed design space. In the following chunk only the sampling times are optimized. The dose levels, dosing interval, number of groups, and group sizes are held fixed. The call is wrapped in `capture.output()` because `poped_optim()` prints a long optimization log; the returned object is still used normally.
+Once a candidate design has been checked, the next step is to ask PopED to search inside the allowed design space. In the following chunk only the sampling times are optimized. The dose levels, dosing interval, number of groups, and group sizes are held fixed. The call is wrapped in `capture.output()` because `poped_optim()` prints a long optimization log; the returned object is still used normally. By default `poped_optim()` combines random search with gradient-based and line-search steps, so the seed is set to make the result reproducible.
 
 ```{r}
 #| label: optimize-sampling-times
 
+set.seed(1)
 optim_log <- capture.output(
   poped_opt <- poped_optim(
     poped_db,
@@ -201,7 +204,18 @@ optimized_comparison <- data.frame(
 kable(optimized_comparison)
 ```
 
-This optimization improves several parameters, particularly volume and absorption-related variability, while leaving clearance nearly unchanged. That is exactly the kind of result that is useful in study discussions: it tells the team what the design is buying and where additional burden may not help.
+This optimization improves several parameters, particularly volume, absorption, and their between-subject variability, while leaving clearance nearly unchanged and the residual error slightly worse. Overall, the optimized design is about 1.19 times as efficient as the initial one, so the initial schedule would need about 19% more subjects for the same information:
+
+```{r}
+#| label: optimized-efficiency
+efficiency(
+  ofv_init = initial_eval$ofv,
+  ofv_final = poped_opt$ofv,
+  poped_db
+)
+```
+
+Two iterations (`iter_max = 2`) are enough here: running the optimizer to its default stopping rule gives the same design. That is exactly the kind of result that is useful in study discussions: it tells the team what the design is buying and where additional burden may not help.
 
 ## Practical Constraints
 
@@ -219,6 +233,7 @@ poped_db_discrete <- create_oral_poped_db(
   discrete_xt = list(c(0:10, 240:248))
 )
 
+set.seed(1)
 discrete_log <- capture.output(
   poped_discrete <- poped_optim(
     poped_db_discrete,
@@ -230,7 +245,19 @@ discrete_log <- capture.output(
 kable(as.data.frame(round(poped_discrete$poped.db$design$xt, 2)))
 ```
 
-The discrete design is usually a little less efficient than the continuous optimum, but it may be much easier to implement. This is the recurring pattern in optimal design: the statistical optimum is a reference point, and the final protocol is a negotiated design that preserves as much information as possible while respecting clinical, ethical, analytical, and logistical constraints.
+The discrete design is usually a little less efficient than the continuous optimum, but it may be much easier to implement. Here the loss is about 2%:
+
+```{r}
+#| label: discrete-efficiency
+discrete_eval <- evaluate_design(poped_discrete$poped.db)
+efficiency(
+  ofv_init = poped_opt$ofv,
+  ofv_final = discrete_eval$ofv,
+  poped_db
+)
+```
+
+The discrete optimum still places two samples at 10 hours. For discrete design spaces, `poped_optim()` can forbid replicate sampling times with `allow_replicates_xt = FALSE`; for this design that gives samples at 1, 9, 10, 240 and 241 hours, which is still about 15% more efficient than the initial design. The option does not yet apply to continuous optimization. This is the recurring pattern in optimal design: the statistical optimum is a reference point, and the final protocol is a negotiated design that preserves as much information as possible while respecting clinical, ethical, analytical, and logistical constraints.
 
 ## Building the PopED Database from an nlmixr2 Model
 
@@ -251,7 +278,7 @@ event_design$high <- c(NA_real_, 10, 10, 10, 248, 248)
 kable(event_design)
 ```
 
-The model itself is ordinary nlmixr2 syntax. The same fixed effects, random effects, and residual-error assumptions used in the direct PopED example are written in `ini()` and `model()`. The residual standard deviations are specified as standard deviations here; `babelmixr2` translates them to PopED variances when constructing the PopED database.
+The model itself is ordinary nlmixr2 syntax. The same fixed effects, random effects, and residual-error assumptions used in the direct PopED example are written in `ini()` and `model()`. The residual-error parameters are standard deviations here; `babelmixr2` exports their squares as PopED variances. As in the direct example, `Favail` and the small additive error (variance $5 \times 10^{-6}$) are fixed. The dose is a design variable: the event table gives a dose of 1, and `f(depot) <- DOSE * Favail` scales it by the `DOSE` of each group.
 
 ```{r}
 #| label: babelmixr2-model
@@ -266,7 +293,7 @@ one_cmt_oral <- function() {
     eta.cl ~ 0.25^2
     eta.v ~ 0.09
     prop.sd <- sqrt(0.04)
-    add.sd <- sqrt(0.0025)
+    add.sd <- fix(sqrt(5e-6))
   })
   model({
     ka <- tKA * exp(eta.ka)
@@ -283,7 +310,7 @@ one_cmt_oral <- function() {
 one_cmt_oral <- one_cmt_oral()
 ```
 
-Calling `nlmixr()` with `est = "poped"` does not fit a model to observed data. Instead, it asks `babelmixr2` to generate a PopED database. Many PopED controls can be passed through `popedControl()`, including dose design variables and their bounds.
+Calling `nlmixr()` with `est = "poped"` does not fit a model to observed data. Instead, it asks `babelmixr2` to generate a PopED database. Most arguments of `PopED::create.poped.database()` can be passed through `popedControl()`, including group sizes and dose design variables with their bounds. If `groupsize` is not given, `babelmixr2` assumes 20 subjects per group, with a message.
 
 ```{r}
 #| label: babelmixr2-create-poped
@@ -294,6 +321,7 @@ babel_poped_db <- nlmixr(
   event_design,
   "poped",
   popedControl(
+    groupsize = 20,
     a = list(c(DOSE = 20), c(DOSE = 40)),
     maxa = c(DOSE = 200),
     mina = c(DOSE = 0)
@@ -303,21 +331,34 @@ babel_poped_db <- nlmixr(
 kable(as.data.frame(babel_poped_db$design$xt))
 ```
 
-The generated database can be evaluated with the same PopED functions used earlier. The RSEs are not identical to the analytic direct-PopED example because the model is now solved through rxode2 and the exported parameterization is the nlmixr2 parameterization, but the workflow is the same: create the database, inspect the design, evaluate expected precision, and then optimize or modify the design if needed.
+The generated database can be evaluated with the same PopED functions used earlier. Although the model is now solved as ODEs through rxode2 rather than with the closed-form solution, the expected RSEs are the same as in the direct PopED example:
 
 ```{r}
 #| label: babelmixr2-evaluate-poped
 
 babel_eval <- evaluate_design(babel_poped_db)
 
+# Names of the direct-PopED parameters in the babelmixr2 database
+direct_rse <- setNames(
+  as.numeric(initial_eval$rse),
+  c("tV", "tKA", "tCL", "d_eta.v", "d_eta.ka", "d_eta.cl", "sig_prop.var")
+)
+
 babel_rse <- data.frame(
   parameter = names(babel_eval$rse),
-  rse_percent = round(as.numeric(babel_eval$rse), 1),
+  direct_poped = round(direct_rse[names(babel_eval$rse)], 1),
+  babelmixr2 = round(as.numeric(babel_eval$rse), 1),
   row.names = NULL
 )
 
 kable(babel_rse)
 ```
+
+The two databases name and order the parameters differently: the direct example has `V`, `KA` and `CL` in the order of `sfg()`, and `babelmixr2` uses the names and order of the nlmixr2 model, so the table matches them by name.
+
+The agreement depends on every assumption matching, and the residual error is the easiest to get wrong. With the additive standard deviation estimated at 0.05 mg/L (variance 0.0025) instead of fixed near zero, the expected RSE of `tKA` rises from 10% to 17%, and that of its between-subject variance from 61% to 131%, because a larger additive error makes the low concentrations of the early absorption phase much less informative. The design evaluation is only as good as the residual-error model it assumes.
+
+A few restrictions apply to the babelmixr2 route. Every covariate in the model, such as `DOSE` here, must be given either in the event table or as a design variable in `a`. When design variables are given in `a`, the event table must describe a single design (one `id`). Power error models (`pow()`) cannot yet be exported.
 
 The compiled nlmixr2/rxode2 model also carries the PopED pieces generated by `babelmixr2`. These are useful for checking what was exported and for debugging mismatches between nlmixr2 and PopED expectations.
 
@@ -328,11 +369,12 @@ list(
   bpop = one_cmt_oral$popedBpop,
   notfixed_bpop = one_cmt_oral$popedNotfixedBpop,
   omega_variances = one_cmt_oral$popedD,
-  sigma_variances = one_cmt_oral$popedSigma
+  sigma_variances = one_cmt_oral$popedSigma,
+  notfixed_sigma = one_cmt_oral$popedNotfixedSigma
 )
 ```
 
-This inspection step is more than curiosity. It confirms, for example, that `Favail` is fixed, that the ETA variances have been exported as PopED `d`, and that the residual-error terms are represented as variances. It also makes the translation auditable when the PopED database is modified before optimization.
+This inspection step is more than curiosity. It confirms, for example, that `Favail` and the additive error are fixed, that the ETA variances have been exported as PopED `d`, and that the residual-error terms are represented as variances. It also makes the translation auditable when the PopED database is modified before optimization.
 
 ## From Design Output to a Protocol
 

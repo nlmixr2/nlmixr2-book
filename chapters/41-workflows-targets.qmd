@@ -68,8 +68,9 @@ target_table <- function(targets) {
     lapply(targets, function(target) {
       data.frame(
         name = target$name,
-        # Deparse the stored expression so readers can see the command.
-        command = paste(deparse(target$command$expr), collapse = " "),
+        # Deparse the stored command (wrapped in backticks so that it prints
+        # as code) so readers can see what each target runs.
+        command = paste0("`", gsub("\\s+", " ", paste(deparse(target$command$expr[[1]]), collapse = " ")), "`"),
         row.names = NULL
       )
     })
@@ -177,7 +178,7 @@ The value of `targets` increases with runtime and branching. A simple EDA script
 2.  generating derived dosing and covariate records,
 3.  fitting several structural and residual-error models,
 4.  fitting a selected model with a final estimation method,
-5.  running `runBootstrap()` or VPC simulations,
+5.  running bootstraps (`bootstrapFit()` or `runBootstrap()`, @sec-model-evaluation) or VPC simulations,
 6.  simulating alternative dosing regimens with rxode2,
 7.  rendering reports from already-computed targets.
 
@@ -185,14 +186,18 @@ Without a pipeline, changing one covariate derivation can force a modeller to re
 
 ## Fitting One nlmixr2 Model
 
-`nlmixr2targets::tar_nlmixr()` creates the target definitions needed to fit one nlmixr2 model to one dataset. Internally it creates four targets:
+`nlmixr2targets::tar_nlmixr()` creates the target definitions needed to fit one nlmixr2 model to one dataset. Internally it creates four targets, named after `name`:
 
-1.  a simplified model object,
-2.  a simplified dataset,
-3.  a fitted model using the simplified inputs,
-4.  the final fit object with the original data restored.
+1.  `<name>_object_simple`, the simplified model object,
+2.  `<name>_data_simple`, the simplified dataset,
+3.  `<name>_fit_simple`, the fit of the simplified model to the simplified data,
+4.  `<name>`, the final fit, with the original data, parameter labels and model metadata restored.
 
-The simplification steps are there to improve reproducibility. Model objects can carry source references and other session-specific details that are not part of the model intent. `nlmixr2targets` strips those details before hashing and fitting.
+The simplification decides when a fit has to be rerun. The simplified model drops comments, parameter labels (`label()`) and metadata, so editing those does not invalidate the fit; the final target puts the labels and metadata back. Use `label()` rather than comments to document parameters, since comments are not restored. The simplified dataset keeps only the columns that rxode2 and nlmixr2 use and the covariates the model reads, with the rxode2 and nlmixr2 column names in lower case. Changing a column the model does not use therefore does not refit it.
+
+Two other details matter in practice. `targets` checks the code of every function it finds, and it cannot parse the nlmixr2 initial-condition syntax `central(0) <- value`. `tar_nlmixr()` rewrites such lines to `central(initial) <- value` in the model function itself, and restores the original form before nlmixr2 sees the model, so printing the function afterwards shows the rewritten form. The `table` argument (a `tableControl()`) decides which extra data columns are kept, for example with `keep =`, but it is not passed on to the estimation, which uses the default table settings.
+
+The development version of `nlmixr2targets` on GitHub changes some of this. It adds a fifth target per model, `<name>_covariates`, so that a model edit that leaves the covariates unchanged does not rebuild the simplified data. It passes `table` to the estimation. It adds an `error = "continue"` option, which records a failed model and lets the rest of the pipeline run. It forwards `targets` options such as `cue` and `memory`, and resources for `crew` controllers (`resources_fit`, `resources_data`), to the generated targets. It also replaces the hash-keyed model cache in `_targets/user/nlmixr2` with ordinary target values, so that fits can run on workers that do not share the project's disk. Building on a store made with the CRAN version then stops with an error, until the store is converted with a script that the package provides (which keeps the fits) or the old cache directory is deleted (which reruns them).
 
 ```{r}
 #| label: nlmixr2targets-pheno-model
@@ -234,8 +239,7 @@ single_model_targets <- tar_nlmixr(
   # data is any expression that evaluates to the modelling dataset.
   data = nlmixr2data::pheno_sd,
   est = "saem",
-  # Tiny SAEM settings keep the book example fast.
-  control = saemControl(nBurn = 2, nEm = 2, print = 0)
+  control = saemControl(print = 0)
 )
 
 data.frame(
@@ -277,7 +281,7 @@ cat(paste(single_model_script, collapse = "\n"))
 
 In practice, `pheno_model()` would usually live in `R/models.R`, and `_targets.R` would call `tar_source()` or `source("R/models.R")` before defining the pipeline. The model definition should be version controlled along with `_targets.R`.
 
-The next chunk runs the same small model in a temporary targets project. The SAEM settings are intentionally tiny so that the example renders quickly; they demonstrate the mechanics of a real `targets` run, not a production estimation strategy.
+The next chunk runs the same model in a temporary targets project, with the default SAEM settings; the fit takes a few seconds.
 
 ```{r}
 #| label: nlmixr2targets-run-saem
@@ -320,7 +324,7 @@ tar_script({
       object = pheno_model,
       data = nlmixr2data::pheno_sd,
       est = "saem",
-      control = saemControl(nBurn = 2, nEm = 2, print = 0)
+      control = saemControl(print = 0)
     )
   )
 })
@@ -336,11 +340,13 @@ tar_destroy(destroy = "all", ask = FALSE, verbose = FALSE)
 setwd(old_dir)
 unlink(tmp_nlmixr_targets, recursive = TRUE, force = TRUE)
 
-# parFixed can be list-like depending on the fit object, so unlist first.
-fixed_effects <- unlist(pheno_fit_result$parFixed, use.names = TRUE)
+# parFixedDf holds the numeric parameter table (parFixed is formatted text).
+fixed_effects <- pheno_fit_result$parFixedDf
 data.frame(
-  parameter = names(fixed_effects),
-  estimate = round(as.numeric(fixed_effects), 4),
+  parameter = rownames(fixed_effects),
+  estimate = signif(fixed_effects$Estimate, 4),
+  back_transformed = signif(fixed_effects$`Back-transformed`, 4),
+  rse_percent = round(fixed_effects$`%RSE`, 1),
   row.names = NULL
 ) |>
   kable()
@@ -371,7 +377,7 @@ multi_model_targets <- tar_nlmixr_multimodel(
   name = pheno_fits,
   data = nlmixr2data::pheno_sd,
   est = "saem",
-  control = saemControl(nBurn = 2, nEm = 2, print = 0),
+  control = saemControl(print = 0),
   "additive error 0.1" = pheno_model,
   "additive error 3" = pheno_high_add
 )
@@ -383,7 +389,7 @@ data.frame(
   kable()
 ```
 
-The hashed target names are intentional. They let `nlmixr2targets` create separate model-specific targets while preserving a final user-facing target, here `pheno_fits`, that downstream targets can consume. A downstream comparison target could compute `AIC()` across the list:
+Each model gets its own chain of four targets, named after `name` and the first eight characters of a hash of the model expression as written in the call (here the symbols `pheno_model` and `pheno_high_add`). The descriptions are not part of the names, so renaming a model does not refit it; renaming the model function or variable does. Editing the model function does not change the names, but `targets` still sees the change through its dependencies and refits that model. The final target, here `pheno_fits`, collects the fits into a list named by the descriptions, and downstream targets consume it. A downstream comparison target could compute `AIC()` across the list:
 
 ```{r}
 #| label: nlmixr2targets-model-comparison-target
@@ -397,10 +403,7 @@ comparison_target <- tar_target(
   )
 )
 
-data.frame(
-  target_name = comparison_target$name,
-  command = paste(deparse(comparison_target$command$expr), collapse = " ")
-) |>
+target_table(list(comparison_target)) |>
   kable()
 ```
 
@@ -513,7 +516,7 @@ The render call is commented in this illustrative target because this book chapt
 
 `targets` can distribute work across local workers or clusters. Current `targets` documentation emphasizes the `crew` package for distributed computing. The workflow itself does not need to be rewritten when parallelism is introduced; independent targets can run concurrently once a controller is configured. For nlmixr2 work, useful parallel regions include independent model variants, independent bootstrap branches, independent VPC simulations, and independent dose-scenario simulations.
 
-The important design point is to avoid nested parallel overload. If `targets` is running several model fits at once, each fit should usually use a modest number of rxode2 threads. Likewise, if a single `runBootstrap()` call uses its own parallel backend, it may be better to keep that bootstrap as one target rather than also branching each bootstrap replicate across `targets`.
+The important design point is to avoid nested parallel overload. If `targets` is running several model fits at once, each fit should usually use a modest number of rxode2 threads. Likewise, if a single `runBootstrap()` call uses its own parallel workers (its `workers` argument), it may be better to keep that bootstrap as one target rather than also branching each bootstrap replicate across `targets`.
 
 ```{r}
 #| label: parallel-options-example
@@ -523,7 +526,7 @@ parallel_guidance <- data.frame(
   situation = c(
     "several independent model fits",
     "one large rxode2 simulation grid",
-    "runBootstrap() or runSCM()",
+    "bootstrapFit(), runBootstrap() or runSCM()",
     "Quarto report rendering"
   ),
   target_strategy = c(

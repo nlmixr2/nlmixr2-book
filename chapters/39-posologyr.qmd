@@ -1,8 +1,8 @@
 # Bayesian Dose Individualization with posologyr {#sec-posologyr}
 
-`posologyr` brings Bayesian dose individualization into the rxode2 and nlmixr2 ecosystem. Its purpose is deliberately clinical: combine a prior population PK or PK-PD model with a patient's covariates, dosing history, and therapeutic drug monitoring (TDM) concentrations, then use the resulting individual profile to choose a dose, dosing time, interval, route, or exposure target. The package was validated against NONMEM-style MAP Bayesian estimation in simulated scenarios and is designed around ordinary event records and rxode2 model solving [@posologyrpaper].
+`posologyr` brings Bayesian dose individualization into the rxode2 and nlmixr2 ecosystem. Its purpose is deliberately clinical: combine a prior population PK or PK-PD model with a patient's covariates, dosing history, and therapeutic drug monitoring (TDM) concentrations, then use the resulting individual profile to choose a dose, a dosing time, or a dosing interval that meets a concentration or exposure target for a given route. The package was validated against NONMEM-style MAP Bayesian estimation in simulated scenarios and is designed around ordinary event records and rxode2 model solving [@posologyrpaper].
 
-The package is useful at two different moments. Before any concentration has been measured, it can simulate or use the typical individual predicted by the population model to choose an initial regimen. After TDM is available, it can estimate individual parameters using maximum a posteriori Bayesian estimation, sampling-importance-resampling, or MCMC, and then optimize the next regimen from the updated individual profile. That makes it a natural companion to the modelling chapters in this book: an nlmixr2 or rxode2 model can move from model development into bedside-style dose selection without leaving R.
+The package is useful at two different moments. Before any concentration has been measured, it can simulate or use the typical individual predicted by the population model to choose an initial regimen. After TDM is available, it can estimate individual parameters using maximum a posteriori (MAP) Bayesian estimation, sequential importance resampling (SIR), or MCMC, and then optimize the next regimen from the updated individual profile. That makes it a natural companion to the modelling chapters in this book: an nlmixr2 or rxode2 model can move from model development into bedside-style dose selection without leaving R.
 
 ```{r}
 #| label: setup-posologyr
@@ -61,6 +61,8 @@ mod_gentamicin_Xuan2003 <- function() {
 }
 ```
 
+`posologyr` translates this function into its own internal model. Three details of that translation matter in practice. In a single-endpoint model, the prediction is always available as `Cc`, whatever the residual-error line calls it, and `Cc` is the default `endpoint` of the dose optimizers. If a single-endpoint model has no `AUC` state, `d/dt(AUC) = Cc` is added automatically. The residual error can be additive, proportional, or a combination of the two (`combined1()` or `combined2()`); power error models are not supported.
+
 Patient data use the same event-record idea as rxode2 and NONMEM-style datasets. `TIME`, `AMT`, `EVID`, and `DV` describe doses and observations. `DUR` describes an infusion duration. Any covariate used in the model, such as `ClCr` or `WT`, must be present and named consistently. For a dose row, `DV` is usually `NA`; for an observation row, `EVID` is `0`.
 
 ```{r}
@@ -118,7 +120,7 @@ kable(profile_preview)
 
 The main dose-selection functions differ by target. `poso_time_cmin()` finds the time required for the concentration to fall to a trough target. `poso_dose_conc()` finds a dose that gives a target concentration at a selected time. `poso_inter_cmin()` finds an interval that consistently reaches a trough target under repeated dosing.
 
-For aminoglycosides, a common decision is to delay the next dose until the concentration falls below a trough threshold, then choose the next dose to reach a peak target. With `tdm = TRUE`, the functions first estimate the individual profile by MAP from the observed TDM data.
+For aminoglycosides, a common decision is to delay the next dose until the concentration falls below a trough threshold, then choose the next dose to reach a peak target. With `tdm = TRUE`, the functions first estimate the individual profile by MAP from the observed TDM data, then continue from the patient's recorded dosing history. `poso_time_cmin()` reports the time after the last recorded dose, on a 0.1-hour grid. `poso_dose_conc()` places the new dose at `time_dose` and evaluates the concentration at `time_c`, both on the time scale of the patient record, so `time_dose` must come after the last recorded dose.
 
 ```{r}
 #| label: posologyr-aposteriori-targets
@@ -141,12 +143,14 @@ next_peak_dose <- poso_dose_conc(
 )
 
 data.frame(
-  decision = c("hours until Cmin 0.5", "dose for 12 mg/L at 49 h"),
+  decision = c("hours after last dose until Cmin 0.5", "dose at 48 h for 12 mg/L at 49 h"),
   estimate = round(c(time_to_trough$time, next_peak_dose$dose), 1)
 )
 ```
 
-The same functions can be used before TDM is available. In that a priori setting, the patient record contains covariates but no observed drug concentrations, and the decision is based on the prior model. The amikacin example below selects an initial dose for a target peak concentration and then estimates the time needed to reach a trough target.
+The predicted trough is reached after about 45 hours, so the next dose is planned at 48 hours.
+
+The same functions can be used without `tdm = TRUE`. They then simulate a new regimen starting at time zero, with no dosing history, using individual parameters estimated from `dat` (`estim_method = "map"` by default). In the a priori setting the patient record contains covariates but no drug concentrations, so the MAP estimates are the typical values of the prior model. The amikacin example below selects an initial dose for a target peak concentration and then estimates the time needed to reach a trough target.
 
 ```{r}
 #| label: posologyr-amikacin-model
@@ -224,8 +228,7 @@ amikacin_steady_interval <- poso_inter_cmin(
   dose = round(amikacin_initial_dose$dose),
   duration = 0.5,
   target_cmin = 2.5,
-  starting_interval = 24,
-  add_dose = 3
+  starting_interval = 24
 )
 
 data.frame(
@@ -238,11 +241,13 @@ data.frame(
 )
 ```
 
+`poso_inter_cmin()` evaluates the trough just before dose number `add_dose + 1`. The default `add_dose = 10` approximates steady state, so the interval keeps the trough at the target throughout a long course of treatment, not only after the first dose.
+
 In practice, the exact numerical dose from an optimizer is translated into an administrable dose, and the interval is translated into a feasible medication schedule. The model should be rerun after rounding if the rounding is clinically meaningful.
 
 ## Prior and Posterior Distributions
 
-Point estimates are convenient, but a dosing decision may need an uncertainty statement. `poso_simu_pop()` samples from the prior distribution of ETAs. `poso_estim_sir()` estimates a posterior distribution by sequential importance resampling. `poso_estim_mcmc()` estimates a posterior distribution by MCMC. These are especially useful when the decision should target a percentile rather than a single typical profile.
+Point estimates are convenient, but a dosing decision may need an uncertainty statement. `poso_simu_pop()` samples from the prior distribution of ETAs. `poso_estim_sir()` estimates a posterior distribution by sequential importance resampling. `poso_estim_mcmc()` estimates a posterior distribution by MCMC; it does not support inter-occasion variability, for which SIR is the alternative. These are especially useful when the decision should target a percentile rather than a single typical profile.
 
 The following examples deliberately use small simulation sizes so the chapter renders quickly. They demonstrate the mechanics, not a recommended clinical sample size.
 
@@ -284,11 +289,11 @@ data.frame(
 )
 ```
 
-The dose optimizers can use distributional estimates through `estim_method` and `p`. For example, `estim_method = "sir"`, `p = 0.9`, and `greater_than = TRUE` asks for a dose where 90% of the simulated concentrations exceed the target. The same pattern is available for concentration, AUC, and trough-time targets. In real use, the number of particles, resamples, iterations, and chains should be chosen for the clinical decision being supported.
+The dose optimizers can use distributional estimates through `estim_method` and `p`, provided `tdm` is `FALSE`. `estim_method` accepts `"map"`, `"prior"` (the prior model; with `p`, a simulated population) and `"sir"`; MCMC is not offered there. For example, `estim_method = "sir"`, `p = 0.9`, and `greater_than = TRUE` asks for a dose where 90% of the simulated concentrations exceed the target. The same pattern is available for concentration, AUC, and trough-time targets. In real use, the number of particles, resamples, iterations, and chains should be chosen for the clinical decision being supported.
 
 ## AUC-Based Dosing
 
-`poso_dose_auc()` targets exposure rather than a single concentration. The model must contain an `AUC` state, usually by adding `d/dt(AUC) = Cc`. The example below uses a vancomycin model with a 24-hour AUC target.
+`poso_dose_auc()` targets exposure rather than a single concentration. It reads the model's `AUC` state. A single-endpoint rxode2-style model gets one automatically, but declaring `d/dt(AUC) = Cc` makes the model self-documenting, and a classic list model or a multiple-endpoint model must declare it. The example below uses a vancomycin model with a 24-hour AUC target.
 
 ```{r}
 #| label: posologyr-vanco-model
@@ -364,9 +369,9 @@ maintenance_auc_dose <- poso_dose_auc(
   dat = vanco_patient,
   prior_model = mod_vancomycin_Goti2018,
   time_auc = 24,
-  starting_time = 24 * 4,
+  starting_time = 24 * 9,
   interdose_interval = 24,
-  add_dose = 5,
+  add_dose = 10,
   duration = 2,
   target_auc = 400
 )
@@ -377,7 +382,7 @@ data.frame(
 )
 ```
 
-The distinction between the next dose and a maintenance regimen matters. With `tdm = TRUE`, the target AUC starts at `time_dose`, after the patient's observed history. For a maintenance regimen, `starting_time`, `interdose_interval`, and `add_dose` describe repeated future dosing long enough to approximate the intended regimen.
+The distinction between the next dose and a maintenance regimen matters. With `tdm = TRUE`, the AUC runs from `time_dose` to `time_dose + time_auc`, after the patient's observed history. Without it, the function still uses the MAP estimates from the TDM data but simulates a fresh regimen: here eleven 24-hour doses, with the AUC taken over the tenth interval (216 to 240 hours), by which time the regimen is close to steady state. Setting `duration` equal to `interdose_interval` gives the dose for a continuous infusion in the same way.
 
 ## Route and Compartment Selection
 
@@ -475,18 +480,22 @@ data.frame(
 )
 ```
 
-The numerical values here are model-scale doses. When a published model uses a chemical conversion, as in the valganciclovir-to-ganciclovir conversion discussed in the posologyr route article, that conversion still has to be applied before writing an orderable clinical dose.
+The `CMT` column sends the recorded doses into the central compartment. The 0-mg dose at 144 hours comes from the package's route article, where it makes the MAP profile extend to 144 hours so that the AUC of the last 24-hour interval can be read from it; it does not change the optimized doses.
+
+The numerical values here are model-scale doses of ganciclovir. Caldès et al. converted valganciclovir doses to their ganciclovir content by multiplying by 0.720, the ratio of the molecular weights, so the oral result must be divided by 0.720 to give a valganciclovir dose: about 280 mg here.
 
 ## Replacing Future Events
 
-`poso_replace_et()` is a post-processing helper. It takes a target solved model, a prior model, and a new rxode2 event table, then resolves the individual profile under the new event schedule. This is useful after MAP estimation: estimate the individual from observed data, then quickly simulate a candidate regimen without re-estimating ETAs.
+`poso_replace_et()` is a post-processing helper. It takes a solved model from one of the estimation functions, the prior model, and a new rxode2 event table, then solves the individual profile again under the new events, interpolating covariates and inter-occasion variability as needed. This is useful after MAP estimation: estimate the individual from observed data, then quickly simulate a candidate regimen without re-estimating ETAs.
+
+The new event table replaces all the events of the solved model, so it must include the doses already given. The simplest way to build it is from the patient record. Here the 237.6 mg gentamicin dose found above is rounded to 240 mg and checked against the 12 mg/L peak target.
 
 ```{r}
 #| label: posologyr-replace-et
 
-future_event_table <- et(time = seq(0, 60, by = 6)) |>
+future_event_table <- as.et(gent_patient) |>
   et(amt = 240, time = 48, dur = 0.5) |>
-  as.data.frame()
+  et(c(24, 47.9, 49, 60))
 
 future_profile <- poso_replace_et(
   target_model = gent_map$model,
@@ -494,15 +503,18 @@ future_profile <- poso_replace_et(
   event_table = future_event_table
 )
 
-future_profile_summary <- as.data.frame(future_profile)
-future_profile_summary <- tail(future_profile_summary[, c("time", "Cc")], 4)
+future_profile_summary <- as.data.frame(future_profile)[, c("time", "Cc")]
 
-kable(future_profile_summary)
+kable(future_profile_summary, digits = 2)
 ```
+
+The trough before the new dose is below 0.5 mg/L, and the rounded dose gives a peak of about 12 mg/L.
 
 ## Classic posologyr Models
 
-Although rxode2-style model functions are usually the best fit for this book, `posologyr` still supports its older list-based model format. A classic model list contains the compiled `ppk_model`, an `error_model` function, fixed effects in `theta`, random-effect variances in `omega`, residual-error parameters in `sigma`, and the names of required `covariates`. This structure is useful when importing or assembling a model from components rather than writing a single nlmixr2-style function.
+Although rxode2-style model functions are usually the best fit for this book, `posologyr` still supports its older list-based model format. A classic model list contains the compiled `ppk_model`, an `error_model` function, fixed effects in `theta`, random-effect variances in `omega`, residual-error parameters in `sigma`, and the names of required `covariates`. This structure is useful when importing or assembling a model from components rather than writing a single nlmixr2-style function. It is also what `posologyr` builds internally from an rxode2-style function: `mod_vancomycin_Goti2018()$posologyr` returns the list. In a classic single-endpoint model, the prediction must be called `Cc`, and `d/dt(AUC) = Cc` must be declared for `poso_dose_auc()`.
+
+The list below is the vancomycin model used earlier. Its error function reproduces `combined1()`, in which the additive and proportional standard deviations are summed. The package's classic-model article uses `sqrt(sigma[1]^2 + sigma[2]^2 * f^2)`, which corresponds to `combined2()`.
 
 ```{r}
 #| label: posologyr-classic-model
@@ -526,7 +538,7 @@ classic_vanco <- list(
     d/dt(AUC) = Cc
   }),
   error_model = function(f, sigma) {
-    sqrt(sigma[1]^2 + (sigma[2]^2) * f^2)
+    sigma[1] + sigma[2] * f
   },
   theta = c(THETA_Cl = 4.5, THETA_Vc = 58.4, THETA_Vp = 38.4, THETA_Q = 6.5),
   omega = lotri::lotri({
@@ -548,12 +560,13 @@ classic_map <- poso_estim_map(
 
 data.frame(
   parameter = names(classic_map$eta),
-  eta = round(as.numeric(classic_map$eta), 3),
+  classic_list = round(as.numeric(classic_map$eta), 3),
+  rxode2_function = round(as.numeric(vanco_map$eta[names(classic_map$eta)]), 3),
   row.names = NULL
 )
 ```
 
-The list format makes scale explicit. `omega` is a variance-covariance matrix, not a vector of standard deviations. The residual-error function returns the residual standard deviation as a function of the prediction and `sigma`.
+The two forms give the same MAP estimates. The list format makes scale explicit. `omega` is a variance-covariance matrix, not a vector of standard deviations. `sigma` holds the residual-error parameters on the standard-deviation scale, and the residual-error function returns the residual standard deviation as a function of the prediction and `sigma`. For a multiple-endpoint model, `error_model` and `sigma` are named lists with one element per endpoint.
 
 ## Multiple Endpoints
 

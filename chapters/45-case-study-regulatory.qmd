@@ -1,999 +1,813 @@
 # Case Study: Regulatory Submission {#sec-case-study-regulatory}
 
-This chapter demonstrates preparing a complete population PK analysis for regulatory submission, following FDA and EMA guidelines for model-based analyses.
+A population PK analysis that supports a marketing application has to do more than fit well. It has to answer specific questions about the drug label (which patients need a different dose, which co-medications matter), follow a plan written before the data were analysed, and be documented so that an assessor can rerun it. This chapter works through such an analysis: a prespecified covariate model, the evaluation an assessor expects, simulations that put the covariate effects on the exposure scale, and the files that go into the submission.
+
+The drug is apixaban, an oral factor Xa inhibitor, in patients with nonvalvular atrial fibrillation (NVAF). The model is `Cirincione_2018_apixaban` from `nlmixr2lib`, an implementation of the population PK model of @Cirincione2018, which pooled phase 1 to phase 3 data from 4385 subjects. Its covariates are the ones a label has to address: renal function, age, sex, body weight, race, and concomitant CYP3A4/P-gp inhibitors. The individual data are not public, so the chapter simulates an integrated dataset from the library model and analyses it as if it were new. Because the true parameters are known, the estimates and the covariate conclusions can be checked against them.
+
+`Cirincione_2018_apixaban` is in the development version of `nlmixr2lib` only; the CRAN release (0.3.2) does not include it. Install the development version to run this chapter (see @sec-nlmixr2lib):
+
+```{r}
+#| label: reg-install-nlmixr2lib
+#| eval: false
+
+remotes::install_github("nlmixr2/nlmixr2lib")
+```
+
+```{r}
+#| label: setup-case-study-regulatory
+#| include: false
+
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(knitr)
+  library(nlmixr2)
+  library(nlmixr2lib)
+  library(rxode2)
+})
+
+set.seed(20260812)
+```
 
 ## Regulatory Context {#sec-regulatory-context}
 
-### Submission Overview
+The FDA guidance on population pharmacokinetics [@fda_popPK_2022] describes two uses of a population PK analysis in labelling. One is to describe the pharmacokinetics in specific populations (renal or hepatic impairment, age, sex, body weight, race) that are often not studied in stand-alone trials. The other is to evaluate drug-drug interactions from co-medications recorded in the clinical trials. Whether a dose adjustment is needed is judged against exposure boundaries derived from the exposure-response relationships for efficacy and safety: a covariate effect inside the boundaries does not need a dose change, and one outside them may.
 
-**Drug**: Novel direct-acting antiviral for hepatitis C
+The guidance also sets out what the analysis must contain. The report has an executive summary, introduction, methods, results, discussion, conclusions and appendices, and its results are presented "as their effect on clinically relevant drug exposures, not model parameters". Parameter tables give the uncertainty (RSE or 95% confidence interval), the variability as CV%, and the shrinkage. Goodness-of-fit plots are stratified by the relevant covariates. Forest plots of covariate effects on exposure are produced by simulation with the uncertainty of the fixed effects. Finally, the datasets and code for the base, final and key intermediate models must reproduce the reported results. @sec-reporting-results covers these documents in detail, together with the EMA reporting guideline [@ema_popPK_2007] and ICH M15 [@ich_m15_2024].
 
-**Indication**: Treatment of chronic HCV genotype 1 infection
+### Analysis Plan
 
-**Submission Type**: New Drug Application (NDA)
+The analysis follows a plan written before the data are analysed (@sec-analysis-plan). For this case study the plan is:
 
-**Model Purpose**:
-- Support dosing recommendations in the label
-- Justify no dose adjustment in special populations
-- Characterize drug-drug interactions
-- Support pediatric development plan
+- **Objectives**: characterise apixaban PK in NVAF patients; quantify the effects of renal function, age, sex, body weight, Asian race and strong or moderate CYP3A4/P-gp inhibitors on exposure; evaluate the dose-reduction rule used in the phase 3 trial.
+- **Data**: all phase 1 and phase 3 PK samples. Samples below the lower limit of quantification (1 ng/mL) are kept and handled as censored observations (M3 method).
+- **Structural model**: the two-compartment model with first-order absorption and dose-dependent relative bioavailability of @Cirincione2018, with its bioavailability parameters fixed at the published values.
+- **Covariate model**: a prespecified full model. Creatinine clearance (Cockcroft-Gault, capped at 150 mL/min) acts on renal clearance; age and sex on nonrenal clearance; Asian race, NVAF and inhibitors on total clearance; body weight and NVAF on central volume. A base model without covariates is fitted for comparison.
+- **Estimation**: FOCEi.
+- **Evaluation**: parameter precision and shrinkage, goodness-of-fit plots stratified by study, prediction-corrected VPCs by study, a nonparametric bootstrap, and a sensitivity analysis without the renal impairment study.
+- **Simulations**: steady-state AUC and Cmax for the covariate scenarios relative to a reference patient, with parameter uncertainty (forest plot); exposure under the dose-reduction rule in a virtual NVAF population.
+- **Decision criteria**: covariate effects on AUC are compared with no-effect boundaries of 80% to 125%. For a real submission the boundaries would come from the exposure-response analyses; 80% to 125% is a common default when those are not available, and is used here for illustration.
 
-**Regulatory Precedent**: PopPK analyses routinely accepted for HCV antivirals
+A full model, in which all prespecified covariates are estimated together, gives each effect with its confidence interval. That is what a labelling claim of "no clinically relevant effect" needs: an estimate whose interval lies inside the boundaries, not a covariate that failed a significance test. Stepwise covariate searches (@sec-covariate-modeling) are an alternative when the covariates are not known in advance.
+
+## The Model {#sec-regulatory-model}
+
+@Cirincione2018 split apparent clearance into a renal part, proportional to creatinine clearance, and a nonrenal part that depends on age and sex. Race, disease and co-medication effects multiply the total:
+
+$$
+CL/F = \left[CL_R\,\frac{\min(CrCL, 150)}{80} + CL_{NR}\left(\frac{AGE}{65}\right)^{\theta_{age}}(1 + \theta_{F}\,\mathrm{FEMALE})\right]
+(1 + \theta_{Asian}\,\mathrm{ASIAN})(1 + \theta_{NVAF}\,\mathrm{NVAF})(1 + \theta_{inh}\,\mathrm{INH})
+$$
+
+$$
+V_c/F = V_c\left(\frac{WT}{70}\right)^{\theta_{WT}}(1 + \theta_{NVAF,V}\,\mathrm{NVAF})
+$$
+
+with $CL_R = 1.57$ L/h, $CL_{NR} = 2.02$ L/h and $V_c = 30$ L. The reference patient is a 65-year-old, 70 kg, non-Asian man with NVAF, a creatinine clearance of 80 mL/min and no inhibitor. Relative bioavailability falls with dose, from 1 at 2.5 mg to about 0.58 at 50 mg.
+
+```{r}
+#| label: reg-true-model
+
+apx_published <- readModelDb("Cirincione_2018_apixaban")
+apx_published
+```
+
+The published model puts its between-subject variability on the micro-constants, with a variance of 1.55 (a CV of 124%) on $k_{12}$. With the sparse sampling of this simulated study, FOCEi does not recover such a large random effect on a distribution rate constant reliably, so the chapter simulates from the published model with the random effects on $k_{12}$ and $k_{21}$ removed. All fixed effects, and the variability on ka, the elimination rate constant and $V_c$, are as published:
+
+```{r}
+#| label: reg-sim-model
+
+apx_true <- apx_published |>
+  model(k12 <- (q / vcTypical)) |>
+  model(k21 <- (q / vp))
+```
 
 ## Data Package {#sec-data-package}
 
-### Integrated Analysis Dataset
+### Simulated Studies
 
-```r
-library(nlmixr2)
-library(rxode2)
-library(ggplot2)
-library(dplyr)
-library(vpc)
-library(ggPMX)
+The integrated dataset combines three studies:
 
-# Load integrated dataset from all clinical studies
-# - Phase 1: SAD/MAD in healthy (N=80)
-# - Phase 2a: Genotype 1 patients (N=120)
-# - Phase 2b: Dose-ranging (N=240)
-# - Phase 3: Pivotal trials (N=800)
-# Total: 1240 subjects, ~8500 PK samples
+- **Study 1**, phase 1 in healthy volunteers: single doses of 2.5, 5, 10 and 25 mg in 40 subjects, with samples to 72 hours.
+- **Study 2**, a phase 1 renal impairment study: a single 10 mg dose in 32 subjects, 8 in each creatinine clearance band (15 to 29, 30 to 50, 51 to 80 and above 80 mL/min), with the same sampling.
+- **Study 3**, phase 3 in 600 NVAF patients: 5 mg twice daily, or 2.5 mg twice daily for patients with at least two of age ≥ 80 years, body weight ≤ 60 kg and serum creatinine ≥ 1.5 mg/dL, the dose-reduction criteria of the ARISTOTLE trial. Each patient gives two samples after 10 days of dosing: one 1 to 4 hours after a dose and one shortly before the next.
 
-pk_data <- read.csv("data/hcv_popPK_integrated.csv")
+The renal impairment study is there because the phase 3 population contains few patients with severe renal impairment. The FDA guidance asks that the range of a covariate span the category for which a dosing recommendation is made; a stand-alone study is the usual way to ensure that.
 
-# Verify data structure per FDA requirements
-cat("Dataset Verification:\n")
-cat("Total subjects:", length(unique(pk_data$ID)), "\n")
-cat("Total observations:", sum(pk_data$EVID == 0), "\n")
-cat("Studies included:", length(unique(pk_data$STUDY)), "\n")
+```{r}
+#| label: reg-subjects
 
-# Key variables required by FDA:
-# ID, TIME, AMT, DV, EVID, CMT, MDV, BLQ
-# Covariates: AGE, WT, SEX, RACE, CRCL, HCV genotype, cirrhosis status
-# Study identifiers: STUDY, COUNTRY
+n_hv <- 40
+n_ri <- 32
+n_pt <- 600
 
-str(pk_data)
+hv <- data.frame(
+  ID = seq_len(n_hv),
+  STUDY = 1L,
+  DOSE = rep(c(2.5, 5, 10, 25), each = n_hv / 4),
+  AGE = round(runif(n_hv, 20, 45)),
+  WT = round(exp(rnorm(n_hv, log(75), 0.15)), 1),
+  SEXF = rbinom(n_hv, 1, 0.3),
+  SCR = round(exp(rnorm(n_hv, log(0.9), 0.15)), 2)
+)
+
+ri_crcl <- c(runif(8, 15, 29), runif(8, 30, 50), runif(8, 51, 80), runif(8, 81, 130))
+ri <- data.frame(
+  ID = n_hv + seq_len(n_ri),
+  STUDY = 2L,
+  DOSE = 10,
+  AGE = round(runif(n_ri, 45, 75)),
+  WT = round(exp(rnorm(n_ri, log(78), 0.15)), 1),
+  SEXF = rbinom(n_ri, 1, 0.4)
+) |>
+  # serum creatinine that gives the target creatinine clearance
+  mutate(SCR = round((140 - AGE) * WT / (72 * ri_crcl) * ifelse(SEXF == 1, 0.85, 1), 2))
+
+pt <- data.frame(
+  ID = n_hv + n_ri + seq_len(n_pt),
+  STUDY = 3L,
+  AGE = pmin(pmax(round(rnorm(n_pt, 70, 9)), 40), 92),
+  SEXF = rbinom(n_pt, 1, 0.35),
+  RACE_ASIAN = rbinom(n_pt, 1, 0.15),
+  CONMED_CYP3A4_PGP_INH = rbinom(n_pt, 1, 0.08)
+) |>
+  mutate(
+    WT = round(exp(rnorm(n_pt, log(ifelse(SEXF == 1, 70, 85)), 0.2)), 1),
+    SCR = round(exp(rnorm(n_pt, log(ifelse(SEXF == 1, 0.85, 1.05)), 0.3)), 2),
+    n_criteria = (AGE >= 80) + (WT <= 60) + (SCR >= 1.5),
+    DOSE = ifelse(n_criteria >= 2, 2.5, 5)
+  ) |>
+  select(-n_criteria)
+
+subjects <- bind_rows(hv, ri, pt) |>
+  mutate(
+    RACE_ASIAN = coalesce(RACE_ASIAN, 0L),
+    CONMED_CYP3A4_PGP_INH = coalesce(CONMED_CYP3A4_PGP_INH, 0L),
+    DIS_NVAF = as.integer(STUDY == 3),
+    # Cockcroft-Gault creatinine clearance (mL/min)
+    CRCL = round((140 - AGE) * WT / (72 * SCR) * ifelse(SEXF == 1, 0.85, 1), 1)
+  )
 ```
 
-### Data Characterization
+Dosing and sampling records are built for each study, and `rxSolve()` simulates the concentrations with between-subject variability and residual error. The library model also needs the indicators for its other studies and populations (`STUDY_APPRAISE1`, `DIS_ACS`) and for evening dosing; they are all zero here.
 
-```r
-# Demographic summary by study phase
-demo_summary <- pk_data |>
-  filter(TIME == 0) |>
-  group_by(STUDY_PHASE = case_when(
-    STUDY <= 2 ~ "Phase 1",
-    STUDY <= 5 ~ "Phase 2",
-    TRUE ~ "Phase 3"
-  )) |>
-  summarise(
-    N = n(),
-    Age_median = median(AGE),
-    Age_range = paste0(min(AGE), "-", max(AGE)),
-    WT_median = median(WT),
-    WT_range = paste0(min(WT), "-", max(WT)),
-    Pct_Female = mean(SEX == 1) * 100,
-    Pct_Cirrhosis = mean(CIRRHOSIS == 1, na.rm = TRUE) * 100,
-    .groups = "drop"
-  )
+```{r}
+#| label: reg-simulate
 
-print(demo_summary)
+sample_times <- c(0.5, 1, 2, 3, 4, 6, 8, 12, 24, 36, 48, 72)
+last_dose <- 9.5 * 24
 
-# Sampling scheme summary
-sampling_summary <- pk_data |>
-  filter(EVID == 0) |>
-  group_by(STUDY) |>
-  summarise(
-    N_subjects = length(unique(ID)),
-    N_samples = n(),
-    Samples_per_subject = round(n() / length(unique(ID)), 1),
-    Time_range = paste0(min(TIME), "-", max(TIME), " h"),
-    .groups = "drop"
-  )
+doses <- bind_rows(
+  subjects |> filter(STUDY != 3) |> mutate(TIME = 0),
+  subjects |> filter(STUDY == 3) |> crossing(TIME = seq(0, last_dose, by = 12))
+) |>
+  mutate(EVID = 1L, AMT = DOSE)
 
-print(sampling_summary)
+samples <- bind_rows(
+  subjects |> filter(STUDY != 3) |> crossing(TIME = sample_times),
+  subjects |> filter(STUDY == 3) |>
+    group_by(ID) |>
+    reframe(TIME = last_dose + c(runif(1, 1, 4), runif(1, 10, 12))) |>
+    left_join(subjects, by = "ID")
+) |>
+  mutate(EVID = 0L, AMT = 0)
 
-# BLQ summary
-blq_summary <- pk_data |>
-  filter(EVID == 0) |>
-  group_by(STUDY_PHASE = ifelse(STUDY <= 2, "Phase 1",
-                                ifelse(STUDY <= 5, "Phase 2", "Phase 3"))) |>
-  summarise(
-    Total_obs = n(),
-    N_BLQ = sum(BLQ == 1),
-    Pct_BLQ = mean(BLQ == 1) * 100,
-    .groups = "drop"
-  )
+events <- bind_rows(doses, samples) |>
+  mutate(
+    DOSE_APIXABAN_MG = DOSE, DOSETIME_EVENING = 0L, DIS_ACS = 0L,
+    STUDY_APPRAISE1 = 0L, STUDY_ARISTOTLE = as.integer(STUDY == 3)
+  ) |>
+  arrange(ID, TIME, desc(EVID))
 
-print(blq_summary)
-
-cat("\nBLQ handling: M3 method (likelihood-based) used for all BLQ data\n")
+sim <- rxSolve(apx_true, events, returnType = "data.frame")
 ```
+
+The simulated concentrations are attached to the sampling records. Concentrations below 1 ng/mL are reported as below the limit of quantification: `CENS = 1` with `DV` set to the limit, which nlmixr2 treats as censored (@sec-censoring). `STUDY_P3` selects the phase 3 residual error.
+
+```{r}
+#| label: reg-dataset
+
+lloq <- 1
+apx_data <- samples |>
+  arrange(ID, TIME) |>
+  mutate(DV = sim$sim) |>
+  bind_rows(doses) |>
+  mutate(
+    CENS = as.integer(EVID == 0 & DV < lloq),
+    DV = ifelse(CENS == 1, lloq, DV),
+    STUDY_P3 = as.integer(STUDY == 3)
+  ) |>
+  select(ID, TIME, EVID, AMT, DV, CENS, STUDY, STUDY_P3, DOSE, AGE, WT, SEXF, SCR,
+         CRCL, RACE_ASIAN, CONMED_CYP3A4_PGP_INH, DIS_NVAF) |>
+  arrange(ID, TIME, desc(EVID))
+```
+
+### Data Summary
+
+The report describes the data by study: the dose, the number of subjects and samples, and the number of samples below the limit of quantification.
+
+```{r}
+#| label: reg-data-summary
+
+study_names <- c("1" = "Phase 1, healthy", "2" = "Phase 1, renal impairment", "3" = "Phase 3, NVAF")
+
+apx_data |>
+  group_by(Study = study_names[as.character(STUDY)]) |>
+  summarise(
+    `Dose (mg)` = paste(sort(unique(DOSE)), collapse = ", "),
+    Subjects = n_distinct(ID),
+    Samples = sum(EVID == 0),
+    `Samples per subject` = round(sum(EVID == 0) / n_distinct(ID), 1),
+    `BLQ samples` = sum(CENS == 1),
+    .groups = "drop"
+  ) |>
+  kable()
+```
+
+The covariate distributions decide which labelling statements the data can support:
+
+```{r}
+#| label: reg-covariate-summary
+
+subjects |>
+  group_by(Study = study_names[as.character(STUDY)]) |>
+  summarise(
+    `Age (y)` = sprintf("%.0f (%.0f-%.0f)", median(AGE), min(AGE), max(AGE)),
+    `Weight (kg)` = sprintf("%.0f (%.0f-%.0f)", median(WT), min(WT), max(WT)),
+    `CrCL (mL/min)` = sprintf("%.0f (%.0f-%.0f)", median(CRCL), min(CRCL), max(CRCL)),
+    `CrCL < 30` = sum(CRCL < 30),
+    `Female (%)` = round(100 * mean(SEXF)),
+    `Asian (%)` = round(100 * mean(RACE_ASIAN)),
+    `Inhibitor (%)` = round(100 * mean(CONMED_CYP3A4_PGP_INH)),
+    .groups = "drop"
+  ) |>
+  kable()
+```
+
+Continuous covariates are shown as median (range). Only `r sum(subjects$CRCL < 30 & subjects$STUDY == 3)` phase 3 patients have a creatinine clearance below 30 mL/min, against `r sum(subjects$CRCL < 30 & subjects$STUDY == 2)` in the renal impairment study. About `r round(100 * mean(pt$CONMED_CYP3A4_PGP_INH))`% of the phase 3 patients take an inhibitor.
 
 ## Model Development {#sec-regulatory-model-dev}
 
-### Base Structural Model
+### Final Model
 
-```r
-# Final structural model: 2-compartment with first-order absorption
+The analysis model has the published structure and covariate model, written out in full so that the model code in the report is complete. It uses `linCmt()`, the analytical solution, rather than differential equations. The random effects act on the elimination rate constant and on $V_c$, as in the published model, so the individual clearance, $Q$ and $V_p$ are derived from the micro-constants and the individual volume. The two bioavailability parameters are fixed at the published values, and the covariate effects start at small nonzero values.
 
-base_model <- function() {
+```{r}
+#| label: reg-final-model
+
+apx_final <- function() {
   ini({
-    # Fixed effects (log-transformed)
-    lka <- log(1.2)     # Absorption rate constant (1/h)
-    lcl <- log(50)      # Clearance (L/h)
-    lvc <- log(120)     # Central volume (L)
-    lq <- log(30)       # Inter-compartmental clearance (L/h)
-    lvp <- log(200)     # Peripheral volume (L)
-
-    # Between-subject variability (diagonal omega)
-    eta.ka ~ 0.4
-    eta.cl ~ 0.3
-    eta.vc ~ 0.2
-
-    # Residual error (combined)
-    prop.err <- 0.25
-    add.err <- 20  # ng/mL
+    lka <- log(0.8); label("Absorption rate constant (1/h)")
+    lcl_renal <- log(1); label("Renal CL/F at CrCL 80 mL/min (L/h)")
+    lcl_nonren <- log(2.5); label("Nonrenal CL/F, 65-year-old man (L/h)")
+    lvc <- log(40); label("Central volume Vc/F, 70 kg (L)")
+    lq <- log(3); label("Intercompartmental clearance Q/F (L/h)")
+    lvp <- log(40); label("Peripheral volume Vp/F (L)")
+    e_age_cl_nonren <- -0.1; label("Age exponent on nonrenal CL/F")
+    e_sexf_cl_nonren <- -0.1; label("Female effect on nonrenal CL/F")
+    e_race_asian_cl <- -0.1; label("Asian race effect on CL/F")
+    e_dis_nvaf_cl <- -0.1; label("NVAF effect on CL/F")
+    e_conmed_cyp3a4_pgp_inh_cl <- -0.1; label("CYP3A4/P-gp inhibitor effect on CL/F")
+    e_wt_vc <- 0.5; label("Weight exponent on Vc/F")
+    e_dis_nvaf_vc <- -0.1; label("NVAF effect on Vc/F")
+    lgamma <- fixed(log(0.857)); label("Shape of the dose-Frel relationship (fixed)")
+    logitifdepot50 <- fixed(-0.322); label("Logit of the Frel reduction at 50 mg (fixed)")
+    etalka ~ 0.2
+    etalkel ~ 0.1
+    etalvc ~ 0.05
+    expSdP1 <- 0.4; label("Log-scale residual SD, phase 1")
+    expSdP3 <- 0.4; label("Log-scale residual SD, phase 3")
   })
   model({
-    ka <- exp(lka + eta.ka)
-    CL <- exp(lcl + eta.cl)
-    Vc <- exp(lvc + eta.vc)
-    Q <- exp(lq)
-    Vp <- exp(lvp)
-
-    d/dt(depot) = -ka * depot
-    d/dt(central) = ka * depot - (CL/Vc) * central - (Q/Vc) * central + (Q/Vp) * peripheral
-    d/dt(peripheral) = (Q/Vc) * central - (Q/Vp) * peripheral
-
-    Cp = central / Vc
-    Cp ~ prop(prop.err) + add(add.err)
+    ka <- exp(lka + etalka)
+    cl_renal <- exp(lcl_renal) * min(CRCL, 150) / 80
+    cl_nonren <- exp(lcl_nonren) * (AGE / 65)^e_age_cl_nonren *
+      (1 + e_sexf_cl_nonren * SEXF)
+    clTypical <- (cl_renal + cl_nonren) *
+      (1 + e_race_asian_cl * RACE_ASIAN) *
+      (1 + e_dis_nvaf_cl * DIS_NVAF) *
+      (1 + e_conmed_cyp3a4_pgp_inh_cl * CONMED_CYP3A4_PGP_INH)
+    vcTypical <- exp(lvc) * (WT / 70)^e_wt_vc * (1 + e_dis_nvaf_vc * DIS_NVAF)
+    # random effects on the elimination rate constant and Vc, as published
+    kel <- clTypical / vcTypical * exp(etalkel)
+    k12 <- exp(lq) / vcTypical
+    k21 <- exp(lq) / exp(lvp)
+    # the same model in the CL, V, Q, Vp form that linCmt() reads
+    vc <- vcTypical * exp(etalvc)
+    cl <- kel * vc
+    q <- k12 * vc
+    vp <- q / k21
+    # dose-dependent relative bioavailability, 1 at 2.5 mg
+    doseExcess <- (DOSE > 2.5) * (DOSE - 2.5)
+    ifdepot50 <- expit(logitifdepot50)
+    f(depot) <- 1 - ifdepot50 * (doseExcess / 47.5)^exp(lgamma)
+    Cc <- 1000 * linCmt()
+    expSd <- expSdP1 * (1 - STUDY_P3) + expSdP3 * STUDY_P3
+    Cc ~ lnorm(expSd)
   })
 }
-
-# Initial fit with SAEM (efficient for large dataset)
-fit_base_saem <- nlmixr(base_model, pk_data, est = "saem",
-                        control = saemControl(
-                          nBurn = 500,
-                          nEm = 1000,
-                          print = 100,
-                          nmc = 5
-                        ))
-
-# Refine with FOCEI for final estimates
-# (passing the SAEM fit starts FOCEI from its estimates, with the same data)
-fit_base <- nlmixr(fit_base_saem, est = "focei",
-                   control = foceiControl(
-                     print = 50,
-                     maxOuterIterations = 500,
-                     sigdig = 4   # tighter convergence than the default 3
-                   ))
-
-print(fit_base)
-
-# Model diagnostics required for submission
-# Save all diagnostic plots as high-resolution images
 ```
 
-### Covariate Model Development
+`Cc ~ lnorm(expSd)` is an additive error on the log scale, as in the original analysis, with a separate standard deviation for phase 1 and phase 3. `tableControl(keep = "STUDY")` carries the study number into the fit's data, for stratified diagnostics:
 
-Systematic covariate modeling per FDA guidance:
+```{r}
+#| label: reg-fit-final
+#| cache: true
 
-```r
-# Covariates tested (pre-specified in SAP):
-# On CL: WT, AGE, CRCL, CIRRHOSIS, RACE, STUDY_PHASE
-# On Vc: WT, SEX
-# On ka: formulation (if applicable)
+fit_final <- nlmixr(
+  apx_final, apx_data, est = "focei",
+  control = foceiControl(print = 0),
+  table = tableControl(keep = "STUDY")
+)
+```
 
-# Use stepwise covariate modeling (SCM)
-# Forward selection: p < 0.01 (ΔOFV > 6.63)
-# Backward elimination: p < 0.001 (ΔOFV > 10.83)
+### Base Model
 
-# Example: Final covariate model based on SCM
-final_cov_model <- function() {
-  ini({
-    lka <- fit_base$parFixed["lka"]
-    lcl <- fit_base$parFixed["lcl"]
-    lvc <- fit_base$parFixed["lvc"]
-    lq <- fit_base$parFixed["lq"]
-    lvp <- fit_base$parFixed["lvp"]
+The base model has the same structure without covariates: a single typical clearance and volume. Piping the model replaces the clearance and volume lines; the covariate parameters that are no longer used are dropped automatically, and `ini()` sets the starting value and label of the new clearance parameter (@sec-rxode2-piping):
 
-    # Covariate effects (based on SCM results)
-    dCLdWT <- 0.75      # Allometric scaling (fixed)
-    dCLdCRCL <- 0.60    # Renal function effect
-    dCLdCIRRH <- -0.25  # Cirrhosis effect
-    dVcdWT <- 1.0       # Allometric scaling (fixed)
+```{r}
+#| label: reg-fit-base
+#| cache: true
 
-    # BSV (reduced after covariate effects)
-    eta.ka ~ 0.35
-    eta.cl ~ 0.20  # Reduced from 0.30
-    eta.vc ~ 0.15  # Reduced from 0.20
+apx_base <- apx_final |>
+  model(-cl_renal) |>
+  model(-cl_nonren) |>
+  model(clTypical <- exp(lcl)) |>
+  model(vcTypical <- exp(lvc)) |>
+  ini(lcl = log(3)) |>
+  ini(lcl = label("Apparent clearance CL/F (L/h)"))
 
-    # Residual error
-    prop.err <- 0.25
-    add.err <- 20
-  })
-  model({
-    ka <- exp(lka + eta.ka)
+fit_base <- nlmixr(
+  apx_base, apx_data, est = "focei",
+  control = foceiControl(print = 0),
+  table = tableControl(keep = "STUDY")
+)
+```
 
-    # Clearance with covariates
-    CL_typical <- exp(lcl) * (WT/70)^dCLdWT * (CRCL/100)^dCLdCRCL
-    CL_cirrh <- CL_typical * exp(dCLdCIRRH * CIRRHOSIS)
-    CL <- CL_cirrh * exp(eta.cl)
+The FDA guidance asks for a comparison of the base and final models. Both are fitted with FOCEi to the same data, so their objective function values can be compared directly:
 
-    # Volume with weight
-    Vc <- exp(lvc) * (WT/70)^dVcdWT * exp(eta.vc)
+```{r}
+#| label: reg-base-final
 
-    Q <- exp(lq)
-    Vp <- exp(lvp)
-
-    d/dt(depot) = -ka * depot
-    d/dt(central) = ka * depot - (CL/Vc) * central - (Q/Vc) * central + (Q/Vp) * peripheral
-    d/dt(peripheral) = (Q/Vc) * central - (Q/Vp) * peripheral
-
-    Cp = central / Vc
-    Cp ~ prop(prop.err) + add(add.err)
-  })
-}
-
-fit_final <- nlmixr(final_cov_model, pk_data, est = "focei",
-                    control = foceiControl(print = 50))
-
-# Compare models (both fitted with FOCEI to the same data, so the
-# OFVs are on the same scale). The df attribute of logLik() counts
-# every estimated theta, omega and residual error parameter.
-model_comparison <- data.frame(
+data.frame(
   Model = c("Base", "Final"),
   OFV = c(fit_base$objf, fit_final$objf),
-  N_params = c(attr(logLik(fit_base), "df"), attr(logLik(fit_final), "df")),
+  Parameters = c(attr(logLik(fit_base), "df"), attr(logLik(fit_final), "df")),
   AIC = c(AIC(fit_base), AIC(fit_final)),
-  BIC = c(BIC(fit_base), BIC(fit_final))   # n = nobs(fit), the observations
-)
-
-model_comparison$dOFV <- model_comparison$OFV - min(model_comparison$OFV)
-
-print(model_comparison)
-
-# LRT for covariate model
-lrt <- fit_base$objf - fit_final$objf
-df <- model_comparison$N_params[2] - model_comparison$N_params[1]
-p_val <- pchisq(lrt, df = df, lower.tail = FALSE)
-
-cat(sprintf("\nCovariate model improvement: ΔOFV = %.2f on %d df, p < %.3e\n",
-            lrt, df, p_val))
+  `CV% on kel` = 100 * sqrt(exp(c(fit_base$omega["etalkel", "etalkel"],
+                                  fit_final$omega["etalkel", "etalkel"])) - 1),
+  check.names = FALSE
+) |>
+  kable(digits = 1)
 ```
 
-### Model Qualification
+The covariates lower the objective function by `r round(fit_base$objf - fit_final$objf)` points for `r attr(logLik(fit_final), "df") - attr(logLik(fit_base), "df")` extra parameters, and they explain much of the between-subject variability in elimination: the CV on the elimination rate constant falls from `r round(100 * sqrt(exp(fit_base$omega["etalkel", "etalkel"]) - 1))`% to `r round(100 * sqrt(exp(fit_final$omega["etalkel", "etalkel"]) - 1))`%. Plotting the base model's random effects against the covariates shows the relationships the final model describes:
 
-```r
-# Comprehensive model qualification required for regulatory submission
+```{r}
+#| label: reg-eta-covariates
+#| fig-cap: "Random effects on the elimination rate constant from the base model against creatinine clearance and age, coloured by study. The lines are loess smooths."
+#| fig-width: 8
+#| fig-height: 4
 
-# 1. Goodness-of-fit plots
-library(ggPMX)
-
-# Create ggPMX controller for standardized diagnostics
-ctr <- pmx_nlmixr(fit_final, vpc = TRUE)
-
-# Generate all standard plots
-pmx_plot_dv_pred(ctr)
-pmx_plot_dv_ipred(ctr)
-pmx_plot_iwres_time(ctr)
-pmx_plot_iwres_ipred(ctr)
-pmx_plot_eta_hist(ctr)
-pmx_plot_eta_qq(ctr)
-
-# Save high-resolution versions for submission
-ggsave("figures/gof_dv_pred.png", pmx_plot_dv_pred(ctr),
-       width = 8, height = 6, dpi = 600)
-# ... repeat for all plots
-
-# 2. VPC stratified by key covariates
-vpc_result <- vpc(fit_final, n = 1000,
-                  stratify = c("CIRRHOSIS"),
-                  bins = "jenks",
-                  pred_corr = FALSE)
-
-vpc_plot <- plot(vpc_result) +
-  labs(title = "Visual Predictive Check Stratified by Cirrhosis Status") +
-  theme_bw(base_size = 14)
-
-ggsave("figures/vpc_cirrhosis.png", vpc_plot,
-       width = 10, height = 6, dpi = 600)
-
-# VPC by study
-vpc_study <- vpc(fit_final, n = 1000,
-                 stratify = "STUDY",
-                 bins = "jenks")
-
-vpc_study_plot <- plot(vpc_study) +
-  labs(title = "VPC by Clinical Study") +
-  theme_bw(base_size = 12)
-
-ggsave("figures/vpc_study.png", vpc_study_plot,
-       width = 14, height = 10, dpi = 600)
-
-# 3. Prediction-corrected VPC
-vpc_pcorr <- vpc(fit_final, n = 1000, pred_corr = TRUE, bins = "jenks")
-plot(vpc_pcorr) + theme_bw()
-
-# 4. Bootstrap for parameter uncertainty (REQUIRED)
-library(future.apply)
-plan(multisession, workers = 16)
-
-set.seed(20231115)  # Document seed for reproducibility
-
-bootstrap_run <- function(i, data, model) {
-  # Sample subjects with replacement
-  ids <- unique(data$ID)
-  boot_ids <- sample(ids, replace = TRUE)
-
-  boot_data <- lapply(seq_along(boot_ids), function(j) {
-    subset <- data[data$ID == boot_ids[j], ]
-    subset$ID <- j
-    subset
-  })
-  boot_data <- do.call(rbind, boot_data)
-
-  # Fit model
-  fit_boot <- try(
-    nlmixr(model, boot_data, est = "focei",
-           control = foceiControl(print = 0, maxOuterIterations = 300)),
-    silent = TRUE
-  )
-
-  if (inherits(fit_boot, "try-error")) {
-    return(NULL)
-  }
-
-  # Extract all parameters
-  theta <- fit_boot$parFixed
-  omega_diag <- diag(fit_boot$omega)
-  sigma <- sqrt(diag(fit_boot$sigma))
-
-  c(theta, omega_diag, sigma)
-}
-
-# Run 200-500 bootstraps (FDA typically requests ≥200)
-boot_results <- future_lapply(1:500, bootstrap_run,
-                               data = pk_data,
-                               model = final_cov_model,
-                               future.seed = TRUE)
-
-# Remove failed runs
-boot_success <- boot_results[!sapply(boot_results, is.null)]
-cat("Bootstrap success rate:", length(boot_success), "/", length(boot_results), "\n")
-
-boot_mat <- do.call(rbind, boot_success)
-
-# Bootstrap statistics
-boot_summary <- data.frame(
-  Parameter = colnames(boot_mat),
-  Original = c(fit_final$parFixed,
-               diag(fit_final$omega),
-               sqrt(diag(fit_final$sigma))),
-  Bootstrap_Median = apply(boot_mat, 2, median, na.rm = TRUE),
-  Bootstrap_Mean = apply(boot_mat, 2, mean, na.rm = TRUE),
-  CI_2.5 = apply(boot_mat, 2, quantile, 0.025, na.rm = TRUE),
-  CI_97.5 = apply(boot_mat, 2, quantile, 0.975, na.rm = TRUE),
-  RSE_pct = apply(boot_mat, 2, sd, na.rm = TRUE) /
-            apply(boot_mat, 2, mean, na.rm = TRUE) * 100
-)
-
-print(boot_summary)
-
-# Save bootstrap results
-write.csv(boot_summary, "tables/bootstrap_summary.csv", row.names = FALSE)
-saveRDS(boot_results, "results/bootstrap_full.rds")
-```
-
-## Model Validation {#sec-regulatory-validation}
-
-### External Validation (if available)
-
-```r
-# External validation dataset (e.g., Phase 4 or real-world data)
-# Not always required but strengthens submission
-
-external_data <- read.csv("data/hcv_external_validation.csv")
-
-# Predict external data using final model parameters
-pred_external <- predict(fit_final, newdata = external_data)
-
-# Calculate prediction errors
-pred_errors <- data.frame(
-  OBS = external_data$DV[external_data$EVID == 0],
-  PRED = pred_external$PRED[external_data$EVID == 0],
-  IPRED = pred_external$IPRED[external_data$EVID == 0]
-)
-
-pred_errors <- pred_errors |>
-  mutate(
-    PE_PRED = (PRED - OBS) / OBS * 100,
-    PE_IPRED = (IPRED - OBS) / OBS * 100
-  )
-
-# Summarize prediction performance
-external_performance <- data.frame(
-  Metric = c("MPE (PRED)", "MAPE (PRED)", "MPE (IPRED)", "MAPE (IPRED)"),
-  Value = c(
-    mean(pred_errors$PE_PRED, na.rm = TRUE),
-    mean(abs(pred_errors$PE_PRED), na.rm = TRUE),
-    mean(pred_errors$PE_IPRED, na.rm = TRUE),
-    mean(abs(pred_errors$PE_IPRED), na.rm = TRUE)
-  )
-)
-
-print(external_performance)
-
-# External VPC
-vpc_external <- vpc(fit_final, data = external_data, n = 1000)
-plot(vpc_external) +
-  labs(title = "External Validation VPC") +
-  theme_bw()
-```
-
-### Sensitivity Analyses
-
-```r
-# 1. Influence of individual studies
-# Fit model excluding each study sequentially
-
-study_influence <- lapply(unique(pk_data$STUDY), function(study_id) {
-  data_subset <- pk_data |> filter(STUDY != study_id)
-
-  fit_subset <- nlmixr(final_cov_model, data_subset, est = "focei",
-                       control = foceiControl(print = 0))
-
-  # Compare key parameters
-  data.frame(
-    Excluded_Study = study_id,
-    CL = exp(fit_subset$parFixed["lcl"]),
-    Vc = exp(fit_subset$parFixed["lvc"]),
-    dCLdCRCL = fit_subset$parFixed["dCLdCRCL"],
-    dCLdCIRRH = fit_subset$parFixed["dCLdCIRRH"]
-  )
-})
-
-study_influence_df <- do.call(rbind, study_influence)
-
-# Add original estimates
-study_influence_df <- rbind(
-  data.frame(
-    Excluded_Study = "None (Full dataset)",
-    CL = exp(fit_final$parFixed["lcl"]),
-    Vc = exp(fit_final$parFixed["lvc"]),
-    dCLdCRCL = fit_final$parFixed["dCLdCRCL"],
-    dCLdCIRRH = fit_final$parFixed["dCLdCIRRH"]
-  ),
-  study_influence_df
-)
-
-print(study_influence_df)
-
-# 2. Impact of BLQ handling
-# Re-fit excluding BLQ data
-pk_data_no_blq <- pk_data |>
-  filter(BLQ == 0 | EVID == 1)
-
-fit_no_blq <- nlmixr(final_cov_model, pk_data_no_blq, est = "focei",
-                     control = foceiControl(print = 0))
-
-cat("\nParameter comparison (BLQ vs No BLQ):\n")
-param_comparison_blq <- data.frame(
-  Parameter = names(fit_final$parFixed),
-  With_BLQ = fit_final$parFixed,
-  Without_BLQ = fit_no_blq$parFixed,
-  Pct_Diff = (fit_no_blq$parFixed - fit_final$parFixed) /
-             fit_final$parFixed * 100
-)
-
-print(param_comparison_blq)
-```
-
-## Label-Supporting Simulations {#sec-label-simulations}
-
-### Dose Simulations for Typical Patients
-
-```r
-# Standard dose: 400 mg once daily for 12 weeks
-
-# Define typical patient profiles
-typical_patients <- data.frame(
-  Profile = c("Typical", "Elderly", "Cirrhotic", "Low CrCL", "High Weight"),
-  WT = c(70, 70, 70, 70, 100),
-  AGE = c(50, 75, 50, 50, 50),
-  CRCL = c(100, 80, 100, 50, 100),
-  CIRRHOSIS = c(0, 0, 1, 0, 0)
-)
-
-# Simulate 12 weeks of treatment
-sim_typical <- lapply(1:nrow(typical_patients), function(i) {
-  profile <- typical_patients[i, ]
-
-  # Event table
-  ev <- et(amt = 400, ii = 24, addl = 83, cmt = 1) |>  # 12 weeks = 84 days
-       et(seq(0, 84*24, by = 1))
-
-  # Individual parameters based on covariate model
-  params <- fit_final$parFixed
-  params["lka"] <- fit_final$parFixed["lka"]
-  params["lcl"] <- fit_final$parFixed["lcl"] +
-                   log((profile$WT/70)^fit_final$parFixed["dCLdWT"]) +
-                   log((profile$CRCL/100)^fit_final$parFixed["dCLdCRCL"]) +
-                   fit_final$parFixed["dCLdCIRRH"] * profile$CIRRHOSIS
-  params["lvc"] <- fit_final$parFixed["lvc"] +
-                   log((profile$WT/70)^fit_final$parFixed["dVcdWT"])
-
-  # Simulate population (1000 subjects per profile)
-  sim <- rxSolve(fit_final, ev,
-                 params = params,
-                 omega = fit_final$omega,
-                 nSub = 1000)
-
-  sim_df <- as.data.frame(sim) |>
-    filter(time >= 80*24) |>  # Last 4 days (steady state)
-    group_by(sim.id) |>
-    summarise(
-      Cmax = max(Cp),
-      Cmin = min(Cp),
-      Cavg = mean(Cp),
-      .groups = "drop"
-    ) |>
-    mutate(Profile = profile$Profile)
-
-  sim_df
-})
-
-sim_typical_df <- do.call(rbind, sim_typical)
-
-# Summarize exposures
-exposure_summary <- sim_typical_df |>
-  group_by(Profile) |>
-  summarise(
-    Cmax_median = median(Cmax),
-    Cmax_90CI = paste0("[", round(quantile(Cmax, 0.05), 0), ", ",
-                      round(quantile(Cmax, 0.95), 0), "]"),
-    Cmin_median = median(Cmin),
-    Cmin_90CI = paste0("[", round(quantile(Cmin, 0.05), 0), ", ",
-                      round(quantile(Cmin, 0.95), 0), "]"),
-    .groups = "drop"
-  )
-
-print(exposure_summary)
-
-# Visualize exposure distributions
-ggplot(sim_typical_df, aes(x = Profile, y = Cmin)) +
-  geom_boxplot(fill = "lightblue") +
-  labs(x = "Patient Profile", y = "Steady-State Cmin (ng/mL)",
-       title = "Trough Concentration by Patient Profile",
-       subtitle = "400 mg once daily at steady state") +
+fit_base$eta |>
+  mutate(ID = as.integer(as.character(ID))) |>
+  left_join(subjects, by = "ID") |>
+  select(ID, STUDY, etalkel, `CrCL (mL/min)` = CRCL, `Age (y)` = AGE) |>
+  pivot_longer(c(`CrCL (mL/min)`, `Age (y)`), names_to = "covariate") |>
+  ggplot(aes(value, etalkel)) +
+  geom_point(aes(colour = study_names[as.character(STUDY)]), alpha = 0.5, size = 1) +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, colour = "black") +
+  geom_hline(yintercept = 0, linetype = 2) +
+  facet_wrap(~covariate, scales = "free_x") +
+  labs(x = NULL, y = "ETA on kel (base model)", colour = "Study") +
   theme_bw() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  theme(legend.position = "bottom")
+```
 
-# Forest plot of exposure ratios (for label figure)
-exposure_ratios <- sim_typical_df |>
-  group_by(Profile) |>
-  summarise(
-    Cavg_median = median(Cavg),
-    Cavg_90_low = quantile(Cavg, 0.05),
-    Cavg_90_high = quantile(Cavg, 0.95),
-    .groups = "drop"
-  )
+### Parameter Estimates
 
-typical_ref <- exposure_ratios |> filter(Profile == "Typical") |> pull(Cavg_median)
+The parameter table gives each estimate with its 95% confidence interval, the variability as CV%, and the shrinkage. Because the data were simulated, the true values are shown alongside:
 
-exposure_ratios <- exposure_ratios |>
-  mutate(
-    Ratio = Cavg_median / typical_ref,
-    Ratio_90_low = Cavg_90_low / typical_ref,
-    Ratio_90_high = Cavg_90_high / typical_ref
-  )
+```{r}
+#| label: reg-estimates
 
-ggplot(exposure_ratios, aes(x = Ratio, y = Profile)) +
-  geom_point(size = 3) +
-  geom_errorbarh(aes(xmin = Ratio_90_low, xmax = Ratio_90_high), height = 0.2) +
-  geom_vline(xintercept = c(0.8, 1.25), linetype = "dashed", color = "red") +
-  geom_vline(xintercept = 1, linetype = "solid") +
-  scale_x_continuous(breaks = seq(0.5, 2, by = 0.25)) +
-  labs(x = "Geometric Mean Ratio (90% CI)", y = "Patient Profile",
-       title = "Exposure Ratios Relative to Typical Patient",
-       subtitle = "Dashed lines: 80-125% equivalence bounds") +
+true_par <- setNames(apx_true$iniDf$est, apx_true$iniDf$name)
+true_par["expSdP1"] <- true_par["expSdHvJapan"]
+true_par["expSdP3"] <- true_par["expSdAristotle"]
+
+est <- fit_final$parFixedDf
+est <- est[rownames(est) %in% names(fit_final$theta), ]
+fixed_par <- fit_final$iniDf$name[fit_final$iniDf$fix]
+# compare on the reported scale: nlmixr2 back-transforms log-scale parameters
+# with exp() and logit-scale ones with expit()
+tp <- true_par[rownames(est)]
+bt <- est$`Back-transformed`
+true_fixed <- ifelse(abs(bt - est$Estimate) < 1e-12, tp,
+                     ifelse(abs(bt - exp(est$Estimate)) < 1e-8, exp(tp), plogis(tp)))
+
+data.frame(
+  Parameter = rownames(est),
+  True = true_fixed,
+  Estimate = est$`Back-transformed`,
+  `95% CI` = ifelse(rownames(est) %in% fixed_par, "fixed",
+                    sprintf("%.3g to %.3g", est$`CI Lower`, est$`CI Upper`)),
+  check.names = FALSE,
+  row.names = NULL
+) |>
+  kable(digits = 3)
+```
+
+The random effects are reported as variances and as CVs, with the shrinkage of the individual estimates:
+
+```{r}
+#| label: reg-omega
+
+om <- diag(fit_final$omega)
+eta_sd <- sapply(fit_final$eta[names(om)], sd)
+data.frame(
+  ETA = names(om),
+  `True variance` = true_par[names(om)],
+  Variance = om,
+  `CV (%)` = 100 * sqrt(exp(om) - 1),
+  `Shrinkage (%)` = 100 * (1 - eta_sd / sqrt(om)),
+  check.names = FALSE,
+  row.names = NULL
+) |>
+  kable(digits = c(0, 4, 4, 1, 1))
+```
+
+The shrinkage of the ka and $V_c$ random effects is high, because the phase 3 patients have two samples each, mostly after absorption is complete. Diagnostics based on individual estimates of those parameters carry little information, which is one reason the evaluation below relies on simulation-based checks.
+
+```{r}
+#| label: reg-ci-coverage
+#| include: false
+
+estimated <- !(rownames(est) %in% fixed_par)
+covered <- (true_fixed >= est$`CI Lower` & true_fixed <= est$`CI Upper`)[estimated]
+missed <- rownames(est)[estimated][!covered]
+```
+
+The 95% confidence intervals contain the true value for `r sum(covered)` of the `r length(covered)` estimated fixed effects`r if (length(missed)) paste0(" (the exception is ", paste0("\x60", missed, "\x60", collapse = " and "), ")") else ""`, which is what intervals of that coverage should do. The covariate effects on clearance are the least precise parameters. Their intervals are wide compared with the effects themselves, which is why the next section translates them into exposure with their uncertainty before any conclusion is drawn.
+
+## Model Evaluation {#sec-regulatory-validation}
+
+### Goodness of Fit by Study
+
+The FDA guidance asks for goodness-of-fit plots stratified by the relevant covariates, so that a good fit overall does not hide a poor fit in a subgroup. Here the strata are the studies, which differ in population, dose and sampling design:
+
+```{r}
+#| label: reg-gof
+#| fig-cap: "Observed concentrations against population and individual predictions, by study. Censored samples are excluded."
+#| fig-width: 9
+#| fig-height: 6
+
+as.data.frame(fit_final) |>
+  filter(CENS == 0) |>
+  select(STUDY, DV, `Population prediction` = PRED, `Individual prediction` = IPRED) |>
+  pivot_longer(-c(STUDY, DV), names_to = "type", values_to = "pred") |>
+  ggplot(aes(pred, DV)) +
+  geom_point(alpha = 0.3, size = 0.8) +
+  geom_abline(colour = "red") +
+  scale_x_log10() +
+  scale_y_log10() +
+  facet_grid(type ~ study_names[as.character(STUDY)]) +
+  labs(x = "Predicted (ng/mL)", y = "Observed (ng/mL)") +
   theme_bw()
-
-ggsave("figures/exposure_forest_plot.png", width = 8, height = 5, dpi = 600)
 ```
 
-### Dose Adjustment Recommendations
+### Visual Predictive Check
 
-```r
-# Evaluate need for dose adjustment in special populations
+`vpcPlot()` simulates the studies from the final model, with each subject's own doses, sampling times and covariates, and stratifies by study. Because the simulations reproduce the design, the observed and simulated percentiles can be compared directly even though the doses differ within a study. A prediction-corrected VPC is an alternative for mixed doses, but it divides each observation by its population prediction, and the near-zero predictions early in absorption make the corrected values unstable when the first samples are taken at 0.5 hours.
 
-# Criteria for no dose adjustment (per FDA):
-# - Geometric mean ratio 0.8 - 1.25
-# - 90% CI within 0.5 - 2.0
+```{r}
+#| label: reg-vpc
+#| cache: true
+#| fig-cap: "Visual predictive check by study (1, healthy volunteers; 2, renal impairment; 3, NVAF patients), against time after dose."
+#| fig-width: 9
+#| fig-height: 4
 
-dose_adjustment_table <- exposure_ratios |>
-  mutate(
-    GMR_in_range = Ratio >= 0.8 & Ratio <= 1.25,
-    CI_in_range = Ratio_90_low >= 0.5 & Ratio_90_high <= 2.0,
-    Recommendation = case_when(
-      GMR_in_range & CI_in_range ~ "No dose adjustment",
-      Ratio > 1.25 ~ "Consider dose reduction",
-      Ratio < 0.8 ~ "Consider dose increase",
-      TRUE ~ "Individualize dosing"
-    )
-  ) |>
-  select(Profile, Ratio, Ratio_90_low, Ratio_90_high, Recommendation)
-
-print(dose_adjustment_table)
-
-# Label text (example)
-cat("\nProposed Label Language:\n")
-cat("========================================\n")
-cat("DOSAGE AND ADMINISTRATION\n\n")
-cat("The recommended dose is 400 mg once daily for 12 weeks.\n\n")
-cat("No dose adjustment is required in patients with:\n")
-cat("- Mild to moderate renal impairment (CrCL ≥30 mL/min)\n")
-cat("- Compensated cirrhosis\n")
-cat("- Elderly patients\n")
-cat("- Body weight extremes\n\n")
-cat("The safety and efficacy have not been established in patients with\n")
-cat("severe renal impairment or decompensated cirrhosis.\n")
+vpcPlot(fit_final, n = 200, stratify = "STUDY", idv = "tad",
+        log_y = TRUE, scales = "free_x",
+        xlab = "Time after dose (h)", ylab = "Apixaban (ng/mL)")
 ```
 
-## Drug-Drug Interaction Simulations {#sec-ddi-simulations}
+The observed percentiles lie within the simulated intervals in all three studies. The red line is the limit of quantification. Late after a single dose in the healthy volunteers, the observed 5th percentile runs along the limit, because the censored samples are recorded at 1 ng/mL, while the simulated concentrations continue below it. A censored VPC (`cens = TRUE`, @sec-model-diagnostics) handles this properly when more of the data are below the limit.
 
-### DDI with CYP3A4 Inhibitors/Inducers
+### Parameter Uncertainty
 
-```r
-# Based on clinical DDI study or PBPK predictions
-# Example: Strong CYP3A4 inhibitor increases AUC by 3-fold
+The covariance step gives the confidence intervals in the parameter table. A nonparametric bootstrap, which refits the model to resampled datasets, is the usual check on them (@sec-model-evaluation). The study is a natural stratification variable, so that each bootstrap dataset keeps the same number of subjects from each study. It is not run here because it refits the final model hundreds of times:
 
-# Simulate with CL reduced by 67%
-ddi_scenarios <- data.frame(
-  Scenario = c("Alone", "With Moderate Inhibitor", "With Strong Inhibitor",
-               "With Moderate Inducer", "With Strong Inducer"),
-  CL_multiplier = c(1.0, 0.6, 0.33, 1.5, 2.5)
+```{r}
+#| label: reg-bootstrap
+#| eval: false
+
+fit_boot <- bootstrapFit(fit_final, nboot = 500, stratVar = "STUDY")
+```
+
+### Sensitivity Analysis: the Renal Impairment Study
+
+The renal clearance is informed mainly by the renal impairment study. Refitting the final model without it shows how much the conclusions for patients with impaired renal function depend on that study:
+
+```{r}
+#| label: reg-sensitivity
+#| cache: true
+
+fit_no_ri <- nlmixr(
+  apx_final, filter(apx_data, STUDY != 2), est = "focei",
+  control = foceiControl(print = 0)
 )
 
-sim_ddi <- lapply(1:nrow(ddi_scenarios), function(i) {
-  scenario <- ddi_scenarios[i, ]
-
-  ev <- et(amt = 400, ii = 24, addl = 27, cmt = 1) |>
-       et(seq(27*24, 28*24, by = 0.5))
-
-  # Adjust clearance
-  params <- fit_final$parFixed
-  params["lcl"] <- params["lcl"] + log(scenario$CL_multiplier)
-
-  sim <- rxSolve(fit_final, ev, params = params,
-                 omega = fit_final$omega, nSub = 1000)
-
-  sim_df <- as.data.frame(sim) |>
-    group_by(sim.id) |>
-    summarise(
-      Cmin = min(Cp),
-      AUC = sum(diff(time) * (head(Cp, -1) + tail(Cp, -1)) / 2),
-      .groups = "drop"
-    ) |>
-    mutate(Scenario = scenario$Scenario)
-
-  sim_df
-})
-
-sim_ddi_df <- do.call(rbind, sim_ddi)
-
-# Summary
-ddi_summary <- sim_ddi_df |>
-  group_by(Scenario) |>
-  summarise(
-    AUC_GMean = exp(mean(log(AUC))),
-    AUC_90CI = paste0("[", round(quantile(AUC, 0.05), 0), ", ",
-                     round(quantile(AUC, 0.95), 0), "]"),
-    .groups = "drop"
-  )
-
-# Calculate GMR
-alone_auc <- ddi_summary |> filter(Scenario == "Alone") |> pull(AUC_GMean)
-
-ddi_summary <- ddi_summary |>
-  mutate(
-    GMR = AUC_GMean / alone_auc,
-    Recommendation = case_when(
-      GMR >= 5 ~ "Contraindicated",
-      GMR >= 2.5 ~ "Avoid or reduce dose to 200 mg",
-      GMR >= 1.5 ~ "Monitor closely",
-      GMR <= 0.5 ~ "Avoid or increase dose",
-      TRUE ~ "No dose adjustment"
-    )
-  )
-
-print(ddi_summary)
-
-# Label text
-cat("\nProposed DDI Label Language:\n")
-cat("========================================\n")
-cat("DRUG INTERACTIONS\n\n")
-cat("Strong CYP3A4 Inhibitors:\n")
-cat("Coadministration increases drug exposure ~3-fold.\n")
-cat("Reduce dose to 200 mg once daily when used with strong CYP3A4 inhibitors.\n\n")
-cat("Strong CYP3A4 Inducers:\n")
-cat("Coadministration decreases drug exposure ~60%.\n")
-cat("Avoid concomitant use with strong CYP3A4 inducers.\n")
+bind_rows(
+  `All studies` = fit_final$parFixedDf[c("lcl_renal", "lcl_nonren"), ],
+  `Without renal impairment study` = fit_no_ri$parFixedDf[c("lcl_renal", "lcl_nonren"), ],
+  .id = "Dataset"
+) |>
+  mutate(Parameter = rep(c("Renal CL/F (L/h)", "Nonrenal CL/F (L/h)"), 2)) |>
+  select(Dataset, Parameter, Estimate = `Back-transformed`, `CI Lower`, `CI Upper`) |>
+  kable(digits = 2, row.names = FALSE)
 ```
+
+Without the renal impairment study, renal and nonrenal clearance are estimated from the phase 1 and phase 3 data alone, which contain `r sum(subjects$CRCL < 30 & subjects$STUDY != 2)` subjects with severe renal impairment. The two parts of clearance trade off against each other, and the confidence intervals widen. Statements about severe renal impairment rest on the dedicated study.
+
+## Covariate Effects on Exposure {#sec-label-simulations}
+
+### Forest Plot
+
+The parameter table answers a modelling question; the label needs the answer on the exposure scale. The forest plot shows the steady-state AUC and Cmax for patients who differ from the reference patient in one covariate, as a ratio to the reference. Following the FDA guidance, the simulations use typical patients (no between-subject variability) and draw the fixed effects from their estimated uncertainty, so the interval around each ratio reflects how well the effect is estimated.
+
+Each scenario is one virtual patient:
+
+```{r}
+#| label: reg-scenarios
+
+reference <- data.frame(AGE = 65, WT = 70, SEXF = 0, CRCL = 80, RACE_ASIAN = 0,
+                        CONMED_CYP3A4_PGP_INH = 0, DIS_NVAF = 1)
+scenarios <- bind_rows(
+  Reference = reference,
+  `CrCL 25 mL/min` = mutate(reference, CRCL = 25),
+  `CrCL 40 mL/min` = mutate(reference, CRCL = 40),
+  `CrCL 65 mL/min` = mutate(reference, CRCL = 65),
+  `CrCL 120 mL/min` = mutate(reference, CRCL = 120),
+  `Age 80 y` = mutate(reference, AGE = 80),
+  `Age 50 y` = mutate(reference, AGE = 50),
+  `Weight 50 kg` = mutate(reference, WT = 50),
+  `Weight 120 kg` = mutate(reference, WT = 120),
+  Female = mutate(reference, SEXF = 1),
+  Asian = mutate(reference, RACE_ASIAN = 1),
+  `CYP3A4/P-gp inhibitor` = mutate(reference, CONMED_CYP3A4_PGP_INH = 1),
+  .id = "scenario"
+) |>
+  mutate(id = row_number(), DOSE = 5, STUDY_P3 = 1)
+```
+
+Steady state at 5 mg twice daily is simulated directly with `ss = 1`, sampling every quarter hour over one dosing interval. `rxSolve()` on the fit with `nStud` and `thetaMat` draws a set of fixed effects for each simulated study (@sec-simulating-from-fits). `omega = NA` and `sigma = NA` remove the between-subject variability and the residual error, so every study simulates the same typical patients with different parameter values:
+
+```{r}
+#| label: reg-forest-sim
+#| cache: true
+
+theta_names <- intersect(names(fit_final$theta), rownames(fit_final$cov))
+theta_cov <- fit_final$cov[theta_names, theta_names]
+
+ss_events <- et(amt = 5, ii = 12, ss = 1) |>
+  et(seq(0, 12, by = 0.25)) |>
+  et(id = scenarios$id) |>
+  as.data.frame() |>
+  left_join(scenarios, by = "id")
+
+forest_sim <- rxSolve(fit_final, ss_events, nStud = 500, thetaMat = theta_cov,
+                      omega = NA, sigma = NA, returnType = "data.frame")
+```
+
+AUC over the dosing interval comes from the trapezoidal rule. Each scenario is divided by the reference patient of the same simulated study, so the ratios carry the correlation between the parameters:
+
+```{r}
+#| label: reg-forest-ratios
+
+trapz <- function(t, y) sum(diff(t) * (head(y, -1) + tail(y, -1)) / 2)
+
+exposure <- forest_sim |>
+  group_by(sim.id, id) |>
+  summarise(AUC = trapz(time, Cc), Cmax = max(Cc), .groups = "drop") |>
+  left_join(select(scenarios, id, scenario), by = "id")
+
+ratios <- exposure |>
+  group_by(sim.id) |>
+  mutate(AUC = AUC / AUC[scenario == "Reference"],
+         Cmax = Cmax / Cmax[scenario == "Reference"]) |>
+  ungroup() |>
+  filter(scenario != "Reference") |>
+  pivot_longer(c(AUC, Cmax), names_to = "metric", values_to = "ratio") |>
+  group_by(scenario, metric) |>
+  summarise(median = median(ratio), lower = quantile(ratio, 0.05),
+            upper = quantile(ratio, 0.95), .groups = "drop")
+```
+
+The same scenarios simulated from the true model give the ratios the analysis should find:
+
+```{r}
+#| label: reg-forest-truth
+
+true_ratios <- rxSolve(apx_true,
+  mutate(ss_events, DOSE_APIXABAN_MG = DOSE, DOSETIME_EVENING = 0, DIS_ACS = 0,
+         STUDY_APPRAISE1 = 0, STUDY_ARISTOTLE = 1),
+  omega = NA, sigma = NA, returnType = "data.frame") |>
+  group_by(id) |>
+  summarise(AUC = trapz(time, Cc), Cmax = max(Cc), .groups = "drop") |>
+  left_join(select(scenarios, id, scenario), by = "id") |>
+  mutate(AUC = AUC / AUC[scenario == "Reference"],
+         Cmax = Cmax / Cmax[scenario == "Reference"]) |>
+  filter(scenario != "Reference") |>
+  pivot_longer(c(AUC, Cmax), names_to = "metric", values_to = "true")
+```
+
+```{r}
+#| label: reg-forest-plot
+#| fig-cap: "Steady-state AUC and Cmax relative to the reference patient (65-year-old, 70 kg man with NVAF, CrCL 80 mL/min), at 5 mg twice daily. Points and bars are the median and 90% interval over 500 draws from the parameter uncertainty; crosses are the true ratios. The shaded band is 80% to 125%."
+#| fig-width: 9
+#| fig-height: 5
+
+ratios |>
+  left_join(true_ratios, by = c("scenario", "metric")) |>
+  mutate(scenario = factor(scenario, levels = rev(scenarios$scenario[-1]))) |>
+  ggplot(aes(median, scenario)) +
+  annotate("rect", xmin = 0.8, xmax = 1.25, ymin = -Inf, ymax = Inf, alpha = 0.15) +
+  geom_vline(xintercept = 1) +
+  geom_errorbarh(aes(xmin = lower, xmax = upper), height = 0.25) +
+  geom_point(size = 2) +
+  geom_point(aes(x = true), shape = 4, size = 3, colour = "red") +
+  scale_x_log10(breaks = c(0.5, 0.67, 0.8, 1, 1.25, 1.5, 2)) +
+  facet_wrap(~metric) +
+  labs(x = "Ratio to the reference patient", y = NULL) +
+  theme_bw()
+```
+
+```{r}
+#| label: reg-forest-values
+#| include: false
+
+auc_ratio <- function(x) {
+  with(dplyr::filter(ratios, scenario == x, metric == "AUC"),
+       sprintf("%.2f (90%% interval %.2f to %.2f)", median, lower, upper))
+}
+true_auc <- function(x) round(dplyr::filter(true_ratios, scenario == x, metric == "AUC")$true, 2)
+```
+
+The forest plot is read against the no-effect boundaries. Body weight changes Cmax, through the central volume, but not AUC, because it has no effect on clearance in this model. Age, sex and Asian race change AUC by less than 25%, with intervals inside the boundaries.
+
+Renal function has the largest effect. At a creatinine clearance of 25 mL/min the AUC is `r auc_ratio("CrCL 25 mL/min")` times the reference, against a true ratio of `r true_auc("CrCL 25 mL/min")`; at 40 mL/min it is `r auc_ratio("CrCL 40 mL/min")`. High creatinine clearance lowers exposure: at 120 mL/min the ratio is `r auc_ratio("CrCL 120 mL/min")`. The inhibitor ratio is `r auc_ratio("CYP3A4/P-gp inhibitor")`, against a true ratio of `r true_auc("CYP3A4/P-gp inhibitor")`. This estimate comes from the `r sum(pt$CONMED_CYP3A4_PGP_INH)` phase 3 patients who took an inhibitor, and it is the least certain of the clinically relevant effects.
+
+The crosses show how far a single trial can be from the truth. The 90% intervals reflect the uncertainty of the estimates, and a true value can lie outside one of them: here the female effect, the one parameter whose confidence interval missed the true value, is underestimated. @Cirincione2018 found with the real data that individual covariates generally changed exposure by less than 25%, the exception being severe renal impairment, with 55% higher exposure.
+
+The ratios also go into the label. A table of AUC ratios with their intervals is the numerical form of the forest plot, for the clinical pharmacology section:
+
+```{r}
+#| label: reg-label-table
+
+ratios |>
+  filter(metric == "AUC") |>
+  mutate(scenario = factor(scenario, levels = scenarios$scenario[-1])) |>
+  arrange(scenario) |>
+  transmute(
+    `Patient group` = scenario,
+    `AUC ratio (90% interval)` = sprintf("%.2f (%.2f-%.2f)", median, lower, upper),
+    `Within 80%-125%` = ifelse(lower >= 0.8 & upper <= 1.25, "yes", "no")
+  ) |>
+  kable()
+```
+
+A patient group whose interval lies within the boundaries has no clinically relevant change in exposure. One whose interval crosses a boundary is not shown to differ; it is not shown to be equivalent either, and the decision then rests on the size of the effect, the exposure-response relationships and the clinical context.
+
+### Drug Interactions {#sec-ddi-simulations}
+
+The inhibitor effect in this analysis pools strong and moderate CYP3A4/P-gp inhibitors into one covariate, as @Cirincione2018 did. The FDA guidance allows pooling of perpetrators only when they belong to the same class of index inhibitors with the same mechanism, and treats transporter inhibitors case by case. An effect estimated from co-medications recorded in a clinical trial is therefore supporting evidence. The primary evidence for a drug interaction label usually comes from dedicated clinical interaction studies, and the population PK estimate shows whether the effect seen in patients is consistent with them.
+
+The same simulation answers interaction questions that combine covariates, for example an inhibitor in a patient with moderate renal impairment, by adding the scenario to the table above.
+
+### The Dose-Reduction Rule
+
+Phase 3 patients with at least two of the three criteria received 2.5 mg twice daily. Whether that rule gives similar exposure to the 5 mg dose in other patients is a question about a population, so it is answered by simulating a population, with between-subject variability. The virtual population is resampled from the phase 3 patients; the dose-reduction criteria are then applied to each virtual patient:
+
+```{r}
+#| label: reg-dose-rule
+#| cache: true
+
+virtual <- pt |>
+  slice_sample(n = 3000, replace = TRUE) |>
+  mutate(
+    id = row_number(),
+    CRCL = (140 - AGE) * WT / (72 * SCR) * ifelse(SEXF == 1, 0.85, 1),
+    DIS_NVAF = 1, STUDY_P3 = 1,
+    reduced = (AGE >= 80) + (WT <= 60) + (SCR >= 1.5) >= 2,
+    DOSE = ifelse(reduced, 2.5, 5)
+  )
+
+rule_events <- et(amt = 1, ii = 12, ss = 1) |>
+  et(seq(0, 12, by = 0.5)) |>
+  et(id = virtual$id) |>
+  as.data.frame() |>
+  left_join(select(virtual, id, DOSE, AGE, WT, SEXF, CRCL, RACE_ASIAN,
+                   CONMED_CYP3A4_PGP_INH, DIS_NVAF, STUDY_P3, reduced), by = "id") |>
+  mutate(amt = ifelse(is.na(amt), NA, DOSE))
+
+rule_sim <- rxSolve(fit_final, rule_events, sigma = NA, returnType = "data.frame")
+
+rule_auc <- rule_sim |>
+  group_by(id) |>
+  summarise(AUC = trapz(time, Cc), .groups = "drop") |>
+  left_join(select(virtual, id, reduced, DOSE), by = "id")
+```
+
+```{r}
+#| label: reg-dose-rule-plot
+#| fig-cap: "Simulated steady-state AUC over a dosing interval in virtual NVAF patients, by the dose given under the dose-reduction rule."
+#| fig-width: 6
+#| fig-height: 4
+
+ggplot(rule_auc, aes(factor(DOSE), AUC)) +
+  geom_violin(fill = "grey85") +
+  geom_boxplot(width = 0.15, outlier.shape = NA) +
+  scale_y_log10() +
+  labs(x = "Dose (mg twice daily)", y = "AUC over 12 h at steady state (ng·h/mL)") +
+  theme_bw()
+```
+
+```{r}
+#| label: reg-dose-rule-summary
+#| include: false
+
+auc_med <- tapply(rule_auc$AUC, rule_auc$DOSE, median)
+auc_5_range <- quantile(rule_auc$AUC[rule_auc$DOSE == 5], c(0.05, 0.95))
+in_range <- mean(rule_auc$AUC[rule_auc$DOSE == 2.5] >= auc_5_range[1] &
+                 rule_auc$AUC[rule_auc$DOSE == 2.5] <= auc_5_range[2])
+```
+
+`r round(100 * mean(virtual$reduced), 1)`% of the virtual patients meet the criteria. Their median AUC is `r round(100 * (1 - auc_med[["2.5"]] / auc_med[["5"]]))`% lower than that of the patients on 5 mg, and `r round(100 * in_range)`% of them have an AUC within the 5th to 95th percentiles of the 5 mg group. The rule roughly halves the dose but lowers the exposure much less, because the patients it selects have lower clearance. @Cirincione2018 found a median exposure about 27% lower with the 2.5 mg dose and a large overlap between the two dose groups.
 
 ## Reporting Package {#sec-reporting-package}
 
-### Clinical Pharmacology Review Document
+### Saving the Fits
 
-```r
-# Generate comprehensive analysis report for regulatory submission
+The FDA guidance requires that the datasets and model files for the base, final and key intermediate models reproduce the results in the report. `saveFit()` from `nlmixr2save` writes a fit to a zip file in a portable format, with the data, estimates, covariance matrix and model code (@sec-fitting-output):
+
+```{r}
+#| label: reg-save
+
+out_dir <- file.path(tempdir(), "apixaban-poppk")
+dir.create(out_dir, showWarnings = FALSE)
+
+saveFit(fit_base, file.path(out_dir, "fit_base"))
+saveFit(fit_final, file.path(out_dir, "fit_final"))
+list.files(out_dir)
+```
+
+`loadFit()` reads a saved fit back and warns if it was written with different versions of nlmixr2est or rxode2.
+
+### The Report
+
+The report follows the structure set out in @sec-report-structure. `nlmixr2rpt` generates the standard tables and figures for a fit into a Word or PowerPoint template, so the parameter tables, diagnostic plots and model code come directly from the fit object (@sec-nlmixr2rpt):
+
+```{r}
+#| label: reg-report
+#| eval: false
 
 library(nlmixr2rpt)
+library(onbrand)
 
-# Create regulatory report
-nlmixr2_report(
-  fit_final,
-  output = "word",
-  filename = "reports/PopPK_Analysis_Report.docx",
-  template = "fda_submission",
-  include = list(
-    executive_summary = TRUE,
-    methods = TRUE,
-    data_summary = TRUE,
-    model_development = TRUE,
-    model_evaluation = TRUE,
-    parameter_estimates = TRUE,
-    covariate_effects = TRUE,
-    simulations = TRUE,
-    bootstrap_results = TRUE,
-    vpc = TRUE,
-    sensitivity_analyses = TRUE,
-    software_versions = TRUE,
-    references = TRUE
-  ),
-  metadata = list(
-    drug_name = "HCV-Direct",
-    protocol_number = "HCV-301/302",
-    sponsor = "Pharma Company Inc.",
-    report_version = "1.0",
-    report_date = Sys.Date(),
-    analysis_dataset = "popPK_integrated_v2.3.csv",
-    analysis_date = "2023-11-15"
-  )
+obnd <- read_template(
+  template = system.file(package = "nlmixr2rpt", "templates", "nlmixr_obnd_template.docx"),
+  mapping = system.file(package = "nlmixr2rpt", "templates", "nlmixr_obnd_template.yaml")
 )
+obnd <- report_fit(fit = fit_final, obnd = obnd)
+save_report(obnd, file.path(out_dir, "apixaban_poppk_report.docx"))
 ```
 
-### Submission Components
+The report text, the forest plot and the simulations in this chapter are not part of the standard output. They are written in the analysis scripts, or in a Quarto document that contains both the code and the text (@sec-quarto-reports).
 
-Required files for regulatory PopPK submission:
+### Submission Files
 
-```r
-# Create submission package structure
-dir.create("submission_package", showWarnings = FALSE)
-dir.create("submission_package/datasets", showWarnings = FALSE)
-dir.create("submission_package/analysis", showWarnings = FALSE)
-dir.create("submission_package/results", showWarnings = FALSE)
-dir.create("submission_package/figures", showWarnings = FALSE)
-dir.create("submission_package/tables", showWarnings = FALSE)
+A population PK analysis submitted to the FDA goes in module 5.3.3.5 of the eCTD, with the programs, datasets and define files in the datasets folder of module 5 [@fda_popPK_2022]. For this analysis the files are:
 
-# 1. Analysis dataset (CDISC SDTM format preferred)
-write.csv(pk_data, "submission_package/datasets/popPK_analysis.csv",
-          row.names = FALSE, na = "")
+- the analysis dataset (`apx_data`), with a define file that describes each column, its units and how it was derived, including the Cockcroft-Gault calculation and the BLQ handling;
+- the model code of the base and final models, and the scripts that fit them;
+- the saved fits, or the output files that the report appendices show;
+- the scripts for the simulations, the forest plot and the dose-reduction analysis;
+- the R session information, with the versions of R, nlmixr2 and all other packages.
 
-# 2. Analysis-ready dataset (nlmixr2 format)
-write.csv(pk_data, "submission_package/datasets/popPK_nlmixr2.csv",
-          row.names = FALSE)
+The guidance asks that every result be traceable from the source data to the tables and figures. Running the analysis as a pipeline (@sec-nlmixr2targets) records the dependencies between data, fits and outputs, and reruns only what has changed. `sessionInfo()`, or a lock file from `renv`, records the package versions. Some organisations also qualify the nlmixr2 installation itself, confirming that it reproduces a set of reference fits; `nlmixr2qual`, on GitHub, does this.
 
-# 3. Data specifications
-data_specs <- data.frame(
-  Variable = names(pk_data),
-  Label = c("Subject ID", "Time", "Amount", "Dependent Variable",
-            "Event ID", "Compartment", "Missing DV", "BLQ Flag",
-            "Age", "Weight", "Sex", "CrCL", "Cirrhosis", "Study", "..."),
-  Type = sapply(pk_data, class),
-  Units = c("", "hours", "mg", "ng/mL", "", "", "", "",
-            "years", "kg", "", "mL/min", "", "", "...")
-)
+## Summary {#sec-regulatory-summary}
 
-write.csv(data_specs, "submission_package/datasets/data_specifications.csv",
-          row.names = FALSE)
+This chapter took a population PK analysis from a written plan to a submission package:
 
-# 4. Model code
-writeLines(
-  paste(deparse(final_cov_model), collapse = "\n"),
-  "submission_package/analysis/final_model.R"
-)
-
-# 5. Analysis script
-file.copy("scripts/main_analysis.R",
-          "submission_package/analysis/main_analysis.R")
-
-# 6. Parameter estimates table
-write.csv(boot_summary,
-          "submission_package/tables/parameter_estimates.csv",
-          row.names = FALSE)
-
-# 7. All diagnostic figures (high-resolution)
-# Already saved earlier
-
-# 8. Session info for reproducibility
-writeLines(
-  capture.output(sessionInfo()),
-  "submission_package/analysis/session_info.txt"
-)
-
-cat("\nSubmission package created in 'submission_package/'\n")
-cat("Contents:\n")
-cat("- datasets/: Analysis datasets and specifications\n")
-cat("- analysis/: Model code and analysis scripts\n")
-cat("- results/: Model fit objects and bootstrap results\n")
-cat("- figures/: All diagnostic plots (600 DPI)\n")
-cat("- tables/: Parameter estimates and summaries\n")
-```
-
-### Statistical Analysis Plan (SAP) Excerpt
-
-```r
-cat("
-========================================
-STATISTICAL ANALYSIS PLAN - EXCERPT
-Population Pharmacokinetic Analysis
-========================================
-
-1. OBJECTIVES
-   Primary:
-   - Characterize population PK of Drug X
-   - Identify significant covariates affecting PK
-   - Support dosing recommendations in label
-
-2. ANALYSIS DATASET
-   - Integrated dataset from Studies 101-107
-   - N = 1240 subjects
-   - ~8500 PK samples
-   - Analysis dataset: popPK_analysis_v2.3.csv
-
-3. MODEL DEVELOPMENT STRATEGY
-   3.1 Base Model
-       - Test 1-, 2-, 3-compartment structures
-       - First-order absorption
-       - Linear elimination
-       - Selection criteria: OFV, diagnostic plots, physiological plausibility
-
-   3.2 Covariate Model
-       - Pre-specified covariates:
-         * Continuous: WT, AGE, CRCL
-         * Categorical: SEX, RACE, CIRRHOSIS, STUDY_PHASE
-       - Method: Stepwise covariate modeling (SCM)
-       - Forward: p < 0.01 (ΔOFV > 6.63)
-       - Backward: p < 0.001 (ΔOFV > 10.83)
-
-   3.3 Model Evaluation
-       - Goodness-of-fit plots
-       - VPC (n=1000 simulations)
-       - Bootstrap (n≥200)
-       - Sensitivity analyses
-
-4. SOFTWARE
-   - R version 4.3.0 or later
-   - nlmixr2 version 2.1.0 or later
-   - Estimation: SAEM + FOCEI
-
-5. SIMULATIONS
-   - Dose: 400 mg once daily
-   - Duration: 12 weeks (steady state)
-   - Populations:
-     * Typical patient
-     * Elderly (age 75)
-     * Cirrhotic
-     * Renal impairment (CrCL 30-60)
-   - Endpoints: AUC, Cmax, Cmin at steady state
-
-6. DELIVERABLES
-   - Analysis report
-   - Parameter estimates table
-   - Diagnostic figures
-   - Simulation results
-   - Analysis datasets and code
-")
-```
-
-## Summary and Regulatory Perspective {#sec-regulatory-summary}
-
-### Key Regulatory Considerations
-
-```r
-cat("
-========================================
-REGULATORY SUBMISSION CHECKLIST
-========================================
-
-☑ Dataset Requirements:
-  ☐ Analysis dataset in standard format (CDISC preferred)
-  ☐ Complete data specifications document
-  ☐ Derivation of analysis variables documented
-  ☐ Handling of BLQ data specified
-
-☑ Model Development:
-  ☐ Base model selection justified
-  ☐ Covariate model development pre-specified (SAP)
-  ☐ Covariate selection criteria defined
-  ☐ Model complexity justified
-
-☑ Model Evaluation:
-  ☐ Goodness-of-fit plots (DV vs PRED/IPRED, CWRES, etc.)
-  ☐ VPC stratified by key covariates
-  ☐ Bootstrap for parameter uncertainty (n≥200)
-  ☐ Sensitivity analyses performed
-
-☑ Simulations:
-  ☐ Typical patient exposures
-  ☐ Special populations (renal, hepatic, elderly)
-  ☐ DDI scenarios
-  ☐ Exposure-response if available
-
-☑ Documentation:
-  ☐ Comprehensive analysis report
-  ☐ Statistical Analysis Plan
-  ☐ Software versions documented
-  ☐ All code and datasets provided
-  ☐ Reproducible analysis
-
-☑ Label-Supporting Information:
-  ☐ Dose recommendations
-  ☐ Dose adjustment recommendations
-  ☐ DDI recommendations
-  ☐ Forest plot of exposure ratios
-")
-
-cat("\n")
-cat("========================================\n")
-cat("MODEL ACCEPTANCE CRITERIA (FDA)\n")
-cat("========================================\n\n")
-cat("The model is acceptable if:\n")
-cat("1. Fit diagnostics show no systematic bias\n")
-cat("2. VPC demonstrates adequate prediction\n")
-cat("3. Bootstrap CI include original estimates\n")
-cat("4. Condition number < 1000\n")
-cat("5. %RSE for key parameters < 30%\n")
-cat("6. Covariate effects physiologically plausible\n")
-cat("7. Model predictions consistent with observed clinical data\n")
-cat("8. Sensitivity analyses support robustness\n\n")
-
-cat("This analysis meets all acceptance criteria.\n")
-```
-
-### Lessons Learned
-
-**Strengths of this analysis**:
-- Large, integrated dataset (1240 subjects)
-- Robust covariate model development
-- Comprehensive model qualification
-- Clear label-supporting simulations
-
-**Recommendations for future submissions**:
-1. Pre-specify analysis in SAP before data unblinding
-2. Use standardized diagnostic tools (ggPMX)
-3. Provide reproducible code and data
-4. Focus simulations on clinically relevant questions
-5. Collaborate with regulators early (Type C meetings)
-
-## Code Repository
-
-Complete regulatory submission package: `case_studies/hcv_regulatory/`
-
-Files include:
-- `sap/statistical_analysis_plan.pdf`
-- `datasets/`: All analysis datasets with specifications
-- `analysis/`: Complete analysis scripts
-- `results/`: Model fit objects and bootstrap
-- `figures/`: High-resolution diagnostic plots
-- `tables/`: Parameter estimates and summaries
-- `reports/`: Clinical pharmacology review document
+1. The plan fixed the objectives, the covariate model, the BLQ handling, the evaluation and the decision criteria before the analysis. A full covariate model gives every labelling covariate an estimate with a confidence interval.
+2. The integrated dataset combined phase 1, a renal impairment study and phase 3. The renal impairment study is what supports conclusions in severe renal impairment, as the sensitivity analysis showed.
+3. The final model reproduced the published structure, recovered the true parameters within their confidence intervals, and described every study in the stratified diagnostics.
+4. Simulations with parameter uncertainty turned the covariate effects into exposure ratios for the forest plot and the label. Renal function had the largest effect on AUC, and the inhibitor effect was the least certain; body weight affected Cmax only.
+5. A population simulation showed that the dose-reduction rule lowers exposure by much less than the dose, with substantial overlap with the 5 mg group.
+6. The fits, data, code and session information form the submission package, and every number in the report can be regenerated from them.
 
 ## Further Reading
 
-- FDA Guidance: Population Pharmacokinetics (2022)
-- EMA Guideline on reporting the results of population PK analyses (2007)
-- ICH E4: Dose-Response Information to Support Drug Registration (1994)
-- Zhao et al. (2012): Best practices in population PK modeling
+@fda_popPK_2022 is the FDA guidance on population PK analysis, including labelling and reporting; @ema_popPK_2007 is the EMA reporting guideline, and @ich_m15_2024 sets out the general principles for model-informed drug development. @dykstra_reporting_2015 gives detailed reporting guidelines. @Cirincione2018 describes the apixaban analysis this chapter is based on. @sec-reporting-results covers the reporting requirements in detail, @sec-covariate-modeling covers covariate model building, and @sec-simulating-from-fits covers simulation with parameter uncertainty.
