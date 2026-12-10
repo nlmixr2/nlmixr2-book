@@ -1,10 +1,10 @@
 # Performance Optimization {#sec-performance-optimization}
 
-A pharmacometric analysis that takes hours to run is not wrong, but it is expensive: slow turnaround discourages iteration, and iteration is how good models are built. This chapter collects the practical choices that make `nlmixr2` analyses faster — from model structure and solver settings through to caching and workflow design. The timings quoted below come from fitting a one-compartment oral model to the 120 single-dose subjects (2400 observations) of `nlmixr2data::Oral_1CPT` with one `rxode2` thread; absolute times depend on the machine, but the ratios show where the time goes. Parallelisation at the multi-core and multi-session level is covered in @sec-parallel-computing; the focus here is on what you can do within a single fit and across a modelling workflow.
+A pharmacometric analysis that takes hours to run is not wrong, but it is expensive: slow turnaround discourages iteration, and iteration is how good models are built. This chapter collects the practical choices that make **nlmixr2** analyses faster — from model structure and solver settings through to caching and workflow design. The timings quoted below come from fitting a one-compartment oral model to the 120 single-dose subjects (2400 observations) of `nlmixr2data::Oral_1CPT` with one **rxode2** thread; absolute times depend on the machine, but the ratios show where the time goes. Parallelisation at the multi-core and multi-session level is covered in @sec-parallel-computing; the focus here is on what you can do within a single fit and across a modelling workflow.
 
 ## Analytical Solutions Instead of ODEs {#sec-lincmt-performance}
 
-The single largest performance gain available in `nlmixr2` is switching from numerical ODE solving to analytical solutions for linear compartmental models. `rxode2` provides `linCmt()`, which computes the exact solution for one-, two-, and three-compartment models, with or without first-order absorption — no ODE solver involved.
+The single largest performance gain available in **nlmixr2** is switching from numerical ODE solving to analytical solutions for linear compartmental models. **rxode2** provides `linCmt()`, which computes the exact solution for one-, two-, and three-compartment models, with or without first-order absorption — no ODE solver involved.
 
 ```{r}
 #| eval: false
@@ -72,7 +72,7 @@ fit <- nlmixr(
 | `"cvode"` | BDF (SUNDIALS), stiff | Thread-safe; per-compartment absolute tolerances |
 | `"ros4"` | Rosenbrock, implicit, stiff | Uses an analytical Jacobian generated from the model |
 
-`rxode2` offers many more solvers, listed under `method` in `?rxSolve`; `rxIsImplicit()` reports which ones are implicit. Because `liblsoda` already switches to a stiff method when it detects stiffness, it is a good choice for most PK and PK/PD models, and changing solver rarely speeds up a non-stiff model: for the `Oral_1CPT` ODE model, `liblsoda`, `lsoda` and `dop853` all took about 10 s. A different solver is worth trying when a model is strongly stiff (for example some TMDD or QSP models) and the default struggles, or when it fails to solve at all.
+**rxode2** offers many more solvers, listed under `method` in `?rxSolve`; `rxIsImplicit()` reports which ones are implicit. Because `liblsoda` already switches to a stiff method when it detects stiffness, it is a good choice for most PK and PK/PD models, and changing solver rarely speeds up a non-stiff model: for the `Oral_1CPT` ODE model, `liblsoda`, `lsoda` and `dop853` all took about 10 s. A different solver is worth trying when a model is strongly stiff (for example some TMDD or QSP models) and the default struggles, or when it fails to solve at all.
 
 ### Tolerances
 
@@ -138,7 +138,7 @@ model({
 
 SAEM depends on this structure. For a mu-referenced parameter, the population value is the mean of the individual parameters on the transformed scale, so SAEM updates it from sufficient statistics of the simulated individual parameters at each iteration. A population parameter that is not mu-referenced has to be estimated by a separate optimisation of the likelihood within every iteration, which is slower and less stable.
 
-`nlmixr2` detects mu-referencing automatically; `ui$muRefTable` lists the theta–eta pairs it found. Only the additive form inside one `exp()` is detected—writing the same model as a product of exponentials is not:
+**nlmixr2** detects mu-referencing automatically; `ui$muRefTable` lists the theta–eta pairs it found. Only the additive form inside one `exp()` is detected—writing the same model as a product of exponentials is not:
 
 ```{r}
 #| eval: false
@@ -221,7 +221,7 @@ Add off-diagonal terms where the correlation is substantial (a common rule of th
 
 ## Skipping Expensive Post-Fit Steps During Development {#sec-skip-expensive}
 
-By default, `nlmixr2` computes the covariance matrix and calculates a full table of diagnostic quantities after every estimation; SAEM fits are also compressed by default (`saemControl(compress = TRUE)`), FOCEi fits are not. These steps can be skipped during iterative model development, if they're not being checked as you go:
+By default, **nlmixr2** computes the covariance matrix and calculates a full table of diagnostic quantities after every estimation; SAEM fits are also compressed by default (`saemControl(compress = TRUE)`), FOCEi fits are not. These steps can be skipped during iterative model development, if they're not being checked as you go:
 
 ```{r}
 #| eval: false
@@ -316,7 +316,7 @@ fit_cov <- fit_or_load(
 )
 ```
 
-For project-scale caching with automatic invalidation when inputs change, see @sec-nlmixr2targets, which covers the `targets` package.
+For project-scale caching with automatic invalidation when inputs change, see @sec-nlmixr2targets, which covers the **targets** package.
 
 ## Subsetting Data for Development {#sec-data-subset}
 
@@ -343,7 +343,7 @@ Choose subjects that cover the covariate space — random sampling from a large,
 Two control options change how the model is compiled:
 
 - **`optExpression = TRUE`** (the default): simplifies the model expressions before compilation, removing repeated sub-expressions so that each evaluation does less work. There is rarely a reason to turn it off.
-- **`sumProd = FALSE`** (the default): when `TRUE`, replaces the sums and products in the model with high-precision versions from the `PreciseSums` package. This guards against round-off when large and small quantities are added, at the cost of slower evaluation, so it is a robustness option rather than a speed option.
+- **`sumProd = FALSE`** (the default): when `TRUE`, replaces the sums and products in the model with high-precision versions from the **PreciseSums** package. This guards against round-off when large and small quantities are added, at the cost of slower evaluation, so it is a robustness option rather than a speed option.
 
 ```{r}
 #| eval: false
@@ -358,7 +358,7 @@ fit <- nlmixr(
 
 ## Multi-Core Fitting {#sec-perf-multicores}
 
-The `rxode2` ODE solver is multi-threaded: it solves subjects' ODEs in parallel within each likelihood evaluation. This is configured via `rxControl(cores = N)` or globally via `setRxThreads(N)` (@sec-rxthreads); by default `rxode2` uses half the logical CPUs. For the `Oral_1CPT` ODE model, the FOCEi fit took 9.6 s on one thread on our test system, 2.8 s on four and 1.9 s on eight—close to linear at first, then flattening as the serial parts of the fit start to dominate. Setting the thread count to the number of physical cores (leaving one free for the OS) is a reasonable choice:
+The **rxode2** ODE solver is multi-threaded: it solves subjects' ODEs in parallel within each likelihood evaluation. This is configured via `rxControl(cores = N)` or globally via `setRxThreads(N)` (@sec-rxthreads); by default **rxode2** uses half the logical CPUs. For the `Oral_1CPT` ODE model, the FOCEi fit took 9.6 s on one thread on our test system, 2.8 s on four and 1.9 s on eight—close to linear at first, then flattening as the serial parts of the fit start to dominate. Setting the thread count to the number of physical cores (leaving one free for the OS) is a reasonable choice:
 
 ```{r}
 #| eval: false
@@ -369,7 +369,7 @@ setRxThreads(availableCores(omit = 1L))
 fit <- nlmixr(my_model, data, est = "focei")   # uses the threads set above
 ```
 
-For running multiple independent fits or simulations concurrently, see the `future` framework in @sec-parallel-computing. The two mechanisms are complementary: use `setRxThreads()` to maximise throughput within each fit, and `future_lapply()` to run many fits simultaneously.
+For running multiple independent fits or simulations concurrently, see the **future** framework in @sec-parallel-computing. The two mechanisms are complementary: use `setRxThreads()` to maximise throughput within each fit, and `future_lapply()` to run many fits simultaneously.
 
 ## Other Options and Their Trade-offs {#sec-perf-tradeoffs}
 
@@ -381,7 +381,7 @@ The settings below can also shorten run times, but each has a cost or a limitati
 
 **SAEM likelihood calculation.** SAEM does not produce an objective function as part of its algorithm; after the iterations it computes one by Gaussian quadrature over the random effects, with `saemControl(nnodesGq = 3, nsdGq = 1.6)` by default. In this example the calculation took 0.2 s of a 35 s fit, so there is little to gain. Fewer nodes are faster for models with many random effects, where the quadrature grid grows quickly, but they change the value: with `nnodesGq = 1` (a Laplace approximation) the objective function was 19385 instead of 19637. Objective functions computed with different settings cannot be compared with each other, so keep the setting fixed across the models being compared.
 
-**The compiled-model cache.** `rxode2` compiles each model to C and keeps the compiled code in a cache directory (shown by `getOption("rxode2.cache.directory")`), so re-running an unchanged model skips compilation, also in a new R session. Any change to the model code means a new compilation, which can take a few seconds per model variant. Clearing the cache (`rxode2::rxClean()`) frees disk space but means every model is compiled again.
+**The compiled-model cache.** **rxode2** compiles each model to C and keeps the compiled code in a cache directory (shown by `getOption("rxode2.cache.directory")`), so re-running an unchanged model skips compilation, also in a new R session. Any change to the model code means a new compilation, which can take a few seconds per model variant. Clearing the cache (`rxode2::rxClean()`) frees disk space but means every model is compiled again.
 
 **Reusing a previous fit's ETAs.** When a fit is passed to `nlmixr()`, FOCEi starts not only from its final population estimates but also from its individual ETAs (`foceiControl(etaMat = )`, which reuses them by default; `etaMat = NA` turns this off). Refitting the ODE model from its own fit took 3.0 s against 5.1 s from the initial estimates, but nearly all of the gain came from the population estimates: without the ETAs the refit took 3.1 s. Starting from ETAs that belong to a different model can also slow the inner optimisation rather than speed it up.
 

@@ -2,12 +2,12 @@
 
 Good initial estimates are not a cosmetic detail in nonlinear mixed-effects modelling. They shape the first likelihood evaluations, determine whether the optimizer sees a plausible part of parameter space, and often decide whether a model converges cleanly or spends hours exploring nonsense. This is especially true for PK models with exponentiated parameters, multiple compartments, sparse sampling, nonlinear elimination, or a residual error model whose scale is far from the observed data.
 
-Historically, modelers have obtained starting values from prior studies, noncompartmental analysis, graphical inspection, naive pooled fits, or a short manual search over plausible values. Those habits remain useful, but the nlmixr2 ecosystem now has more formal support. Two routes are particularly practical:
+Historically, modelers have obtained starting values from prior studies, noncompartmental analysis, graphical inspection, naive pooled fits, or a short manual search over plausible values. Those habits remain useful, but the **nlmixr2** ecosystem now has more formal support. Two routes are particularly practical:
 
--   `babelmixr2` can call `PKNCA` through `est = "pknca"` to update the initial values in an nlmixr2 model from noncompartmental calculations.
--   `nlmixr2autoinit` provides an automated pipeline that combines adaptive single-point methods, naive pooled graphical approaches, NCA-based estimates, parameter sweeping, residual-error estimation, and pragmatic ETA variance defaults [@Huang2025autoinit].
+-   **babelmixr2** can call **PKNCA** through `est = "pknca"` to update the initial values in an **nlmixr2** model from noncompartmental calculations.
+-   **nlmixr2autoinit** provides an automated pipeline that combines adaptive single-point methods, naive pooled graphical approaches, NCA-based estimates, parameter sweeping, residual-error estimation, and pragmatic ETA variance defaults [@Huang2025autoinit].
 
-The two tools have different personalities. The `PKNCA` route is compact and directly tied to an existing nlmixr2 model. It is ideal when the dataset supports conventional NCA and when the model uses familiar PK parameter names such as `ka`, `cl`, and `vc`. `nlmixr2autoinit` is more exploratory. It is useful before the final base model has been chosen, when the modeller wants plausible values for one-, two-, three-compartment, and nonlinear-elimination structures.
+The two tools have different personalities. The **PKNCA** route is compact and directly tied to an existing **nlmixr2** model. It is ideal when the dataset supports conventional NCA and when the model uses familiar PK parameter names such as `ka`, `cl`, and `vc`. **nlmixr2autoinit** is more exploratory. It is useful before the final base model has been chosen, when the modeller wants plausible values for one-, two-, three-compartment, and nonlinear-elimination structures.
 
 ```{r}
 #| label: setup-initial-estimates
@@ -27,7 +27,7 @@ auto_pk <- nlmixr2data::Oral_1CPT |>
 
 ## Why Initial Values Fail
 
-Most nlmixr2 PK models estimate positive parameters on a transformed scale. The fixed effect is on the log scale, while `cl` and `vc` are on the natural pharmacokinetic scale:
+Most **nlmixr2** PK models estimate positive parameters on a transformed scale. The fixed effect is on the log scale, while `cl` and `vc` are on the natural pharmacokinetic scale:
 
 ```{r}
 #| label: transformed-scale-example
@@ -49,7 +49,7 @@ The goal of automatic initialisation is not to find the final model. It is to st
 
 ## PKNCA Through babelmixr2
 
-The `babelmixr2` package registers a `"pknca"` estimation method for `nlmixr()` and `nlmixr2()`. Despite the name, this is not a population estimation algorithm. It is a model-preparation step. It runs NCA with `PKNCA`, converts selected NCA summaries into compartmental starting values, updates the model's `ini()` block, and returns an object that can then be fitted with FOCEI, SAEM, or another nlmixr2 method.
+The **babelmixr2** package registers a `"pknca"` estimation method for `nlmixr()` and `nlmixr2()`. Despite the name, this is not a population estimation algorithm. It is a model-preparation step. It runs NCA with **PKNCA**, converts selected NCA summaries into compartmental starting values, updates the model's `ini()` block, and returns an object that can then be fitted with FOCEI, SAEM, or another **nlmixr2** method.
 
 ```{r}
 #| label: define-pknca-model
@@ -81,7 +81,7 @@ one_compartment <- function() {
 nlmixr2(one_compartment)
 ```
 
-The model deliberately exposes the natural-scale names `ka`, `cl`, and `vc` in the `model()` block. That naming is what allows the PKNCA preparation step to trace the quantities back to `tka`, `tcl`, and `tv` in `ini()`.
+The model deliberately exposes the natural-scale names `ka`, `cl`, and `vc` in the `model()` block. That naming is what allows the **PKNCA** preparation step to trace the quantities back to `tka`, `tcl`, and `tv` in `ini()`.
 
 ```{r}
 #| label: pknca-prepare
@@ -132,7 +132,7 @@ The NCA starts are close: FOCEI moves `tcl` from 1.50 to about 1.03 and `tv` fro
 
 ### What PKNCA Updates
 
-The PKNCA route looks for conventional parameter names in the model block and traces them back to fixed effects in `ini()`. The central volume can also be called `v`, `V`, `Vc`, `VC`, `v1` or `V1`, provided the model has no `vc` and uses only one of these names.
+The **PKNCA** route looks for conventional parameter names in the model block and traces them back to fixed effects in `ini()`. The central volume can also be called `v`, `V`, `Vc`, `VC`, `v1` or `V1`, provided the model has no `vc` and uses only one of these names.
 
 ```{r}
 #| label: pknca-parameter-map
@@ -205,16 +205,16 @@ A parameter is also left alone when it is not a function of a single population 
 
 ### How the NCA Is Set Up
 
-`est = "pknca"` builds the PKNCA concentration, dose and interval objects from the model and the data, so the NCA matches the model's dosing:
+`est = "pknca"` builds the **PKNCA** concentration, dose and interval objects from the model and the data, so the NCA matches the model's dosing:
 
-- **Single dose.** Each subject uses PKNCA's default single-dose intervals: AUClast from 0 to 24 and the remaining parameters from 0 to infinity. These are the two rows in the summary above.
+- **Single dose.** Each subject uses **PKNCA**'s default single-dose intervals: AUClast from 0 to 24 and the remaining parameters from 0 to infinity. These are the two rows in the summary above.
 - **Multiple doses.** Each dosing interval with at least two concentrations is used. `vc` comes only from the first such interval of each subject, because later doses include accumulation. `cl` comes only from intervals whose concentrations cover at least 80% of the dosing interval, when there are any.
 - **Route.** Doses into a compartment the observations are computed from are intravascular; others are extravascular. For an intravascular bolus, the concentration at the time of dosing is back-extrapolated log-linearly. Other doses without a concentration at the time of dosing use the predose concentration (zero for the first dose).
 - **Mixed routes.** When a dataset has both intravascular and extravascular doses, `ka` comes from the extravascular doses and `vc` and `cl` from the intravascular ones. Without any extravascular-only doses, `ka` is not updated.
 
 ### Units and the Observation Scale
 
-Unit handling is one of the most useful features of the `babelmixr2` PKNCA workflow. The control arguments `concu`, `doseu`, `timeu`, and `volumeu` tell the pipeline how to interpret the observed concentrations, dosing amounts, time column, and desired model volume. The workflow uses `PKNCA::pknca_units_table()` and `babelmixr2::modelUnitConversion()` internally to convert NCA summaries to model-scale clearance and volume values.
+Unit handling is one of the most useful features of the **babelmixr2** **PKNCA** workflow. The control arguments `concu`, `doseu`, `timeu`, and `volumeu` tell the pipeline how to interpret the observed concentrations, dosing amounts, time column, and desired model volume. The workflow uses `PKNCA::pknca_units_table()` and `babelmixr2::modelUnitConversion()` internally to convert NCA summaries to model-scale clearance and volume values.
 
 ```{r}
 #| label: unit-conversion-example
@@ -243,11 +243,11 @@ prepared_ng <- nlmixr2(
 rxode2::model(prepared_ng$ui)
 ```
 
-The starting values are the same as for the mg/L data, and the prediction line has become `cp <- 1000 * (center/vc)`, so the model predicts in the units of the data. Keeping the prediction assignment separate from the residual model gives the PKNCA step a clean place to make this change. If the variable has another name, set it with `dvParam`. In the development version of babelmixr2, `dvParam = NULL` uses the variable on the left of the residual error line.
+The starting values are the same as for the mg/L data, and the prediction line has become `cp <- 1000 * (center/vc)`, so the model predicts in the units of the data. Keeping the prediction assignment separate from the residual model gives the **PKNCA** step a clean place to make this change. If the variable has another name, set it with `dvParam`. In the development version of **babelmixr2**, `dvParam = NULL` uses the variable on the left of the residual error line.
 
 ### Dense, Sparse, and Precomputed NCA Inputs
 
-The simplest PKNCA use case is a rich single-dose dataset. In a larger modelling dataset, however, the full data may include sparse sampling, multiple-dose periods, dose modifications, or observations that are not suitable for NCA. In that case, provide a separate NCA dataset with `ncaData`.
+The simplest **PKNCA** use case is a rich single-dose dataset. In a larger modelling dataset, however, the full data may include sparse sampling, multiple-dose periods, dose modifications, or observations that are not suitable for NCA. In that case, provide a separate NCA dataset with `ncaData`.
 
 ```{r}
 #| label: pknca-ncadata
@@ -290,7 +290,7 @@ sparse_control <- pkncaControl(
 sparse_control[c("sparse", "groups")]
 ```
 
-The sparse option delegates sparse-summary handling to `PKNCA`. In real sparse data, each group supplied through `groups` must have consistent dosing information; otherwise `PKNCA` correctly stops rather than calculating a misleading group-level NCA summary.
+The sparse option delegates sparse-summary handling to **PKNCA**. In real sparse data, each group supplied through `groups` must have consistent dosing information; otherwise **PKNCA** correctly stops rather than calculating a misleading group-level NCA summary.
 
 If NCA has already been computed, pass the existing `PKNCAresults` object with `ncaResults`. The object must include at least `cmax.dn` and `cl.last`, which give `vc` and `cl`. With `tmax` as well, `ka` is updated; without it, `ka` keeps its value. The units declared in `pkncaControl()` are still used to convert the results to model units, so they should match the units of the NCA.
 
@@ -314,7 +314,7 @@ rxode2::ini(prepared_from_results$ui)
 
 ## Initial Estimates with nlmixr2autoinit
 
-`nlmixr2autoinit` attacks a broader problem: obtaining a useful set of starting values when the final PK structure is still uncertain or when standard NCA is not enough. Its full workflow is exposed through `getPPKinits(dat, control = initsControl())`; internally, that workflow brings together data preprocessing, half-life estimation, adaptive single-point calculations, graphical calculations, pooled NCA, parameter sweeping, residual-error estimation, and initial ETA variance suggestions.
+**nlmixr2autoinit** attacks a broader problem: obtaining a useful set of starting values when the final PK structure is still uncertain or when standard NCA is not enough. Its full workflow is exposed through `getPPKinits(dat, control = initsControl())`; internally, that workflow brings together data preprocessing, half-life estimation, adaptive single-point calculations, graphical calculations, pooled NCA, parameter sweeping, residual-error estimation, and initial ETA variance suggestions.
 
 For most users, the starting point is the high-level `getPPKinits()` call:
 
@@ -431,7 +431,7 @@ candidate_starts <- data.frame(
 candidate_starts
 ```
 
-For an oral one-compartment model, the `Ka`, `CL`, and `Vd` rows from `getPPKinits()` map directly to natural-scale model quantities. If an nlmixr2 model estimates those parameters on the log scale, take logs in `ini()`.
+For an oral one-compartment model, the `Ka`, `CL`, and `Vd` rows from `getPPKinits()` map directly to natural-scale model quantities. If an **nlmixr2** model estimates those parameters on the log scale, take logs in `ini()`.
 
 ```{r}
 #| label: autoinit-one-compartment-model
@@ -470,7 +470,7 @@ rxode2::ini(rxode2::rxode2(oral_1cpt_from_autoinit))
 
 ### Residual Error and Random-Effect Starts
 
-`nlmixr2autoinit` also proposes statistical-model starts. Residual unexplained variability can be estimated from the observed profiles:
+**nlmixr2autoinit** also proposes statistical-model starts. Residual unexplained variability can be estimated from the observed profiles:
 
 ```{r}
 #| label: autoinit-sigma
@@ -522,9 +522,9 @@ Changing only the number of time bins for the pooled data changed the selected o
 
 The two tools overlap, but they are not interchangeable.
 
-Use `est = "pknca"` when you already have an nlmixr2 model and want its `ini()` values updated from NCA. This is the shortest path from data to a prepared model object. It is also convenient when units must be reconciled between dosing, concentration, time, and model volume.
+Use `est = "pknca"` when you already have an **nlmixr2** model and want its `ini()` values updated from NCA. This is the shortest path from data to a prepared model object. It is also convenient when units must be reconciled between dosing, concentration, time, and model volume.
 
-Use `nlmixr2autoinit` when the model structure is not yet settled, the data are sparse or mixed, or you want a broader set of candidate starts for one-, two-, three-compartment, or nonlinear-elimination models. It is especially useful before a systematic model search, because it can standardize starts rather than letting each candidate model inherit a different degree of manual attention. `nlmixr2auto` uses it in exactly this way for its automated searches (@sec-nlmixr2auto).
+Use **nlmixr2autoinit** when the model structure is not yet settled, the data are sparse or mixed, or you want a broader set of candidate starts for one-, two-, three-compartment, or nonlinear-elimination models. It is especially useful before a systematic model search, because it can standardize starts rather than letting each candidate model inherit a different degree of manual attention. **nlmixr2auto** uses it in exactly this way for its automated searches (@sec-nlmixr2auto).
 
 In many projects, the best workflow uses both:
 
@@ -600,4 +600,4 @@ Do not over-interpret ETA starts. Initial ETA variances help the optimizer begin
 
 ## Summary
 
-Initial estimates deserve the same care as model equations and datasets. `babelmixr2` with `PKNCA` provides a direct way to update an nlmixr2 model from NCA summaries, including unit-aware conversion and optional dense or sparse NCA inputs. `nlmixr2autoinit` provides a broader automated framework for generating candidate starts across common PK structures, including sparse-data and parameter-sweeping scenarios. Used together, they give nlmixr2 model development a more reproducible starting point and reduce the amount of invisible hand tuning that can otherwise accumulate in a modelling project.
+Initial estimates deserve the same care as model equations and datasets. **babelmixr2** with **PKNCA** provides a direct way to update an **nlmixr2** model from NCA summaries, including unit-aware conversion and optional dense or sparse NCA inputs. **nlmixr2autoinit** provides a broader automated framework for generating candidate starts across common PK structures, including sparse-data and parameter-sweeping scenarios. Used together, they give **nlmixr2** model development a more reproducible starting point and reduce the amount of invisible hand tuning that can otherwise accumulate in a modelling project.

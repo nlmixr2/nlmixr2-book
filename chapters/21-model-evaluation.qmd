@@ -4,17 +4,17 @@
 
 This chapter addresses those questions with two groups of tools. The first quantifies **parameter uncertainty** without relying on the asymptotic normality assumptions that underpin the Wald CIs from `parFixedDf`: the **bootstrap** resamples the data and refits the model, **sampling importance resampling (SIR)** reweights parameter vectors drawn from a proposal distribution, and **log-likelihood profiling (LLP)** maps the objective function along each parameter. The second tests **predictive performance**: **external validation** applies the fitted model to data that played no part in model building, and **posterior predictive checks** test whether the model reproduces clinically relevant summaries of the data.
 
-All three uncertainty methods run natively on nlmixr2 fits, without NONMEM or PsN:
+All three uncertainty methods run natively on **nlmixr2** fits, without NONMEM or PsN:
 
 | Method | Function | Package | Availability |
 |------------------------|------------------------|------------------------|------------------------|
-| Bootstrap | `bootstrapFit()` | `nlmixr2extra` | CRAN |
-| Bootstrap (parallel, resumable) | `runBootstrap()` | `nlmixr2boot` | GitHub (`kestrel99/nlmixr2boot`) |
-| SIR | `runSIR()` | `nlmixr2sir` | GitHub (`nlmixr2/nlmixr2sir`) |
-| Likelihood profiling | `profile()` | `nlmixr2extra` | CRAN |
-| Likelihood profiling (omegas, parallel) | `runLLP()` | `nlmixr2llp` | GitHub (`kestrel99/nlmixr2llp`) |
+| Bootstrap | `bootstrapFit()` | **nlmixr2extra** | CRAN |
+| Bootstrap (parallel, resumable) | `runBootstrap()` | **nlmixr2boot** | GitHub (`kestrel99/nlmixr2boot`) |
+| SIR | `runSIR()` | **nlmixr2sir** | GitHub (`nlmixr2/nlmixr2sir`) |
+| Likelihood profiling | `profile()` | **nlmixr2extra** | CRAN |
+| Likelihood profiling (omegas, parallel) | `runLLP()` | **nlmixr2llp** | GitHub (`kestrel99/nlmixr2llp`) |
 
-The GitHub packages are under active development and depend on `nlmixr2utils`; install them with, for example, `remotes::install_github(c("nlmixr2/nlmixr2utils", "kestrel99/nlmixr2boot", "nlmixr2/nlmixr2sir", "kestrel99/nlmixr2llp"))`. They follow the corresponding PsN tools closely, so results and diagnostics carry over to readers familiar with PsN.
+The GitHub packages are under active development and depend on **nlmixr2utils**; install them with, for example, `remotes::install_github(c("nlmixr2/nlmixr2utils", "kestrel99/nlmixr2boot", "nlmixr2/nlmixr2sir", "kestrel99/nlmixr2llp"))`. They follow the corresponding PsN tools closely, so results and diagnostics carry over to readers familiar with PsN.
 
 The connection between these approaches and the internal diagnostics in @sec-model-diagnostics is important. Visual predictive checks (VPCs) and normalised prediction distribution errors (NPDEs) assess *internal* consistency — whether the model can reproduce the data it was built on. Bootstrap and external validation assess *robustness* — whether the model would have arrived at similar estimates if the data had been slightly different (bootstrap), or whether it transfers to a different group of subjects (external validation). A model can pass internal diagnostics while still having poorly determined parameters or failing to generalise; the two sets of tools answer different questions.
 
@@ -61,7 +61,7 @@ The cost is computation: each resample requires a full model fit. For the warfar
 
 ### Implementation with `bootstrapFit()` and `runBootstrap()`
 
-Two implementations are available. `bootstrapFit()` in `nlmixr2extra` (on CRAN) is the original; `runBootstrap()` in `nlmixr2boot` (GitHub) extends it with parallel refits, PsN-style output files and results that leave the original fit's summary untouched. Both resample subjects with replacement, refit the model to each resample, and summarise the fixed-effect and omega estimates. The minimal calls take the fitted model object and the number of resamples:
+Two implementations are available. `bootstrapFit()` in **nlmixr2extra** (on CRAN) is the original; `runBootstrap()` in **nlmixr2boot** (GitHub) extends it with parallel refits, PsN-style output files and results that leave the original fit's summary untouched. Both resample subjects with replacement, refit the model to each resample, and summarise the fixed-effect and omega estimates. The minimal calls take the fitted model object and the number of resamples:
 
 ``` r
 # nlmixr2extra (CRAN)
@@ -74,7 +74,7 @@ boot_result <- runBootstrap(fit_warf_wt, nboot = 200)
 
 **`bootstrapFit()`** caches the resampled datasets and fits in a directory named `nlmixr2BootstrapCache_<fit name>_<hash>/` in the working directory, so an interrupted run resumes where it stopped and a later call with a larger `nboot` only fits the missing resamples. It updates the fit in place: the `SE`, `%RSE` and CI columns of `fit_warf_wt$parFixedDf` are replaced by their bootstrap counterparts, and the fit's covariance method is switched to the bootstrap covariance (`fit_warf_wt$covMethod` becomes `"boot200"`).
 
-**`runBootstrap()`** runs replicates in parallel through the `workers` argument. Each worker also uses multiple rxode2 threads, and the call stops if `workers` × threads exceeds the number of cores, so set `rxThreads` as well:
+**`runBootstrap()`** runs replicates in parallel through the `workers` argument. Each worker also uses multiple **rxode2** threads, and the call stops if `workers` × threads exceeds the number of cores, so set `rxThreads` as well:
 
 ``` r
 boot_result <- runBootstrap(fit_warf_wt, nboot = 200, workers = 4, rxThreads = 1)
@@ -190,7 +190,7 @@ bootstrapPlot(fit_warf_wt)
 
 The evaluations are cached alongside the bootstrap fits and stored in `fit_warf_wt$bootstrap$plotData`, so the plot is redrawn instantly and only new replicates are evaluated when the run is extended. A warning is given if any bootstrap estimates fit the original data *better* than the original estimates, which indicates that the original fit did not reach the minimum. For the warfarin model, a 20-replicate bootstrap gave a mean ΔOFV of about 35 against 9 for the reference distribution, with one replicate at over 200: the estimates from individual resamples, in particular those of `tka` and `dCLdWT`, spread considerably further than the likelihood of the original data supports — consistent with the wide bootstrap interval for `dCLdWT` (−0.30 to 1.04 from those 20 replicates) compared with its profile interval (0.11 to 1.15; @sec-llp).
 
-`bootplot()` in `nlmixr2extra` draws the same diagnostic for a fit that has been through `bootstrapFit()`. Its posthoc evaluations use the FOCE objective function, so for models with proportional or combined residual error fitted with FOCEI its ΔOFV values are shifted and the plot should not be relied on; `bootstrapPlot()` evaluates them on the fit's own objective function.
+`bootplot()` in **nlmixr2extra** draws the same diagnostic for a fit that has been through `bootstrapFit()`. Its posthoc evaluations use the FOCE objective function, so for models with proportional or combined residual error fitted with FOCEI its ΔOFV values are shifted and the plot should not be relied on; `bootstrapPlot()` evaluates them on the fit's own objective function.
 
 **Using the bootstrap covariance.** When enough replicates converge relative to the number of parameters, `runBootstrap()` registers the bootstrap covariance on the fit under the name `"boot<nboot>"`. `nlmixr2est::setCov()` then switches the covariance used for the reported standard errors and for any subsequent simulation with parameter uncertainty (`bootstrapFit()` makes this switch itself). Record the original method first so that it can be restored:
 
@@ -226,7 +226,7 @@ where $\Delta\text{OFV}_k$ is the change in objective function value when the mo
 
 **Step 3 — Resample.** A smaller set of $m$ parameter vectors (typically 500–1,000) is drawn without replacement from the $M$ candidates with probabilities proportional to their importance ratios. These $m$ vectors represent the estimated parameter uncertainty distribution for the current iteration.
 
-**Iteration.** The $m$ resampled vectors from iteration $i$ are used to fit a new proposal distribution — typically a multivariate Box-Cox transform that can capture asymmetry and non-Gaussian marginal shapes — for iteration $i+1$. This iterative refinement continues until the $\Delta\text{OFV}$ distribution of the resampled vectors converges to a chi-square reference distribution with degrees of freedom equal to the number of estimated parameters. PsN and `nlmixr2sir` both run five iterations by default, which is sufficient for most models.
+**Iteration.** The $m$ resampled vectors from iteration $i$ are used to fit a new proposal distribution — typically a multivariate Box-Cox transform that can capture asymmetry and non-Gaussian marginal shapes — for iteration $i+1$. This iterative refinement continues until the $\Delta\text{OFV}$ distribution of the resampled vectors converges to a chi-square reference distribution with degrees of freedom equal to the number of estimated parameters. PsN and **nlmixr2sir** both run five iterations by default, which is sufficient for most models.
 
 ### Convergence Diagnostics
 
@@ -234,7 +234,7 @@ The primary convergence diagnostic is the $\Delta\text{OFV}$ distribution plot: 
 
 Two secondary checks reinforce this assessment. The overlay of successive iteration distributions should show increasing spread and stabilisation: if the distribution continues to shift substantially between iterations, more iterations are needed. The resampling proportion — the fraction of the $M$ candidates that carry meaningful importance weight — should decrease across iterations as the proposal adapts; a persistently high proportion in early iterations confirms the proposal is misaligned with the likelihood surface.
 
-When the proposal distribution is too narrow, the importance ratios become highly unequal: most of the weight concentrates on a small number of candidates and the effective sample size collapses. The automated PsN implementation (and `nlmixr2sir`) addresses this by applying an inflation factor that scales the proposal covariance matrix outward; approximately 45% of models require inflation by a factor of 1.5 to 3.0 [@dosne_automated_2017]. The appropriate factor can be identified from the first iteration's $\Delta\text{OFV}$ plot — if the empirical distribution falls far above the chi-square reference, the proposal needs widening.
+When the proposal distribution is too narrow, the importance ratios become highly unequal: most of the weight concentrates on a small number of candidates and the effective sample size collapses. The automated PsN implementation (and **nlmixr2sir**) addresses this by applying an inflation factor that scales the proposal covariance matrix outward; approximately 45% of models require inflation by a factor of 1.5 to 3.0 [@dosne_automated_2017]. The appropriate factor can be identified from the first iteration's $\Delta\text{OFV}$ plot — if the empirical distribution falls far above the chi-square reference, the proposal needs widening.
 
 ### Comparison with Bootstrap
 
@@ -252,7 +252,7 @@ SIR and bootstrap both estimate the same target — the sampling distribution of
 
 ### Application in the nlmixr2 Ecosystem
 
-`runSIR()` in the `nlmixr2sir` package implements SIR directly on an nlmixr2 fit, following the PsN procedure. Each candidate vector is evaluated by fixing all population parameters and recomputing the objective function on the original data, with no estimation. The default schedule matches PsN's five iterations, with `nSamples` ($M$) and `nResample` ($m$) given per iteration:
+`runSIR()` in the **nlmixr2sir** package implements SIR directly on an **nlmixr2** fit, following the PsN procedure. Each candidate vector is evaluated by fixing all population parameters and recomputing the objective function on the original data, with no estimation. The default schedule matches PsN's five iterations, with `nSamples` ($M$) and `nResample` ($m$) given per iteration:
 
 ``` r
 library(nlmixr2sir)
@@ -275,7 +275,7 @@ For the warfarin covariate model the five iterations (7,000 objective function e
 
 When it finishes, `runSIR()` registers its covariance on the fit, so `nlmixr2est::setCov(fit_warf_wt, "sir")` switches the reported standard errors — and the parameter uncertainty used by `rxSolve(fit_warf_wt, nStud = ...)` (@sec-param-uncertainty) — to the SIR covariance. The resampled parameter vectors themselves are stored in `attr(sir, "resampledMat")`, one row per vector, for simulations that should use the non-normal SIR distribution directly.
 
-PsN's `sir` tool remains an option for models that are also run in NONMEM: `babelmixr2` translates an nlmixr2 model and its estimates into a NONMEM control stream, and the PsN results can be read back into R. `runSIRControl(rawresInput = )` also accepts a PsN raw-results file as the proposal.
+PsN's `sir` tool remains an option for models that are also run in NONMEM: **babelmixr2** translates an **nlmixr2** model and its estimates into a NONMEM control stream, and the PsN results can be read back into R. `runSIRControl(rawresInput = )` also accepts a PsN raw-results file as the proposal.
 
 A scenario where SIR is particularly compelling is a model fitted to sparse Phase I data with fewer than twenty subjects, where bootstrap success rates would be poor and the `parFixedDf` Wald CIs are the only alternative. SIR can produce well-characterised asymmetric CIs from such data, provided the covariance step converges cleanly or a reasonable proposal can be supplied.
 
@@ -301,7 +301,7 @@ The search is conducted separately on each side of the MLE, so the lower and upp
 
 ### Algorithm and Search Strategy
 
-PsN's LLP tool implements the boundary search iteratively [@Lindbom2005], and the nlmixr2 implementations described below follow the same procedure. The search for each bound proceeds as follows:
+PsN's LLP tool implements the boundary search iteratively [@Lindbom2005], and the **nlmixr2** implementations described below follow the same procedure. The search for each bound proceeds as follows:
 
 1.  **Initial guess.** If the NONMEM output file contains standard errors, the first candidate value is $\hat\theta_j \pm \text{normq} \times \text{SE}$, where `normq` defaults to 1.96. If SEs are not available, the user supplies a relative standard error (`rse_thetas`, `rse_omegas`, or `rse_sigmas`) and the first guess is $\hat\theta_j \pm \text{normq} \times \text{RSE}/100 \times \hat\theta_j$.
 
@@ -323,7 +323,7 @@ A well-behaved profile is smooth and monotone on each side of the MLE, rising co
 
 ### Handling Theta, Omega, and Sigma Parameters
 
-PsN's LLP can profile any combination of fixed-effect parameters (thetas), variance parameters (omegas), and residual error parameters (sigmas), specified via the `-thetas`, `-omegas`, and `-sigmas` command-line options. The parameter numbers refer to the order of initial values in the NONMEM control stream. In nlmixr2, parameters are named in the `which` argument: `profile()` handles the fixed effects and residual error parameters (those in `fixef(fit)`), and `runLLP()` also handles diagonal omega elements, named by their eta (e.g. `"eta.cl"`).
+PsN's LLP can profile any combination of fixed-effect parameters (thetas), variance parameters (omegas), and residual error parameters (sigmas), specified via the `-thetas`, `-omegas`, and `-sigmas` command-line options. The parameter numbers refer to the order of initial values in the NONMEM control stream. In **nlmixr2**, parameters are named in the `which` argument: `profile()` handles the fixed effects and residual error parameters (those in `fixef(fit)`), and `runLLP()` also handles diagonal omega elements, named by their eta (e.g. `"eta.cl"`).
 
 For off-diagonal omega elements — the covariance parameters in a block random-effects structure — a practical constraint applies in NONMEM: individual matrix elements of a BLOCK omega cannot be fixed independently without reparameterising the model, because NONMEM requires the full block to be specified. Profiling a correlation or covariance parameter in a block therefore typically requires the modeller to reparameterise as a Cholesky factorisation or equivalent, so that each element is independently fixable. This extra step is rarely needed for diagonal variance parameters, which can be fixed individually without difficulty.
 
@@ -341,7 +341,7 @@ The practical niche for LLP is therefore narrow but genuine: it is most useful w
 
 ### Application in the nlmixr2 Ecosystem
 
-Likelihood profiling runs directly on nlmixr2 fits. `nlmixr2extra` (CRAN) provides a `profile()` method for fits; `nlmixr2llp` (GitHub) provides `runLLP()`, a more complete PsN-style implementation that can also profile diagonal omega elements, runs parameters in parallel, and returns an object with `print()`, `confint()` and `plot()` methods:
+Likelihood profiling runs directly on **nlmixr2** fits. **nlmixr2extra** (CRAN) provides a `profile()` method for fits; **nlmixr2llp** (GitHub) provides `runLLP()`, a more complete PsN-style implementation that can also profile diagonal omega elements, runs parameters in parallel, and returns an object with `print()`, `confint()` and `plot()` methods:
 
 ``` r
 # nlmixr2extra: profile the weight exponent
@@ -356,7 +356,7 @@ confint(llp)    # lower and upper bounds as a matrix
 plot(llp)       # ΔOFV profile per parameter with MLE and CI lines
 ```
 
-Loading `nlmixr2llp` replaces the `profile()` method from `nlmixr2extra`. The control arguments correspond to the PsN options described above: `ofvIncrease` (default `qchisq(0.95, 1)` = 3.84), `normq` (1.96, `runLLP()` only), `rseTheta` (30%, used when no standard error is available), `itermax` (10), `ofvtol` (0.005, the tolerance on ΔOFV) and `paramDigits` (3). `profile()` takes them as `control = llpControl(...)`, `runLLP()` as `control = runLLPControl(...)`. `profile()` returns a data frame of every evaluated point, with the two bounds marked in the `profileBound` column.
+Loading **nlmixr2llp** replaces the `profile()` method from **nlmixr2extra**. The control arguments correspond to the PsN options described above: `ofvIncrease` (default `qchisq(0.95, 1)` = 3.84), `normq` (1.96, `runLLP()` only), `rseTheta` (30%, used when no standard error is available), `itermax` (10), `ofvtol` (0.005, the tolerance on ΔOFV) and `paramDigits` (3). `profile()` takes them as `control = llpControl(...)`, `runLLP()` as `control = runLLPControl(...)`. `profile()` returns a data frame of every evaluated point, with the two bounds marked in the `profileBound` column.
 
 For the warfarin covariate model, profiling two parameters takes under half a minute. The results show both outcomes the method is designed to distinguish:
 
@@ -365,9 +365,9 @@ For the warfarin covariate model, profiling two parameters takes under half a mi
 | `dCLdWT` | 0.62 | 0.18 to 1.06 | 0.11 to 1.15 | 1.07 |
 | `tka` | −0.58 | −1.06 to −0.11 | −1.01 to 0.02 | 1.43 |
 
-The profile for the weight exponent is nearly symmetric and only slightly wider than the Wald interval, so the Wald approximation is adequate for it. The profile for `tka` is asymmetric — the upper half-width is 1.43 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.11; `runLLP()` warns when the ratio exceeds 1.3. On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹. `profile()` from `nlmixr2extra` gives the same bounds for `dCLdWT` (0.11 to 1.15).
+The profile for the weight exponent is nearly symmetric and only slightly wider than the Wald interval, so the Wald approximation is adequate for it. The profile for `tka` is asymmetric — the upper half-width is 1.43 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.11; `runLLP()` warns when the ratio exceeds 1.3. On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹. `profile()` from **nlmixr2extra** gives the same bounds for `dCLdWT` (0.11 to 1.15).
 
-Because `parFixedDf` already provides Wald CIs for every parameter, a targeted profile is typically restricted to the parameters where the normality assumption is most questionable — boundary-adjacent variance parameters, covariate effects near zero, absorption parameters with high shrinkage, or any parameter for which the Wald and bootstrap CIs disagree substantially. The profile bounds can be used directly in the covariate effect reporting described in @sec-covariate-reporting, replacing or supplementing the Wald intervals without requiring a complete bootstrap. Models also run in NONMEM can be profiled with PsN's `llp` tool via `babelmixr2`.
+Because `parFixedDf` already provides Wald CIs for every parameter, a targeted profile is typically restricted to the parameters where the normality assumption is most questionable — boundary-adjacent variance parameters, covariate effects near zero, absorption parameters with high shrinkage, or any parameter for which the Wald and bootstrap CIs disagree substantially. The profile bounds can be used directly in the covariate effect reporting described in @sec-covariate-reporting, replacing or supplementing the Wald intervals without requiring a complete bootstrap. Models also run in NONMEM can be profiled with PsN's `llp` tool via **babelmixr2**.
 
 A note on the profile likelihood CI and the likelihood ratio test: the two are algebraically consistent. A parameter value is inside the 95% profile CI if and only if fixing the parameter to that value would not produce a significant likelihood ratio test result at $\alpha = 0.05$ (i.e., $\Delta\text{OFV} < 3.84$). This means the LLP CI is the natural complement to the LRT-based covariate testing in @sec-evaluating-covariates: the CI boundary is precisely the value at which the LRT p-value equals 0.05.
 
@@ -601,7 +601,7 @@ PPCs on exposure metrics and VPCs on concentration-time profiles are complementa
 
 ## Summary
 
-Model evaluation in population pharmacokinetics rests on a hierarchy of evidence, each level answering a distinct question. @sec-model-diagnostics covered the first level — internal diagnostics (CWRES, VPC, NPDE) confirming that the model reproduces the data it was fitted to. This chapter covered the higher levels: bootstrap resampling, which tests parameter reliability; SIR and LLP, which provide asymmetric CIs from likelihood-based approaches — all three available natively for nlmixr2 fits; posterior predictive checks on exposure metrics, which test whether the model reproduces clinically relevant derived quantities; and external validation, which tests generalisability.
+Model evaluation in population pharmacokinetics rests on a hierarchy of evidence, each level answering a distinct question. @sec-model-diagnostics covered the first level — internal diagnostics (CWRES, VPC, NPDE) confirming that the model reproduces the data it was fitted to. This chapter covered the higher levels: bootstrap resampling, which tests parameter reliability; SIR and LLP, which provide asymmetric CIs from likelihood-based approaches — all three available natively for **nlmixr2** fits; posterior predictive checks on exposure metrics, which test whether the model reproduces clinically relevant derived quantities; and external validation, which tests generalisability.
 
 Practical thresholds for interpreting the results:
 

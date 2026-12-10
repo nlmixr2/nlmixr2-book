@@ -1,8 +1,16 @@
 # Quickstart Tutorial {#sec-quickstart}
 
-This chapter walks through a complete pharmacometric workflow from end to end. We will define a one-compartment PK model, simulate data from a synthetic population, fit a nonlinear mixed-effects model to that data using two estimation methods, evaluate the fit, and then use the result to simulate a new dosing scenario. If you work through this chapter without errors, you have a functioning `nlmixr2` installation and the conceptual scaffolding for everything that follows. Make sure `nlmixr2` is installed before proceeding (see @sec-installation).
+This chapter walks through a complete pharmacometric workflow from end to end. We will define a one-compartment PK model, simulate data from a synthetic population, fit a nonlinear mixed-effects model to that data using two estimation methods, evaluate the fit, and then use the result to simulate a new dosing scenario. If you work through this chapter without errors, you have a functioning **nlmixr2** installation and the conceptual scaffolding for everything that follows. Make sure **nlmixr2** is installed before proceeding (see @sec-installation).
 
 ## Load Packages
+
+This tutorial also uses **patchwork** and **ggPMX**. Install these additional packages once before running the examples.
+
+```{r}
+#| label: ch03-install-extras
+#| eval: false
+install.packages(c("patchwork", "ggPMX"))
+```
 
 ```{r}
 #| label: ch03-setup
@@ -13,9 +21,9 @@ library(patchwork)
 library(ggPMX)
 ```
 
-Loading `nlmixr2` automatically attaches `rxode2`, `lotri`, `nlmixr2data`, and the other core packages, along with any optional ecosystem packages you have installed. You will see a startup message listing the packages and some notes about namespace conflicts, which you can safely ignore. All data manipulation in this chapter uses base R - we're adding `patchwork` and `ggPMX` for the diagnostic plots.
+Loading **nlmixr2** automatically attaches **rxode2**, **lotri**, **nlmixr2data**, and the other core packages, along with any optional ecosystem packages you have installed. You will see a startup message listing the packages and some notes about namespace conflicts, which you can safely ignore. All data manipulation in this chapter uses base R - we're adding **patchwork** and **ggPMX** for the diagnostic plots.
 
-## Simulating with `rxode2`
+## Simulating with rxode2
 
 ### Define a One-Compartment PK Model
 
@@ -33,7 +41,7 @@ $$
 C_p = \frac{A_{\text{central}}}{V}
 $$
 
-In `rxode2` syntax:
+In **rxode2** syntax:
 
 ```{r}
 #| label: ch03-model1cmt
@@ -48,7 +56,7 @@ model_1cmt <- rxode2({
 print(model_1cmt)
 ```
 
-When you run `rxode2()`, the model specification is translated to C code, compiled, and loaded as a shared library. The first compilation takes a few seconds; after that rxode2 caches the result so subsequent calls are near-instantaneous. The printed summary lists the model's state variables, unresolved parameters, and derived quantities.
+When you run `rxode2()`, the model specification is translated to C code, compiled, and loaded as a shared library. The first compilation takes a few seconds; after that **rxode2** caches the result so subsequent calls are near-instantaneous. The printed summary lists the model's state variables, unresolved parameters, and derived quantities.
 
 ### Create a Dosing Schedule
 
@@ -101,7 +109,7 @@ The profiles are similar in shape and the peak concentrations are close together
 
 ## Adding Variability
 
-The five-subject simulation required us to specify each subject's parameters by hand. In population PK/PD work, we instead describe the population with typical parameter values and a variance model. Individual parameters are then log-normally distributed around the population mean, and observations are scattered around the individual predictions by a residual error term.
+The five-subject simulation required us to specify each subject's parameters by hand. In population PK/PD work, we instead describe the population with typical parameter values and a variance model. Individual parameters are then log-normally distributed around the typical population values, and observations are scattered around the individual predictions by a residual error term. For a parameter defined as $P_i = P_{\mathrm{typ}}\exp(\eta_i)$ with $\eta_i \sim N(0, \omega_P^2)$, the typical value is the population median. The arithmetic population mean is $P_{\mathrm{typ}}\exp(\omega_P^2/2)$.
 
 ```{r}
 #| label: ch03-model-var
@@ -171,15 +179,15 @@ Adding residual error introduces the ragged, noisy appearance of real clinical d
 
 ## Preparing Data for Estimation
 
-Population PK estimation requires data in NONMEM-style format, where dosing events and observations are interleaved in a single data frame. NONMEM has been the gold-standard commercial platform for nonlinear mixed-effects modelling in pharmacometrics since the late 1970s [@bauer_nonmem_2019-1; @bauer_nonmem_2019], and its data format has become a lingua franca that `nlmixr2` and most pharmacometric tools understand. The key columns are:
+Population PK estimation requires data in NONMEM-style format, where dosing events and observations are interleaved in a single data frame. NONMEM has been the gold-standard commercial platform for nonlinear mixed-effects modelling in pharmacometrics since the late 1970s [@bauer_nonmem_2019-1; @bauer_nonmem_2019], and its data format has become a lingua franca that **nlmixr2** and most pharmacometric tools understand. The key columns are:
 
--   `id`: subject identifier
--   `time`: time since first dose
--   `evid`: event type — 1 for dose, 0 for observation
--   `cmt`: compartment number (1 = depot, 2 = central for this model)
--   `amt`: dose amount (0 for observation records)
--   `dv`: dependent variable — the measured concentration
--   `mdv`: missing DV flag (1 means the DV should be ignored)
+- `id`: subject identifier
+- `time`: time since first dose
+- `evid`: event type — 1 for dose, 0 for observation
+- `cmt`: compartment number (1 = depot, 2 = central for this model)
+- `amt`: dose amount (0 for observation records)
+- `dv`: dependent variable — the measured concentration
+- `mdv`: missing DV flag (1 means the DV should be ignored)
 
 We simulate a sparse dataset that resembles real clinical PK sampling, using 13 time points per subject rather than the dense grid used for visualisation.
 
@@ -218,7 +226,7 @@ pk_dose <- data.frame(
   mdv  = 1L
 )
 
-# Combine and sort: doses before observations at the same time point
+# Combine and sort by subject, time, and dose before observation
 full_data <- rbind(pk_dose, pk_obs)
 full_data <- full_data[order(full_data$id, full_data$time, -full_data$evid), ]
 row.names(full_data) <- NULL
@@ -226,13 +234,13 @@ row.names(full_data) <- NULL
 head(full_data, 12)
 ```
 
-The `order()` call sorts by subject, then time, then `evid` descending — this ensures that at times when a dose and an observation coincide, the dose record comes first, which is required for correct PK calculations.
+The `order()` call sorts by subject, then time, then `evid` descending, so the data read naturally with each dose before the observations that follow it. **rxode2** sorts the records itself, and when a dose and an observation share a time it always processes the dose first, whatever the row order: an observation at the time of a dose is a post-dose observation. That makes no difference here, because a dose into the depot does not change the central concentration at that instant. With an IV bolus it does, so a pre-dose (trough) sample must be given a time slightly before the dose rather than placed before it in the data (@sec-datasets-ties).
 
 ## Fitting a Population Model
 
-### Define an `nlmixr2` Model
+### Define an nlmixr2 Model
 
-An `nlmixr2` model is a standard R function with two blocks: `ini{}` for initial parameter estimates and `model{}` for the differential equations and error specification. The `ini` block serves double duty — it sets starting values for the optimiser and declares the structure of the random-effects model.
+An **nlmixr2** model is a standard R function with two blocks: `ini{}` for initial parameter estimates and `model{}` for the differential equations and error specification. The `ini` block serves double duty — it sets starting values for the optimiser and declares the structure of the random-effects model.
 
 ```{r}
 #| label: ch03-pk-model-def
@@ -268,11 +276,11 @@ pk_model <- function() {
 }
 ```
 
-The `~` operator in the model block declares the residual error model. `prop(prop.sd)` specifies proportional error: the observation variance scales with the predicted concentration. The alternatives are `add(sd)` for additive error, `add(add.sd) + prop(prop.sd)` for a combined additive-plus-proportional model, and `lnorm(lnorm.sd)` for a lognormally distributed model — the right choice depends on the data and the biological plausibility of each error structure. For most plasma concentration data, proportional error or lognormal error is a reasonable starting point.
+The `~` operator in the model block declares the residual error model. `prop(prop.sd)` specifies proportional normal error. Conditional on the individual prediction `cp`, the observation has mean `cp`, standard deviation `prop.sd * abs(cp)`, and variance `prop.sd^2 * cp^2`. The alternatives are `add(sd)` for additive error, `add(add.sd) + prop(prop.sd)` for a combined additive-plus-proportional model, and `lnorm(lnorm.sd)` for a lognormally distributed model. The right choice depends on the data and the biological plausibility of each error structure. For most plasma concentration data, proportional error or lognormal error is a reasonable starting point.
 
 ### Fit with SAEM
 
-`nlmixr()` (an alias of `nlmixr2()`) has no default estimation method, so you always choose one with the `est` argument; `nlmixr2AllEst()` lists the methods available. SAEM (Stochastic Approximation Expectation-Maximization) is a popular choice. It handles complex models and high-dimensional random effects reliably, and is generally fast because its burn-in phase explores parameter space stochastically before converging.
+`nlmixr()` (an alias of `nlmixr2()`) has no default estimation method, so you always choose one with the `est` argument. `nlmixr2AllEst()` lists the methods available. SAEM (Stochastic Approximation Expectation-Maximization) is a popular choice that uses stochastic simulation of the random effects in an expectation-maximization algorithm. It can handle complex models and high-dimensional random effects. Its speed and convergence depend on the model, data, and algorithm settings.
 
 ```{r}
 #| label: ch03-fit-saem
@@ -284,21 +292,21 @@ fit_saem <- nlmixr(
   control = saemControl(nBurn = 200, nEm = 300, print = 0)
 )
 
-# SAEM does not compute an objective function while it estimates. Its
-# default OFV is calculated afterwards by Gaussian quadrature; adding CWRES
-# replaces it with the FOCEi OFV, so the SAEM and FOCEi fits below are
-# compared on the same objective function
+# SAEM does not compute an objective function while it estimates; by default
+# it is calculated by Gaussian quadrature when first requested. addCwres()
+# adds CWRES and the FOCEi OFV at the SAEM estimates instead, so both fits
+# below are compared on the same objective function.
 fit_saem <- addCwres(fit_saem)
 
 print(fit_saem)
 
 ```
 
-The printed fit starts with the objective function value (OFV), AIC, BIC, and log-likelihood, followed by the population parameter table (also available as `$parFixed`). For each parameter it shows the estimate on the scale it was defined in the model (here, log scale for `tka`, `tCL`, and `tV`), its standard error and relative standard error (`%RSE`), the back-transformed estimate with a 95% confidence interval, the between-subject variability expressed as a coefficient of variation (`BSV(CV%)`), and the η-shrinkage. Compare the back-transformed estimates to the true values we used to simulate the data: `ka` ≈ 1.0, `CL` ≈ 10, `V` ≈ 80, BSV ≈ 30%/20%/15% (variances 0.09/0.04/0.0225; the variances themselves are in `$omega`), and `prop.sd` ≈ 0.2. With 30 subjects and sparse sampling, some bias is expected, but the estimates should be in the right ballpark.
+The printed fit starts with the objective function value (OFV), AIC, BIC, and log-likelihood, followed by the population parameter table (also available as `$parFixed`). For each parameter it shows the estimate on the scale it was defined in the model (here, log scale for `tka`, `tCL`, and `tV`), its standard error and relative standard error (`%RSE`), the back-transformed estimate with a 95% confidence interval, the between-subject variability expressed as a coefficient of variation (`BSV(CV%)`), and the η-shrinkage. Compare the back-transformed estimates to the true values we used to simulate the data, with `ka` ≈ 1.0, `CL` ≈ 10, `V` ≈ 80, BSV ≈ 30%/20%/15% (variances 0.09/0.04/0.0225, available in `$omega`), and `prop.sd` ≈ 0.2. With 30 subjects and this sampling schedule, estimates will differ from the generating values because of sampling variability and numerical estimation. Assessing bias requires fitting repeated simulated datasets and examining systematic deviations from the generating values.
 
 ### Fit with FOCEi
 
-FOCEi (First-Order Conditional Estimation with Interaction) is a gradient-based method that is the industry standard in commercial software such as NONMEM. It approximates the marginal likelihood by linearizing the model around each subject's conditional (empirical Bayes) estimates of the random effects, keeping the interaction between the random effects and the residual error, and tends to produce slightly different estimates from SAEM because it uses a deterministic rather than stochastic algorithm. FOCEi can be slower than SAEM for complex models, but it is well-validated and familiar to regulators.
+FOCEi (First-Order Conditional Estimation with Interaction) is widely used in commercial software such as NONMEM. It approximates the marginal likelihood by linearizing the model around each subject's conditional (empirical Bayes) estimates of the random effects, accounting for the dependence of residual variance on those random effects. FOCEi specifies a likelihood approximation that can be used with different optimizers. The example below uses the derivative-free BOBYQA optimizer for the outer optimization of population parameters.
 
 ```{r}
 #| label: ch03-fit-focei
@@ -319,7 +327,7 @@ Fitting a model is only the beginning. Before drawing any conclusions, we need t
 
 ### Goodness-of-Fit Plots
 
-`nlmixr2` provides a comprehensive set of diagnostic plots via its `plot()` method, and the `ggPMX` package produces the same standard plots in a format that will be familiar to NONMEM users. Below we use `ggPMX` to show observed versus population-predicted and individual-predicted concentrations, and conditional weighted residuals (CWRES) versus time and predictions.
+**nlmixr2** provides a comprehensive set of diagnostic plots via its `plot()` method, and the **ggPMX** package produces the same standard plots in a format that will be familiar to NONMEM users. Below we use **ggPMX** to show observed versus population-predicted and individual-predicted concentrations, and conditional weighted residuals (CWRES) versus time and predictions.
 
 ```{r}
 #| label: fig-gof
@@ -368,7 +376,7 @@ head(as.data.frame(fit_focei))
 
 ### Comparing Methods
 
-The two estimation methods produce similar but not identical results. The objective function value (OFV, a measure of model fit analogous to minus twice the log-likelihood), AIC, and BIC can be used to compare them when both are applied to the same data and model, and when both OFVs are computed with the same likelihood approximation. That is why `addCwres()` was applied to the SAEM fit above. Without it, the SAEM OFV would come from Gaussian quadrature and would differ from the FOCEi OFV even if the estimates were identical (@sec-ofv). On the same objective function, the two OFVs should be close; the FOCEi fit, which maximises this objective directly, should be at or slightly below the SAEM value.
+The two estimation methods produce similar but not identical results. The objective function value (OFV, a measure of model fit analogous to minus twice the log-likelihood), AIC, and BIC can be compared when both fits use the same data and model and both OFVs use the same likelihood approximation. That is why `addCwres()` was applied to the SAEM fit above: it adds the FOCEi OFV at the SAEM estimates. Without it, the SAEM OFV would be calculated by Gaussian quadrature, a different approximation that gives a different value even at identical estimates (@sec-ofv). On the same objective function the two OFVs should be close, and the FOCEi fit, which minimises this objective directly, should be at or slightly below the SAEM value.
 
 ```{r}
 #| label: ch03-compare-methods
@@ -381,7 +389,7 @@ data.frame(
 )
 ```
 
-Neither method is universally superior. SAEM is more robust for complex models with high-dimensional random effects; FOCEi is often preferred because of its long track record in NONMEM. For the simple one-compartment model here, both should give very similar answers. The differences you see reflect the different approximations each algorithm makes, not a fundamental difference in the biological model being described — a known axiom in pharmacometrics is that no two modellers (or estimation methods) applied to the same data will ever produce precisely the same model.
+Neither method is universally better; which works best depends on the model, the data and the settings. For the simple one-compartment model here, both give very similar answers, and the remaining differences come from the algorithms—the likelihood approximation, the convergence criteria, and the Monte Carlo error in SAEM—not from the model, which is the same in both fits. As the saying goes, no two modellers (or estimation methods) given the same data will produce precisely the same model.
 
 ## Simulation from a Fitted Model
 
@@ -389,7 +397,7 @@ One of the key uses of a fitted population model is forward simulation: using th
 
 ```{r}
 #| label: fig-alt-dosing
-#| fig-cap: "Predicted concentration–time profile for 150 mg Q12h over 7 days, simulated from the FOCEi parameter estimates. The solid line shows the median across 100 simulated subjects; the shaded ribbon shows the 90% prediction interval."
+#| fig-cap: "Underlying concentration–time profiles for 150 mg Q12h over 7 days, simulated at the fixed FOCEi population parameter estimates. The solid line shows the median across 100 simulated subjects. The ribbon spans the pointwise 5th–95th percentiles of underlying individual concentrations and represents between-subject variability. Residual error and parameter uncertainty are excluded from the plotted summaries."
 #| eval: true
 alt_dosing <- et(amt = 150, ii = 12, addl = 13) |> et(seq(0, 168, by = 1))
 sim_alt    <- as.data.frame(rxSolve(fit_focei, alt_dosing, nSub = 100))
@@ -408,14 +416,16 @@ ggplot(sim_alt, aes(x = time, y = cp)) +
   theme_bw()
 ```
 
-`rxSolve` accepts a fitted `nlmixr2` object directly and uses its estimated thetas, omega, and sigma to set up the simulation — no manual extraction of parameters is needed. In fact, you can use a unfitted `nlmixr2` model to simulate. This tight coupling between estimation and simulation is one of the key advantages of working within the `nlmixr2` ecosystem.
+`rxSolve` accepts a fitted **nlmixr2** object directly and uses its estimated thetas, omega, and sigma to set up the simulation. The `cp` column contains underlying individual concentrations, while the `sim` column contains simulated observations with residual error. We plot `cp`, so the ribbon summarizes between-subject variability in underlying concentrations at each time. This single-study simulation uses fixed population parameter estimates. Including parameter uncertainty requires additional simulation settings, as discussed in @sec-param-uncertainty.
+
+You can also use an unfitted **nlmixr2** model to simulate from its initial parameter values. This tight coupling between estimation and simulation is one of the key advantages of working within the **nlmixr2** ecosystem.
 
 ## Summary
 
-This chapter demonstrated a full pharmacometric analysis in `nlmixr2`: model definition in `rxode2` syntax, event table construction for dosing and observation schedules, population simulation with between-subject and residual variability, NONMEM-format data preparation, parameter estimation with both SAEM and FOCEi, standard diagnostic evaluation, and post-fit simulation for a new dosing scenario. Each of these steps is covered in much greater depth in later chapters — the goal here was to show how the pieces fit together before diving into any single component in detail.
+This chapter demonstrated a full pharmacometric analysis in **nlmixr2**: model definition in **rxode2** syntax, event table construction for dosing and observation schedules, population simulation with between-subject and residual variability, NONMEM-format data preparation, parameter estimation with both SAEM and FOCEi, standard diagnostic evaluation, and post-fit simulation for a new dosing scenario. Each of these steps is covered in much greater depth in later chapters - the goal here was to show how the pieces fit together before diving into any single component in detail.
 
 ## Next Steps
 
-The following chapters explore each part of the workflow in depth. @sec-rxode2-intro through @sec-rxode2-advanced cover `rxode2` simulation in detail, from event table construction and complex ODE systems through performance optimisation. @sec-nlmixr2-intro through @sec-categorical-count-data cover `nlmixr2` estimation — model specification, estimation algorithms, exploratory analysis, covariate modelling, and diagnostics. @sec-parallel-computing and @sec-performance-optimization address advanced computing topics, and @sec-nlmixr2-packages through @sec-initial-estimates cover the broader ecosystem of tools for reporting, translation, and workflow management. Before any of that, @sec-ecosystem provides an overview of the full `nlmixr2` ecosystem and how the individual packages relate to one another — a useful map to have in hand before going further.
+The following chapters explore each part of the workflow in depth. @sec-rxode2-intro through @sec-rxode2-advanced cover **rxode2** simulation in detail, from event table construction and complex ODE systems through performance optimisation. @sec-nlmixr2-intro through @sec-categorical-count-data cover **nlmixr2** estimation (model specification, estimation algorithms, exploratory analysis, covariate modelling, and diagnostics). @sec-parallel-computing and @sec-performance-optimization address advanced computing topics, and @sec-nlmixr2-packages through @sec-initial-estimates cover the broader ecosystem of tools for reporting, translation, and workflow management. Before any of that, @sec-ecosystem provides an overview of the full **nlmixr2** ecosystem and how the individual packages relate to one another — a useful map to have in hand before going further.
 
-As you work through later chapters, experiment freely: change dosing regimens, adjust variability levels, try different error models, and observe how each change propagates through the simulation and estimation outputs. The best way to build intuition for population PK/PD modelling is through repeated hands-on exploration.
+As you work through later chapters, feel free to play around. Change dosing regimens, adjust variability levels, try different error models, and observe how each change propagates through the simulation and estimation outputs. The best way to build intuition for population PK/PD modelling is through repeated hands-on exploration.

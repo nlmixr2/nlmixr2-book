@@ -2,15 +2,15 @@
 
 ## From Simulation to Estimation
 
-Chapters 5–12 covered `rxode2`: how to write pharmacometric models, build event tables, simulate populations, and interpret the output. Throughout, parameters were supplied by the modeller — clearance, volume, absorption rate, variability — and `rxode2` computed the resulting trajectories.
+Chapters 5–12 covered **rxode2**: how to write pharmacometric models, build event tables, simulate populations, and interpret the output. Throughout, parameters were supplied by the modeller — clearance, volume, absorption rate, variability — and **rxode2** computed the resulting trajectories.
 
-Part III asks the reverse question: given observed concentration-time data from real patients, what are the parameters? This is population pharmacokinetic/pharmacodynamic modelling, and `nlmixr2` is the tool that answers it.
+Part III asks the reverse question: given observed concentration-time data from real patients, what are the parameters? This is population pharmacokinetic/pharmacodynamic modelling, and **nlmixr2** is the tool that answers it.
 
 ### Same Model, Different Task
 
 The structural model — the ODEs describing what the body does to the drug, or what the drug does to the body — is identical in both contexts. What changes is the direction of inference.
 
-With `rxode2` you simulate forward: supply the parameters, receive the predictions.
+With **rxode2** you simulate forward: supply the parameters, receive the predictions.
 
 ```{r}
 #| eval: false
@@ -26,7 +26,7 @@ ev <- et(amt = 100) |> et(seq(0, 24, 0.5))
 sim <- rxSolve(mod, ev, params = c(CL = 10, V = 80))
 ```
 
-With `nlmixr2` you estimate backward: supply the data, receive the parameters.
+With **nlmixr2** you estimate backward: supply the data, receive the parameters.
 
 ```{r}
 #| eval: false
@@ -65,21 +65,21 @@ The `model({...})` block is the same ODE system. The additions are entirely in t
 
 Fitting a model to data produces everything simulation requires as input, plus a measure of uncertainty around each estimate. The fixed effects (θ) give population typical values for CL, V, ka, and any other structural parameters. The random effects (Ω) provide the variance-covariance matrix describing how parameters vary across individuals, while the residual error (Σ) captures unexplained variability not accounted for by the structural or statistical model. Standard errors and confidence intervals accompany all of these. The fit also yields individual empirical Bayes estimates (EBEs) for each subject and an objective function value for model comparison.
 
-Once estimated, the fitted model can be handed back to `rxode2` for simulation, closing the loop between estimation and prediction that is the core workflow of pharmacometrics. `nlmixr2` uses `rxode2` internally to evaluate the model at each step of the optimisation, which means every feature of `rxode2` syntax (differential equations, algebraic variables, `f()`, `alag()`, user-defined functions, conditional logic) works identically inside an `nlmixr2` model function. The model language you learned in Part II carries over unchanged.
+Once estimated, the fitted model can be handed back to **rxode2** for simulation, closing the loop between estimation and prediction that is the core workflow of pharmacometrics. **nlmixr2** uses **rxode2** internally to evaluate the model at each step of the optimisation, which means every feature of **rxode2** syntax (differential equations, algebraic variables, `f()`, `alag()`, user-defined functions, conditional logic) works identically inside an **nlmixr2** model function. The model language you learned in Part II carries over unchanged.
 
 ## So what is nlmixr2?
 
-`nlmixr2` is an R package for fitting nonlinear mixed-effects models (NLME) to pharmacokinetic and pharmacodynamic data.
+**nlmixr2** is an R package for fitting nonlinear mixed-effects models (NLME) to pharmacokinetic and pharmacodynamic data.
 
 ### Key Capabilities
 
 | Feature | Description |
 |------------------------------------|------------------------------------|
 | **Multiple algorithms** | SAEM, FOCEi, AGQ, and more |
-| **Flexible models** | Any `rxode2` model can be estimated, given suitable data |
+| **Flexible models** | Any **rxode2** model can be estimated, given suitable data |
 | **Covariate modeling** | Readily-available techniques and tools for estimating covariate effects |
 | **Model comparison** | Likelihood ratio tests, AIC, BIC, many more |
-| **Diagnostics** | Integration with `ggPMX`, `xpose` |
+| **Diagnostics** | Integration with **ggPMX**, **xpose** |
 | **Simulation** | Fitted models can be used for prediction without any modification |
 
 ### Why "Mixed-Effects"?
@@ -91,7 +91,7 @@ The term comes from the statistical structure of the model, which contains two d
 **Random effects** capture deviations from that average. In a typical population PK/PD model there are three layers:
 
 -   *Between-subject variability* (BSV; η, eta, encoded in the Ω matrix): each individual has their own CL, V, ka, and so on, drawn from a population distribution. Subject 5 might clear drug 35% faster than the typical patient; subject 12 might clear it 20% slower. These inter-individual differences are modelled as random effects.
--   *Inter-occasion variability* (IOV, also called BOV; encoded in Ω alongside BSV): a subject's parameters may themselves shift from one occasion to the next — a different study visit, a different disease state, a co-medication started between cycles. When data span multiple occasions, ignoring IOV inflates the estimated BSV and distorts individual parameter predictions [@Karlsson1993]. IOV is modelled as an additional random effect (`iov.*`) that is drawn fresh for each individual–occasion combination, so the full parameter becomes $CL_{ij} = CL_{pop} \cdot e^{\eta_{CL,i} + \iota_{CL,ij}}$ for individual $i$ on occasion $j$ (see @sec-syntax-iov for the `rxode2` syntax).
+-   *Inter-occasion variability* (IOV, also called BOV; encoded in Ω alongside BSV): a subject's parameters may themselves shift from one occasion to the next — a different study visit, a different disease state, a co-medication started between cycles. When data span multiple occasions, ignoring IOV inflates the estimated BSV and distorts individual parameter predictions [@Karlsson1993]. IOV is modelled as an additional random effect (`iov.*`) that is drawn fresh for each individual–occasion combination, so the full parameter becomes $CL_{ij} = CL_{pop} \cdot e^{\eta_{CL,i} + \iota_{CL,ij}}$ for individual $i$ on occasion $j$ (see @sec-syntax-iov for the **rxode2** syntax).
 -   *Residual variability* (ε, epsilon, encoded in the Σ matrix): the remaining variability in observations once individual and occasion-level parameters are accounted for, arising from assay error, model misspecification, and measurement noise, among other possible sources.
 
 A model that contains fixed effects alongside these random effects is called *mixed*. For clearance in a single-occasion model the standard formulation is:
@@ -116,7 +116,7 @@ Simulation studies consistently showed NLME to be superior to both alternatives 
 
 A practical consequence of the mixed-effects structure is that individual parameter estimates (EBEs, empirical Bayes estimates) are pulled toward the population mean in proportion to how little information is available for that subject, a phenomenon that has come to be called *η-shrinkage* in pharmacometrics [@Karlsson2007]. A patient with many rich samples will have an EBE close to a subject-specific fit; a patient with a single trough concentration will have an EBE that is largely driven by the population prior. Shrinkage is not a flaw, but is the correct Bayesian behaviour given limited data - although it has important consequences for diagnostics.
 
-Savic and Karlsson [-@Savic2009] showed that high η-shrinkage (conventionally above 20–30%) distorts EBE-based plots. Distributions of individual etas become non-normal and asymmetric even under a correctly specified model, covariate relationships may be masked or artificially induced, and EBE–EBE correlations become unreliable. A companion phenomenon, *ε-shrinkage* (the tendency of individual predictions to collapse toward the observations when data are sparse) similarly reduces the power of common diagnostic plots to detect structural or residual error misspecification [@Savic2009]. Reporting η- and ε-shrinkage values alongside diagnostic plots is now standard practice. The `nlmixr2` fit summary prints η-shrinkage for each random effect (the `Shrink(SD)%` column), and `fit$shrink` gives both, with ε-shrinkage in its `IWRES` column.
+Savic and Karlsson [-@Savic2009] showed that high η-shrinkage (conventionally above 20–30%) distorts EBE-based plots. Distributions of individual etas become non-normal and asymmetric even under a correctly specified model, covariate relationships may be masked or artificially induced, and EBE–EBE correlations become unreliable. A companion phenomenon, *ε-shrinkage* (the tendency of individual predictions to collapse toward the observations when data are sparse) similarly reduces the power of common diagnostic plots to detect structural or residual error misspecification [@Savic2009]. Reporting η- and ε-shrinkage values alongside diagnostic plots is now standard practice. The **nlmixr2** fit summary prints η-shrinkage for each random effect (the `Shrink(SD)%` column), and `fit$shrink` gives both, with ε-shrinkage in its `IWRES` column.
 
 ## Your First nlmixr2 Model
 
@@ -140,7 +140,7 @@ data(theo_sd)
 head(theo_sd)
 ```
 
-The dataset uses NONMEM-style formatting: `ID` identifies the subject, `TIME` is hours since the first dose, `DV` is the observed concentration (0 on dose records, where it is ignored), `EVID` distinguishes doses from observations (0), `AMT` records the dose amount in mg, `CMT` gives the compartment number, and `WT` carries body weight as a covariate. The dose records have `EVID = 101`, the `rxode2` event code for a bolus into compartment 1 (@sec-event-tables); classic NONMEM `EVID = 1` with a `CMT` column works just as well.
+The dataset uses NONMEM-style formatting: `ID` identifies the subject, `TIME` is hours since the first dose, `DV` is the observed concentration (0 on dose records, where it is ignored), `EVID` distinguishes doses from observations (0), `AMT` records the dose amount in mg, `CMT` gives the compartment number, and `WT` carries body weight as a covariate. The dose records have `EVID = 101`, the **rxode2** event code for a bolus into compartment 1 (@sec-event-tables); classic NONMEM `EVID = 1` with a `CMT` column works just as well.
 
 ### Step 2: Visualize Raw Data
 
@@ -162,7 +162,7 @@ ggplot(theo_sd[theo_sd$EVID == 0, ],
 
 ### Step 3: Define Model
 
-An `nlmixr2` model is an R function containing two blocks. The `ini{}` block provides initial estimates: fixed-effect starting values (prefixed `t` for "typical"), between-subject variance terms declared with `~`, and residual error parameters. The `model{}` block contains the same ODE equations you would write in `rxode2`, plus an observation line linking the model prediction to the data using the `~` operator.
+An **nlmixr2** model is an R function containing two blocks. The `ini{}` block provides initial estimates: fixed-effect starting values (prefixed `t` for "typical"), between-subject variance terms declared with `~`, and residual error parameters. The `model{}` block contains the same ODE equations you would write in **rxode2**, plus an observation line linking the model prediction to the data using the `~` operator.
 
 ```{r}
 #| label: ch13-model
@@ -329,7 +329,7 @@ head(preds[, c("ID", "TIME", "DV", "PRED", "IPRED", "RES", "IRES", "WRES", "CWRE
 
 ## Estimation Methods in nlmixr2
 
-`nlmixr2` supports multiple algorithms:
+**nlmixr2** supports multiple algorithms:
 
 | Method | Type | Speed | Precision | Best For |
 |---------------|---------------|---------------|---------------|---------------|
@@ -422,9 +422,9 @@ head(preds$IWRES)
 
 ## Comparing nlmixr2 syntax with rxode2
 
-Your `rxode2` knowledge transfers directly:
+Your **rxode2** knowledge transfers directly:
 
-| Concept              | rxode2            | nlmixr2                        |
+| Concept              | **rxode2**            | **nlmixr2**                        |
 |----------------------|-------------------|--------------------------------|
 | **Model definition** | `rxode2({...})`   | `model({...})` inside function |
 | **Parameters**       | Given             | Estimated (ini block)          |
@@ -432,7 +432,7 @@ Your `rxode2` knowledge transfers directly:
 | **Solving**          | `rxSolve()`       | Automatic during fitting       |
 | **Output**           | Simulated data    | Parameter estimates + fits     |
 
-The key addition `nlmixr2` requires over `rxode2` is initial guesses (in the `ini{}` block) and an observation model linking the ODE prediction to the observed data.
+The key addition **nlmixr2** requires over **rxode2** is initial guesses (in the `ini{}` block) and an observation model linking the ODE prediction to the observed data.
 
 ## Initial Estimates
 
@@ -554,7 +554,7 @@ If the fit reports that it did not converge, the most common causes are poor ini
 
 ### Parameter at boundary
 
-A boundary warning means an estimated parameter has reached its lower or upper bound. With log-scale parameters (the usual convention for structural parameters in `nlmixr2` models, as in the examples here) true boundaries are rarely hit unless the model is misspecified or the parameter is not identifiable from the data. If a variance term (ω²) hits zero it usually means the data do not support between-subject variability on that parameter - the appropriate response is to remove that ETA from the model or (if you're using a stochastic method) fix it to a small value.
+A boundary warning means an estimated parameter has reached its lower or upper bound. With log-scale parameters (the usual convention for structural parameters in **nlmixr2** models, as in the examples here) true boundaries are rarely hit unless the model is misspecified or the parameter is not identifiable from the data. If a variance term (ω²) hits zero it usually means the data do not support between-subject variability on that parameter - the appropriate response is to remove that ETA from the model or (if you're using a stochastic method) fix it to a small value.
 
 ### High %RSE
 
@@ -584,7 +584,7 @@ Write each fitted object to disk with `saveRDS()` immediately after a successful
 
 ### Keep a modelling log
 
-Population PK/PD modelling is an iterative process that can span weeks or months and many dozens or even hundreds of model runs. Consider using something like `shinyMixR`, which we'll cover in detail later on in the book, to track what you're doing and why. Even a simple plain-text or structured log recording what was changed between runs, why, and what the resulting OFV and key diagnostics were is invaluable, both for your own use and for the methods section of any subsequent report or regulatory submission.
+Population PK/PD modelling is an iterative process that can span weeks or months and many dozens or even hundreds of model runs. Consider using something like **shinyMixR**, which we'll cover in detail later on in the book, to track what you're doing and why. Even a simple plain-text or structured log recording what was changed between runs, why, and what the resulting OFV and key diagnostics were is invaluable, both for your own use and for the methods section of any subsequent report or regulatory submission.
 
 ## Complete Example: Step by Step
 
@@ -679,8 +679,8 @@ Rinse, repeat...
 
 ## Summary
 
-`nlmixr2` extends `rxode2` with the estimation layer needed for population PK/PD modelling. The model language is identical, applying the same ODE equations and the same algebraic syntax, with two additions: the `ini{}` block providing starting values for the optimiser, and the observation operator (`~`) linking model predictions to the data. The objective function value (−2LL) drives model comparison, and %RSE summarises parameter precision. Start simple, add complexity one step at a time, and check diagnostics and VPCs early and often.
+**nlmixr2** extends **rxode2** with the estimation layer needed for population PK/PD modelling. The model language is identical, applying the same ODE equations and the same algebraic syntax, with two additions: the `ini{}` block providing starting values for the optimiser, and the observation operator (`~`) linking model predictions to the data. The objective function value (−2LL) drives model comparison, and %RSE summarises parameter precision. Start simple, add complexity one step at a time, and check diagnostics and VPCs early and often.
 
 ## Next Steps
 
-@sec-model-specification covers model specification in depth: the `ini{}` and `model{}` blocks, observation models, multiple endpoints, and complex model structures in `nlmixr2`. @sec-estimation-methods then examines each estimation algorithm in detail, including guidance on choosing between SAEM, FOCEi, Laplace, and AGQ for different modelling scenarios.
+@sec-model-specification covers model specification in depth: the `ini{}` and `model{}` blocks, observation models, multiple endpoints, and complex model structures in **nlmixr2**. @sec-estimation-methods then examines each estimation algorithm in detail, including guidance on choosing between SAEM, FOCEi, Laplace, and AGQ for different modelling scenarios.

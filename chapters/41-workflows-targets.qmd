@@ -2,9 +2,9 @@
 
 Population modelling projects are pipelines even when they are written as ordinary scripts. Data are read, cleaned, filtered, and summarized. Models are defined and fitted. Diagnostics are generated. Simulation scenarios are expanded and solved. Reports are rendered. When the project grows, the modeller has to remember which steps depend on which files, which models need to be rerun after a data correction, and which expensive results can safely be reused.
 
-The `targets` package makes those dependencies explicit. A target is a named step of computation: it runs R code, returns an R object, and stores that object in a persistent `_targets/` data store. Downstream targets refer to upstream targets by name, so `targets` can infer the dependency graph. When code, data, or upstream results change, `targets` reruns only the affected downstream targets and skips the rest. That is the essential value for pharmacometrics: model fits, bootstraps, VPCs, and simulation studies can be expensive, and a good workflow should not repeat them just because one unrelated plot changed [@Landau2021targets].
+The **targets** package makes those dependencies explicit. A target is a named step of computation: it runs R code, returns an R object, and stores that object in a persistent `_targets/` data store. Downstream targets refer to upstream targets by name, so **targets** can infer the dependency graph. When code, data, or upstream results change, **targets** reruns only the affected downstream targets and skips the rest. That is the essential value for pharmacometrics: model fits, bootstraps, VPCs, and simulation studies can be expensive, and a good workflow should not repeat them just because one unrelated plot changed [@Landau2021targets].
 
-`nlmixr2targets` is a small target factory package for this ecosystem. It does not replace `targets`; it writes `targets` definitions that understand nlmixr2 model objects and datasets. Its two central helpers are `tar_nlmixr()` for one model and one dataset, and `tar_nlmixr_multimodel()` for multiple nlmixr2 models fitted to the same dataset. For rxode2 simulation, data cleaning, summaries, and reports, ordinary `tar_target()` definitions remain the right tool.
+**nlmixr2targets** is a small target factory package for this ecosystem. It does not replace **targets**; it writes **targets** definitions that understand **nlmixr2** model objects and datasets. Its two central helpers are `tar_nlmixr()` for one model and one dataset, and `tar_nlmixr_multimodel()` for multiple **nlmixr2** models fitted to the same dataset. For **rxode2** simulation, data cleaning, summaries, and reports, ordinary `tar_target()` definitions remain the right tool.
 
 ```{r}
 #| label: setup-targets
@@ -27,7 +27,7 @@ suppressPackageStartupMessages({
 
 ## The Shape of a targets Project
 
-A typical `targets` project has a small `_targets.R` file at the project root and a set of ordinary R scripts under `R/`. The scripts contain functions; `_targets.R` wires those functions together. This function-oriented style is important. The pipeline should say what needs to happen, while the details live in testable functions.
+A typical **targets** project has a small `_targets.R` file at the project root and a set of ordinary R scripts under `R/`. The scripts contain functions; `_targets.R` wires those functions together. This function-oriented style is important. The pipeline should say what needs to happen, while the details live in testable functions.
 
 The smallest pipeline is just a list of target definitions. The example below is not a full modelling pipeline yet; it is a deliberately tiny pipeline that reads a dose table, computes summary values, and constructs a reporting table. It demonstrates the core mechanism without asking the reader to wait for an estimation run.
 
@@ -111,7 +111,7 @@ data.frame(
   kable()
 ```
 
-The most important mental shift is that dependencies are determined from symbols in target commands. If a target command refers to `clean_data`, then it depends on the target named `clean_data`. If the function used inside the command changes, `targets` notices that too. This is why workflow code should avoid hidden global state and should prefer explicit function arguments.
+The most important mental shift is that dependencies are determined from symbols in target commands. If a target command refers to `clean_data`, then it depends on the target named `clean_data`. If the function used inside the command changes, **targets** notices that too. This is why workflow code should avoid hidden global state and should prefer explicit function arguments.
 
 ## Running a Pipeline Inside an Example
 
@@ -168,36 +168,36 @@ unlink(tmp_targets, recursive = TRUE, force = TRUE)
 kable(temporary_result)
 ```
 
-The line `callr_function = NULL` is mainly for examples and debugging. In normal use, `targets` runs targets in separate R processes by default, which is better isolation for serious pipelines. If a target fails and you want to debug it in the current R session, `callr_function = NULL` can make the failure easier to inspect.
+The line `callr_function = NULL` is mainly for examples and debugging. In normal use, **targets** runs targets in separate R processes by default, which is better isolation for serious pipelines. If a target fails and you want to debug it in the current R session, `callr_function = NULL` can make the failure easier to inspect.
 
 ## Why This Matters for nlmixr2 and rxode2
 
-The value of `targets` increases with runtime and branching. A simple EDA script may not need a pipeline. A population analysis often does. Common long-running or easy-to-forget steps include:
+The value of **targets** increases with runtime and branching. A simple EDA script may not need a pipeline. A population analysis often does. Common long-running or easy-to-forget steps include:
 
 1.  importing source datasets and applying analysis flags,
 2.  generating derived dosing and covariate records,
 3.  fitting several structural and residual-error models,
 4.  fitting a selected model with a final estimation method,
 5.  running bootstraps (`bootstrapFit()` or `runBootstrap()`, @sec-model-evaluation) or VPC simulations,
-6.  simulating alternative dosing regimens with rxode2,
+6.  simulating alternative dosing regimens with **rxode2**,
 7.  rendering reports from already-computed targets.
 
-Without a pipeline, changing one covariate derivation can force a modeller to rerun everything manually or trust memory about what changed. With `targets`, the dependency graph records that relationship. If the data-cleaning function changes, the cleaned dataset and all dependent fits become outdated. If only a reporting function changes, the expensive model fits stay up to date and the report reruns from cached fit objects.
+Without a pipeline, changing one covariate derivation can force a modeller to rerun everything manually or trust memory about what changed. With **targets**, the dependency graph records that relationship. If the data-cleaning function changes, the cleaned dataset and all dependent fits become outdated. If only a reporting function changes, the expensive model fits stay up to date and the report reruns from cached fit objects.
 
 ## Fitting One nlmixr2 Model
 
-`nlmixr2targets::tar_nlmixr()` creates the target definitions needed to fit one nlmixr2 model to one dataset. Internally it creates four targets, named after `name`:
+`nlmixr2targets::tar_nlmixr()` creates the target definitions needed to fit one **nlmixr2** model to one dataset. Internally it creates four targets, named after `name`:
 
 1.  `<name>_object_simple`, the simplified model object,
 2.  `<name>_data_simple`, the simplified dataset,
 3.  `<name>_fit_simple`, the fit of the simplified model to the simplified data,
 4.  `<name>`, the final fit, with the original data, parameter labels and model metadata restored.
 
-The simplification decides when a fit has to be rerun. The simplified model drops comments, parameter labels (`label()`) and metadata, so editing those does not invalidate the fit; the final target puts the labels and metadata back. Use `label()` rather than comments to document parameters, since comments are not restored. The simplified dataset keeps only the columns that rxode2 and nlmixr2 use and the covariates the model reads, with the rxode2 and nlmixr2 column names in lower case. Changing a column the model does not use therefore does not refit it.
+The simplification decides when a fit has to be rerun. The simplified model drops comments, parameter labels (`label()`) and metadata, so editing those does not invalidate the fit; the final target puts the labels and metadata back. Use `label()` rather than comments to document parameters, since comments are not restored. The simplified dataset keeps only the columns that **rxode2** and **nlmixr2** use and the covariates the model reads, with the **rxode2** and **nlmixr2** column names in lower case. Changing a column the model does not use therefore does not refit it.
 
-Two other details matter in practice. `targets` checks the code of every function it finds, and it cannot parse the nlmixr2 initial-condition syntax `central(0) <- value`. `tar_nlmixr()` rewrites such lines to `central(initial) <- value` in the model function itself, and restores the original form before nlmixr2 sees the model, so printing the function afterwards shows the rewritten form. The `table` argument (a `tableControl()`) decides which extra data columns are kept, for example with `keep =`, but it is not passed on to the estimation, which uses the default table settings.
+Two other details matter in practice. **targets** checks the code of every function it finds, and it cannot parse the **nlmixr2** initial-condition syntax `central(0) <- value`. `tar_nlmixr()` rewrites such lines to `central(initial) <- value` in the model function itself, and restores the original form before **nlmixr2** sees the model, so printing the function afterwards shows the rewritten form. The `table` argument (a `tableControl()`) decides which extra data columns are kept, for example with `keep =`, but it is not passed on to the estimation, which uses the default table settings.
 
-The development version of `nlmixr2targets` on GitHub changes some of this. It adds a fifth target per model, `<name>_covariates`, so that a model edit that leaves the covariates unchanged does not rebuild the simplified data. It passes `table` to the estimation. It adds an `error = "continue"` option, which records a failed model and lets the rest of the pipeline run. It forwards `targets` options such as `cue` and `memory`, and resources for `crew` controllers (`resources_fit`, `resources_data`), to the generated targets. It also replaces the hash-keyed model cache in `_targets/user/nlmixr2` with ordinary target values, so that fits can run on workers that do not share the project's disk. Building on a store made with the CRAN version then stops with an error, until the store is converted with a script that the package provides (which keeps the fits) or the old cache directory is deleted (which reruns them).
+The development version of **nlmixr2targets** on GitHub changes some of this. It adds a fifth target per model, `<name>_covariates`, so that a model edit that leaves the covariates unchanged does not rebuild the simplified data. It passes `table` to the estimation. It adds an `error = "continue"` option, which records a failed model and lets the rest of the pipeline run. It forwards **targets** options such as `cue` and `memory`, and resources for **crew** controllers (`resources_fit`, `resources_data`), to the generated targets. It also replaces the hash-keyed model cache in `_targets/user/nlmixr2` with ordinary target values, so that fits can run on workers that do not share the project's disk. Building on a store made with the CRAN version then stops with an error, until the store is converted with a script that the package provides (which keeps the fits) or the old cache directory is deleted (which reruns them).
 
 ```{r}
 #| label: nlmixr2targets-pheno-model
@@ -389,7 +389,7 @@ data.frame(
   kable()
 ```
 
-Each model gets its own chain of four targets, named after `name` and the first eight characters of a hash of the model expression as written in the call (here the symbols `pheno_model` and `pheno_high_add`). The descriptions are not part of the names, so renaming a model does not refit it; renaming the model function or variable does. Editing the model function does not change the names, but `targets` still sees the change through its dependencies and refits that model. The final target, here `pheno_fits`, collects the fits into a list named by the descriptions, and downstream targets consume it. A downstream comparison target could compute `AIC()` across the list:
+Each model gets its own chain of four targets, named after `name` and the first eight characters of a hash of the model expression as written in the call (here the symbols `pheno_model` and `pheno_high_add`). The descriptions are not part of the names, so renaming a model does not refit it; renaming the model function or variable does. Editing the model function does not change the names, but **targets** still sees the change through its dependencies and refits that model. The final target, here `pheno_fits`, collects the fits into a list named by the descriptions, and downstream targets consume it. A downstream comparison target could compute `AIC()` across the list:
 
 ```{r}
 #| label: nlmixr2targets-model-comparison-target
@@ -407,11 +407,11 @@ target_table(list(comparison_target)) |>
   kable()
 ```
 
-The target above is not run in the chapter because it depends on fitted models. It is still executable R: it creates the target definition that belongs in the real workflow. This is a useful pattern in teaching `targets`: separate construction of the workflow from execution of expensive targets.
+The target above is not run in the chapter because it depends on fitted models. It is still executable R: it creates the target definition that belongs in the real workflow. This is a useful pattern in teaching **targets**: separate construction of the workflow from execution of expensive targets.
 
 ## rxode2 Simulation Targets
 
-`nlmixr2targets` focuses on nlmixr2 estimation. For rxode2 simulations, plain `tar_target()` is usually clear and sufficient. The following pipeline pieces define a model, an event table, a solved simulation, and a summary. This is the same kind of structure used for dose-scenario simulations after a final model has been selected.
+**nlmixr2targets** focuses on **nlmixr2** estimation. For **rxode2** simulations, plain `tar_target()` is usually clear and sufficient. The following pipeline pieces define a model, an event table, a solved simulation, and a summary. This is the same kind of structure used for dose-scenario simulations after a final model has been selected.
 
 ```{r}
 #| label: rxode2-target-definitions
@@ -482,11 +482,11 @@ data.frame(
   kable()
 ```
 
-For larger dose exploration, branch over a scenario table. Dynamic branching with `pattern = map(scenario)` is the standard `targets` idiom, but even without running branches in this chapter, the shape is simple: one target creates scenarios, one target simulates each scenario, and one target summarizes or ranks the results. For very large simulations, group scenarios into batches so that each branch does enough work to justify worker overhead.
+For larger dose exploration, branch over a scenario table. Dynamic branching with `pattern = map(scenario)` is the standard **targets** idiom, but even without running branches in this chapter, the shape is simple: one target creates scenarios, one target simulates each scenario, and one target summarizes or ranks the results. For very large simulations, group scenarios into batches so that each branch does enough work to justify worker overhead.
 
 ## Reports and External Files
 
-Reports should usually be downstream of model fits and simulation summaries. If a Quarto report reads targets with `tar_read()`, rendering the report can be another target. The report target should produce a file and use `format = "file"` so that `targets` tracks the output path.
+Reports should usually be downstream of model fits and simulation summaries. If a Quarto report reads targets with `tar_read()`, rendering the report can be another target. The report target should produce a file and use `format = "file"` so that **targets** tracks the output path.
 
 ```{r}
 #| label: report-file-target
@@ -514,9 +514,9 @@ The render call is commented in this illustrative target because this book chapt
 
 ## Parallel Execution
 
-`targets` can distribute work across local workers or clusters. Current `targets` documentation emphasizes the `crew` package for distributed computing. The workflow itself does not need to be rewritten when parallelism is introduced; independent targets can run concurrently once a controller is configured. For nlmixr2 work, useful parallel regions include independent model variants, independent bootstrap branches, independent VPC simulations, and independent dose-scenario simulations.
+**targets** can distribute work across local workers or clusters. Current **targets** documentation emphasizes the **crew** package for distributed computing. The workflow itself does not need to be rewritten when parallelism is introduced; independent targets can run concurrently once a controller is configured. For **nlmixr2** work, useful parallel regions include independent model variants, independent bootstrap branches, independent VPC simulations, and independent dose-scenario simulations.
 
-The important design point is to avoid nested parallel overload. If `targets` is running several model fits at once, each fit should usually use a modest number of rxode2 threads. Likewise, if a single `runBootstrap()` call uses its own parallel workers (its `workers` argument), it may be better to keep that bootstrap as one target rather than also branching each bootstrap replicate across `targets`.
+The important design point is to avoid nested parallel overload. If **targets** is running several model fits at once, each fit should usually use a modest number of **rxode2** threads. Likewise, if a single `runBootstrap()` call uses its own parallel workers (its `workers` argument), it may be better to keep that bootstrap as one target rather than also branching each bootstrap replicate across **targets**.
 
 ```{r}
 #| label: parallel-options-example
@@ -544,7 +544,7 @@ kable(parallel_guidance)
 
 The most useful debugging functions are the ones that make the pipeline visible. `tar_manifest()` shows what will run. `tar_visnetwork()` draws the graph. `tar_outdated()` reports what needs to rerun. `tar_meta()` records runtime, warnings, errors, and hashes. `tar_read()` retrieves one target without loading everything. When debugging a failing target locally, `tar_make(callr_function = NULL)` keeps execution in the current R process, which can make interactive debugging easier.
 
-For nlmixr2 projects, it is worth adding a few habits:
+For **nlmixr2** projects, it is worth adding a few habits:
 
 1.  Put model definitions in functions, one model per function or one clear model factory per family.
 2.  Keep estimation controls explicit in the target command.
@@ -601,14 +601,14 @@ pipeline_skeleton <- c(
 cat(paste(pipeline_skeleton, collapse = "\n"))
 ```
 
-This skeleton is the right level for most nlmixr2 projects: it lets specialized packages do specialized work, while `targets` handles orchestration, invalidation, storage, and reproducible reruns.
+This skeleton is the right level for most **nlmixr2** projects: it lets specialized packages do specialized work, while **targets** handles orchestration, invalidation, storage, and reproducible reruns.
 
 ## Summary
 
-`targets` is a Make-like workflow system for R. Its basic unit is a target: a named command that returns an R object and can be skipped when it is up to date. That idea is especially valuable in nlmixr2/rxode2 projects because expensive model fits and simulations sit downstream of data and model code that change over time. `nlmixr2targets` adds target factories for nlmixr2 model estimation, especially `tar_nlmixr()` and `tar_nlmixr_multimodel()`. The rest of the workflow, including rxode2 simulation, diagnostic summaries, dose-scenario evaluation, and report rendering, should be written with ordinary `tar_target()` calls.
+**targets** is a Make-like workflow system for R. Its basic unit is a target: a named command that returns an R object and can be skipped when it is up to date. That idea is especially valuable in nlmixr2/rxode2 projects because expensive model fits and simulations sit downstream of data and model code that change over time. **nlmixr2targets** adds target factories for **nlmixr2** model estimation, especially `tar_nlmixr()` and `tar_nlmixr_multimodel()`. The rest of the workflow, including **rxode2** simulation, diagnostic summaries, dose-scenario evaluation, and report rendering, should be written with ordinary `tar_target()` calls.
 
 The best pipelines are boring in the best way: model functions are explicit, dependencies are visible, expensive computations are cached, and reports are downstream of the exact fitted models and simulations they describe.
 
 ## Further Reading
 
-The `targets` website and user manual provide the conceptual and operational background for pipeline construction, debugging, storage formats, branching, and distributed execution. The `nlmixr2targets` site documents the nlmixr2-specific target factories and includes examples for single-model and multi-model estimation workflows.
+The **targets** website and user manual provide the conceptual and operational background for pipeline construction, debugging, storage formats, branching, and distributed execution. The **nlmixr2targets** site documents the **nlmixr2**-specific target factories and includes examples for single-model and multi-model estimation workflows.

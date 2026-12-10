@@ -1,10 +1,10 @@
 # Troubleshooting and FAQ {#sec-faq-troubleshooting}
 
-This appendix is organised by symptom: an error message, a warning stored in the fit, a fit that will not converge, or a result that looks wrong. The messages quoted are the ones the CRAN releases of rxode2 and nlmixr2est print, so searching this page for the text of a message is a quick way in. Most entries are short and point to the chapter that treats the problem in full; @sec-convergence-diagnostics, @sec-specification-errors and @sec-datasets are the most relevant.
+This appendix is organised by symptom: an error message, a warning stored in the fit, a fit that will not converge, or a result that looks wrong. The messages quoted are the ones the CRAN releases of **rxode2** and **nlmixr2est** print, so searching this page for the text of a message is a quick way in. Most entries are short and point to the chapter that treats the problem in full; @sec-convergence-diagnostics, @sec-specification-errors and @sec-datasets are the most relevant.
 
 ## Where to Look First {#sec-debugging-workflow}
 
-A fit that finishes without an error can still be a poor one. nlmixr2 does not stop for most problems; it records them in the fit. Five properties show what happened:
+A fit that finishes without an error can still be a poor one. **nlmixr2** does not stop for most problems; it records them in the fit. Five properties show what happened:
 
 | Property | What it shows |
 |:---------------------|:-------------------------------------------------|
@@ -47,47 +47,47 @@ The optimiser reports a normal exit, yet the full covariance matrix could not be
 
 When a model fails outright, work from something that runs towards what does not:
 
-1.  **Check the data** as rxode2 reads it: `etTrans(data, model)` and the checks in @sec-data-validation.
+1.  **Check the data** as **rxode2** reads it: `etTrans(data, model)` and the checks in @sec-data-validation.
 2.  **Evaluate the model at its initial estimates** without estimating: `nlmixr2(model, data, est = "focei", control = foceiControl(maxOuterIterations = 0))`, and plot the predictions against the data (@sec-initial-estimates). Predictions that are nowhere near the observations point to wrong units, a dose in the wrong compartment, or poor initial estimates.
 3.  **Simplify**: remove covariates, use a diagonal omega, remove random effects that the data are unlikely to support, then add them back one at a time.
-4.  **Fit a known case**: if the model structure is standard, fit it to a dataset from nlmixr2data first, to separate a model problem from a data problem.
+4.  **Fit a known case**: if the model structure is standard, fit it to a dataset from **nlmixr2data** first, to separate a model problem from a data problem.
 
 ## Installation and Loading {#sec-install-issues}
 
-rxode2 translates every model into C and compiles it when the model is created, so **a working compiler is needed to use rxode2 and nlmixr2 at all**, not only to install them. Binary packages from CRAN install without a compiler, and `library(nlmixr2)` succeeds, but the first model then fails. @sec-installation gives the setup for each platform. Two functions check it:
+**rxode2** translates every model into C and compiles it when the model is created, so **a working compiler is needed to use rxode2 and nlmixr2 at all**, not only to install them. Binary packages from CRAN install without a compiler, and `library(nlmixr2)` succeeds, but the first model then fails. @sec-installation gives the setup for each platform. Two functions check it:
 
 ```{r}
 #| eval: false
-nlmixr2::nlmixr2CheckInstall()       # compiler, make, and whether the packages are current
-pkgbuild::has_build_tools(debug = TRUE)
+pkgbuild::has_build_tools(debug = TRUE)  # can R compile code?
+nlmixr2::nlmixr2CheckInstall()           # make, and whether the packages are current
 ```
 
-When a model fails to compile, rxode2 prints `Error building the model`, the compiler's error lines, and on Windows `this could be because your Rtools is not set up correctly`. `rxode2::rxLastCompile("stderr")` shows the complete compiler output, which is what to include in a request for help.
+When a model fails to compile, **rxode2** prints `Error building the model`, the compiler's error lines, and on Windows `this could be because your Rtools is not set up correctly`. `rxode2::rxLastCompile("stderr")` shows the complete compiler output, which is what to include in a request for help.
 
 ### Rtools on Windows {#sec-faq-rtools}
 
 Most installation problems on Windows come from Rtools. They manifest as weird DLL errors or segmentation faults when attempting to compile models. These are the usual ones, roughly in order of frequency:
 
-- **No Rtools, or R started before it was installed.** `Sys.which("make")` and `Sys.which("gcc")` return `""`. Install Rtools and restart R—in RStudio, restart the whole program, not just the R session, so that it picks up the new environment.
+- **No Rtools.** `pkgbuild::has_build_tools(debug = TRUE)` returns `FALSE` and every model fails to compile. Install the Rtools that matches R, in its default folder. R finds it there whenever it compiles, even in a session that was already running during the installation; in such a session `Sys.which("make")` (and so the `make` check of `nlmixr2CheckInstall()`) can still report nothing, so confirm with `has_build_tools()` and by compiling a model. A restart is needed only after changing environment variables such as `PATH` or `RTOOLS45_HOME`; in RStudio, restart the whole program, not just the R session.
 - **The wrong version.** Each Rtools serves a range of R versions: Rtools 4.0 for R 4.0–4.1, Rtools 4.2, 4.3 and 4.4 for the R version of the same number, and Rtools 4.5 for R 4.5 and later. An Rtools that is too old for the R version is not found, or compiles with headers and libraries that do not match R's, which can fail at compile time, at load time, or as a crash later. After installing a new R, check that the Rtools matches it; several versions can be installed side by side.
 - **Installed in a non-default folder.** R looks for Rtools 4.5 in `C:\rtools45`. If it is somewhere else, set the environment variable `RTOOLS45_HOME` to its folder (for example in `~/.Renviron`: `RTOOLS45_HOME=D:/tools/rtools45`); editing `PATH` by hand is not needed with current R and is a common source of the next problem.
-- **Another toolchain found first.** A `gcc` or `make` from another program—an older Rtools, MSYS2, Cygwin, Strawberry Perl, Anaconda or a MinGW install—that comes earlier on the `PATH` is used instead of Rtools, and compiles code that does not match R. `Sys.which("gcc")` should point into the Rtools folder (`C:\rtools45\x86_64-w64-mingw32.static.posix\bin\gcc.exe`); if it does not, remove the other entry from `PATH` or the old `PATH` setting from `~/.Renviron`.
+- **Another toolchain found first.** A `gcc` or `make` from another program—an older Rtools, MSYS2, Cygwin, Strawberry Perl, Anaconda or a MinGW install—that comes earlier on the `PATH` is used instead of Rtools, and compiles code that does not match R. If `Sys.which("gcc")` finds a compiler, it should be the one in the Rtools folder (`C:\rtools45\x86_64-w64-mingw32.static.posix\bin\gcc.exe`); if it is another one, remove that entry from `PATH`, or the old `PATH` setting from `~/.Renviron`, and restart R.
 - **R from conda.** R installed with conda uses conda's compilers, not Rtools, and mixing conda and CRAN builds of compiled packages is a frequent cause of crashes. Use either conda for everything or the CRAN installer and Rtools.
 - **Windows on ARM.** The ARM build of R and its Rtools are experimental, have no CRAN binary packages, and do not yet compile all Fortran code. The x64 build of R, which runs under emulation, is the safer choice.
 
 Problems that are not Rtools itself, but show up as compile or load failures on Windows:
 
-- **Antivirus or endpoint security software** that scans or quarantines newly created DLLs makes compilation fail intermittently, or the compiled model fail to load with an access-denied error. rxode2 compiles in its cache directory (`rxode2::rxTempDir()`); ask for that folder to be excluded from scanning, or move it to one that is, by setting the environment variable `rxTempDir` in `~/.Renviron`.
+- **Antivirus or endpoint security software** that scans or quarantines newly created DLLs makes compilation fail intermittently, or the compiled model fail to load with an access-denied error. **rxode2** compiles in its cache directory (`rxode2::rxTempDir()`); ask for that folder to be excluded from scanning, or move it to one that is, by setting the environment variable `rxTempDir` in `~/.Renviron`.
 - **Unusual paths.** A user folder or temporary directory with non-ASCII characters, or one synchronised by OneDrive, can break compilation. Setting `rxTempDir` (and `TMPDIR`, which sets R's `tempdir()`) to a plain local path such as `C:/Rtemp` avoids it.
-- **A locked package during an update.** Windows cannot replace a DLL that is in use, so updating rxode2 or nlmixr2est while they are loaded—in any open R session—fails partway, sometimes leaving a `00LOCK-rxode2` folder in the library that blocks later installs. Close every R session, start a fresh one without loading the packages, delete any `00LOCK-*` folder, and install again.
+- **A locked package during an update.** Windows cannot replace a DLL that is in use, so updating **rxode2** or **nlmixr2est** while they are loaded—in any open R session—fails partway, sometimes leaving a `00LOCK-rxode2` folder in the library that blocks later installs. Close every R session, start a fresh one without loading the packages, delete any `00LOCK-*` folder, and install again.
 
 ### Crashes and Version Mismatches {#sec-faq-crashes}
 
-A crash of R—a segfault on Linux or macOS, or "R Session Aborted" in RStudio—while loading nlmixr2 or fitting a model is almost always a mismatch between compiled code, not a problem with the model:
+A crash of R—a segfault on Linux or macOS, or "R Session Aborted" in RStudio—while loading **nlmixr2** or fitting a model is almost always a mismatch between compiled code, not a problem with the model:
 
-- **Packages built for another version of R.** A library carried over from an older R, or packages built with a different Rtools, can load and then crash. Rebuild everything compiled for the current R with `update.packages(checkBuilt = TRUE, ask = FALSE)`, or reinstall rxode2, lotri, rxode2ll, nlmixr2est and the other compiled packages.
-- **rxode2 and nlmixr2est out of step.** nlmixr2est is compiled against rxode2's C interface, so a new rxode2 with an older nlmixr2est (or the reverse) can crash. Update them together—`update.packages()`, or reinstall nlmixr2 with its dependencies—and when a development version of one is installed from GitHub or r-universe, install the development versions of the others too; the `DESCRIPTION` of each package says which version of the others it needs.
-- **Old code still loaded.** A package updated in a running session keeps its old compiled code until R restarts. Restart R after every update. rxode2 clears its cache of compiled models when it detects a new version (`detected new version of rxode2, cleaning cache`); `rxode2::rxClean()` unloads the models compiled in the current session.
+- **Packages built for another version of R.** A library carried over from an older R, or packages built with a different Rtools, can load and then crash. Rebuild everything compiled for the current R with `update.packages(checkBuilt = TRUE, ask = FALSE)`, or reinstall **rxode2**, **lotri**, **rxode2ll**, **nlmixr2est** and the other compiled packages.
+- **rxode2 and nlmixr2est out of step.** **nlmixr2est** is compiled against **rxode2**'s C interface, so a new **rxode2** with an older **nlmixr2est** (or the reverse) can crash. Update them together—`update.packages()`, or reinstall **nlmixr2** with its dependencies—and when a development version of one is installed from GitHub or r-universe, install the development versions of the others too; the `DESCRIPTION` of each package says which version of the others it needs.
+- **Old code still loaded.** A package updated in a running session keeps its old compiled code until R restarts. Restart R after every update. **rxode2** clears its cache of compiled models when it detects a new version (`detected new version of rxode2, cleaning cache`); `rxode2::rxClean()` unloads the models compiled in the current session.
 
 If a crash persists after a clean reinstall in a fresh session, reduce it to a minimal example and report it (@sec-more-help); crashes are treated as bugs.
 
@@ -139,7 +139,7 @@ The FOCEi family records warnings in `fit$warnings`. Some describe routine event
 
 ## Standard Errors and the Covariance Step {#sec-faq-covariance}
 
-nlmixr2 tries the sandwich estimator `"r,s"` first and falls back to `"r"` or `"s"` alone when one of the matrices is not positive definite, recording the reason in `fit$warnings`:
+**nlmixr2** tries the sandwich estimator `"r,s"` first and falls back to `"r"` or `"s"` alone when one of the matrices is not positive definite, recording the reason in `fit$warnings`:
 
 - `full R matrix non-positive definite; using s (full)`: the Hessian could not be used, so the standard errors come from the gradient cross-product only.
 - `R matrix non-positive definite but corrected by R = sqrtm(R%*%R)`: the Hessian was made positive definite. The standard errors are approximate.
@@ -198,9 +198,9 @@ Errors in dose times, units or sample times are the most common reason. If the p
 
 ## Frequently Asked Questions {#sec-faq}
 
-**What is the difference between rxode2 and nlmixr2?** rxode2 specifies and solves models: ODEs, event tables and simulation. nlmixr2 estimates their parameters from data with population methods, using rxode2 to solve the model. A model written for nlmixr2 can be simulated with rxode2 directly (@sec-ecosystem).
+**What is the difference between rxode2 and nlmixr2?** **rxode2** specifies and solves models: ODEs, event tables and simulation. **nlmixr2** estimates their parameters from data with population methods, using **rxode2** to solve the model. A model written for **nlmixr2** can be simulated with **rxode2** directly (@sec-ecosystem).
 
-**Can I use my NONMEM or Monolix models?** nonmem2rx and monolix2rx translate NONMEM control streams and Monolix projects to rxode2/nlmixr2 models, and can check the translation against the original software's predictions. babelmixr2 works the other way, running nlmixr2 models in NONMEM or Monolix (@sec-babelmixr2).
+**Can I use my NONMEM or Monolix models?** **nonmem2rx** and **monolix2rx** translate NONMEM control streams and Monolix projects to rxode2/nlmixr2 models, and can check the translation against the original software's predictions. **babelmixr2** works the other way, running **nlmixr2** models in NONMEM or Monolix (@sec-babelmixr2).
 
 **Which estimation method should I use?** FOCEi is the default for continuous data and gives standard errors and an OFV directly. SAEM is more robust for complex models, such as ODE models with many random effects, and is often a good way to get estimates to start FOCEi from. FOCE differs from FOCEi in leaving out the interaction between the random effects and the residual error, which matters when the error model is proportional. @sec-estimation-methods compares the methods.
 
@@ -214,15 +214,15 @@ Errors in dose times, units or sample times are the most common reason. If the p
 
 ## Getting Help {#sec-more-help}
 
-Before asking, reduce the problem to a **minimal reproducible example**: the smallest model and dataset that show it, preferably one of the nlmixr2data datasets, so that others can run it. `reprex::reprex()` runs the code in a clean session and formats the result for posting. Include the exact error message or the contents of `fit$warnings`, what you expected to happen, and `sessionInfo()`.
+Before asking, reduce the problem to a **minimal reproducible example**: the smallest model and dataset that show it, preferably one of the **nlmixr2data** datasets, so that others can run it. `reprex::reprex()` runs the code in a clean session and formats the result for posting. Include the exact error message or the contents of `fit$warnings`, what you expected to happen, and `sessionInfo()`.
 
-- **Questions** about how to do something: the GitHub discussions of [nlmixr2](https://github.com/nlmixr2/nlmixr2/discussions) or [rxode2](https://github.com/nlmixr2/rxode2/discussions).
-- **Bugs**: the issue tracker of the package concerned—rxode2 for model parsing and simulation, nlmixr2est for estimation and fit output, nlmixr2plot for plots, and so on (@sec-ecosystem-architecture).
-- **Documentation**: <https://nlmixr2.org> and the pkgdown sites of each package, which include their help pages and articles.
+- **Questions** about how to do something: the GitHub discussions of [**nlmixr2**](https://github.com/nlmixr2/nlmixr2/discussions) or [**rxode2**](https://github.com/nlmixr2/rxode2/discussions).
+- **Bugs**: the issue tracker of the package concerned—**rxode2** for model parsing and simulation, **nlmixr2est** for estimation and fit output, **nlmixr2plot** for plots, and so on (@sec-ecosystem-architecture).
+- **Documentation**: <https://nlmixr2.org> and the **pkgdown** sites of each package, which include their help pages and articles.
 
 ## Summary {#sec-troubleshooting-summary}
 
-- **rxode2 compiles every model**, so a working compiler—on Windows, the Rtools that matches the R version, found before any other toolchain—is needed to use it, not only to install it. Crashes are almost always mismatched compiled code: rebuild with `update.packages(checkBuilt = TRUE)`, keep rxode2 and nlmixr2est in step, and restart R after updating.
+- **rxode2 compiles every model**, so a working compiler—on Windows, the Rtools that matches the R version, found before any other toolchain—is needed to use it, not only to install it. Crashes are almost always mismatched compiled code: rebuild with `update.packages(checkBuilt = TRUE)`, keep **rxode2** and **nlmixr2est** in step, and restart R after updating.
 - **Read the fit, not just the absence of an error**: `fit$warnings`, `fit$message`, `fit$covMethod`, the %RSE and shrinkage in `fit$parFixedDf`, and `fit$conditionNumberCov`.
 - **Errors before estimation** are usually a name used in the model that is not in the data, an `ini()` parameter not used in the model, or an initial estimate that is not finite or not within its bounds.
 - **Silent data problems** show as warnings in the fit—doses to a compartment that does not exist—or as wrong predictions at times shared by a dose and an observation; check the data with `etTrans()`.
