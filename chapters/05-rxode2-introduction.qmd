@@ -4,21 +4,21 @@
 
 **rxode2** is a high-performance ordinary differential equation (ODE) solver designed specifically for pharmacometric simulations. It is the computational engine powering both standalone simulations and **nlmixr2** parameter estimation.
 
-**rxode2** models are specified using an intuitive R-like syntax, then automatically translated to C, compiled to machine code, and loaded into the running R session. This compilation step — invisible to the user — is what gives **rxode2** its speed. It supports fast ODE solving for large populations, built-in between-subject and between-occasion variability, native parallelization across CPU cores, and flexible event handling for complex dosing regimens. The result is a tool that can simulate thousands of virtual subjects in the time a pure-R solver would spend on a handful.
+**rxode2** models are specified using an intuitive R-like syntax, then automatically translated to C, compiled to machine code, and loaded into the running R session. This compilation step — invisible to the user — is what gives **rxode2** its speed. It supports fast ODE solving for large populations, built-in between-subject and between-occasion variability, native parallelization across CPU cores, and flexible event handling for complex dosing regimens. Compiling the model calculations reduces repeated interpretation overhead during population simulations.
 
 ## The Need for Pharmacometric Simulation Tools
 
-Pharmacometric simulation has become a cornerstone of quantitative drug development. Simulations allow drug developers to assess the effects of loading versus maintenance doses on steady-state concentrations, evaluate how dosing holidays affect pharmacodynamic response, characterize variation in drug exposure and response across patient populations, and explore dose-adjustment rules before committing to expensive clinical trials.
+Pharmacometric simulation has become a cornerstone of quantitative drug development. For stable linear PK, a loading dose affects initial exposure and how quickly concentrations approach the target, while the repeated maintenance regimen determines the long-run steady-state concentration pattern. Simulations allow drug developers to explore both, evaluate how dosing holidays affect pharmacodynamic response, characterize variation in drug exposure and response across patient populations, and explore dose-adjustment rules before committing to expensive clinical trials.
 
 In practice, simulation is rarely a one-shot exercise. It is an iterative, collaborative process between the pharmacometrician and the investigators who consume the results. Simulations are rarely as simple as they first appear — different scenarios must be explored, assumptions considered and reconsidered, and results visualized in various ways [@Wang2016].
 
-R provides an excellent foundation for addressing this problem. Its rich ecosystem of visualization packages (**ggplot2**, **lattice**), statistical tools, and interactive web application capabilities (**shiny**) make it an ideal platform for pharmacometric simulation. What was historically missing was an efficient mechanism for specifying and solving ODE-based PK/PD models within R itself. The general-purpose **deSolve** package provides many ODE solvers, but using it for pharmacometric work requires extensive custom code to handle complex dosing regimens and sampling schedules, and solving in pure R is slow enough that large population simulations are impractical without rewriting the model in C or Fortran. **RxODE** (now **rxode2**) was created to fill this gap, and today is part of a thriving ecosystem that includes **mrgsolve** and many other excellent simulation tools.
+R provides an excellent foundation for addressing this problem. Its rich ecosystem of visualization packages (**ggplot2**, **lattice**), statistical tools, and interactive web application capabilities (**shiny**) make it an ideal platform for pharmacometric simulation. The general-purpose **deSolve** package already provided numerical solvers implemented in C and Fortran, with model derivatives supplied as R functions or compiled code. It also supports events and forcing functions. Calling an R derivative function repeatedly can add overhead, and pharmacometric population simulations require additional setup for dosing schedules and variability. **RxODE** (now **rxode2**) simplified this workflow by automatically compiling model calculations and providing pharmacometric event handling. Today it is part of a thriving ecosystem that includes **mrgsolve** and many other excellent simulation tools.
 
 ## rxode2 and Its Predecessors
 
 The original **RxODE** package was developed by Wenping Wang, Melissa Hallow, and David James, and first described in @Wang2016. Their motivation was practical — pharmacometricians needed to iterate rapidly on simulation scenarios within the R environment, without the overhead of custom C programming or round-trips to external simulation software.
 
-**RxODE** addressed the problem by automatically translating the user's model specification into C, compiling it, and loading the resulting shared library into the running R session, all seamlessly behind the scenes. The performance gains were substantial. For a four-ODE model, **RxODE** ran 8–10 times faster than **deSolve** in pure-R mode; for a seven-ODE model, the advantage exceeded 100-fold [@Wang2016]. Critically, this performance was achieved without requiring the user to write a single line of C.
+**RxODE** addressed the problem by automatically translating the user's model specification into C, compiling it, and loading the resulting shared library into the running R session, all seamlessly behind the scenes. In the benchmarks reported by @Wang2016, **RxODE** ran 8–10 times faster for a four-ODE model and about 100 times faster for a seven-ODE model than **deSolve** with model derivatives written in R. These results describe the particular models and configurations benchmarked in that study. Actual runtime depends on the model, solver, tolerances, output schedule, and hardware. This performance was achieved without requiring the user to write C.
 
 **rxode2** is a modernized fork of **RxODE**, maintained and extended by largely the same core team. The fundamental architecture — parse, compile to C, load, cache — is unchanged, but **rxode2** adds a substantially richer modelling language, the same `ini({})`/`model({})` function syntax used by **nlmixr2** (so a single model definition can be used for both simulation and estimation), model "piping" to modify models programmatically, symbolic Jacobians and sensitivity equations, analytical solutions for linear compartment models, and tight two-way integration with **nlmixr2** for parameter estimation.
 
@@ -37,17 +37,31 @@ Modern **rxode2** is not a single monolithic package but a coordinated family of
 
 In normal use, you interact only with the top-level **rxode2** package. You may encounter these package names in `sessionInfo()` output or error tracebacks, so it is helpful to know what each one does. (Older versions of **rxode2** were also split into **rxode2parse**, **rxode2random**, and **rxode2et**; these were merged back into **rxode2** in version 3.0.0.)
 
-The **lotri** package is worth knowing about directly, because you use its syntax whenever you specify covariance matrices for population simulation. The lower-triangular notation is considerably more readable than constructing a full matrix by hand, especially for models with many random effects. In the example below, `eta.CL` and `eta.V` have variances of 0.09 and 0.25 and a covariance of 0.05; each line gives the lower-triangular row of the matrix, ending with the variance:
+The **lotri** package is worth knowing about directly, because you use its syntax whenever you specify covariance matrices for population simulation. The lower-triangular notation is considerably more readable than constructing a full matrix by hand, especially for models with many random effects. In the example below, `eta.CL` and `eta.V` have variances of 0.09 and 0.25 and a covariance of 0.05. Each line gives the lower-triangular row of the matrix, ending with the variance. The model applies these random effects to clearance and volume and simulates repeated IV bolus dosing in 1,000 subjects.
 
 ```{r}
-#| eval: false
+library(rxode2)
+library(lotri)
+
+mod_pop <- rxode2({
+  CL = 10 * exp(eta.CL)
+  V = 80 * exp(eta.V)
+  d/dt(central) = -(CL / V) * central
+  cp = central / V
+})
+
 omega <- lotri({
   eta.CL ~ 0.09
   eta.V  ~ c(0.05, 0.25)
 })
 # Equivalently: lotri(eta.CL + eta.V ~ c(0.09, 0.05, 0.25))
 
-sim <- rxSolve(mod, ev, omega = omega, nSub = 1000)
+ev_pop <- et(amt = 100, ii = 24, addl = 6) |>
+  et(seq(0, 168, by = 1))
+
+set.seed(42)
+sim_pop <- rxSolve(mod_pop, ev_pop, omega = omega, nSub = 1000)
+head(as.data.frame(sim_pop))
 ```
 
 The **lotri** syntax is used throughout this book wherever variability is specified in population simulations.
@@ -120,19 +134,21 @@ This will generate **ggplot2** plots over time of `central` (the amount in the c
 
 ## rxode2 vs Other Tools
 
-Several other R packages solve ODEs for pharmacometric applications. The table below summarizes how **rxode2** compares to the most commonly used alternatives.
+Several other R packages solve ODEs for pharmacometric applications. The table below compares model interfaces and capabilities. Relative runtime depends on the simulation workload, solver settings, parallel configuration, and hardware.
 
 | Feature | **rxode2** | **mrgsolve** | **PKPDsim** | **deSolve** |
 |---|---|---|---|---|
-| Speed | Very fast | Very fast | Fast | Moderate |
-| Syntax | R-like DSL | C++ code in NONMEM-like blocks | C-like ODE code strings | R functions |
-| Compilation | Automatic | Automatic | Automatic | None (optional compiled code) |
+| Model calculations | Compiled C | Compiled C++ | Compiled C++ | R callbacks or compiled C/Fortran |
+| Syntax | R-like DSL | C++ code in NONMEM-like blocks | C-like ODE code strings | R functions or C/Fortran |
+| Model compilation | Automatic | Automatic | Automatic | User-managed for compiled models |
 | Parallelization | Built-in (threads and processes) | Via **mrgsim.parallel** extension | Manual | Manual |
 | Symbolic Jacobians and sensitivities | Yes | No | No | No |
-| **nlmixr2** integration | Native | Dataset conversion via **babelmixr2** | None | None |
+| **nlmixr2** integration | Native | Dataset conversion via **babelmixr2** | Model translation via `pkpdsim_to_nlmixr()` | None |
 | Learning curve | Gentle | Moderate | Gentle | Gentle |
 
-**mrgsolve** is a strong alternative, particularly for users comfortable with C++. The two packages share many capabilities: NONMEM-style datasets, LSODA-family solvers, analytical one- to three-compartment models, between-subject and residual variability, and adaptive dosing from inside the model. **babelmixr2** can convert an **nlmixr2** dataset into **mrgsolve** format (`bblDatToMrgsolve()`), which helps when cross-checking a simulation in both tools, although the model itself must be written separately for each. The **rxode2** website includes a detailed, regularly updated [feature comparison of the two packages](https://nlmixr2.github.io/rxode2/articles/rxode2-mrgsolve-comparison.html). **deSolve** remains useful for exploratory work or very simple models where compilation overhead is not justified. For most pharmacometric simulation work, however, **rxode2** offers the best combination of speed, expressiveness, and integration with the broader **nlmixr2** ecosystem.
+**PKPDsim** provides model translation to **nlmixr2** through `pkpdsim_to_nlmixr()`, which generates a function with `ini({})` and `model({})` blocks for estimation. [PKPDsim translation documentation](https://insightrx.github.io/PKPDsim/articles/estimation-nlmixr.html)
+
+**mrgsolve** is a strong alternative, particularly for users comfortable with C++. The two packages share many capabilities, including NONMEM-style datasets, LSODA-family solvers, analytical one- to three-compartment models, between-subject and residual variability, and adaptive dosing from inside the model. **babelmixr2** can convert an **nlmixr2** dataset into **mrgsolve** format (`bblDatToMrgsolve()`), which helps when cross-checking a simulation in both tools, although the model itself must be written separately for each. The **rxode2** website includes a detailed, regularly updated [feature comparison of the two packages](https://nlmixr2.github.io/rxode2/articles/rxode2-mrgsolve-comparison.html). **deSolve** supports complex systems as well as exploratory models, with a choice of R or compiled model functions. **rxode2** combines automatic model compilation, pharmacometric event handling, and integration with the broader **nlmixr2** ecosystem.
 
 ## Next Steps
 
