@@ -313,7 +313,7 @@ In practice FOCE is rarely preferred over FOCEI for pharmacometric models, becau
 
 ## Laplace and Adaptive Gaussian Quadrature {#sec-laplace-agq}
 
-Laplace and AGQ (Adaptive Gaussian Quadrature) evaluate the marginal likelihood by integrating over each individual's random effects around their conditional mode. They share the same underlying algorithm; the only difference is the number of quadrature points used to evaluate each individual's likelihood contribution.
+Laplace and AGQ (Adaptive Gaussian Quadrature) evaluate the marginal likelihood by integrating over each individual's random effects around their conditional mode. They share the same underlying algorithm; the only difference is the number of quadrature points used to evaluate each individual's likelihood contribution [@Pinheiro1995].
 
 ### Laplace
 
@@ -418,11 +418,11 @@ fit_agq3 <- nlmixr(fit_saem, est = "agq",
 
 ## Importance-Sampling EM: `imp`, `impmap` and `qrpem` {#sec-imp}
 
-These are Monte Carlo EM methods in the style of NONMEM's `METHOD=IMP`. At each iteration they draw `isample` (default 300) importance samples of each subject's ETAs from a proposal centred on the subject's conditional distribution, use the weighted samples to update the population parameters, and repeat for up to `nIter` (default 100) iterations.
+These are Monte Carlo EM methods in the style of NONMEM's `METHOD=IMP` [@bauer_nonmem_2019]. At each iteration they draw `isample` (default 300) importance samples of each subject's ETAs from a proposal centred on the subject's conditional distribution, use the weighted samples to update the population parameters, and repeat for up to `nIter` (default 100) iterations.
 
 - `est = "impmap"` re-centres the proposal at each subject's MAP estimate every iteration (`mapIter = 1`), the analogue of NONMEM's `IMPMAP`.
 - `est = "imp"` centres it at the running conditional mean instead (NONMEM `IMP`).
-- `est = "qrpem"` uses quasi-random (Sobol) samples, as in Phoenix NLME's QRPEM, with a sampling-importance-resampling update for the parameters that are not mu-referenced.
+- `est = "qrpem"` uses quasi-random (Sobol) samples, as in Phoenix NLME's QRPEM [@Leary2012], with a sampling-importance-resampling update for the parameters that are not mu-referenced.
 
 Because the samples approximate the exact marginal likelihood, these methods do not rely on the FOCEI linearisation, which matters most for sparse data and strongly nonlinear models. They report a FOCEI objective function at the final estimates and an importance-sampling covariance (`covMethod = "imp"`). On theophylline they took 10–15 seconds, against about 2 for FOCEI, and matched the FOCEI estimates.
 
@@ -433,7 +433,7 @@ fit_imp <- nlmixr(my_model, data, est = "impmap",
 
 ## FO and FOi: First-Order Methods {#sec-fo-methods}
 
-FO (First-Order) and FOi (First-Order with interaction) use a simpler likelihood approximation than FOCEI: the Taylor expansion is taken around the population typical values rather than each individual's conditional mode. This is faster but materially less accurate when between-subject variability is substantial. These methods should not be used for final estimates or published results. They are occasionally useful for a very quick exploratory check or when debugging a model specification, where speed matters more than accuracy.
+FO (First-Order) and FOi (First-Order with interaction) [@BealSheiner1982] use a simpler likelihood approximation than FOCEI: the Taylor expansion is taken around the population typical values rather than each individual's conditional mode. This is faster but materially less accurate when between-subject variability is substantial. These methods should not be used for final estimates or published results. They are occasionally useful for a very quick exploratory check or when debugging a model specification, where speed matters more than accuracy.
 
 ``` r
 fit_fo  <- nlmixr(my_model, data, est = "fo")
@@ -467,7 +467,7 @@ fit_foi <- nlmixr(my_model, data, est = "foi",
 
 ## nlme {#sec-nlme}
 
-`est = "nlme"` interfaces with the **nlme** package's penalised nonlinear least squares algorithm. It is fast and works (somewhat) well for models with diagonal omega (no correlated random effects), but cannot handle block omega structures or complex variance specifications. It is a reasonable choice for simple exploratory models but is not useful for anything intended for publication or regulatory use.
+`est = "nlme"` interfaces with the **nlme** package's penalised nonlinear least squares algorithm [@Lindstrom1990; @Pinheiro2000]. It is fast and works (somewhat) well for models with diagonal omega (no correlated random effects), but cannot handle block omega structures or complex variance specifications. It is a reasonable choice for simple exploratory models but is not useful for anything intended for publication or regulatory use.
 
 ``` r
 fit_nlme <- nlmixr(my_model, data, est = "nlme")
@@ -628,8 +628,8 @@ The prefixes and suffixes combine (for example `"mfoceif"` or `"ifagq"`). On the
 
 The nonparametric methods drop the assumption that the random effects are normally distributed and estimate their distribution as a set of support points, each with a probability.
 
-- `est = "npag"` is a nonparametric adaptive grid in the style of Pmetrics' NPAG.
-- `est = "npb"` is a nonparametric Bayesian method using a stick-breaking (Dirichlet process) prior.
+- `est = "npag"` is a nonparametric adaptive grid in the style of Pmetrics' NPAG [@Neely2012; @Tatarinova2013].
+- `est = "npb"` is a nonparametric Bayesian method using a stick-breaking (Dirichlet process) prior [@Tatarinova2013].
 - The `m` and `i` prefixes (`"mnpag"`, `"inpag"`, `"mnpb"`, `"inpb"`) apply the regression variants described above.
 
 They are useful when the parameter distribution may be multimodal, for example a polymorphic metabolic pathway. Their −2LL uses a different constant from FOCEI and SAEM, so compare it only between nonparametric fits. A flexible support distribution can also absorb variability that a parametric model would attribute to residual error, so the additive part of a combined error model may come out smaller. `npb` is slow: it took nearly seven minutes on theophylline.
@@ -638,7 +638,7 @@ They are useful when the parameter distribution may be multimodal, for example a
 
 - `est = "emvi"` fits the model by variational inference: each subject's ETA distribution is approximated by a Gaussian, and the evidence lower bound (ELBO) is maximised by stochastic gradient ascent, with the population parameters updated by an M-step.
 - `est = "fbvi"` ("full-Bayes VI") extends the variational distribution to the population parameters as well, under flat priors.
-- `est = "vae"` is a variational autoencoder following Rohleff et al. (2025). A neural-network encoder learns each subject's posterior ETA distribution while the **rxode2** model reconstructs the observations, and the method can select covariates at the same time.
+- `est = "vae"` is a variational autoencoder following @Rohleff2025. A neural-network encoder learns each subject's posterior ETA distribution while the **rxode2** model reconstructs the observations, and the method can select covariates at the same time.
 
 These are fast, but on theophylline they underestimated the variability in Ka (ω² of 0.23–0.27 against 0.39 for FOCEI). Treat them as experimental, and confirm important results with SAEM or FOCEI.
 
@@ -703,7 +703,7 @@ one.cmt <- function() {
 
 ### `est = "saemix"`
 
-**saemix** is an independent implementation of SAEM. It is useful mainly as a second opinion on an **nlmixr2** SAEM or FOCEI fit. The model must have random effects and a single endpoint, and residual error and omega parameters cannot be fixed.
+**saemix** is an independent implementation of SAEM [@Comets2017]. It is useful mainly as a second opinion on an **nlmixr2** SAEM or FOCEI fit. The model must have random effects and a single endpoint, and residual error and omega parameters cannot be fixed.
 
 ``` r
 fit_saemix <- nlmixr(one.cmt, theo_sd, est = "saemix",
@@ -715,7 +715,7 @@ On theophylline it took about half a minute and gave estimates within 0.01 of FO
 
 ### `est = "nlmer"`
 
-`nlmer` fits the model with `lme4::nlmer()`, which uses a Laplace approximation and penalised least squares. **babelmixr2** supplies the model predictions and their gradients from **rxode2**. It needs random effects, a single endpoint and a normal residual error with estimated (not fixed) parameters. Leave the population parameters unbounded in `ini()`: with a bound on any of them, such as `tcl <- log(c(0, 2.7, 100))`, the fit stops with the **lme4** error "Downdated VtV is not positive definite".
+`nlmer` fits the model with `lme4::nlmer()` [@Bates2015], which uses a Laplace approximation and penalised least squares. **babelmixr2** supplies the model predictions and their gradients from **rxode2**. It needs random effects, a single endpoint and a normal residual error with estimated (not fixed) parameters. Leave the population parameters unbounded in `ini()`: with a bound on any of them, such as `tcl <- log(c(0, 2.7, 100))`, the fit stops with the **lme4** error "Downdated VtV is not positive definite".
 
 ``` r
 fit_nlmer <- nlmixr(one.cmt, theo_sd, est = "nlmer",
@@ -726,7 +726,7 @@ It is fast — under two seconds on theophylline — and gave tka 0.448, tcl 1.0
 
 ### `est = "fmeMcmc"`
 
-`fmeMcmc` runs `FME::modMCMC()`, an adaptive Metropolis sampler, on the population parameters. Like the other direct optimizers, it refuses a model with random effects ("can only have population estimates … try 'focei'"). Priors set in `ini()` are used; `fmeMcmcControl(prior = )` can supply a prior function instead, returning −2 log(prior probability). The reported estimates are the best parameter values the chain visited (`bestpar`). With `covMethod = "mcmc"` (the default) the covariance matrix is the sample covariance of the chain; `covMethod = "r"` uses the Hessian instead. The chain is stored on the natural parameter scale with the parameter names as columns, and `coda::as.mcmc(fit_mcmc)` converts it for the **coda** summaries and diagnostics.
+`fmeMcmc` runs `FME::modMCMC()` [@Soetaert2010FME], an adaptive Metropolis sampler, on the population parameters. Like the other direct optimizers, it refuses a model with random effects ("can only have population estimates … try 'focei'"). Priors set in `ini()` are used; `fmeMcmcControl(prior = )` can supply a prior function instead, returning −2 log(prior probability). The reported estimates are the best parameter values the chain visited (`bestpar`). With `covMethod = "mcmc"` (the default) the covariance matrix is the sample covariance of the chain; `covMethod = "r"` uses the Hessian instead. The chain is stored on the natural parameter scale with the parameter names as columns, and `coda::as.mcmc(fit_mcmc)` converts it for the **coda** summaries and diagnostics.
 
 ``` r
 one.cmt.pop <- function() {
