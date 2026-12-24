@@ -884,33 +884,80 @@ print(issues)
 
 ### Catching Errors Gracefully
 
-When running many simulations (e.g., across a grid of parameters), a single failure will abort the whole job unless you wrap each call in `tryCatch()`:
+To run many simulations, for example across a grid of parameters, put all the parameter sets in one data frame and solve them in a single `rxSolve()` call. Do not call `rxSolve()` in a loop. **rxode2** is fastest when it solves everything at once, because the setup is done only once and the solving is done in parallel in compiled code.
+
+A single call also handles failures well. A parameter set that cannot be solved does not stop the others: its results are `NA`, and `rxSolve()` warns that "some ID(s) could not solve the ODEs correctly". As an example, the solution of this model goes to infinity at time $1/k$, so with $k$ above 0.5 it cannot be solved up to time 2:
+
+```{r}
+#| warning: false
+#| message: false
+#| results: hide
+mod_growth <- rxode2({
+  d/dt(y) = k * y^2
+  y(0) = 1
+})
+
+# One row per simulation
+grid <- data.frame(k = c(-1, 0.1, 0.4, 1, 5))
+
+sim <- rxSolve(mod_growth, et(seq(0, 2, by = 0.1)), params = grid,
+               returnType = "data.frame")
+```
+
+`sim.id` is the row number of the parameter set, which shows which ones failed:
+
+```{r}
+grid$solved <- as.vector(tapply(is.finite(sim$y), sim$sim.id, all))
+grid
+```
+
+The time saved is large. Here the one-compartment model is solved for 1000 combinations of clearance and volume, in a loop and in one call:
+
+```{r}
+#| results: hide
+mod_grid <- rxode2({
+  d/dt(central) = -CL / V * central
+  cp = central / V
+})
+```
+
+```{r}
+ev_grid <- et(amt = 100) |> et(0:24)
+grid_1000 <- expand.grid(CL = seq(1, 40, length.out = 40),
+                         V  = seq(20, 200, length.out = 25))
+
+time_loop <- system.time(
+  sim_loop <- lapply(seq_len(nrow(grid_1000)), function(i) {
+    rxSolve(mod_grid, ev_grid, params = unlist(grid_1000[i, ]),
+            returnType = "data.frame")
+  })
+)[["elapsed"]]
+
+time_once <- system.time(
+  sim_once <- rxSolve(mod_grid, ev_grid, params = grid_1000,
+                      returnType = "data.frame")
+)[["elapsed"]]
+
+all.equal(do.call(rbind, sim_loop)$cp, sim_once$cp)
+
+knitr::kable(data.frame(Approach = c("Loop with 1000 `rxSolve()` calls",
+                                     "One `rxSolve()` call"),
+                        Seconds = c(time_loop, time_once)), digits = 3)
+```
+
+The times depend on the computer, but the results are the same and the single call is much faster.
+
+`tryCatch()` is still useful around that one call in a script that must keep running. It catches the problems that affect the whole simulation: a missing parameter, a mistake in the event table, or no parameter set that can be solved.
 
 ```{r}
 #| eval: false
-safe_simulate <- function(mod, ev, params, omega = NULL, n_sub = 1) {
-  msgs <- character(0)
-  tryCatch({
-    # Record warnings without stopping (or re-running) the simulation
-    sim <- withCallingHandlers(
-      rxSolve(mod, ev, params = params, omega = omega, nSub = n_sub),
-      warning = function(w) {
-        msgs <<- c(msgs, conditionMessage(w))
-        invokeRestart("muffleWarning")
-      })
-    list(success = TRUE,  data = sim,  message = msgs)
-  }, error = function(e) {
-    list(success = FALSE, data = NULL, message = c(msgs, conditionMessage(e)))
-  })
-}
-
-result <- safe_simulate(mod, ev, params, omega, 1000)
-
-if (result$success) {
-  sim <- result$data
-} else {
-  cat("Simulation failed:", result$message, "\n")
-}
+sim <- tryCatch(
+  rxSolve(mod, ev, params = grid),
+  error = function(e) {
+    message("Simulation failed: ", conditionMessage(e))
+    NULL
+  }
+)
 ```
 
 ### Solver Warnings and Step-by-Step Debugging
@@ -952,32 +999,27 @@ debug_model <- function(mod, ev_dose, params) {
 
 ### Numerical Stability Testing
 
-Before deploying a model, sweep it over a wide range of plausible parameter values to confirm it stays stable at the extremes:
+Before deploying a model, sweep it over a wide range of plausible parameter values to confirm it stays stable at the extremes. Again, solve the whole grid in one call:
 
 ```{r}
-#| eval: false
-test_stability <- function(mod, ev) {
-  grid <- expand.grid(
-    CL = c(0.1, 1, 10, 100, 1000),
-    V  = c(1, 10, 80, 500, 2000)
-  )
-
-  grid$stable <- vapply(seq_len(nrow(grid)), function(i) {
-    tryCatch({
-      sim <- rxSolve(mod, ev, params = c(CL = grid$CL[i], V = grid$V[i]))
-      all(is.finite(sim$cp)) && all(sim$cp >= 0)
-    }, error = function(e) FALSE)
-  }, logical(1))
-
+test_stability <- function(mod, ev, grid) {
+  sim <- rxSolve(mod, ev, params = grid, returnType = "data.frame")
+  ok  <- is.finite(sim$cp) & sim$cp >= 0
+  grid$stable <- as.vector(tapply(ok, sim$sim.id, all))
   grid
 }
 
-ev_test <- et(amt = 100) |> et(seq(0, 24, by = 1))
-stability <- test_stability(mod, ev_test)
+stability <- test_stability(
+  mod_grid, et(amt = 100) |> et(seq(0, 24, by = 1)),
+  expand.grid(CL = c(0.1, 1, 10, 100, 1000),
+              V  = c(1, 10, 80, 500, 2000))
+)
 
 # Inspect failures
 stability[!stability$stable, ]
 ```
+
+The combinations listed have very fast elimination, with a half-life of about half an hour or less. Once almost all the drug is gone, the numerical error can make the concentration slightly negative; see the section on negative concentrations below.
 
 ### Validating Against Analytical Solutions
 
@@ -1404,6 +1446,7 @@ sim <- rxSolve(mod, ev, maxsteps = 500000, atol = 1e-10)
 3.  **Stiff system with a non-stiff method**: Use `liblsoda` (the default), `ros4` or `cvode`
 4.  **Single-threaded**: Check `getRxThreads()`; R-based user functions and the `lsoda` method force one thread
 5.  **Recompiling every time**: The model is rebuilt on each call (for example, `rxode2()` inside a loop); build it once and reuse it
+6.  **Many small `rxSolve()` calls**: Solve all parameter sets or subjects in one call (@sec-debugging)
 
 ```{r}
 #| eval: false
@@ -1411,9 +1454,9 @@ sim <- rxSolve(mod, ev, maxsteps = 500000, atol = 1e-10)
 ev <- et(amt = 100) |>
       et(seq(0, 24, by = 1))  # Not by = 0.01
 
-# Solution 2: Compile once, solve many times
+# Solution 2: Compile once, and solve all parameter sets in one call
 mod <- rxode2({ ke = CL / V; d/dt(central) = -ke * central; cp = central / V })
-for (p in params_list) sim <- rxSolve(mod, ev, params = p)
+sim <- rxSolve(mod, ev, params = params_df)   # one row per parameter set
 ```
 
 ### Problem: Different results each run
