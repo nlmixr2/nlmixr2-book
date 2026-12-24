@@ -540,6 +540,7 @@ Implicit solvers for stiff systems use the Jacobian matrix of the ODEs. (The Jac
 You rarely need to write it yourself, because **rxode2** can calculate it for you. When you solve with one of the implicit methods for stiff systems, such as `ros4`, `ros43`, `ros54p` or `sdirk43`, or with a combination that switches to one, such as `"t54+ros43"`, **rxode2** derives the Jacobian symbolically from the `d/dt()` equations and uses it in the solution:
 
 ```{r}
+#| results: hide
 mod_auto <- rxode2({
   k1 = 0.01
   k2 = 0.0001
@@ -550,7 +551,9 @@ mod_auto <- rxode2({
 
 # No Jacobian in the model: ros4 derives it automatically
 sim_auto <- rxSolve(mod_auto, et(amt = 100) |> et(0:24), method = "ros4")
+```
 
+```{r}
 # The Jacobian elements in the model that was solved
 rxModelVars(sim_auto)$dfdy
 ```
@@ -1235,11 +1238,39 @@ For standard linear pharmacokinetic models — one, two, or three compartments w
 
 Alternative names are accepted for each parameter (names are not case-sensitive): `V`, `Vc` or `V1` for central volume; `Vp`, `Vt`, or `V2` for first peripheral volume; `Vp2`, `Vt2`, or `V3` for second peripheral volume; `Q`, `Q1`, `CLD` or `CL2` for the first intercompartmental clearance, and `Q2` or `CLD2` for the second. The full list of accepted names is in the **rxode2** documentation on model types. When `ka` is present, an implicit depot compartment is created and the dose is absorbed first-order into the central compartment — no `d/dt(depot)` line is needed. The implicit compartments are called `depot` and `central` and can be used in event tables and in statements such as `alag(depot)`.
 
-::: callout-warning
-## Unrecognized names are silently ignored
+#### Check What Was Inferred
 
-`linCmt()` does not warn about names it does not recognize. For example, `k01` is *not* read as an absorption rate constant: a model with `CL`, `V` and `k01` is silently solved as a one-compartment IV bolus. Always check a new `linCmt()` model, for example by comparing it once with the equivalent ODE model.
-:::
+To see how `linCmt()` read a model, write it as a model function and give it to `rxode2()`. Printing the result lists what was inferred:
+
+```{r}
+#| results: hide
+#| message: false
+oral_1cmt <- function() {
+  ini({
+    tcl <- log(5)
+    tv  <- log(50)
+    tka <- log(1.5)
+    eta.cl ~ 0.1
+    add.sd <- 0.5
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V  <- exp(tv)
+    ka <- exp(tka)
+    cp <- linCmt()
+    cp ~ add(add.sd)
+  })
+}
+
+oral_ui <- rxode2(oral_1cmt)
+```
+
+```{r}
+#| message: false
+oral_ui
+```
+
+The first line gives the number of compartments, and the `States` table lists them by name. Here `ka` was recognized, so there is a `depot` as well as a `central` compartment. If `ka` were called `k01`, which `linCmt()` does not recognize as an absorption rate constant, the table would list only `central`, and doses would go straight into it.
 
 Micro-rate constants can replace macro-clearances: `k` or `k10` for the elimination rate, `k12` and `k21` for the first intercompartmental pair, `k13` and `k31` for the second. Micro and macro parameterisations must not be mixed in the same model.
 
