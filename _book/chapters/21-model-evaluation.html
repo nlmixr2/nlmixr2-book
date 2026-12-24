@@ -105,9 +105,9 @@ div.csl-indent {
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-6b3e281bb7e56b650e08003d3dd84c8f.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-601e9f618acbf38fa0e6b9f215d5a877.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-dark-f87bbfc5d96cabe1ee5cae7a72cba52f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="../site_libs/bootstrap/bootstrap-601e9f618acbf38fa0e6b9f215d5a877.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-f12457d93716cf3ec93ca7eb8aff68e4.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-71e579fe559965a39a2221c2dd2b8542.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-f12457d93716cf3ec93ca7eb8aff68e4.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "sidebar",
   "copy-button": false,
@@ -878,27 +878,77 @@ window.Quarto = {
 </table>
 <p>The GitHub packages are under active development and depend on <strong>nlmixr2utils</strong>; install them with, for example, <code>remotes::install_github(c("nlmixr2/nlmixr2utils", "kestrel99/nlmixr2boot", "nlmixr2/nlmixr2sir", "kestrel99/nlmixr2llp"))</code>. They follow the corresponding PsN tools closely, so results and diagnostics carry over to readers familiar with PsN.</p>
 <p>The connection between these approaches and the internal diagnostics in <a href="19-model-diagnostics.html" class="quarto-xref"><span>Chapter 19</span></a> is important. Visual predictive checks (VPCs) and normalised prediction distribution errors (NPDEs) assess <em>internal</em> consistency — whether the model can reproduce the data it was built on. Bootstrap and external validation assess <em>robustness</em> — whether the model would have arrived at similar estimates if the data had been slightly different (bootstrap), or whether it transfers to a different group of subjects (external validation). A model can pass internal diagnostics while still having poorly determined parameters or failing to generalise; the two sets of tools answer different questions.</p>
-<p>Throughout this chapter, <code>fit_warf_wt</code> and <code>warf_wt_cl</code> refer to the covariate model and its specification from <a href="20-covariate-modeling.html" class="quarto-xref"><span>Chapter 20</span></a>, and <code>warf</code> is the warfarin PK dataset filtered to concentration observations.</p>
+<p>Throughout this chapter, <code>fit_warf_wt</code> and <code>warf_wt_cl</code> refer to the covariate model and its specification from <a href="20-covariate-modeling.html" class="quarto-xref"><span>Chapter 20</span></a>, and <code>warf</code> is the warfarin PK dataset filtered to concentration observations. They are repeated here so that the code in this chapter can be run on its own:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2)</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>warf <span class="ot">&lt;-</span> <span class="fu">subset</span>(nlmixr2data<span class="sc">::</span>warfarin, dvid <span class="sc">==</span> <span class="st">"cp"</span>)</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>warf_wt_cl <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    tka    <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="fl">1.15</span>)</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    tcl    <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="fl">0.135</span>)</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    tv     <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="fl">8.1</span>)</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    dCLdWT <span class="ot">&lt;-</span> <span class="fl">0.75</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    eta.ka <span class="sc">~</span> <span class="fl">0.45</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    eta.cl <span class="sc">~</span> <span class="fl">0.25</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    eta.v  <span class="sc">~</span> <span class="fl">0.25</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    prop.sd <span class="ot">&lt;-</span> <span class="fl">0.15</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    add.sd  <span class="ot">&lt;-</span> <span class="fl">0.08</span></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>    ka <span class="ot">&lt;-</span> <span class="fu">exp</span>(tka <span class="sc">+</span> eta.ka)</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>    CL <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> dCLdWT <span class="sc">*</span> <span class="fu">log</span>(wt <span class="sc">/</span> <span class="dv">70</span>) <span class="sc">+</span> eta.cl)</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>    V  <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv  <span class="sc">+</span> eta.v)</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    <span class="fu">linCmt</span>() <span class="sc">~</span> <span class="fu">add</span>(add.sd) <span class="sc">+</span> <span class="fu">prop</span>(prop.sd)</span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>fit_warf_wt <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(warf_wt_cl, warf, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a>                       <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
 <section id="sec-vpc-covariate" class="level2" data-number="21.1">
 <h2 data-number="21.1" class="anchored" data-anchor-id="sec-vpc-covariate"><span class="header-section-number">21.1</span> Visual Predictive Check of the Covariate Model</h2>
 <p>The full VPC toolkit is described in <a href="19-model-diagnostics.html" class="quarto-xref"><span>Chapter 19</span></a>; this section focuses on how to extend VPC to the covariate model and what to look for specifically.</p>
 <p>Adding a weight covariate should correct the directional pattern visible in the base model’s VPC: if heavier subjects were systematically underpredicted at early time points without the covariate, the covariate model should remove that pattern. A stratified VPC by weight group is the most direct confirmation:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Weight tertiles computed over subjects (not observation rows)</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>sub_wt <span class="ot">&lt;-</span> <span class="fu">unique</span>(warf[, <span class="fu">c</span>(<span class="st">"id"</span>, <span class="st">"wt"</span>)])</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>warf<span class="sc">$</span>wt_grp <span class="ot">&lt;-</span> <span class="fu">cut</span>(warf<span class="sc">$</span>wt,</span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>                   <span class="at">breaks =</span> <span class="fu">quantile</span>(sub_wt<span class="sc">$</span>wt, <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span><span class="sc">/</span><span class="dv">3</span>, <span class="dv">2</span><span class="sc">/</span><span class="dv">3</span>, <span class="dv">1</span>)),</span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>                   <span class="at">labels =</span> <span class="fu">c</span>(<span class="st">"Low"</span>, <span class="st">"Mid"</span>, <span class="st">"High"</span>),</span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>                   <span class="at">include.lowest =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Standard VPC</span></span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_warf_wt, <span class="at">n =</span> <span class="dv">500</span>)</span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="co"># Prediction-corrected VPC — preferred when BSV is large</span></span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_warf_wt, <span class="at">n =</span> <span class="dv">500</span>, <span class="at">pred_corr =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="co"># Stratified by weight tertile — checks whether the weight effect is adequate.</span></span>
-<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a><span class="co"># wt_grp is not in the fit, so the data containing it is passed explicitly.</span></span>
-<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_warf_wt, <span class="at">n =</span> <span class="dv">500</span>, <span class="at">data =</span> warf, <span class="at">stratify =</span> <span class="st">"wt_grp"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Weight tertiles computed over subjects (not observation rows)</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>sub_wt <span class="ot">&lt;-</span> <span class="fu">unique</span>(warf[, <span class="fu">c</span>(<span class="st">"id"</span>, <span class="st">"wt"</span>)])</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>warf<span class="sc">$</span>wt_grp <span class="ot">&lt;-</span> <span class="fu">cut</span>(warf<span class="sc">$</span>wt,</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>                   <span class="at">breaks =</span> <span class="fu">quantile</span>(sub_wt<span class="sc">$</span>wt, <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span><span class="sc">/</span><span class="dv">3</span>, <span class="dv">2</span><span class="sc">/</span><span class="dv">3</span>, <span class="dv">1</span>)),</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>                   <span class="at">labels =</span> <span class="fu">c</span>(<span class="st">"Low"</span>, <span class="st">"Mid"</span>, <span class="st">"High"</span>),</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>                   <span class="at">include.lowest =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Standard VPC</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_warf_wt, <span class="at">n =</span> <span class="dv">500</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="21-model-evaluation_files/figure-html/unnamed-chunk-2-1.png" class="img-fluid figure-img" width="672"></p>
+</figure>
+</div>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Prediction-corrected VPC — preferred when BSV is large</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_warf_wt, <span class="at">n =</span> <span class="dv">500</span>, <span class="at">pred_corr =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="21-model-evaluation_files/figure-html/unnamed-chunk-2-2.png" class="img-fluid figure-img" width="672"></p>
+</figure>
+</div>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Stratified by weight tertile — checks whether the weight effect is adequate.</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="co"># wt_grp is not in the fit, so the data containing it is passed explicitly.</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_warf_wt, <span class="at">n =</span> <span class="dv">500</span>, <span class="at">data =</span> warf, <span class="at">stratify =</span> <span class="st">"wt_grp"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="21-model-evaluation_files/figure-html/unnamed-chunk-2-3.png" class="img-fluid figure-img" width="672"></p>
+</figure>
+</div>
+</div>
+</div>
 <p>Tertiles are computed over subjects rather than observation rows so that each stratum holds a similar number of individuals (11, 11 and 10 here). The stratifying column must be constant within subject and must be present in the data passed to <code>vpcPlot()</code>.</p>
 <p>If the weight effect is correctly specified, the prediction intervals should be appropriate in each stratum without the systematic offset present in the unstratified base model VPC. Residual bias within a stratum after covariate inclusion indicates either that the functional form (allometric vs linear) is misspecified, or that a second covariate acting within the stratum has not been identified.</p>
 </section>
@@ -913,24 +963,24 @@ window.Quarto = {
 <section id="implementation-with-bootstrapfit-and-runbootstrap" class="level3" data-number="21.2.2">
 <h3 data-number="21.2.2" class="anchored" data-anchor-id="implementation-with-bootstrapfit-and-runbootstrap"><span class="header-section-number">21.2.2</span> Implementation with <code>bootstrapFit()</code> and <code>runBootstrap()</code></h3>
 <p>Two implementations are available. <code>bootstrapFit()</code> in <strong>nlmixr2extra</strong> (on CRAN) is the original; <code>runBootstrap()</code> in <strong>nlmixr2boot</strong> (GitHub) extends it with parallel refits, PsN-style output files and results that leave the original fit’s summary untouched. Both resample subjects with replacement, refit the model to each resample, and summarise the fixed-effect and omega estimates. The minimal calls take the fitted model object and the number of resamples:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2extra (CRAN)</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>boot_fit <span class="ot">&lt;-</span> <span class="fu">bootstrapFit</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>)</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2boot (GitHub)</span></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2boot)</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2extra (CRAN)</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>boot_fit <span class="ot">&lt;-</span> <span class="fu">bootstrapFit</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2boot (GitHub)</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2boot)</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><strong><code>bootstrapFit()</code></strong> caches the resampled datasets and fits in a directory named <code>nlmixr2BootstrapCache_&lt;fit name&gt;_&lt;hash&gt;/</code> in the working directory, so an interrupted run resumes where it stopped and a later call with a larger <code>nboot</code> only fits the missing resamples. It updates the fit in place: the <code>SE</code>, <code>%RSE</code> and CI columns of <code>fit_warf_wt$parFixedDf</code> are replaced by their bootstrap counterparts, and the fit’s covariance method is switched to the bootstrap covariance (<code>fit_warf_wt$covMethod</code> becomes <code>"boot200"</code>).</p>
 <p><strong><code>runBootstrap()</code></strong> runs replicates in parallel through the <code>workers</code> argument. Each worker also uses multiple <strong>rxode2</strong> threads, and the call stops if <code>workers</code> × threads exceeds the number of cores, so set <code>rxThreads</code> as well:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>, <span class="at">workers =</span> <span class="dv">4</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>, <span class="at">workers =</span> <span class="dv">4</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Results are written to a numbered directory — <code>fit_warf_wt_boot_1/</code> for the first run — containing <code>raw_results.csv</code> (one row per replicate, including the reference fit), <code>bootstrap_summary.txt</code>, the RNG seed (<code>boot_seed.rds</code>), and caches of the resampled data and fits. With the default <code>restart = FALSE</code>, a repeated call reuses the most recent numbered directory: an interrupted run resumes, and a larger <code>nboot</code> adds only the missing resamples. <code>restart = TRUE</code> starts afresh in the next numbered directory (<code>outputDir</code> sets the location explicitly):</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co"># First run: 100 resamples — writes to fit_warf_wt_boot_1/</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">100</span>)</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Extend to 200 — fits 100 more resamples in fit_warf_wt_boot_1/</span></span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>)</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Fresh start: restart = TRUE creates fit_warf_wt_boot_2/</span></span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>, <span class="at">restart =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co"># First run: 100 resamples — writes to fit_warf_wt_boot_1/</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">100</span>)</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Extend to 200 — fits 100 more resamples in fit_warf_wt_boot_1/</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>)</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Fresh start: restart = TRUE creates fit_warf_wt_boot_2/</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>, <span class="at">restart =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>For the warfarin model, a single FOCEI refit takes well under a second, and 20 resamples on four workers take about 7 seconds.</p>
 <p><code>runBootstrap()</code> returns a list with elements <code>seed</code>, <code>results</code> (the per-replicate table), <code>summary</code>, <code>model</code>, <code>outputDir</code> and <code>timestamp</code>. Its <code>$summary</code> element is the original <code>parFixedDf</code> augmented with six columns derived from the bootstrap distribution:</p>
 <table class="caption-top table">
@@ -973,72 +1023,72 @@ window.Quarto = {
 </table>
 <p>The CI bounds are percentile-based by default (<code>stdErrType = "perc"</code>). The confidence level is controlled by <code>ci</code> (default 0.95); the CIs are reported on the back-transformed scale because that is the clinically interpretable scale for parameters that enter the model via <code>exp()</code>. Resampling can be stratified by a covariate with <code>stratVar</code>, which keeps the proportion of, for example, each study or sex constant across resamples.</p>
 <p>Unlike <code>bootstrapFit()</code>, <code>runBootstrap()</code> does not alter the existing elements of the fit. With the default <code>updateFit = TRUE</code> it adds a single <code>$bootstrap</code> list to the fit, holding <code>summary</code>, <code>omegaSummary</code>, <code>covMatrix</code>, <code>corMatrix</code>, <code>bias</code>, <code>nboot</code>, <code>ci</code>, <code>outputDir</code> and <code>timestamp</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Both of these refer to the same augmented parameter table</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>boot_result<span class="sc">$</span>summary</span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>fit_warf_wt<span class="sc">$</span>bootstrap<span class="sc">$</span>summary</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Both of these refer to the same augmented parameter table</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>boot_result<span class="sc">$</span>summary</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>fit_warf_wt<span class="sc">$</span>bootstrap<span class="sc">$</span>summary</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Failed resamples — those where estimation did not converge — are excluded from the summaries and reported in the console output. A success rate below 70–80% is a warning sign that the original model is only marginally identified and that Wald CIs from <code>parFixedDf</code> may be optimistic <span class="citation" data-cites="jonsson_quantitative_2022">(<a href="../references.html#ref-jonsson_quantitative_2022" role="doc-biblioref">Jonsson and Nyberg 2022</a>)</span>.</p>
 </section>
 <section id="interpreting-the-bootstrap-distribution" class="level3" data-number="21.2.3">
 <h3 data-number="21.2.3" class="anchored" data-anchor-id="interpreting-the-bootstrap-distribution"><span class="header-section-number">21.2.3</span> Interpreting the Bootstrap Distribution</h3>
 <p><strong>Comparing bootstrap and Wald CIs.</strong> The clearest first check is whether the bootstrap CIs are broadly consistent with the Wald intervals. The augmented <code>$summary</code> from <code>runBootstrap()</code> contains both — the original <code>CI Lower</code> and <code>CI Upper</code> columns are the Wald intervals, already back-transformed:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>bs <span class="ot">&lt;-</span> boot_result<span class="sc">$</span>summary</span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>ci_compare <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">Estimate =</span> bs[[<span class="st">"Back-transformed"</span>]],</span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">Wald_lo  =</span> bs[[<span class="st">"CI Lower"</span>]],</span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">Wald_hi  =</span> bs[[<span class="st">"CI Upper"</span>]],</span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">Boot_lo  =</span> bs[[<span class="st">"Bootstrap CI Lower"</span>]],</span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">Boot_hi  =</span> bs[[<span class="st">"Bootstrap CI Upper"</span>]],</span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">row.names =</span> <span class="fu">rownames</span>(bs)</span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(ci_compare, <span class="at">digits =</span> <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>bs <span class="ot">&lt;-</span> boot_result<span class="sc">$</span>summary</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>ci_compare <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">Estimate =</span> bs[[<span class="st">"Back-transformed"</span>]],</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">Wald_lo  =</span> bs[[<span class="st">"CI Lower"</span>]],</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">Wald_hi  =</span> bs[[<span class="st">"CI Upper"</span>]],</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">Boot_lo  =</span> bs[[<span class="st">"Bootstrap CI Lower"</span>]],</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">Boot_hi  =</span> bs[[<span class="st">"Bootstrap CI Upper"</span>]],</span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">row.names =</span> <span class="fu">rownames</span>(bs)</span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(ci_compare, <span class="at">digits =</span> <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Both pairs of bounds are on the back-transformed scale (e.g., <code>exp(tcl)</code> is clearance in L/h), so they can be compared directly. Systematic asymmetry in the bootstrap interval — for example, the lower bound further from the estimate than the upper bound — indicates that the likelihood surface is not well approximated by a quadratic around the estimate, and the bootstrap interval should be preferred for reporting.</p>
 <p><strong>Visualising parameter distributions.</strong> The per-replicate estimates in <code>boot_result$results</code> can be plotted as histograms, with the original estimate overlaid as a reference line. The table has one row per replicate, with <code>role</code> equal to <code>"reference"</code> for the original fit and <code>"sample"</code> for the resamples, and one column per parameter named as in the model. The original estimate should sit close to the centre of the distribution; a consistently skewed distribution or one where the estimate falls in the tail suggests non-Gaussianity that the Wald CI misses:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(tidyr)</span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>par_names <span class="ot">&lt;-</span> <span class="fu">rownames</span>(fit_warf_wt<span class="sc">$</span>parFixedDf)</span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>boot_long <span class="ot">&lt;-</span> boot_result<span class="sc">$</span>results <span class="sc">|&gt;</span></span>
-<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(role <span class="sc">==</span> <span class="st">"sample"</span>, minimization_successful <span class="sc">==</span> <span class="dv">1</span>) <span class="sc">|&gt;</span></span>
-<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(sample, <span class="fu">all_of</span>(par_names)) <span class="sc">|&gt;</span></span>
-<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">pivot_longer</span>(<span class="sc">-</span>sample, <span class="at">names_to =</span> <span class="st">"parameter"</span>, <span class="at">values_to =</span> <span class="st">"estimate"</span>)</span>
-<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>orig_df <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>  <span class="at">parameter =</span> par_names,</span>
-<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">estimate  =</span> fit_warf_wt<span class="sc">$</span>parFixedDf<span class="sc">$</span>Estimate</span>
-<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(boot_long, <span class="fu">aes</span>(<span class="at">x =</span> estimate)) <span class="sc">+</span></span>
-<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_histogram</span>(<span class="at">bins =</span> <span class="dv">30</span>, <span class="at">fill =</span> <span class="st">"steelblue"</span>, <span class="at">colour =</span> <span class="st">"white"</span>) <span class="sc">+</span></span>
-<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_vline</span>(<span class="at">data =</span> orig_df, <span class="fu">aes</span>(<span class="at">xintercept =</span> estimate),</span>
-<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">linewidth =</span> <span class="dv">1</span>) <span class="sc">+</span></span>
-<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span> parameter, <span class="at">scales =</span> <span class="st">"free"</span>) <span class="sc">+</span></span>
-<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Bootstrap estimate"</span>, <span class="at">y =</span> <span class="st">"Count"</span>) <span class="sc">+</span></span>
-<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(tidyr)</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>par_names <span class="ot">&lt;-</span> <span class="fu">rownames</span>(fit_warf_wt<span class="sc">$</span>parFixedDf)</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>boot_long <span class="ot">&lt;-</span> boot_result<span class="sc">$</span>results <span class="sc">|&gt;</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(role <span class="sc">==</span> <span class="st">"sample"</span>, minimization_successful <span class="sc">==</span> <span class="dv">1</span>) <span class="sc">|&gt;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(sample, <span class="fu">all_of</span>(par_names)) <span class="sc">|&gt;</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">pivot_longer</span>(<span class="sc">-</span>sample, <span class="at">names_to =</span> <span class="st">"parameter"</span>, <span class="at">values_to =</span> <span class="st">"estimate"</span>)</span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>orig_df <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>  <span class="at">parameter =</span> par_names,</span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">estimate  =</span> fit_warf_wt<span class="sc">$</span>parFixedDf<span class="sc">$</span>Estimate</span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(boot_long, <span class="fu">aes</span>(<span class="at">x =</span> estimate)) <span class="sc">+</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_histogram</span>(<span class="at">bins =</span> <span class="dv">30</span>, <span class="at">fill =</span> <span class="st">"steelblue"</span>, <span class="at">colour =</span> <span class="st">"white"</span>) <span class="sc">+</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_vline</span>(<span class="at">data =</span> orig_df, <span class="fu">aes</span>(<span class="at">xintercept =</span> estimate),</span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">linewidth =</span> <span class="dv">1</span>) <span class="sc">+</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span> parameter, <span class="at">scales =</span> <span class="st">"free"</span>) <span class="sc">+</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Bootstrap estimate"</span>, <span class="at">y =</span> <span class="st">"Count"</span>) <span class="sc">+</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><strong>Bootstrap bias.</strong> <code>fit_warf_wt$bootstrap$bias$parFixed</code> holds the absolute difference between the original estimate and the bootstrap mean, on both the estimation and back-transformed scales; <code>$bias$omega</code> does the same for the omega matrix. Dividing by the estimate gives the relative bias, and a relative bias below approximately 5% is generally acceptable:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>bias_df <span class="ot">&lt;-</span> fit_warf_wt<span class="sc">$</span>bootstrap<span class="sc">$</span>bias<span class="sc">$</span>parFixed</span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>bias_df<span class="sc">$</span>relative <span class="ot">&lt;-</span> bias_df[[<span class="st">"Back-transformed"</span>]] <span class="sc">/</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">abs</span>(fit_warf_wt<span class="sc">$</span>parFixedDf[[<span class="st">"Back-transformed"</span>]])</span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(<span class="fu">round</span>(bias_df, <span class="dv">4</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>bias_df <span class="ot">&lt;-</span> fit_warf_wt<span class="sc">$</span>bootstrap<span class="sc">$</span>bias<span class="sc">$</span>parFixed</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>bias_df<span class="sc">$</span>relative <span class="ot">&lt;-</span> bias_df[[<span class="st">"Back-transformed"</span>]] <span class="sc">/</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">abs</span>(fit_warf_wt<span class="sc">$</span>parFixedDf[[<span class="st">"Back-transformed"</span>]])</span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(<span class="fu">round</span>(bias_df, <span class="dv">4</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>If a specific parameter shows large bias, investigating which subjects are most influential — by examining the tails of its bootstrap distribution — can reveal whether a small number of individuals dominate the estimate.</p>
 <p><strong>Variance components.</strong> <code>fit_warf_wt$bootstrap$omegaSummary</code> contains the mean, standard deviation, and CI for each element of the omega matrix across bootstrap resamples. These are important for downstream simulation: the uncertainty in omega directly affects the variability of simulated concentration profiles. <code>fit_warf_wt$bootstrap$covMatrix</code> is the bootstrap variance–covariance matrix of all fixed-effect and omega parameters, which can replace the asymptotic matrix for parameter uncertainty propagation in simulation studies.</p>
 <p><strong>ΔOFV diagnostic.</strong> <code>bootstrapPlot()</code> evaluates the objective function of the <em>original</em> data at each set of bootstrap estimates, without re-estimation, and plots the distribution of the resulting ΔOFV against a <span class="math inline">\(\chi^2\)</span> distribution with degrees of freedom equal to the number of estimated parameters <span class="citation" data-cites="niebecker_bootstrap_2013">(<a href="../references.html#ref-niebecker_bootstrap_2013" role="doc-biblioref">Niebecker and Karlsson 2013</a>)</span>. If the bootstrap distribution reflects the true parameter uncertainty, the ΔOFV curve lies on or below the <span class="math inline">\(\chi^2\)</span> reference; a curve well above it means the bootstrap estimates spread further than the likelihood supports, which is typical when some resamples are poorly identified or land in different local minima. The mean of the empirical ΔOFV values is shown alongside as an approximate degrees of freedom:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Compute the ΔOFV values with the run ...</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>, <span class="at">workers =</span> <span class="dv">4</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>,</span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>                            <span class="at">plotHist =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bootstrapPlot</span>(fit_warf_wt)</span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="co"># ... or afterwards, from the fits cached in the run directory (no refits)</span></span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="fu">bootstrapPlot</span>(fit_warf_wt)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Compute the ΔOFV values with the run ...</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>boot_result <span class="ot">&lt;-</span> <span class="fu">runBootstrap</span>(fit_warf_wt, <span class="at">nboot =</span> <span class="dv">200</span>, <span class="at">workers =</span> <span class="dv">4</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>,</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>                            <span class="at">plotHist =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bootstrapPlot</span>(fit_warf_wt)</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="co"># ... or afterwards, from the fits cached in the run directory (no refits)</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a><span class="fu">bootstrapPlot</span>(fit_warf_wt)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The evaluations are cached alongside the bootstrap fits and stored in <code>fit_warf_wt$bootstrap$plotData</code>, so the plot is redrawn instantly and only new replicates are evaluated when the run is extended. A warning is given if any bootstrap estimates fit the original data <em>better</em> than the original estimates, which indicates that the original fit did not reach the minimum. For the warfarin model, a 20-replicate bootstrap gave a mean ΔOFV of about 35 against 9 for the reference distribution, with one replicate at over 200: the estimates from individual resamples, in particular those of <code>tka</code> and <code>dCLdWT</code>, spread considerably further than the likelihood of the original data supports — consistent with the wide bootstrap interval for <code>dCLdWT</code> (−0.30 to 1.04 from those 20 replicates) compared with its profile interval (0.11 to 1.15; <a href="#sec-llp" class="quarto-xref"><span>Section 21.4</span></a>).</p>
 <p><code>bootplot()</code> in <strong>nlmixr2extra</strong> draws the same diagnostic for a fit that has been through <code>bootstrapFit()</code>. Its posthoc evaluations use the FOCE objective function, so for models with proportional or combined residual error fitted with FOCEI its ΔOFV values are shifted and the plot should not be relied on; <code>bootstrapPlot()</code> evaluates them on the fit’s own objective function.</p>
 <p><strong>Using the bootstrap covariance.</strong> When enough replicates converge relative to the number of parameters, <code>runBootstrap()</code> registers the bootstrap covariance on the fit under the name <code>"boot&lt;nboot&gt;"</code>. <code>nlmixr2est::setCov()</code> then switches the covariance used for the reported standard errors and for any subsequent simulation with parameter uncertainty (<code>bootstrapFit()</code> makes this switch itself). Record the original method first so that it can be restored:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>cov_orig <span class="ot">&lt;-</span> fit_warf_wt<span class="sc">$</span>covMethod      <span class="co"># e.g. "r,s (full)" for FOCEI</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Use the bootstrap-derived covariance</span></span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>nlmixr2est<span class="sc">::</span><span class="fu">setCov</span>(fit_warf_wt, <span class="st">"boot200"</span>)</span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Revert to the original covariance</span></span>
-<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>nlmixr2est<span class="sc">::</span><span class="fu">setCov</span>(fit_warf_wt, cov_orig)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>cov_orig <span class="ot">&lt;-</span> fit_warf_wt<span class="sc">$</span>covMethod      <span class="co"># e.g. "r,s (full)" for FOCEI</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Use the bootstrap-derived covariance</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>nlmixr2est<span class="sc">::</span><span class="fu">setCov</span>(fit_warf_wt, <span class="st">"boot200"</span>)</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Revert to the original covariance</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>nlmixr2est<span class="sc">::</span><span class="fu">setCov</span>(fit_warf_wt, cov_orig)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="how-many-bootstrap-resamples" class="level3" data-number="21.2.4">
 <h3 data-number="21.2.4" class="anchored" data-anchor-id="how-many-bootstrap-resamples"><span class="header-section-number">21.2.4</span> How Many Bootstrap Resamples?</h3>
@@ -1078,18 +1128,18 @@ window.Quarto = {
 <section id="application-in-the-nlmixr2-ecosystem" class="level3" data-number="21.3.4">
 <h3 data-number="21.3.4" class="anchored" data-anchor-id="application-in-the-nlmixr2-ecosystem"><span class="header-section-number">21.3.4</span> Application in the nlmixr2 Ecosystem</h3>
 <p><code>runSIR()</code> in the <strong>nlmixr2sir</strong> package implements SIR directly on an <strong>nlmixr2</strong> fit, following the PsN procedure <span class="citation" data-cites="dosne_improving_2016 dosne_automated_2017">(<a href="../references.html#ref-dosne_improving_2016" role="doc-biblioref">Dosne et al. 2016</a>, <a href="../references.html#ref-dosne_automated_2017" role="doc-biblioref">2017</a>)</span>; its diagnostic plots are ported from PsN’s R scripts. Each candidate vector is evaluated by fixing the population parameters at the candidate values and recomputing the objective function on the original data, the equivalent of NONMEM’s <code>MAXEVAL=0</code>: no population parameter is estimated, but the individual random effects are still estimated as the estimation method requires. The default schedule matches PsN’s five iterations, with <code>nSamples</code> (<span class="math inline">\(M\)</span>) and <code>nResample</code> (<span class="math inline">\(m\)</span>) given per iteration:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2sir)</span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>sir <span class="ot">&lt;-</span> <span class="fu">runSIR</span>(</span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>  fit_warf_wt,</span>
-<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">nSamples  =</span> <span class="fu">c</span>(<span class="dv">1000</span>, <span class="dv">1000</span>, <span class="dv">1000</span>, <span class="dv">2000</span>, <span class="dv">2000</span>),   <span class="co"># the defaults</span></span>
-<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">nResample =</span> <span class="fu">c</span>(<span class="dv">200</span>, <span class="dv">400</span>, <span class="dv">500</span>, <span class="dv">1000</span>, <span class="dv">1000</span>),</span>
-<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">control   =</span> <span class="fu">runSIRControl</span>(<span class="at">workers =</span> <span class="dv">4</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>)</span>
-<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(sir)                          <span class="co"># final uncertainty and iteration diagnostics</span></span>
-<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(sir, <span class="at">type =</span> <span class="st">"dofv"</span>)            <span class="co"># ΔOFV distribution vs chi-square reference</span></span>
-<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(sir, <span class="at">type =</span> <span class="st">"parameters"</span>)      <span class="co"># histograms of the resampled vectors</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2sir)</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>sir <span class="ot">&lt;-</span> <span class="fu">runSIR</span>(</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>  fit_warf_wt,</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">nSamples  =</span> <span class="fu">c</span>(<span class="dv">1000</span>, <span class="dv">1000</span>, <span class="dv">1000</span>, <span class="dv">2000</span>, <span class="dv">2000</span>),   <span class="co"># the defaults</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">nResample =</span> <span class="fu">c</span>(<span class="dv">200</span>, <span class="dv">400</span>, <span class="dv">500</span>, <span class="dv">1000</span>, <span class="dv">1000</span>),</span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">control   =</span> <span class="fu">runSIRControl</span>(<span class="at">workers =</span> <span class="dv">4</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>)</span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(sir)                          <span class="co"># final uncertainty and iteration diagnostics</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(sir, <span class="at">type =</span> <span class="st">"dofv"</span>)            <span class="co"># ΔOFV distribution vs chi-square reference</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(sir, <span class="at">type =</span> <span class="st">"parameters"</span>)      <span class="co"># histograms of the resampled vectors</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The initial proposal is a multivariate normal built from <code>fit$cov</code>, which for a FOCEI fit covers the thetas, the residual error parameters and the omegas together, so the proposal carries their correlations. When the fit has no usable covariance matrix, <code>runSIR()</code> stops rather than invent one, and asks for relative standard errors (<code>rseTheta</code>, <code>rseOmega</code>, <code>rseSigma</code>), a covariance matrix (<code>covmatInput</code>) or a set of parameter vectors such as bootstrap results (<code>rawresInput</code>) in <code>runSIRControl()</code>. The same function sets proposal inflation (<code>thetaInflation</code>, <code>omegaInflation</code>, <code>sigmaInflation</code>), the correlation cap (<code>capCorrelation</code>, default 0.8), Box-Cox proposal updates (<code>boxcox = TRUE</code>) and recovery of an interrupted run from its output directory. The other plot types are <code>"resampling"</code>, <code>"convergence"</code>, <code>"intervals"</code> and <code>"rsecor"</code>.</p>
 <p>For the warfarin covariate model the five iterations (7,000 objective function evaluations) take about five minutes on four workers. The 95% interval for the weight exponent <code>dCLdWT</code> is 0.23–1.05, close to the Wald interval of 0.18–1.06, and the intervals of the other parameters are similarly close to their Wald counterparts. In the last iteration <code>runSIR()</code> warned that the effective sample size was about 70 and the proposal efficiency 3.4%, meaning the importance weights rested on relatively few samples; the warning suggests checking <code>plot(sir, type = "convergence")</code> before increasing <code>nSamples</code> or widening the proposal. This model also illustrates that SIR is not always the cheaper option: with a refit taking well under a second, 200 bootstrap refits on the same four workers take about a minute. The cost advantage of SIR grows with the cost of a single estimation.</p>
 <p>When it finishes, <code>runSIR()</code> registers its covariance on the fit, so <code>nlmixr2est::setCov(fit_warf_wt, "sir")</code> switches the reported standard errors — and the parameter uncertainty used by <code>rxSolve(fit_warf_wt, nStud = ...)</code> (<a href="23-model-based-simulations.html#sec-param-uncertainty" class="quarto-xref"><span>Section 23.5</span></a>) — to the SIR covariance. The resampled parameter vectors themselves are stored in <code>attr(sir, "resampledMat")</code>, one row per vector, for simulations that should use the non-normal SIR distribution directly.</p>
@@ -1145,16 +1195,16 @@ window.Quarto = {
 <section id="application-in-the-nlmixr2-ecosystem-1" class="level3" data-number="21.4.6">
 <h3 data-number="21.4.6" class="anchored" data-anchor-id="application-in-the-nlmixr2-ecosystem-1"><span class="header-section-number">21.4.6</span> Application in the nlmixr2 Ecosystem</h3>
 <p>Likelihood profiling runs directly on <strong>nlmixr2</strong> fits. <strong>nlmixr2extra</strong> (CRAN) provides a <code>profile()</code> method for fits; <strong>nlmixr2llp</strong> (GitHub) provides <code>runLLP()</code>, a more complete PsN-style implementation that can also profile diagonal omega elements, runs parameters in parallel, and returns an object with <code>print()</code>, <code>confint()</code> and <code>plot()</code> methods:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2extra: profile the weight exponent</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>prof <span class="ot">&lt;-</span> <span class="fu">profile</span>(fit_warf_wt, <span class="at">which =</span> <span class="st">"dCLdWT"</span>)</span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2llp: profile two parameters in parallel</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2llp)</span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>llp <span class="ot">&lt;-</span> <span class="fu">runLLP</span>(fit_warf_wt, <span class="at">which =</span> <span class="fu">c</span>(<span class="st">"dCLdWT"</span>, <span class="st">"tka"</span>),</span>
-<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>              <span class="at">control =</span> <span class="fu">runLLPControl</span>(<span class="at">workers =</span> <span class="dv">2</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>))</span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(llp)      <span class="co"># bounds, MLE, interval ratio and flags</span></span>
-<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="fu">confint</span>(llp)    <span class="co"># lower and upper bounds as a matrix</span></span>
-<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(llp)       <span class="co"># ΔOFV profile per parameter with MLE and CI lines</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2extra: profile the weight exponent</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>prof <span class="ot">&lt;-</span> <span class="fu">profile</span>(fit_warf_wt, <span class="at">which =</span> <span class="st">"dCLdWT"</span>)</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="co"># nlmixr2llp: profile two parameters in parallel</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2llp)</span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>llp <span class="ot">&lt;-</span> <span class="fu">runLLP</span>(fit_warf_wt, <span class="at">which =</span> <span class="fu">c</span>(<span class="st">"dCLdWT"</span>, <span class="st">"tka"</span>),</span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>              <span class="at">control =</span> <span class="fu">runLLPControl</span>(<span class="at">workers =</span> <span class="dv">2</span>, <span class="at">rxThreads =</span> <span class="dv">1</span>))</span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(llp)      <span class="co"># bounds, MLE, interval ratio and flags</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a><span class="fu">confint</span>(llp)    <span class="co"># lower and upper bounds as a matrix</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(llp)       <span class="co"># ΔOFV profile per parameter with MLE and CI lines</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Loading <strong>nlmixr2llp</strong> replaces the <code>profile()</code> method from <strong>nlmixr2extra</strong>. The control arguments correspond to the PsN options described above: <code>ofvIncrease</code> (default <code>qchisq(0.95, 1)</code> = 3.84), <code>normq</code> (1.96, <code>runLLP()</code> only), <code>rseTheta</code> (30%, used when no standard error is available), <code>itermax</code> (10), <code>ofvtol</code> (0.005, the tolerance on ΔOFV) and <code>paramDigits</code> (3). <code>profile()</code> takes them as <code>control = llpControl(...)</code>, <code>runLLP()</code> as <code>control = runLLPControl(...)</code>. <code>profile()</code> returns a data frame of every evaluated point, with the two bounds marked in the <code>profileBound</code> column.</p>
 <p>For the warfarin covariate model, profiling two parameters takes under half a minute. The results show both outcomes the method is designed to distinguish:</p>
 <table class="caption-top table">
@@ -1206,87 +1256,128 @@ window.Quarto = {
 <section id="dataset-split" class="level3" data-number="21.5.2">
 <h3 data-number="21.5.2" class="anchored" data-anchor-id="dataset-split"><span class="header-section-number">21.5.2</span> Dataset Split</h3>
 <p>The warfarin dataset contains 32 subjects. Reserving 8 subjects as a test set provides an illustrative demonstration; in a real application, the test set should be large enough to represent the full covariate range and the clinical scenarios of interest:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">2024</span>)</span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>all_ids   <span class="ot">&lt;-</span> <span class="fu">unique</span>(warf<span class="sc">$</span>id)</span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>train_ids <span class="ot">&lt;-</span> <span class="fu">sample</span>(all_ids, <span class="at">size =</span> <span class="dv">24</span>)   <span class="co"># 75% for development</span></span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>test_ids  <span class="ot">&lt;-</span> <span class="fu">setdiff</span>(all_ids, train_ids)</span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>warf_train <span class="ot">&lt;-</span> warf[warf<span class="sc">$</span>id <span class="sc">%in%</span> train_ids, ]</span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>warf_test  <span class="ot">&lt;-</span> warf[warf<span class="sc">$</span>id <span class="sc">%in%</span> test_ids,  ]</span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="co"># Fit the covariate model on the training set only</span></span>
-<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>fit_train <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(warf_wt_cl, warf_train, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
-<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">2024</span>)</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>all_ids   <span class="ot">&lt;-</span> <span class="fu">unique</span>(warf<span class="sc">$</span>id)</span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>train_ids <span class="ot">&lt;-</span> <span class="fu">sample</span>(all_ids, <span class="at">size =</span> <span class="dv">24</span>)   <span class="co"># 75% for development</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>test_ids  <span class="ot">&lt;-</span> <span class="fu">setdiff</span>(all_ids, train_ids)</span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>warf_train <span class="ot">&lt;-</span> warf[warf<span class="sc">$</span>id <span class="sc">%in%</span> train_ids, ]</span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>warf_test  <span class="ot">&lt;-</span> warf[warf<span class="sc">$</span>id <span class="sc">%in%</span> test_ids,  ]</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a><span class="co"># Fit the covariate model on the training set only</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>fit_train <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(warf_wt_cl, warf_train, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>                     <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
 </section>
 <section id="applying-the-training-model-to-test-data" class="level3" data-number="21.5.3">
 <h3 data-number="21.5.3" class="anchored" data-anchor-id="applying-the-training-model-to-test-data"><span class="header-section-number">21.5.3</span> Applying the Training Model to Test Data</h3>
 <p>The external validation step keeps every population parameter — fixed effects, omegas and residual error — at the training estimates and estimates only the individual random effects (ETAs) for the test subjects. This separates the evaluation of the structural model — which must transfer directly without re-estimation — from the expected variability in individual parameters.</p>
 <p><code>fit_train$ui</code> is the model with its initial estimates replaced by the final training estimates, and <code>est = "posthoc"</code> computes the empirical Bayes estimates of the ETAs for new data without estimating any population parameter:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co"># All population parameters fixed at the training estimates; only EBEs estimated</span></span>
-<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>fit_ext <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(fit_train<span class="sc">$</span>ui, warf_test, <span class="at">est =</span> <span class="st">"posthoc"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co"># All population parameters fixed at the training estimates; only EBEs estimated</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>fit_ext <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(fit_train<span class="sc">$</span>ui, warf_test, <span class="at">est =</span> <span class="st">"posthoc"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
 <p>The result is an ordinary fit object, with PRED, IPRED, residuals and EBEs for the test subjects, and can be passed to the usual diagnostics (<a href="19-model-diagnostics.html" class="quarto-xref"><span>Chapter 19</span></a>). Its <code>parFixedDf</code> shows the training estimates; the standard errors reported with them do not describe the training fit and should be ignored. Fixing only the fixed effects with <code>fix()</code> and refitting with <code>est = "focei"</code> is not equivalent: the omegas and residual error would then be re-estimated on the test data.</p>
 </section>
 <section id="predictive-error-metrics" class="level3" data-number="21.5.4">
 <h3 data-number="21.5.4" class="anchored" data-anchor-id="predictive-error-metrics"><span class="header-section-number">21.5.4</span> Predictive Error Metrics</h3>
 <p><span class="citation" data-cites="brendel_metrics_2006">Brendel et al. (<a href="../references.html#ref-brendel_metrics_2006" role="doc-biblioref">2006</a>)</span> define a set of external model evaluation metrics that have become standard in pharmacometrics. The three most widely used are computed on the population predictions (PRED) — which use fixed effects only and no individual random effects — because population predictions reflect the structural model directly without the adaptive component that individual predictions (IPRED) introduce:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>ext_df <span class="ot">&lt;-</span> <span class="fu">as.data.frame</span>(fit_ext)</span>
-<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>ext_df <span class="ot">&lt;-</span> ext_df[ext_df<span class="sc">$</span>DV <span class="sc">&gt;</span> <span class="dv">0</span>, ]   <span class="co"># relative errors are undefined for DV = 0</span></span>
-<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Relative prediction error on population predictions</span></span>
-<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>ext_df<span class="sc">$</span>PE_pop  <span class="ot">&lt;-</span> (ext_df<span class="sc">$</span>PRED <span class="sc">-</span> ext_df<span class="sc">$</span>DV) <span class="sc">/</span> ext_df<span class="sc">$</span>DV <span class="sc">*</span> <span class="dv">100</span></span>
-<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Relative prediction error on individual predictions</span></span>
-<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>ext_df<span class="sc">$</span>PE_ind  <span class="ot">&lt;-</span> (ext_df<span class="sc">$</span>IPRED <span class="sc">-</span> ext_df<span class="sc">$</span>DV) <span class="sc">/</span> ext_df<span class="sc">$</span>DV <span class="sc">*</span> <span class="dv">100</span></span>
-<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>rmspe <span class="ot">&lt;-</span> <span class="cf">function</span>(pred, obs) {</span>
-<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">sqrt</span>(<span class="fu">mean</span>(((pred <span class="sc">-</span> obs) <span class="sc">/</span> obs)<span class="sc">^</span><span class="dv">2</span>, <span class="at">na.rm =</span> <span class="cn">TRUE</span>)) <span class="sc">*</span> <span class="dv">100</span></span>
-<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>metrics <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>  <span class="at">Metric =</span> <span class="fu">c</span>(<span class="st">"MPE (%)"</span>, <span class="st">"MAPE (%)"</span>, <span class="st">"RMSPE (%)"</span>),</span>
-<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>  <span class="at">PRED   =</span> <span class="fu">c</span>(<span class="fu">mean</span>(ext_df<span class="sc">$</span>PE_pop,       <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
-<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>             <span class="fu">mean</span>(<span class="fu">abs</span>(ext_df<span class="sc">$</span>PE_pop),  <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
-<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>             <span class="fu">rmspe</span>(ext_df<span class="sc">$</span>PRED,  ext_df<span class="sc">$</span>DV)),</span>
-<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a>  <span class="at">IPRED  =</span> <span class="fu">c</span>(<span class="fu">mean</span>(ext_df<span class="sc">$</span>PE_ind,       <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
-<span id="cb15-20"><a href="#cb15-20" aria-hidden="true" tabindex="-1"></a>             <span class="fu">mean</span>(<span class="fu">abs</span>(ext_df<span class="sc">$</span>PE_ind),  <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
-<span id="cb15-21"><a href="#cb15-21" aria-hidden="true" tabindex="-1"></a>             <span class="fu">rmspe</span>(ext_df<span class="sc">$</span>IPRED, ext_df<span class="sc">$</span>DV))</span>
-<span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb15-23"><a href="#cb15-23" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(metrics, <span class="at">digits =</span> <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>ext_df <span class="ot">&lt;-</span> <span class="fu">as.data.frame</span>(fit_ext)</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>ext_df <span class="ot">&lt;-</span> ext_df[ext_df<span class="sc">$</span>DV <span class="sc">&gt;</span> <span class="dv">0</span>, ]   <span class="co"># relative errors are undefined for DV = 0</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Relative prediction error on population predictions</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>ext_df<span class="sc">$</span>PE_pop  <span class="ot">&lt;-</span> (ext_df<span class="sc">$</span>PRED <span class="sc">-</span> ext_df<span class="sc">$</span>DV) <span class="sc">/</span> ext_df<span class="sc">$</span>DV <span class="sc">*</span> <span class="dv">100</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Relative prediction error on individual predictions</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>ext_df<span class="sc">$</span>PE_ind  <span class="ot">&lt;-</span> (ext_df<span class="sc">$</span>IPRED <span class="sc">-</span> ext_df<span class="sc">$</span>DV) <span class="sc">/</span> ext_df<span class="sc">$</span>DV <span class="sc">*</span> <span class="dv">100</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>rmspe <span class="ot">&lt;-</span> <span class="cf">function</span>(pred, obs) {</span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">sqrt</span>(<span class="fu">mean</span>(((pred <span class="sc">-</span> obs) <span class="sc">/</span> obs)<span class="sc">^</span><span class="dv">2</span>, <span class="at">na.rm =</span> <span class="cn">TRUE</span>)) <span class="sc">*</span> <span class="dv">100</span></span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a>metrics <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>  <span class="at">Metric =</span> <span class="fu">c</span>(<span class="st">"MPE (%)"</span>, <span class="st">"MAPE (%)"</span>, <span class="st">"RMSPE (%)"</span>),</span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a>  <span class="at">PRED   =</span> <span class="fu">c</span>(<span class="fu">mean</span>(ext_df<span class="sc">$</span>PE_pop,       <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a>             <span class="fu">mean</span>(<span class="fu">abs</span>(ext_df<span class="sc">$</span>PE_pop),  <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a>             <span class="fu">rmspe</span>(ext_df<span class="sc">$</span>PRED,  ext_df<span class="sc">$</span>DV)),</span>
+<span id="cb18-19"><a href="#cb18-19" aria-hidden="true" tabindex="-1"></a>  <span class="at">IPRED  =</span> <span class="fu">c</span>(<span class="fu">mean</span>(ext_df<span class="sc">$</span>PE_ind,       <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb18-20"><a href="#cb18-20" aria-hidden="true" tabindex="-1"></a>             <span class="fu">mean</span>(<span class="fu">abs</span>(ext_df<span class="sc">$</span>PE_ind),  <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb18-21"><a href="#cb18-21" aria-hidden="true" tabindex="-1"></a>             <span class="fu">rmspe</span>(ext_df<span class="sc">$</span>IPRED, ext_df<span class="sc">$</span>DV))</span>
+<span id="cb18-22"><a href="#cb18-22" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb18-23"><a href="#cb18-23" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(metrics, <span class="at">digits =</span> <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>     Metric PRED IPRED
+1   MPE (%) 11.1  1.29
+2  MAPE (%) 30.8  9.87
+3 RMSPE (%) 50.4 14.90</code></pre>
+</div>
+</div>
 <p>The relative errors divide by the observation, so observations equal to zero (the warfarin data contain four, before absorption begins) and those below the limit of quantification must be excluded or handled separately. For the split above, population predictions give an MPE of 11% and a MAPE of 31%, and individual predictions an MPE of 1% and a MAPE of 10%. These figures depend heavily on which 8 subjects end up in the test set; with a test set this small, repeating the split with several seeds shows how much of the result is chance.</p>
 <p><strong>Interpreting the metrics.</strong> Mean prediction error (MPE) close to zero indicates no systematic directional bias; MPE outside ±20% suggests the structural model is shifted relative to the validation population. Mean absolute prediction error (MAPE) below 30% is generally considered acceptable for population pharmacokinetic purposes; above 30%, predictive precision is questionable for dosing support, particularly for narrow-therapeutic-index drugs. Root mean squared prediction error (RMSPE) is more sensitive to large individual prediction errors than MAPE and is the appropriate metric when extreme under- or over-prediction carries a disproportionate clinical cost.</p>
 <p>An observed vs predicted scatter plot provides additional context:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(ext_df, <span class="fu">aes</span>(<span class="at">x =</span> PRED, <span class="at">y =</span> DV)) <span class="sc">+</span></span>
-<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">alpha =</span> <span class="fl">0.6</span>) <span class="sc">+</span></span>
-<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_abline</span>(<span class="at">slope =</span> <span class="dv">1</span>, <span class="at">intercept =</span> <span class="dv">0</span>, <span class="at">linetype =</span> <span class="st">"dashed"</span>, <span class="at">colour =</span> <span class="st">"grey40"</span>) <span class="sc">+</span></span>
-<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_smooth</span>(<span class="at">method =</span> <span class="st">"lm"</span>, <span class="at">se =</span> <span class="cn">TRUE</span>, <span class="at">colour =</span> <span class="st">"steelblue"</span>, <span class="at">linewidth =</span> <span class="dv">1</span>) <span class="sc">+</span></span>
-<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_x_log10</span>() <span class="sc">+</span> <span class="fu">scale_y_log10</span>() <span class="sc">+</span></span>
-<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Population prediction (mg/L)"</span>, <span class="at">y =</span> <span class="st">"Observed (mg/L)"</span>) <span class="sc">+</span></span>
-<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(ext_df, <span class="fu">aes</span>(<span class="at">x =</span> PRED, <span class="at">y =</span> DV)) <span class="sc">+</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">alpha =</span> <span class="fl">0.6</span>) <span class="sc">+</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_abline</span>(<span class="at">slope =</span> <span class="dv">1</span>, <span class="at">intercept =</span> <span class="dv">0</span>, <span class="at">linetype =</span> <span class="st">"dashed"</span>, <span class="at">colour =</span> <span class="st">"grey40"</span>) <span class="sc">+</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_smooth</span>(<span class="at">method =</span> <span class="st">"lm"</span>, <span class="at">se =</span> <span class="cn">TRUE</span>, <span class="at">colour =</span> <span class="st">"steelblue"</span>, <span class="at">linewidth =</span> <span class="dv">1</span>) <span class="sc">+</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_x_log10</span>() <span class="sc">+</span> <span class="fu">scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Population prediction (mg/L)"</span>, <span class="at">y =</span> <span class="st">"Observed (mg/L)"</span>) <span class="sc">+</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="21-model-evaluation_files/figure-html/unnamed-chunk-6-1.png" class="img-fluid figure-img" width="480"></p>
+</figure>
+</div>
+</div>
+</div>
 <p>A slope close to 1 and intercept close to 0 in the log-log regression confirms proportional accuracy across the concentration range. Curvature at high or low concentrations indicates a range-dependent prediction error that is not captured by the scalar metrics.</p>
 </section>
 <section id="external-vpc" class="level3" data-number="21.5.5">
 <h3 data-number="21.5.5" class="anchored" data-anchor-id="external-vpc"><span class="header-section-number">21.5.5</span> External VPC</h3>
 <p>A VPC on the test set with the training-derived fixed effects is the most direct graphical assessment of external predictive performance:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_ext, <span class="at">n =</span> <span class="dv">500</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_ext, <span class="at">n =</span> <span class="dv">500</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="21-model-evaluation_files/figure-html/unnamed-chunk-7-1.png" class="img-fluid figure-img" width="672"></p>
+</figure>
+</div>
+</div>
+</div>
 <p>If the prediction intervals are appropriately wide and the observed test data fall within them at approximately the expected proportions, the covariate model generalises well. An external VPC that is substantially more discrepant than the internal VPC on the full development dataset indicates that some of the internal model performance reflects idiosyncratic fitting to the training subjects rather than a general population structure.</p>
 </section>
 <section id="parameter-stability" class="level3" data-number="21.5.6">
 <h3 data-number="21.5.6" class="anchored" data-anchor-id="parameter-stability"><span class="header-section-number">21.5.6</span> Parameter Stability</h3>
 <p>When external validation uses a dataset split, a useful supplementary check is to compare the parameter estimates from the training fit against a freely estimated fit on the test set. Large differences in any parameter point to instability that the bootstrap may not have flagged — for example, a covariate whose effect varies systematically between the training and test groups:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Free re-estimation on the test set (not fixing any parameters)</span></span>
-<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>fit_test_free <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(warf_wt_cl, warf_test, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
-<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>                        <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
-<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a><span class="co"># Compare fixed-effect estimates on the natural (back-transformed) scale;</span></span>
-<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a><span class="co"># ratios of log-scale estimates such as tcl are not meaningful</span></span>
-<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>stab <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
-<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">Training =</span> fit_train<span class="sc">$</span>parFixedDf[[<span class="st">"Back-transformed"</span>]],</span>
-<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>  <span class="at">Test     =</span> fit_test_free<span class="sc">$</span>parFixedDf[[<span class="st">"Back-transformed"</span>]],</span>
-<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>  <span class="at">row.names =</span> <span class="fu">rownames</span>(fit_train<span class="sc">$</span>parFixedDf)</span>
-<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>stab<span class="sc">$</span>Ratio <span class="ot">&lt;-</span> stab<span class="sc">$</span>Test <span class="sc">/</span> stab<span class="sc">$</span>Training</span>
-<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(stab, <span class="at">digits =</span> <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Ratios between approximately 0.8 and 1.2 for structural parameters (CL, V, KA) suggest acceptable stability given the small test-set size. For the split above, CL and V agree within 15% (ratios 1.09 and 1.15), while KA differs by 60% — unsurprising for a parameter whose EBE shrinkage exceeds 45% even in the full data. The covariate exponent <code>dCLdWT</code> will be estimated with wider uncertainty from the 8-subject test set, so some departure from the training estimate is expected (here 0.29 against 0.69); the important question is whether the <em>direction</em> (positive or negative) is preserved, as it is here. The residual error estimates from 8 subjects are too imprecise to be compared meaningfully.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Free re-estimation on the test set (not fixing any parameters)</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>fit_test_free <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(warf_wt_cl, warf_test, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>                         <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a><span class="co"># Compare fixed-effect estimates on the natural (back-transformed) scale;</span></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="co"># ratios of log-scale estimates such as tcl are not meaningful</span></span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>stab <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">Training =</span> fit_train<span class="sc">$</span>parFixedDf[[<span class="st">"Back-transformed"</span>]],</span>
+<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>  <span class="at">Test     =</span> fit_test_free<span class="sc">$</span>parFixedDf[[<span class="st">"Back-transformed"</span>]],</span>
+<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>  <span class="at">row.names =</span> <span class="fu">rownames</span>(fit_train<span class="sc">$</span>parFixedDf)</span>
+<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a>stab<span class="sc">$</span>Ratio <span class="ot">&lt;-</span> stab<span class="sc">$</span>Test <span class="sc">/</span> stab<span class="sc">$</span>Training</span>
+<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(stab, <span class="at">digits =</span> <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>        Training   Test Ratio
+tka        0.499 0.7886 1.580
+tcl        0.133 0.1461 1.096
+tv         7.541 8.6523 1.147
+dCLdWT     0.686 0.2891 0.421
+prop.sd    0.126 0.0492 0.389
+add.sd     0.829 0.3214 0.388</code></pre>
+</div>
+</div>
+<p>Ratios between approximately 0.8 and 1.2 for structural parameters (CL, V, KA) suggest acceptable stability given the small test-set size. For the split above, CL and V agree within 15% (ratios 1.10 and 1.15), while KA differs by 60% — unsurprising for a parameter whose EBE shrinkage exceeds 45% even in the full data. The covariate exponent <code>dCLdWT</code> will be estimated with wider uncertainty from the 8-subject test set, so some departure from the training estimate is expected (here 0.29 against 0.69); the important question is whether the <em>direction</em> (positive or negative) is preserved, as it is here. The residual error estimates from 8 subjects are too imprecise to be compared meaningfully.</p>
 </section>
 </section>
 <section id="sec-ppc" class="level2" data-number="21.6">
@@ -1301,75 +1392,100 @@ window.Quarto = {
 <section id="simulating-replicate-datasets" class="level3" data-number="21.6.2">
 <h3 data-number="21.6.2" class="anchored" data-anchor-id="simulating-replicate-datasets"><span class="header-section-number">21.6.2</span> Simulating Replicate Datasets</h3>
 <p><code>rxSolve()</code> applied to the fit simulates replicates of the original study: the same subjects, doses, sampling times and covariates, with new random effects and residual errors drawn from the estimated distributions. With <code>nStud = K</code> it simulates <span class="math inline">\(K\)</span> replicate studies, and by default draws the fixed effects for each study from their estimated uncertainty (<code>fit$cov</code>), so that each replicate also reflects parameter uncertainty — which makes this a <em>posterior</em> predictive check in the strict sense. The simulated observations, including residual error, are in the <code>sim</code> column:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb19"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
-<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(tidyr)</span>
-<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>K <span class="ot">&lt;-</span> <span class="dv">500</span>   <span class="co"># number of replicate studies</span></span>
-<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">2024</span>)</span>
-<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(fit_warf_wt, <span class="at">nStud =</span> K, <span class="at">returnType =</span> <span class="st">"data.frame"</span>)</span>
-<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Columns: sim.id (replicate), id, time, ..., ipredSim, sim</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb24"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(tidyr)</span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a>K <span class="ot">&lt;-</span> <span class="dv">500</span>   <span class="co"># number of replicate studies</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">2024</span>)</span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(fit_warf_wt, <span class="at">nStud =</span> K, <span class="at">returnType =</span> <span class="st">"data.frame"</span>)</span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Columns: sim.id (replicate), id, time, ..., ipredSim, sim</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
 <p>For the warfarin model 500 replicates of the 32-subject study take under a second.</p>
 </section>
 <section id="computing-observed-and-simulated-metrics" class="level3" data-number="21.6.3">
 <h3 data-number="21.6.3" class="anchored" data-anchor-id="computing-observed-and-simulated-metrics"><span class="header-section-number">21.6.3</span> Computing Observed and Simulated Metrics</h3>
 <p>The same function computes the metrics from the observed concentrations and from each simulated replicate. Simulated concentrations can be slightly negative because of the additive residual error, so they are truncated at zero, as an assay would report them:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a>trap <span class="ot">&lt;-</span> <span class="cf">function</span>(t, c) <span class="fu">sum</span>(<span class="fu">diff</span>(t) <span class="sc">*</span> (<span class="fu">head</span>(c, <span class="sc">-</span><span class="dv">1</span>) <span class="sc">+</span> <span class="fu">tail</span>(c, <span class="sc">-</span><span class="dv">1</span>)) <span class="sc">/</span> <span class="dv">2</span>)</span>
-<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Observed: one AUC and Cmax per subject</span></span>
-<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>obs_nca <span class="ot">&lt;-</span> warf <span class="sc">|&gt;</span></span>
-<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(evid <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span></span>
-<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(id, time) <span class="sc">|&gt;</span></span>
-<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(id) <span class="sc">|&gt;</span></span>
-<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(<span class="at">auc =</span> <span class="fu">trap</span>(time, dv), <span class="at">cmax =</span> <span class="fu">max</span>(dv), <span class="at">.groups =</span> <span class="st">"drop"</span>)</span>
-<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Simulated: one AUC and Cmax per subject per replicate</span></span>
-<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>sim_nca <span class="ot">&lt;-</span> sim <span class="sc">|&gt;</span></span>
-<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">sim =</span> <span class="fu">pmax</span>(sim, <span class="dv">0</span>)) <span class="sc">|&gt;</span></span>
-<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(sim.id, id, time) <span class="sc">|&gt;</span></span>
-<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(sim.id, id) <span class="sc">|&gt;</span></span>
-<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(<span class="at">auc =</span> <span class="fu">trap</span>(time, sim), <span class="at">cmax =</span> <span class="fu">max</span>(sim), <span class="at">.groups =</span> <span class="st">"drop"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb25"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a>trap <span class="ot">&lt;-</span> <span class="cf">function</span>(t, c) <span class="fu">sum</span>(<span class="fu">diff</span>(t) <span class="sc">*</span> (<span class="fu">head</span>(c, <span class="sc">-</span><span class="dv">1</span>) <span class="sc">+</span> <span class="fu">tail</span>(c, <span class="sc">-</span><span class="dv">1</span>)) <span class="sc">/</span> <span class="dv">2</span>)</span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Observed: one AUC and Cmax per subject</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a>obs_nca <span class="ot">&lt;-</span> warf <span class="sc">|&gt;</span></span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(evid <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span></span>
+<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(id, time) <span class="sc">|&gt;</span></span>
+<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(id) <span class="sc">|&gt;</span></span>
+<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(<span class="at">auc =</span> <span class="fu">trap</span>(time, dv), <span class="at">cmax =</span> <span class="fu">max</span>(dv), <span class="at">.groups =</span> <span class="st">"drop"</span>)</span>
+<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Simulated: one AUC and Cmax per subject per replicate</span></span>
+<span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a>sim_nca <span class="ot">&lt;-</span> sim <span class="sc">|&gt;</span></span>
+<span id="cb25-12"><a href="#cb25-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">sim =</span> <span class="fu">pmax</span>(sim, <span class="dv">0</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb25-13"><a href="#cb25-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(sim.id, id, time) <span class="sc">|&gt;</span></span>
+<span id="cb25-14"><a href="#cb25-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(sim.id, id) <span class="sc">|&gt;</span></span>
+<span id="cb25-15"><a href="#cb25-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(<span class="at">auc =</span> <span class="fu">trap</span>(time, sim), <span class="at">cmax =</span> <span class="fu">max</span>(sim), <span class="at">.groups =</span> <span class="st">"drop"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
 </section>
 <section id="comparing-observed-and-simulated-distributions" class="level3" data-number="21.6.4">
 <h3 data-number="21.6.4" class="anchored" data-anchor-id="comparing-observed-and-simulated-distributions"><span class="header-section-number">21.6.4</span> Comparing Observed and Simulated Distributions</h3>
 <p>The PPC compares two levels of summary: the distribution of individual metrics across subjects (visualised as density plots or boxplots), and scalar summary statistics of that distribution (median, 10th and 90th percentile). The latter is the more formal check: for each summary statistic, the observed value is placed against the distribution of the same statistic computed across the <span class="math inline">\(K\)</span> replicates.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb21"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a>summ <span class="ot">&lt;-</span> <span class="cf">function</span>(d) {</span>
-<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a>  d <span class="sc">|&gt;</span> <span class="fu">summarise</span>(<span class="at">med_auc  =</span> <span class="fu">median</span>(auc),</span>
-<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a>                 <span class="at">p10_auc  =</span> <span class="fu">quantile</span>(auc, <span class="fl">0.10</span>),</span>
-<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>                 <span class="at">p90_auc  =</span> <span class="fu">quantile</span>(auc, <span class="fl">0.90</span>),</span>
-<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>                 <span class="at">med_cmax =</span> <span class="fu">median</span>(cmax))</span>
-<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>obs_stat <span class="ot">&lt;-</span> <span class="fu">summ</span>(obs_nca)</span>
-<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>sim_stat <span class="ot">&lt;-</span> sim_nca <span class="sc">|&gt;</span> <span class="fu">group_by</span>(sim.id) <span class="sc">|&gt;</span> <span class="fu">summ</span>()</span>
-<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a><span class="co"># p-values: fraction of replicates with the statistic below the observed value</span></span>
-<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a>p_vals <span class="ot">&lt;-</span> <span class="fu">sapply</span>(<span class="fu">names</span>(obs_stat), <span class="cf">function</span>(m) <span class="fu">mean</span>(sim_stat[[m]] <span class="sc">&lt;</span> obs_stat[[m]]))</span>
-<span id="cb21-13"><a href="#cb21-13" aria-hidden="true" tabindex="-1"></a><span class="fu">round</span>(p_vals, <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>For the warfarin covariate model, the observed median <span class="math inline">\(\text{AUC}_{0-\text{last}}\)</span> is 500 mg·h/L against a simulated median of 486 (90% of replicates between 437 and 540; p = 0.65), and the observed median <span class="math inline">\(C_\text{max}\)</span> is 10.0 mg/L against 10.0 (9.0–11.1; p = 0.52).</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb26"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a>summ <span class="ot">&lt;-</span> <span class="cf">function</span>(d) {</span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a>  d <span class="sc">|&gt;</span> <span class="fu">summarise</span>(<span class="at">med_auc  =</span> <span class="fu">median</span>(auc),</span>
+<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a>                 <span class="at">p10_auc  =</span> <span class="fu">quantile</span>(auc, <span class="fl">0.10</span>),</span>
+<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a>                 <span class="at">p90_auc  =</span> <span class="fu">quantile</span>(auc, <span class="fl">0.90</span>),</span>
+<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a>                 <span class="at">med_cmax =</span> <span class="fu">median</span>(cmax))</span>
+<span id="cb26-6"><a href="#cb26-6" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb26-7"><a href="#cb26-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb26-8"><a href="#cb26-8" aria-hidden="true" tabindex="-1"></a>obs_stat <span class="ot">&lt;-</span> <span class="fu">summ</span>(obs_nca)</span>
+<span id="cb26-9"><a href="#cb26-9" aria-hidden="true" tabindex="-1"></a>sim_stat <span class="ot">&lt;-</span> sim_nca <span class="sc">|&gt;</span> <span class="fu">group_by</span>(sim.id) <span class="sc">|&gt;</span> <span class="fu">summ</span>()</span>
+<span id="cb26-10"><a href="#cb26-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb26-11"><a href="#cb26-11" aria-hidden="true" tabindex="-1"></a><span class="co"># p-values: fraction of replicates with the statistic below the observed value</span></span>
+<span id="cb26-12"><a href="#cb26-12" aria-hidden="true" tabindex="-1"></a>p_vals <span class="ot">&lt;-</span> <span class="fu">sapply</span>(<span class="fu">names</span>(obs_stat), <span class="cf">function</span>(m) <span class="fu">mean</span>(sim_stat[[m]] <span class="sc">&lt;</span> obs_stat[[m]]))</span>
+<span id="cb26-13"><a href="#cb26-13" aria-hidden="true" tabindex="-1"></a><span class="fu">round</span>(p_vals, <span class="dv">3</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code> med_auc  p10_auc  p90_auc med_cmax 
+   0.638    0.762    0.506    0.500 </code></pre>
+</div>
+</div>
+<p>For the warfarin covariate model, the observed median <span class="math inline">\(\text{AUC}_{0-\text{last}}\)</span> is 500 mg·h/L against a simulated median of 486 (90% of replicates between 437 and 540; p = 0.64), and the observed median <span class="math inline">\(C_\text{max}\)</span> is 10.0 mg/L against 10.0 (9.0–11.1; p = 0.50).</p>
 <p>A p-value near 0.5 means the observed statistic sits near the centre of the simulated distribution — the model is well calibrated for that metric. Values below 0.05 or above 0.95 indicate that the model systematically under- or over-predicts the metric at the population level. Because the p-values are derived from simulation rather than from a parametric test, they do not require any distributional assumption and are valid even for asymmetric metrics like AUC.</p>
 <p>Visualising the full simulated distribution alongside the observed statistic conveys more information than the scalar p-value alone:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>labels <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="at">med_auc  =</span> <span class="st">"Median AUC(0-last) (mg·h/L)"</span>,</span>
-<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>            <span class="at">med_cmax =</span> <span class="st">"Median Cmax (mg/L)"</span>)</span>
-<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>sim_stat <span class="sc">|&gt;</span></span>
-<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">pivot_longer</span>(<span class="fu">c</span>(med_auc, med_cmax), <span class="at">names_to =</span> <span class="st">"metric"</span>, <span class="at">values_to =</span> <span class="st">"value"</span>) <span class="sc">|&gt;</span></span>
-<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ggplot</span>(<span class="fu">aes</span>(<span class="at">x =</span> value)) <span class="sc">+</span></span>
-<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_histogram</span>(<span class="at">bins =</span> <span class="dv">40</span>, <span class="at">fill =</span> <span class="st">"steelblue"</span>, <span class="at">colour =</span> <span class="st">"white"</span>) <span class="sc">+</span></span>
-<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_vline</span>(</span>
-<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">data =</span> <span class="fu">data.frame</span>(<span class="at">metric =</span> <span class="fu">c</span>(<span class="st">"med_auc"</span>, <span class="st">"med_cmax"</span>),</span>
-<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>                      <span class="at">obs    =</span> <span class="fu">c</span>(obs_stat<span class="sc">$</span>med_auc, obs_stat<span class="sc">$</span>med_cmax)),</span>
-<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(<span class="at">xintercept =</span> obs), <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">linewidth =</span> <span class="dv">1</span></span>
-<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span> metric, <span class="at">scales =</span> <span class="st">"free"</span>, <span class="at">labeller =</span> <span class="fu">as_labeller</span>(labels)) <span class="sc">+</span></span>
-<span id="cb22-14"><a href="#cb22-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Simulated value"</span>, <span class="at">y =</span> <span class="st">"Count"</span>) <span class="sc">+</span></span>
-<span id="cb22-15"><a href="#cb22-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb28"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a>labels <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="at">med_auc  =</span> <span class="st">"Median AUC(0-last) (mg·h/L)"</span>,</span>
+<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a>            <span class="at">med_cmax =</span> <span class="st">"Median Cmax (mg/L)"</span>)</span>
+<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a>sim_stat <span class="sc">|&gt;</span></span>
+<span id="cb28-5"><a href="#cb28-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">pivot_longer</span>(<span class="fu">c</span>(med_auc, med_cmax), <span class="at">names_to =</span> <span class="st">"metric"</span>, <span class="at">values_to =</span> <span class="st">"value"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb28-6"><a href="#cb28-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ggplot</span>(<span class="fu">aes</span>(<span class="at">x =</span> value)) <span class="sc">+</span></span>
+<span id="cb28-7"><a href="#cb28-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_histogram</span>(<span class="at">bins =</span> <span class="dv">40</span>, <span class="at">fill =</span> <span class="st">"steelblue"</span>, <span class="at">colour =</span> <span class="st">"white"</span>) <span class="sc">+</span></span>
+<span id="cb28-8"><a href="#cb28-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_vline</span>(</span>
+<span id="cb28-9"><a href="#cb28-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">data =</span> <span class="fu">data.frame</span>(<span class="at">metric =</span> <span class="fu">c</span>(<span class="st">"med_auc"</span>, <span class="st">"med_cmax"</span>),</span>
+<span id="cb28-10"><a href="#cb28-10" aria-hidden="true" tabindex="-1"></a>                      <span class="at">obs    =</span> <span class="fu">c</span>(obs_stat<span class="sc">$</span>med_auc, obs_stat<span class="sc">$</span>med_cmax)),</span>
+<span id="cb28-11"><a href="#cb28-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(<span class="at">xintercept =</span> obs), <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">linewidth =</span> <span class="dv">1</span></span>
+<span id="cb28-12"><a href="#cb28-12" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb28-13"><a href="#cb28-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span> metric, <span class="at">scales =</span> <span class="st">"free"</span>, <span class="at">labeller =</span> <span class="fu">as_labeller</span>(labels)) <span class="sc">+</span></span>
+<span id="cb28-14"><a href="#cb28-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="st">"Simulated value"</span>, <span class="at">y =</span> <span class="st">"Count"</span>) <span class="sc">+</span></span>
+<span id="cb28-15"><a href="#cb28-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="21-model-evaluation_files/figure-html/unnamed-chunk-12-1.png" class="img-fluid figure-img" width="576"></p>
+</figure>
+</div>
+</div>
+</div>
 </section>
 <section id="extending-to-percentiles-and-variability" class="level3" data-number="21.6.5">
 <h3 data-number="21.6.5" class="anchored" data-anchor-id="extending-to-percentiles-and-variability"><span class="header-section-number">21.6.5</span> Extending to Percentiles and Variability</h3>
 <p>The median is only one summary statistic. A complete PPC also checks whether the model reproduces the <em>spread</em> of exposure across subjects — relevant for characterising between-subject variability and for identifying whether the covariate structure adequately explains the observed range. The 10th and 90th percentiles computed above are checked in exactly the same way:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a>p_vals[<span class="fu">c</span>(<span class="st">"p10_auc"</span>, <span class="st">"p90_auc"</span>)]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>For the warfarin model the observed 90th percentile of AUC (720 mg·h/L) lies in the middle of its simulated distribution (p = 0.50), as does the 10th percentile (p = 0.76). If the model reproduces the median but not the tails, between-subject variability is misspecified — omega is too small or too large. If neither the median nor the tails are reproduced, the structural model or covariate is the more likely culprit.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb29"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a>p_vals[<span class="fu">c</span>(<span class="st">"p10_auc"</span>, <span class="st">"p90_auc"</span>)]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>p10_auc p90_auc 
+  0.762   0.506 </code></pre>
+</div>
+</div>
+<p>For the warfarin model the observed 90th percentile of AUC (720 mg·h/L) lies in the middle of its simulated distribution (p = 0.51), as does the 10th percentile (p = 0.76). If the model reproduces the median but not the tails, between-subject variability is misspecified — omega is too small or too large. If neither the median nor the tails are reproduced, the structural model or covariate is the more likely culprit.</p>
 </section>
 <section id="relationship-to-vpc-and-npde" class="level3" data-number="21.6.6">
 <h3 data-number="21.6.6" class="anchored" data-anchor-id="relationship-to-vpc-and-npde"><span class="header-section-number">21.6.6</span> Relationship to VPC and NPDE</h3>
