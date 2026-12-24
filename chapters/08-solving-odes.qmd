@@ -691,20 +691,36 @@ Control flow such as `if`/`else` and `while` is supported in the model (see @sec
 
 **rxode2** caches compiled models, so a model is compiled only once; subsequent calls to `rxSolve()` reuse the cached binary. By default the cache lasts for the current R session; `rxCreateCache()` makes it persistent across sessions (see @sec-rxode2-intro). If you encounter unexpected errors after changing a model, run `rxClean()` to unload the compiled models, clear the cache and force recompilation.
 
-### Parallel Solving
+### Parallel Solving {#sec-parallel-solving}
 
 **rxode2** solves subjects in parallel across CPU threads. The default number of threads comes from `getRxThreads()` and can be changed with `setRxThreads()` or the `cores` argument. Multithreading needs OpenMP; the macOS binaries on CRAN are built without it and always run single-threaded (see @sec-rxode2-intro). The FORTRAN `lsoda` method is also single-threaded.
 
 ```{r}
 #| eval: false
+mod_pk <- function() {
+  ini({
+    tcl <- log(10)
+    tv  <- log(80)
+    eta.cl ~ 0.09
+    eta.v ~ 0.04
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V  <- exp(tv + eta.v)
+    d/dt(central) <- -CL / V * central
+    cp <- central / V
+  })
+}
+ev_pk <- et(amt = 1000) |> et(0:24)
+
 # Default: getRxThreads() threads
-sim <- rxSolve(mod, ev, nSub = 1000)
+sim <- rxSolve(mod_pk, ev_pk, nSub = 1000)
 
 # Pin to a specific number of cores
-sim <- rxSolve(mod, ev, nSub = 1000, cores = 4)
+sim <- rxSolve(mod_pk, ev_pk, nSub = 1000, cores = 4)
 
 # Single-threaded — useful when debugging
-sim <- rxSolve(mod, ev, nSub = 1000, cores = 1)
+sim <- rxSolve(mod_pk, ev_pk, nSub = 1000, cores = 1)
 
 # Query how many cores are available on your machine
 parallel::detectCores()
@@ -726,7 +742,7 @@ If the simulation fits in memory but the result is large, return a plain data fr
 
 ```{r}
 #| eval: false
-sim <- rxSolve(mod, ev, omega = omega, nSub = 10000,
+sim <- rxSolve(mod_pk, ev_pk, nSub = 10000,
                returnType = "data.frame")   # skips the larger solved object
 sim <- sim[, c("sim.id", "time", "cp")]   # keep only what you need
 gc()                                   # release unused memory
@@ -950,7 +966,7 @@ knitr::kable(data.frame(Approach = c("Loop with 1000 `rxSolve()` calls",
 
 The times depend on the computer, but the results are the same and the single call is much faster.
 
-`tryCatch()` is still useful around that one call in a script that must keep running. It catches the problems that affect the whole simulation: a missing parameter, for example, or a mistake in the event table. It does not detect the sets that could not be solved, so check the results for `NA` as well.
+`tryCatch()` is still useful around that one call in a script that must keep running. It catches the problems that affect the whole simulation: a missing parameter, for example, or an event table without a time column. It does not detect the sets that could not be solved, so check the results for `NA` as well. A dose to a compartment that is not in the model is not an error either: the dose is ignored with a warning, so check the warnings too.
 
 ```{r}
 sim <- tryCatch(
@@ -964,7 +980,7 @@ sim <- tryCatch(
 
 ### Solver Warnings and Step-by-Step Debugging
 
-`rxSolve()` has no `verbose` argument (passing one is an error). When some subjects in a population cannot be solved, `rxSolve()` warns "some ID(s) could not solve the ODEs correctly" and returns `NA` for those subjects; when no subject can be solved, it stops with "could not solve the system". To find where a numerical failure first appears, turn warnings into errors so the run stops at the first one:
+`rxSolve()` has no `verbose` argument (passing one is an error). When some subjects in a population cannot be solved, `rxSolve()` warns "some ID(s) could not solve the ODEs correctly" and returns `NA` for those subjects; when only one subject is solved and it fails, it stops with "could not solve the system". To find where a numerical failure first appears, turn warnings into errors so the run stops at the first one:
 
 ```{r}
 #| eval: false
@@ -1237,7 +1253,7 @@ For standard linear pharmacokinetic models — one, two, or three compartments w
 
 Alternative names are accepted for each parameter (names are not case-sensitive): `V`, `Vc` or `V1` for central volume; `Vp`, `Vt`, or `V2` for first peripheral volume; `Vp2`, `Vt2`, or `V3` for second peripheral volume; `Q`, `Q1`, `CLD` or `CL2` for the first intercompartmental clearance, and `Q2` or `CLD2` for the second. The full list of accepted names is in the **rxode2** documentation on model types. When `ka` is present, an implicit depot compartment is created and the dose is absorbed first-order into the central compartment — no `d/dt(depot)` line is needed. The implicit compartments are called `depot` and `central` and can be used in event tables and in statements such as `alag(depot)`.
 
-Micro-rate constants can replace macro-clearances: `k` or `k10` for the elimination rate, `k12` and `k21` for the first intercompartmental pair, `k13` and `k31` for the second. Micro and macro parameterisations must not be mixed in the same model.
+Micro-rate constants can replace macro-clearances: `k` or `k10` for the elimination rate, `k12` and `k21` for the first intercompartmental pair, `k13` and `k31` for the second. Micro and macro parameterizations must not be mixed in the same model.
 
 The return value of `linCmt()` is the concentration in the central compartment at each simulation time. Assign it to a named variable, such as `cp`. For estimation, follow it with a residual error line, such as `cp ~ add(add.sd)`, or put `linCmt()` itself on the left-hand side of the `~`.
 
@@ -1573,7 +1589,7 @@ For every scenario in the first group, `linCmt()` should be the default choice. 
 
 ### Problem: The solver fails
 
-**Symptoms**: `rxSolve()` stops with "could not solve the system", or warns that "some ID(s) could not solve the ODEs correctly" and returns `NA` for those subjects
+**Symptoms**: `rxSolve()` stops with "could not solve the system" (a single subject), or warns that "some ID(s) could not solve the ODEs correctly" and returns `NA` for those subjects
 
 **Causes & Solutions**:
 
@@ -1645,10 +1661,10 @@ The ODE solution itself is deterministic: with the same parameters and settings,
 # Solution: seed both generators once, at the start of the script
 set.seed(123)     # R: rnorm(), sample(), ...
 rxSetSeed(123)    # rxode2: rxSolve()
-sim <- rxSolve(mod, ev, omega = omega, nSub = 100)
+sim <- rxSolve(mod_pk, ev_pk, nSub = 100)
 
 # Or, for one call only
-sim <- rxSolve(mod, ev, omega = omega, nSub = 100, seed = 123)
+sim <- rxSolve(mod_pk, ev_pk, nSub = 100, seed = 123)
 ```
 
 ### Problem: NaN or Inf values
@@ -1673,24 +1689,27 @@ mod_safe <- rxode2({
 
 ## Best Practices
 
+These examples use the population model `mod_pk` and event table `ev_pk` from @sec-parallel-solving.
+
 ### Start Simple
 
 ```{r}
 #| eval: false
 # Test with minimal complexity first
 ev_simple <- et(amt = 100) |> et(0:24)
-sim_test <- rxSolve(mod, ev_simple, nSub = 1)
+sim_test <- rxSolve(mod_pk, ev_simple, nSub = 1)
 plot(sim_test)
 
 # If works, add complexity
-sim_full <- rxSolve(mod, ev_complex, omega = omega, nSub = 1000)
+ev_complex <- et(amt = 1000, ii = 12, addl = 13) |> et(seq(0, 168, by = 1))
+sim_full <- rxSolve(mod_pk, ev_complex, nSub = 1000)
 ```
 
 ### Check Output Immediately
 
 ```{r}
 #| eval: false
-sim <- rxSolve(mod, ev)
+sim <- rxSolve(mod_pk, ev_pk)
 
 # Always check
 summary(sim$cp)
@@ -1705,7 +1724,7 @@ plot(sim)
 #| eval: false
 # Good defaults for most models
 sim <- rxSolve(
-  mod, ev,
+  mod_pk, ev_pk,
   method = "liblsoda",  # Handles stiff and non-stiff
   atol = 1e-8,          # Absolute tolerance on the states
   rtol = 1e-6,          # 0.0001% relative error
@@ -1719,7 +1738,7 @@ sim <- rxSolve(
 #| eval: false
 # Good: Explain non-default choices
 sim <- rxSolve(
-  mod, ev,
+  mod_pk, ev_pk,
   atol = 1e-12,     # Tighter tolerance due to very small Cmin values
   maxsteps = 50000  # TMDD model requires many steps during binding phase
 )
@@ -1731,10 +1750,8 @@ sim <- rxSolve(
 #| eval: false
 # Save complete simulation info
 sim_info <- list(
-  model = mod,
-  events = ev,
-  params = params,
-  omega = omega,
+  model = mod_pk,   # includes the parameter values and omega
+  events = ev_pk,
   solver_settings = list(
     method = "liblsoda",
     atol = 1e-8,
