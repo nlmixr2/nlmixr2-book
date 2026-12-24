@@ -565,7 +565,7 @@ You can also write the Jacobian by hand:
 ```{r}
 #| eval: false
 # Model with Jacobian (advanced)
-mod <- rxode2({
+mod_jac <- rxode2({
   k1 = 0.01
   k2 = 0.0001
   
@@ -580,7 +580,7 @@ mod <- rxode2({
 })
 
 # The Jacobian is used by lsoda and by the implicit methods (e.g. ros4)
-sim <- rxSolve(mod, ev, method = "lsoda")
+sim <- rxSolve(mod_jac, ev, method = "lsoda")
 ```
 
 Not every solver uses a Jacobian you supply. The default `liblsoda` ignores it and approximates the Jacobian internally; in a test with a deliberately wrong Jacobian, `liblsoda` gave exactly the same answer as with no Jacobian at all. The FORTRAN `lsoda` and implicit methods such as `ros4` do use it, so choose one of these when you supply a Jacobian. The difference is that `lsoda` only uses a Jacobian that is in the model, while the implicit methods derive one if it is missing.
@@ -950,12 +950,11 @@ knitr::kable(data.frame(Approach = c("Loop with 1000 `rxSolve()` calls",
 
 The times depend on the computer, but the results are the same and the single call is much faster.
 
-`tryCatch()` is still useful around that one call in a script that must keep running. It catches the problems that affect the whole simulation: a missing parameter, a mistake in the event table, or no parameter set that can be solved.
+`tryCatch()` is still useful around that one call in a script that must keep running. It catches the problems that affect the whole simulation: a missing parameter, for example, or a mistake in the event table. It does not detect the sets that could not be solved, so check the results for `NA` as well.
 
 ```{r}
-#| eval: false
 sim <- tryCatch(
-  rxSolve(mod, ev, params = grid),
+  rxSolve(mod_grid, ev_grid, params = grid_1000),
   error = function(e) {
     message("Simulation failed: ", conditionMessage(e))
     NULL
@@ -1238,6 +1237,10 @@ For standard linear pharmacokinetic models — one, two, or three compartments w
 
 Alternative names are accepted for each parameter (names are not case-sensitive): `V`, `Vc` or `V1` for central volume; `Vp`, `Vt`, or `V2` for first peripheral volume; `Vp2`, `Vt2`, or `V3` for second peripheral volume; `Q`, `Q1`, `CLD` or `CL2` for the first intercompartmental clearance, and `Q2` or `CLD2` for the second. The full list of accepted names is in the **rxode2** documentation on model types. When `ka` is present, an implicit depot compartment is created and the dose is absorbed first-order into the central compartment — no `d/dt(depot)` line is needed. The implicit compartments are called `depot` and `central` and can be used in event tables and in statements such as `alag(depot)`.
 
+Micro-rate constants can replace macro-clearances: `k` or `k10` for the elimination rate, `k12` and `k21` for the first intercompartmental pair, `k13` and `k31` for the second. Micro and macro parameterisations must not be mixed in the same model.
+
+The return value of `linCmt()` is the concentration in the central compartment at each simulation time. Assign it to a named variable, such as `cp`. For estimation, follow it with a residual error line, such as `cp ~ add(add.sd)`, or put `linCmt()` itself on the left-hand side of the `~`.
+
 #### Check What Was Inferred
 
 The best way to check how `linCmt()` read a model is to write the model as a function and give it to `rxode2()`. Printing the result lists what was inferred:
@@ -1272,81 +1275,147 @@ oral_ui
 
 The first line gives the number of compartments, and the `States` table lists them by name. Here `ka` was recognized, so there is a `depot` as well as a `central` compartment. If `ka` were called `k01`, which `linCmt()` does not recognize as an absorption rate constant, the table would list only `central`, and doses would go straight into it.
 
-A classic model, written as `rxode2({...})`, prints only the compartment names, parameters and outputs. The function form shows the full interpretation, and the same function can be used for estimation with **nlmixr2**. A function with only a `model()` block, without `ini()`, can be checked in the same way.
-
-Micro-rate constants can replace macro-clearances: `k` or `k10` for the elimination rate, `k12` and `k21` for the first intercompartmental pair, `k13` and `k31` for the second. Micro and macro parameterisations must not be mixed in the same model.
-
-The return value of `linCmt()` is the concentration in the central compartment at each simulation time. In the simulation context, assign it to a named variable; in the **nlmixr2** estimation context, place it on the left-hand side of a `~` observation line.
+A classic model, written as `rxode2({...})`, prints only the compartment names, parameters and outputs. The function form shows the full interpretation, and the same function can be used for estimation with **nlmixr2**. For this reason, all the models in this section are written as functions.
 
 ### One-Compartment Models
 
 ```{r}
-#| eval: false
+#| message: false
+#| results: hide
+library(ggplot2)
 
 # One-compartment IV bolus
-mod_1cmt_iv <- rxode2({
-  CL <- 5      # clearance (L/h)
-  V  <- 50     # volume (L)
-  cp <- linCmt()
-})
+mod_1cmt_iv <- function() {
+  ini({
+    tcl <- log(5)     # clearance (L/h)
+    tv  <- log(50)    # volume (L)
+  })
+  model({
+    CL <- exp(tcl)
+    V  <- exp(tv)
+    cp <- linCmt()
+  })
+}
 
-ev <- et(amt = 500) |> et(seq(0, 48, by = 0.5))
-sim_iv <- rxSolve(mod_1cmt_iv, ev)
+# One-compartment oral: ka creates the depot compartment
+mod_1cmt_oral <- function() {
+  ini({
+    tcl <- log(5)
+    tv  <- log(50)
+    tka <- log(1.5)   # first-order absorption rate (1/h)
+  })
+  model({
+    CL <- exp(tcl)
+    V  <- exp(tv)
+    ka <- exp(tka)
+    cp <- linCmt()
+  })
+}
 
-# One-compartment oral — ka triggers implicit depot compartment
-mod_1cmt_oral <- rxode2({
-  CL <- 5
-  V  <- 50
-  ka <- 1.5    # first-order absorption rate (/h)
-  cp <- linCmt()
-})
+ev_1cmt  <- et(amt = 500) |> et(seq(0, 48, by = 0.5))
+sim_iv   <- rxSolve(mod_1cmt_iv, ev_1cmt, returnType = "data.frame")
+sim_oral <- rxSolve(mod_1cmt_oral, ev_1cmt, returnType = "data.frame")
+```
 
-sim_oral <- rxSolve(mod_1cmt_oral, ev)
+```{r}
+#| fig-width: 6
+#| fig-height: 3
+ggplot(sim_iv, aes(time, cp, color = "IV bolus")) +
+  geom_line() +
+  geom_line(data = sim_oral, aes(color = "Oral")) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = NULL) +
+  theme_bw()
 ```
 
 ### Two- and Three-Compartment Models
 
 ```{r}
-#| eval: false
+#| message: false
+#| results: hide
+mod_2cmt_lc <- function() {
+  ini({
+    tcl <- log(5)
+    tv1 <- log(10)     # central volume
+    tq  <- log(20)     # intercompartmental clearance
+    tv2 <- log(100)    # peripheral volume
+  })
+  model({
+    CL <- exp(tcl)
+    V1 <- exp(tv1)
+    Q  <- exp(tq)
+    V2 <- exp(tv2)
+    cp <- linCmt()
+  })
+}
 
-mod_2cmt <- rxode2({
-  CL <- 5
-  V1 <- 10     # central volume
-  Q  <- 20     # intercompartmental clearance
-  V2 <- 100    # peripheral volume
-  cp <- linCmt()
-})
+mod_3cmt_lc <- function() {
+  ini({
+    tcl <- log(5)
+    tv1 <- log(10)
+    tq  <- log(20)
+    tv2 <- log(100)
+    tq2 <- log(5)      # second intercompartmental clearance
+    tv3 <- log(200)    # second peripheral volume
+    tka <- log(1.5)
+  })
+  model({
+    CL <- exp(tcl)
+    V1 <- exp(tv1)
+    Q  <- exp(tq)
+    V2 <- exp(tv2)
+    Q2 <- exp(tq2)
+    V3 <- exp(tv3)
+    ka <- exp(tka)
+    cp <- linCmt()
+  })
+}
 
-mod_3cmt <- rxode2({
-  CL  <- 5
-  V1  <- 10
-  Q   <- 20
-  V2  <- 100
-  Q2  <- 5
-  V3  <- 200
-  ka  <- 1.5
-  cp  <- linCmt()
-})
+ev_md    <- et(amt = 200, ii = 24, addl = 6) |> et(seq(0, 168, by = 0.5))
+sim_2cmt <- rxSolve(mod_2cmt_lc, ev_md, returnType = "data.frame")
+sim_3cmt <- rxSolve(mod_3cmt_lc, ev_md, returnType = "data.frame")
+```
 
-ev_md <- et(amt = 200, ii = 24, addl = 6) |> et(seq(0, 168, by = 0.5))
-sim_2cmt <- rxSolve(mod_2cmt, ev_md)
-sim_3cmt <- rxSolve(mod_3cmt, ev_md)
+```{r}
+#| fig-width: 6
+#| fig-height: 3
+ggplot(sim_2cmt, aes(time, cp, color = "Two-compartment, IV")) +
+  geom_line() +
+  geom_line(data = sim_3cmt, aes(color = "Three-compartment, oral")) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = NULL) +
+  theme_bw()
 ```
 
 ### Micro-Rate Constant Parameterisation
 
 ```{r}
-#| eval: false
-
+#| message: false
+#| results: hide
 # Two-compartment using micro-rate constants instead of clearances
-mod_micro <- rxode2({
-  k10 <- 0.10    # elimination rate (= CL / V1)
-  k12 <- 0.20    # central → peripheral transfer rate
-  k21 <- 0.04    # peripheral → central transfer rate
-  V   <- 10      # central volume
-  cp  <- linCmt()
-})
+mod_micro <- function() {
+  ini({
+    tk10 <- log(0.10)    # elimination rate (= CL / V1)
+    tk12 <- log(0.20)    # central → peripheral transfer rate
+    tk21 <- log(0.04)    # peripheral → central transfer rate
+    tv   <- log(10)      # central volume
+  })
+  model({
+    k10 <- exp(tk10)
+    k12 <- exp(tk12)
+    k21 <- exp(tk21)
+    V   <- exp(tv)
+    cp  <- linCmt()
+  })
+}
+
+micro_ui <- rxode2(mod_micro)
 ```
+
+```{r}
+#| message: false
+micro_ui
+```
+
+The first line confirms that the rate constants were read as a two-compartment model.
 
 ### Lag Time and Bioavailability
 
@@ -1359,42 +1428,79 @@ Lag time, bioavailability and modelled infusion rate or duration are set with th
 | `dur(depot) <- ...` or `rate(depot) <- ...` | Modelled duration or rate of zero-order input (with `rate = -2` or `rate = -1` on the dose) |
 
 ```{r}
-#| eval: false
+#| message: false
+#| results: hide
+mod_lag <- function() {
+  ini({
+    tcl   <- log(5)
+    tv    <- log(50)
+    tka   <- log(1.5)
+    ttlag <- log(0.5)    # 30-minute lag before absorption begins
+    tfdep <- logit(0.8)  # 80% bioavailability
+  })
+  model({
+    CL <- exp(tcl)
+    V  <- exp(tv)
+    ka <- exp(tka)
+    cp <- linCmt()
+    alag(depot) <- exp(ttlag)
+    f(depot)    <- expit(tfdep)
+  })
+}
 
-mod_lag <- rxode2({
-  CL   <- 5
-  V    <- 50
-  ka   <- 1.5
-  alag(depot) <- 0.5   # 30-minute lag before absorption begins
-  f(depot)    <- 0.8   # 80% bioavailability
-  cp   <- linCmt()
-})
+ev_lag  <- et(amt = 500) |> et(seq(0, 12, by = 0.1))
+sim_lag <- rxSolve(mod_lag, ev_lag, returnType = "data.frame")
+sim_ref <- rxSolve(mod_1cmt_oral, ev_lag, returnType = "data.frame")
+```
+
+```{r}
+#| fig-width: 6
+#| fig-height: 3
+ggplot(sim_ref, aes(time, cp, color = "No lag, F = 1")) +
+  geom_line() +
+  geom_line(data = sim_lag, aes(color = "0.5 h lag, F = 0.8")) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = NULL) +
+  theme_bw()
 ```
 
 NONMEM-style parameter names such as `tlag`, `ALAG1` or `F1` have no special meaning here: they are silently treated as ordinary variables, and the model is solved without any lag or bioavailability.
 
 ### Population Simulations
 
-`linCmt()` works with ETAs and omega matrices in exactly the same way as ODE-based models:
+`linCmt()` works with ETAs in exactly the same way as ODE-based models. In the function form, their variances are part of the `ini()` block, so `rxSolve()` needs no `omega` argument:
 
 ```{r}
-#| eval: false
+#| message: false
+#| results: hide
+mod_pop_lc <- function() {
+  ini({
+    tcl <- log(5)
+    tv  <- log(50)
+    tka <- log(1.5)
+    eta.cl ~ 0.09
+    eta.v  ~ 0.04
+    eta.ka ~ 0.25
+  })
+  model({
+    CL <- exp(tcl + eta.cl)
+    V  <- exp(tv  + eta.v)
+    ka <- exp(tka + eta.ka)
+    cp <- linCmt()
+  })
+}
 
-mod_pop <- rxode2({
-  CL <- exp(log(5)   + eta.cl)
-  V  <- exp(log(50)  + eta.v)
-  ka <- exp(log(1.5) + eta.ka)
-  cp <- linCmt()
-})
+rxSetSeed(42)
+sim_pop_lc <- rxSolve(mod_pop_lc, et(amt = 200) |> et(seq(0, 24, by = 0.5)),
+                      nSub = 200, returnType = "data.frame")
+```
 
-omega <- lotri({
-  eta.cl ~ 0.09
-  eta.v  ~ 0.04
-  eta.ka ~ 0.25
-})
-
-sim_pop <- rxSolve(mod_pop, et(amt = 200) |> et(seq(0, 24, by = 0.5)),
-                   omega = omega, nSub = 200)
+```{r}
+#| fig-width: 6
+#| fig-height: 3
+ggplot(sim_pop_lc, aes(time, cp, group = sim.id)) +
+  geom_line(alpha = 0.15) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
 ### Combining linCmt() with PD ODEs
@@ -1402,25 +1508,49 @@ sim_pop <- rxSolve(mod_pop, et(amt = 200) |> et(seq(0, 24, by = 0.5)),
 `linCmt()` can be mixed with explicit ODE-based PD equations in the same model. Assign the output of `linCmt()` to a named variable, then reference it in the PD expressions. The PK is computed analytically; the PD compartments are integrated numerically.
 
 ```{r}
-#| eval: false
+#| message: false
+#| results: hide
+mod_pkpd_lc <- function() {
+  ini({
+    tcl   <- log(5)
+    tv    <- log(50)
+    tka   <- log(1.5)
+    tkeo  <- log(0.3)
+    temax <- log(100)
+    tec50 <- log(10)
+  })
+  model({
+    # PK: analytical solution
+    CL <- exp(tcl)
+    V  <- exp(tv)
+    ka <- exp(tka)
+    cp <- linCmt()
 
-mod_pkpd_lc <- rxode2({
-  # PK — analytical solution
-  CL  <- 5
-  V   <- 50
-  ka  <- 1.5
-  cp  <- linCmt()
+    # PD: numerical ODE driven by the analytical PK concentration
+    keo  <- exp(tkeo)
+    Emax <- exp(temax)
+    EC50 <- exp(tec50)
+    d/dt(ce) <- keo * (cp - ce)
+    E <- Emax * ce / (EC50 + ce)
+  })
+}
 
-  # PD — numerical ODE driven by the analytical PK concentration
-  keo <- 0.3
-  Emax <- 100
-  EC50 <- 10
-  d/dt(effect) <- keo * (cp - effect)
-  E <- Emax * effect / (EC50 + effect)
-})
-
-sim_pkpd_lc <- rxSolve(mod_pkpd_lc, et(amt = 200) |> et(seq(0, 48, by = 0.1)))
+sim_pkpd_lc <- rxSolve(mod_pkpd_lc,
+                       et(amt = 200, cmt = "depot") |> et(seq(0, 48, by = 0.1)),
+                       returnType = "data.frame")
 ```
+
+```{r}
+#| fig-width: 6
+#| fig-height: 3
+ggplot(sim_pkpd_lc, aes(time)) +
+  geom_line(aes(y = cp, color = "Plasma concentration (cp)")) +
+  geom_line(aes(y = ce, color = "Effect-site concentration (ce)")) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = NULL) +
+  theme_bw()
+```
+
+A dose without a compartment also goes to `depot`, but naming it with `cmt = "depot"` keeps the event table clear now that the model has the `ce` compartment too.
 
 This hybrid approach is the standard pattern for PK/PD modelling when the PK structure is a linear compartmental model and the PD requires a nonlinear ODE (effect compartment, indirect response, turnover).
 
@@ -1477,9 +1607,10 @@ sim <- rxSolve(mod, ev, maxsteps = 500000, atol = 1e-10)
 1.  **Too many output points**: Reduce observation frequency
 2.  **Overly tight tolerances**: Relax if appropriate
 3.  **Stiff system with a non-stiff method**: Use `liblsoda` (the default), `ros4` or `cvode`
-4.  **Single-threaded**: Check `getRxThreads()`; R-based user functions and the `lsoda` method force one thread
-5.  **Recompiling every time**: The model is rebuilt on each call (for example, `rxode2()` inside a loop); build it once and reuse it
-6.  **Many small `rxSolve()` calls**: Solve all parameter sets or subjects in one call (@sec-debugging)
+4.  **R functions in the model**: A user-defined R function is slow, because **rxode2** must call back into R at every evaluation, and it forces one thread. Convert it to C with `rxFun()`, which makes it both fast and multi-threaded. In a test with a sigmoid function and 500 subjects on 11 threads, the time fell from 1.7 s to about 0.01 s, with the same results. See @sec-rxode2-advanced
+5.  **Single-threaded**: Check `getRxThreads()`; the `lsoda` method also forces one thread
+6.  **Recompiling every time**: The model is rebuilt on each call (for example, `rxode2()` inside a loop); build it once and reuse it
+7.  **Many small `rxSolve()` calls**: Solve all parameter sets or subjects in one call (@sec-debugging)
 
 ```{r}
 #| eval: false
@@ -1489,7 +1620,12 @@ ev <- et(amt = 100) |>
 
 # Solution 2: Compile once, and solve all parameter sets in one call
 mod <- rxode2({ ke = CL / V; d/dt(central) = -ke * central; cp = central / V })
+params_df <- data.frame(CL = c(5, 10, 20), V = c(40, 80, 160))
 sim <- rxSolve(mod, ev, params = params_df)   # one row per parameter set
+
+# Solution 3: Convert R functions used in the model to C
+sigmoid <- function(conc, ec50, hill) conc^hill / (ec50^hill + conc^hill)
+rxFun(sigmoid)   # before building the model that uses it
 ```
 
 ### Problem: Different results each run
