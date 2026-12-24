@@ -642,6 +642,46 @@ They are useful when the parameter distribution may be multimodal, for example a
 
 These are fast, but on theophylline they underestimated the variability in Ka (ω² of 0.23–0.27 against 0.39 for FOCEI). Treat them as experimental, and confirm important results with SAEM or FOCEI.
 
+### Bayesian estimation with Stan: `nlmixr2bayes` {#sec-nlmixr2bayes}
+
+**nlmixr2bayes** (on CRAN) fits an **nlmixr2** model with Stan, through **rstan**. There is no Stan code to write: the model stays in **nlmixr2** syntax, **rxode2** solves it, and Stan samples from the same likelihood that **nlmixr2est** uses, with its analytic gradients. Dosing events, residual error models and censoring therefore work as they do for the other methods.
+
+The prior distributions are given in the `ini()` block with `prior()`. A model without priors is refused, with a message that shows the lines to add:
+
+``` r
+library(nlmixr2)
+library(nlmixr2bayes)
+
+theo_bayes <- function() {
+  ini({
+    tka <- 0.45; label("Log Ka")
+    tcl <- 1; label("Log Cl")
+    tv <- 3.45; label("Log V")
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v ~ 0.1
+    add.sd <- c(0, 0.7)
+    prior(tka) ~ dnorm(0.45, 1)
+    prior(tcl) ~ dnorm(1, 1)
+    prior(tv) ~ dnorm(3.45, 1)
+    prior(add.sd) ~ dcauchy(0, 2.5)
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv + eta.v)
+    linCmt() ~ add(add.sd)
+  })
+}
+
+fit_nuts <- nlmixr2(theo_bayes, theo_sd, est = "nuts",
+                    control = nutsControl(seed = 42))
+```
+
+The result is an ordinary fit object, whose estimates and intervals summarize the posterior distribution. On the theophylline data this gave an absorption rate constant of 1.59 h⁻¹ (95% interval 1.02 to 2.48), a clearance of 2.75 L/h (2.27 to 3.32) and a volume of 31.6 L (28.4 to 35.2). It took about two minutes, against seconds for FOCEI.
+
+`est = "nuts"` uses Stan's No-U-Turn sampler. `est = "advi"` and `est = "pathfinder"` are faster approximations of the posterior, useful while developing a model; use `"nuts"` for final results. The package can also use **rxode2** as the ODE solver inside a Stan program that you write yourself.
+
 ### Individual estimates only: `posthoc`
 
 `est = "posthoc"` does not estimate population parameters at all. It takes the `ini()` values as fixed and finds each subject's maximum a posteriori (MAP) ETAs, which is the NONMEM `MAXEVAL=0` run. Use it for Bayesian forecasting of individual parameters from a published model, or to check a model and dataset before a full fit.
@@ -657,6 +697,7 @@ fit_map <- nlmixr(published_model, new_patients, est = "posthoc")
 Other packages add methods when they are loaded:
 
 - **babelmixr2** sends the model to other software or packages: `"nonmem"` and `"monolix"` (@sec-babelmixr2), `"pknca"` for initial estimates from noncompartmental analysis (@sec-initial-estimates), `"poped"` for optimal design (@sec-optimal-design), `"saemix"` (the **saemix** package's SAEM), `"nlmer"` (`lme4::nlmer()`), and `"fmeMcmc"` and `"pseudoOptim"` (MCMC and pseudo-random search from the **FME** package). The last four are described in @sec-babelmixr2-estimators.
+- **nlmixr2bayes** adds Bayesian estimation with Stan: `"nuts"`, `"advi"` and `"pathfinder"` (@sec-nlmixr2bayes).
 - **admixr2** fits models to aggregate data, such as the mean and covariance of each study's observations, rather than to individual data, for model-based meta-analysis: `"adfo"` (first order), `"adgh"` (Gauss–Hermite quadrature), `"admc"` (Monte Carlo) and `"adirmc"` (iterative reweighting Monte Carlo).
 
 ## Estimation Through Other R Packages {#sec-babelmixr2-estimators}
