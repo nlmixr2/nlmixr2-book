@@ -899,36 +899,132 @@ When the rate should be an estimated or covariate-dependent parameter rather tha
 
 ## Performance Considerations
 
-### Optimizing Large Event Tables
+The timings in this section were measured when this book was built, so yours will differ. The comparisons between the approaches matter more than the exact times. The examples use an oral one-compartment model with between-subject variability on clearance, and a small function that reports the median time of three runs:
 
 ```{r}
-#| eval: false
-# Inefficient: Many, many observations
-ev_slow <- et(amt = 100, ii = 24, addl = 29) |>
-           et(seq(0, 720, by = 0.1))  # 7,201 observations!
+#| label: performance-setup
+perf_model <- rxode2({
+  ka = 1; CL = 3 * exp(eta.CL); V = 40
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - CL / V * central
+  cp = central / V
+})
+perf_omega <- lotri(eta.CL ~ 0.09)
 
-# Better: Reasonable resolution
-ev_fast <- et(amt = 100, ii = 24, addl = 29) |>
-           et(seq(0, 720, by = 1))    # 721 observations
-
-# Still a smooth curve for plotting
-sim <- rxSolve(model, ev_fast)
-plot(sim)
+seconds <- function(run) {
+  median(replicate(3, system.time(run())[["elapsed"]]))
+}
 ```
 
-### Efficient Population Simulations
+### Choose a Sensible Number of Output Times
+
+Every output time adds work and memory for every subject. Compare a month of daily dosing with output every 0.1 hours and every hour:
 
 ```{r}
-#| eval: false
-# Efficient: Single event table, multiple subjects
+#| label: performance-grid
+dosing  <- et(amt = 100, ii = 24, addl = 29)
+ev_fine <- dosing |> et(seq(0, 720, by = 0.1))  # 7201 output times
+ev_hour <- dosing |> et(seq(0, 720, by = 1))    # 721 output times
+
+rxSetSeed(1)
+# Solve each once first, so that the timings do not include one-time setup
+invisible(rxSolve(perf_model, ev_hour, omega = perf_omega, nSub = 10))
+
+time_solve <- function(ev, n) {
+  seconds(function() {
+    rxSolve(perf_model, ev, omega = perf_omega, nSub = n,
+            returnType = "data.frame")
+  })
+}
+
+grid_times <- expand.grid(subjects = c(10, 200, 500, 1000),
+                          output = c("Every 0.1 h", "Every 1 h"))
+grid_times$seconds <- mapply(
+  function(n, output) time_solve(if (output == "Every 1 h") ev_hour else ev_fine, n),
+  grid_times$subjects, as.character(grid_times$output)
+)
+```
+
+```{r}
+#| label: fig-performance-grid
+#| fig-cap: "Time to simulate a month of daily dosing, by number of subjects and spacing of the output times."
+#| fig-width: 6
+#| fig-height: 3
+ggplot(grid_times, aes(subjects, seconds, color = output)) +
+  geom_line() +
+  geom_point() +
+  labs(x = "Number of subjects", y = "Time (s)", color = "Output") +
+  theme_bw()
+```
+
+```{r}
+#| label: performance-grid-summary
+#| include: false
+slow_1000 <- with(grid_times, seconds[subjects == 1000 & output == "Every 0.1 h"])
+fast_1000 <- with(grid_times, seconds[subjects == 1000 & output == "Every 1 h"])
+```
+
+For 1000 subjects, the fine grid took `r signif(slow_1000, 2)` s and the hourly grid `r signif(fast_1000, 2)` s, and the result of the fine grid has ten times as many rows. For a handful of subjects, both are too fast for the difference to matter.
+
+The hourly grid loses little. On the last day of dosing, the two profiles are hard to tell apart except around the peak:
+
+```{r}
+#| label: fig-performance-profile
+#| fig-cap: "The last day of dosing for a typical subject, with output every 0.1 hours (line) and every hour (points)."
+#| fig-width: 6
+#| fig-height: 3
+fine <- rxSolve(perf_model, ev_fine, params = c(eta.CL = 0), returnType = "data.frame")
+hour <- rxSolve(perf_model, ev_hour, params = c(eta.CL = 0), returnType = "data.frame")
+
+ggplot(subset(fine, time >= 696), aes(time, cp)) +
+  geom_line() +
+  geom_point(data = subset(hour, time >= 696), color = "firebrick") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
+```
+
+The highest concentration is `r round(max(fine$cp), 3)` mg/L on the fine grid and `r round(max(hour$cp), 3)` mg/L on the hourly grid. The spacing of the output times does not change the accuracy of the solution itself, only where you see it. If you need an accurate C~max~ or T~max~, add extra output times around the peak rather than everywhere.
+
+### Solve All Subjects in One Call
+
+**rxode2** solves the subjects of one `rxSolve()` call in compiled code, and in parallel. Calling `rxSolve()` once per subject repeats the setup every time. The three approaches below all simulate the same regimen in 500 subjects:
+
+```{r}
+#| label: performance-subjects
+n  <- 500
 ev <- et(amt = 100, ii = 24, addl = 6) |>
       et(seq(0, 168, by = 4))
 
-sim <- rxSolve(model, ev, nSub = 1000)  # Fast
+# 1. One event table, used for every subject
+one_table <- function() {
+  rxSolve(perf_model, ev, omega = perf_omega, nSub = n,
+          returnType = "data.frame")
+}
 
-# Inefficient: Separate event table per subject
-# (Only needed for different dosing per subject)
+# 2. One event table with a set of records for each ID
+ev_id <- ev |> et(id = 1:n)
+table_per_id <- function() {
+  rxSolve(perf_model, ev_id, omega = perf_omega, returnType = "data.frame")
+}
+
+# 3. A separate rxSolve() call for each subject
+eta <- rxRmvn(n, sigma = perf_omega)[, 1]
+loop <- function() {
+  do.call(rbind, lapply(eta, function(x) {
+    rxSolve(perf_model, ev, params = c(eta.CL = x), returnType = "data.frame")
+  }))
+}
+
+subject_times <- data.frame(
+  Approach = c("One event table and `nSub`",
+               "One call, with records for each ID",
+               "One `rxSolve()` call per subject"),
+  Seconds = c(seconds(one_table), seconds(table_per_id), seconds(loop))
+)
+knitr::kable(subject_times, digits = 3)
 ```
+
+Giving each subject their own records costs little extra time, so do this whenever the doses or sampling times differ between subjects. What to avoid is the loop, which took about `r signif(subject_times$Seconds[3] / subject_times$Seconds[1], 1)` times as long as the first approach. @sec-performance-optimization covers performance in more detail.
 
 ## Best Practices
 
