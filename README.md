@@ -88,6 +88,16 @@ git clone https://github.com/nlmixr2/nlmixr2-book.git
 cd nlmixr2-book
 ```
 
+#### Install the Book's Packages
+
+The book has its own package library, managed with **renv**. `renv.lock` pins the version of every package, including the GitHub commit of each development version from the **nlmixr2** organization. Starting R in this directory activates the library; install it once with:
+
+```r
+renv::restore()
+```
+
+Several packages are compiled from source, so this needs a compiler (Rtools on Windows). After updating packages, run `renv::snapshot()` and commit `renv.lock`.
+
 #### Render the Book
 
 **HTML version:**
