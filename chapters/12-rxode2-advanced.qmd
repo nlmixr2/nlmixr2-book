@@ -297,9 +297,9 @@ sim <- rxSolve(mod, ev)
 Place your reusable functions in a separate R script (e.g., `pd_functions.R`) and load them with `source("pd_functions.R")` before defining your model. Call `rxFun()` on each function in the sourced script so they are compiled once and available for all subsequent models. This keeps your modeling code clean and promotes reuse across projects. It's just the right thing to do.
 :::
 
-## Delay Differential Equations
+## Delay Differential Equations {#sec-rxode2-delay}
 
-Some systems respond to the value a state had some time ago rather than its current value: delayed feedback in hormone or cell-population models, for example. `delay(state, tau)` returns the value of an ODE state at time `t - tau`, which turns the model into a delay differential equation (DDE); the semantics match the `delay()` function of Monolix. The delay can be a constant, a parameter, a covariate, or any model expression. Before integration starts, the state's initial condition is used as its history.
+Some systems respond to the value a state had some time ago rather than its current value: delayed feedback in hormone or cell-population models, for example. `delay(state, tau)` returns the value of an ODE state at time `t - tau`, which turns the model into a delay differential equation (DDE); the semantics match the `delay()` function of Monolix. The delay can be a constant, a parameter, a covariate, or any model expression. Before integration starts, the state's initial condition is used as its history, unless you supply another one with `past()` (see below).
 
 A classic example is the delayed logistic (Hutchinson) equation, in which a population grows towards its carrying capacity `K` but crowding acts with a lag `tau`:
 
@@ -330,6 +330,17 @@ ggplot(do.call(rbind, sims), aes(time, N)) +
 The lag changes the behaviour qualitatively. With $r\tau$ = 0.25 the population rises smoothly to `K`; with 1.25 it overshoots and settles in damped oscillations; above π/2 (here 1.75) the oscillations no longer die out.
 
 Delayed states are interpolated from the solver's dense output, so **rxode2** solves delay models along a dense path: by default it uses the dense composite method `"dop853+ros4"` and caps the step size at the smallest delay. Leave `method` at its default for these models.
+
+If the state was already changing before time zero, describe its history with `past(state, tau) <- expression`, where the expression can depend on `t`. The delay must be the same as in the matching `delay()`, and the history should equal the initial condition at the start:
+
+``` r
+G(0) <- a
+past(G, tau) <- a * exp(b * t)      # values of G before time zero
+d/dt(G) <- kin - kout * G
+d/dt(I) <- k4 * G - k4 * delay(G, tau)
+```
+
+Delay models written as functions with `ini()` and `model()` blocks can also be fitted with **nlmixr2**. For the FOCEi family of methods, **rxode2** generates the sensitivity equations of the delayed terms, so parameters in the delay and in the `past()` history can be estimated along with the others. @sec-modelled-characteristics gives an example of such a model. The **rxode2** article on [delay differential equations](https://nlmixr2.github.io/rxode2/articles/rxode2-delay-differential-equations.html) has more examples.
 
 ## Random Numbers Inside Models
 

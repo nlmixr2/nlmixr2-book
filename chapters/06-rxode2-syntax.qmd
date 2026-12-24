@@ -934,6 +934,42 @@ model <- rxode2({
 
 Like `f()`, the lag time can be an estimated parameter (`alag(depot) = tlag`) or a covariate-dependent expression.
 
+### Delay Differential Equations — `delay()`
+
+`alag()` shifts when a *dose* reaches a compartment. To make the system respond to an *earlier value of a state*, use `delay(state, tau)`, which returns the value the state had `tau` time units ago. This turns the model into a delay differential equation (DDE). In this example, the drug inhibits production of the response only after a delay:
+
+```{r}
+#| eval: false
+dde_model <- function() {
+  ini({
+    tcl   <- log(5)
+    tv    <- log(50)
+    tkin  <- log(10)
+    tkout <- log(0.5)
+    tic50 <- log(1)
+    ttau  <- log(4)      # the delay is estimated like any other parameter
+    eta.kin ~ 0.04
+    prop.sd <- 0.1
+  })
+  model({
+    cl   <- exp(tcl)
+    v    <- exp(tv)
+    kin  <- exp(tkin + eta.kin)
+    kout <- exp(tkout)
+    ic50 <- exp(tic50)
+    tau  <- exp(ttau)
+
+    d/dt(central) <- -cl / v * central
+    cdelay <- delay(central, tau) / v        # concentration tau hours ago
+    resp(0) <- kin / kout
+    d/dt(resp) <- kin * (1 - cdelay / (ic50 + cdelay)) - kout * resp
+    resp ~ prop(prop.sd)
+  })
+}
+```
+
+Delay models can be both simulated and estimated, and the delay itself can be an estimated parameter. The FOCEi family of methods calculates the gradients of the delayed terms directly. @sec-rxode2-delay covers how delay models are solved and how to set the history of a state before time zero.
+
 ### Modelled Infusion Rate — `rate()`
 
 When `rate(cmt)` is set in the model, **rxode2** can take the zero-order input rate from the model instead of the event table. This is useful when the release rate is part of the pharmacokinetic model itself — for example, a drug delivery implant whose release rate varies with a covariate.
