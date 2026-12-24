@@ -69,15 +69,10 @@ This book provides comprehensive documentation for the nlmixr2 and rxode2 packag
 
 ### Prerequisites
 
-1. **R** (version 4.0.0 or later)
-2. **Quarto** (version 1.4 or later)
+1. **R** (version 4.6, as recorded in `renv.lock`)
+2. **Quarto** (version 1.7 or later; the published book is built with 1.11.9)
    - Download from [https://quarto.org/docs/get-started/](https://quarto.org/docs/get-started/)
-3. **nlmixr2 ecosystem** installed:
-   ```r
-   install.packages("nlmixr2")
-   install.packages(c("ggPMX", "xpose.nlmixr2", "babelmixr2",
-                      "shinyMixR", "nlmixr2rpt"))
-   ```
+3. A compiler toolchain, to build the development packages (Rtools on Windows, Xcode command line tools and gfortran on macOS)
 
 ### Build Instructions
 
@@ -96,7 +91,7 @@ The book has its own package library, managed with **renv**. `renv.lock` pins th
 renv::restore()
 ```
 
-Several packages are compiled from source, so this needs a compiler (Rtools on Windows). After updating packages, run `renv::snapshot()` and commit `renv.lock`.
+Several packages are compiled from source, so this can take a while. After updating packages, run `renv::snapshot()` and commit `renv.lock`.
 
 #### Render the Book
 
@@ -127,7 +122,7 @@ This starts a local web server and automatically rebuilds on file changes.
 
 ### Saved Model Fits
 
-Most chapters assign fits with `:=` from **nlmixr2save**, which saves each fit in `_fits/` and reloads it while the model, data and options are unchanged. The folder is named after the **rxode2** and **nlmixr2est** versions, so upgrading either refits the models. Delete `_fits/` to refit everything. The directory is not in git.
+Most chapters that fit models assign the fits with `:=` from **nlmixr2save**, which saves each fit in `_fits/` and reloads it while the model, data and options are unchanged. The folder is named after the **rxode2** and **nlmixr2est** versions, so a chapter that runs after either is upgraded refits its models. A full `quarto render` still skips chapters whose source has not changed; delete `_freeze/` to run them all, and `_fits/` as well to refit every model. Neither directory is in git.
 
 ### Build Options
 
