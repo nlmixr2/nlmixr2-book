@@ -173,7 +173,13 @@ Three approaches are available for plotting EBEs against covariates: assembling 
 
 **Base ggplot2 approach.** The `$eta` slot of an **nlmixr2** fit contains the per-subject EBEs. Merging these with the per-subject covariate data from the original dataset gives a data frame suitable for any **ggplot2** call:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 7
+#| fig-height: 5
+library(patchwork)
+
 # Merge EBEs with per-subject covariates
 eta_df  <- fit_warf_base$eta
 cov_sub <- unique(warf[, c("id", "wt", "age", "sex")])
@@ -251,7 +257,13 @@ When shrinkage exceeds roughly 30%, EBEs are pulled toward the population mean a
 
 Collinear covariates — body weight and body surface area, or age and creatinine clearance in elderly populations — can confound interpretation and cause numerical problems when both are included in the same model. A correlation heatmap of the continuous covariates and EBEs provides an overview; **ggcorrplot** produces a **ggplot2**-based visualisation with optional significance masking:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 5
+#| fig-height: 4
+library(ggcorrplot)
+
 vars    <- c("eta.cl", "eta.v", "eta.ka", "wt", "age")
 cor_mat <- cor(eta_cov[, vars], use = "complete.obs")
 p_mat   <- cor_pmat(eta_cov[, vars])   # p-values for each pair
@@ -454,7 +466,9 @@ For the warfarin search over weight and sex on CL and V shown above, the forward
 
 The following illustrates one manual forward-selection step, continuing from the warfarin base model fitted in @sec-exploratory-covariates. This shows the mechanics underlying each `runSCM()` iteration. Model piping adds the new parameter and updates the CL equation without rewriting the full model function:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
 # Base model OFV (fitted in the exploratory section)
 ofv_base <- fit_warf_base$objf
 
@@ -465,8 +479,8 @@ warf_wt_cl <- base_warf |>
   ini(dCLdWT = 0.75) 
 
 # Fit the updated model
-fit_warf_wt <- nlmixr(warf_wt_cl, warf, est = "focei",
-                      control = foceiControl(print = 0))
+fit_warf_wt := nlmixr2(warf_wt_cl, warf, est = "focei",
+                       control = foceiControl(print = 0))
 
 # Likelihood ratio test (1 df: one new parameter dCLdWT)
 delta_ofv_wt_cl <- ofv_base - fit_warf_wt$objf
@@ -684,7 +698,7 @@ Missing covariate data require a decision before fitting. The two most common st
 
 Simple mean or median imputation replaces missing values with the population value, effectively assigning the reference covariate effect to subjects with missing data. This is reasonable when the fraction of missing values is small (below roughly 5%) and the covariate is approximately normally distributed. Multiple imputation via the **mice** package generates several complete datasets, each yielding a separate fit; the results are then combined using Rubin's rules. Multiple imputation is more defensible for regulatory submissions when missingness is substantial.
 
-An indicator approach gives subjects with a missing value the reference covariate effect. It has to be set up in the dataset, not with `is.na()` in the model. **nlmixr2** fills a value missing on some of a subject's records from that subject's other records, but a covariate missing for every record of a subject reaches the model as 0, not `NA`, and without a warning: `is.na(WT)` is then `FALSE`, and `log(WT / 70)` drives clearance towards zero for that subject. Code the missing values explicitly instead, for example with a missing-value flag:
+An indicator approach gives subjects with a missing value the reference covariate effect. It has to be set up in the dataset, not with `is.na()` in the model. **nlmixr2** fills a value missing on some of a subject's records from that subject's other records, but a covariate missing for every record of a subject reaches the model as 0, not `NA`, with only a warning in `fit$warnings`: `is.na(WT)` is then `FALSE`, and `log(WT / 70)` drives clearance towards zero for that subject. Code the missing values explicitly instead, for example with a missing-value flag:
 
 ``` r
 # In the dataset: flag subjects with missing weight and give them a placeholder
@@ -743,7 +757,9 @@ print(pf[, c("Estimate", "SE", "%RSE", "Back-transformed", "CI Lower", "CI Upper
 
 A plot of relative change in CL across the observed weight range, with a reference line at 1.0, communicates the magnitude of the covariate effect efficiently:
 
-``` r
+```{r}
+#| fig-width: 6
+#| fig-height: 3.5
 theta_wt <- fit_warf_wt$parFixedDf["dCLdWT", "Estimate"]
 se_wt    <- fit_warf_wt$parFixedDf["dCLdWT", "SE"]
 ci_lo    <- theta_wt - 1.96 * se_wt
@@ -792,7 +808,9 @@ Several analytic and presentation choices shape what a forest plot communicates,
 
 For the warfarin weight example, the 10th and 90th percentiles of the subjects' weights (57 and 82 kg) are used as the test values. Wald 95% CIs are propagated from the SE of $\hat{\theta}_{WT}$: the bounds $\hat{\theta} \pm 1.96 \cdot \text{SE}$ are substituted into each ratio formula, and `min`/`max` selects the correct interval direction regardless of whether the test weight is above or below the 70 kg reference.
 
-``` r
+```{r}
+#| fig-width: 8
+#| fig-height: 3
 # Parameters from the fitted covariate model
 pf       <- fit_warf_wt$parFixedDf
 theta_wt <- as.numeric(pf["dCLdWT", "Estimate"])

@@ -1079,17 +1079,18 @@ ev <- et(amt = 100, cmt = 1) |>
 **rxode2** is fast, but for big simulations it's always worthwhile to check your design first. Test it on a small population first.
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Test with one subject first
 ev <- et(amt = 100, ii = 24, addl = 6) |>
       et(seq(0, 168, by = 4))
 
 # Quick check
-test_sim <- rxSolve(model, ev, nSub = 1)
-plot(test_sim)
+test_sim <- rxSolve(perf_model, ev, omega = perf_omega, nSub = 1)
+plot(test_sim, cp)
 
 # If looks good, scale up
-full_sim <- rxSolve(model, ev, nSub = 1000)
+full_sim <- rxSolve(perf_model, ev, omega = perf_omega, nSub = 1000)
 ```
 
 ### 5. Save Complex Event Tables
@@ -1139,7 +1140,9 @@ Column names are not case-sensitive (`ID` and `id` both work), and `MDV` is opti
 ### Basic Example: Single Subject
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
+#| message: false
 library(rxode2)
 library(dplyr)
 
@@ -1170,6 +1173,8 @@ omega <- lotri({
 sim <- rxSolve(mod, events = data_nm, omega = omega)
 
 head(sim)
+
+plot(sim, cp)
 ```
 
 `rxSolve()` also recognizes a data frame of events passed positionally (`rxSolve(mod, data_nm, omega = omega)`), but naming the `events` argument makes the intent clear.
@@ -1179,7 +1184,8 @@ head(sim)
 NONMEM datasets typically include covariates as columns:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Multi-subject dataset with covariates
 data_multi <- data.frame(
   ID = c(rep(1, 8), rep(2, 8), rep(3, 8)),
@@ -1210,6 +1216,8 @@ sim_multi <- rxSolve(mod_cov, events = data_multi, omega = omega)
 
 # Covariates are automatically available from the dataset
 head(sim_multi)
+
+plot(sim_multi, cp)
 ```
 
 ::: callout-note
@@ -1274,7 +1282,8 @@ NONMEM datasets can represent multiple doses two ways:
 #### Method 1: Explicit Dose Records
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Each dose as a separate row
 data_explicit <- data.frame(
   ID = 1,
@@ -1292,7 +1301,9 @@ data_explicit <- data.frame(
           1, 2, 2)
 )
 
-sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega)
+rxSetSeed(1)
+sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega,
+                        returnType = "data.frame")
 ```
 
 #### Method 2: `ADDL`/`II` Notation
@@ -1300,19 +1311,30 @@ sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega)
 NONMEM's `ADDL` (additional doses) and `II` (interdose interval) can also be used:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Using ADDL and II for repeated dosing
 data_addl <- data.frame(
   ID = 1,
-  TIME = c(0, 1, 2, 4, 8, 12, 24, 48),
-  AMT = c(100, 0, 0, 0, 0, 0, 0, 0),
-  EVID = c(1, 0, 0, 0, 0, 0, 0, 0),
-  CMT = c(1, 2, 2, 2, 2, 2, 2, 2),
-  II = c(24, 0, 0, 0, 0, 0, 0, 0),    # Dosing interval
-  ADDL = c(2, 0, 0, 0, 0, 0, 0, 0)    # 2 additional doses (3 total)
+  TIME = c(0, 1, 2, 4, 8, 12, 25, 28, 49, 52),
+  AMT = c(100, rep(0, 9)),
+  EVID = c(1, rep(0, 9)),
+  CMT = c(1, rep(2, 9)),
+  II = c(24, rep(0, 9)),    # Dosing interval
+  ADDL = c(2, rep(0, 9))    # 2 additional doses (3 total)
 )
 
-sim_addl <- rxSolve(mod, events = data_addl, omega = omega)
+rxSetSeed(1)
+sim_addl <- rxSolve(mod, events = data_addl, omega = omega,
+                    returnType = "data.frame")
+
+# Both ways of writing the regimen give the same concentrations
+ggplot(sim_explicit, aes(time, cp)) +
+  geom_point(aes(shape = "Explicit dose records"), size = 3) +
+  geom_point(data = sim_addl, aes(shape = "ADDL and II"), size = 3) +
+  scale_shape_manual(values = c("Explicit dose records" = 1, "ADDL and II" = 4)) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", shape = NULL) +
+  theme_bw()
 ```
 
 ### Infusions in Datasets
@@ -1320,18 +1342,20 @@ sim_addl <- rxSolve(mod, events = data_addl, omega = omega)
 Infusions use the `RATE` column:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Infusion specified by rate
 data_infusion <- data.frame(
   ID = 1,
-  TIME = c(0, 1, 2, 4, 8, 12, 24),
-  AMT = c(1000, 0, 0, 0, 0, 0, 0),   # 1000 mg dose
-  RATE = c(100, 0, 0, 0, 0, 0, 0),   # 100 mg/h → 10 hour infusion
-  EVID = c(1, 0, 0, 0, 0, 0, 0),
-  CMT = c(1, 2, 2, 2, 2, 2, 2)
+  TIME = 0:24,
+  AMT = c(1000, rep(0, 24)),   # 1000 mg dose
+  RATE = c(100, rep(0, 24)),   # 100 mg/h → 10 hour infusion
+  EVID = c(1, rep(0, 24)),
+  CMT = c(1, rep(2, 24))
 )
 
 sim_inf <- rxSolve(mod, events = data_infusion, omega = omega)
+plot(sim_inf, cp)
 ```
 
 ### Time-Varying Covariates in Datasets
@@ -1339,13 +1363,14 @@ sim_inf <- rxSolve(mod, events = data_infusion, omega = omega)
 One advantage of NONMEM datasets is natural handling of time-varying covariates:
 
 ```{r}
-#| eval: false
-# Weight changes over time (e.g., oncology study)
+#| fig-width: 6
+#| fig-height: 3.5
+# Weight falls over three weekly doses (times in hours)
 data_tv_cov <- data.frame(
   ID   = rep(1, 12),
-  TIME = c(0, 1, 4, 8, 12,          # Week 1
-           168, 169, 172,            # Week 24 (day 168)
-           336, 337, 340, 344),      # Week 48
+  TIME = c(0, 1, 4, 8, 12,          # Dose 1 (day 1)
+           168, 169, 172,            # Dose 2 (day 8)
+           336, 337, 340, 344),      # Dose 3 (day 15)
   AMT = c(100, 0, 0, 0, 0,
           100, 0, 0,
           100, 0, 0, 0),
@@ -1355,9 +1380,9 @@ data_tv_cov <- data.frame(
   CMT = c(1, 2, 2, 2, 2,
           1, 2, 2,
           1, 2, 2, 2),
-  WT  = c(rep(80, 5),    # Baseline: 80 kg
-         rep(75, 3),    # Week 24: lost 5 kg
-         rep(70, 4)),   # Week 48: lost 10 kg total
+  WT  = c(rep(80, 5),    # First dose: 80 kg
+         rep(75, 3),    # Second dose: 75 kg
+         rep(70, 4)),   # Third dose: 70 kg
   SEX = rep(1, 12)
 )
 
@@ -1366,10 +1391,10 @@ df_tv <- rxSolve(mod_cov, events = data_tv_cov, omega = omega,
                  returnType = "data.frame")
 
 # Plot weight effect over time
-ggplot(df_tv, aes(x = time / 24, y = cp)) +
+ggplot(df_tv, aes(x = time %% 168, y = cp, color = factor(WT))) +
   geom_line() +
-  geom_point(aes(color = factor(WT)), size = 3) +
-  scale_x_continuous("Time (days)") +
+  geom_point(size = 3) +
+  scale_x_continuous("Time after dose (h)") +
   scale_y_continuous("Concentration (mg/L)") +
   labs(color = "Weight (kg)",
        title = "PK with Time-Varying Weight") +
@@ -1381,7 +1406,6 @@ ggplot(df_tv, aes(x = time / 24, y = cp)) +
 You can convert `et()` event tables to NONMEM-style data frames:
 
 ```{r}
-#| eval: false
 # Create event table
 ev <- et(id = 1:3) |>
       et(amt = 100) |>
@@ -1406,7 +1430,8 @@ sim <- rxSolve(mod_cov, events = df_modified, omega = omega)
 For complex simulations, you might combine datasets:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 library(tidyr)  # for fill()
 
 # Population 1: Standard dosing
@@ -1453,7 +1478,13 @@ combined_data <- bind_rows(pop1, pop2, obs_times) |>
   ungroup()
 
 # Simulate
-sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
+sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega,
+                        keep = "DOSE_GROUP", returnType = "data.frame")
+
+ggplot(sim_combined, aes(time, cp, group = id, color = DOSE_GROUP)) +
+  geom_line(alpha = 0.4) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = "Dose group") +
+  theme_bw()
 ```
 
 ### Practical Tips for NONMEM Datasets
@@ -1461,7 +1492,7 @@ sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
 ::: callout-tip
 ## Best Practices
 
-1.  **Sort by ID and TIME**. **rxode2** sorts the records within each subject itself, but NONMEM and many other tools require sorted data, and sorted data are easier to check.
+1.  **Sort by ID and TIME**. **rxode2** sorts the records within each subject itself, but NONMEM and many other tools require sorted data, and sorted data are easier to check. If time restarts within a subject, sort by period before `TIME`.
 
     ``` r
     data <- data |> arrange(ID, TIME)
@@ -1476,12 +1507,24 @@ sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
       filter(n() > 1)
     ```
 
-3.  **Handle missing covariates with LOCF**
+3.  **Fill missing covariates explicitly**. **rxode2** and **nlmixr2** fill gaps automatically according to `covsInterpolation` (LOCF by default), so this is not required for them. Filling the gaps in the dataset makes the assumption visible and gives other tools the same values. Use the same rule as the interpolation method you solve with:
 
     ``` r
+    # LOCF; use .direction = "up" to match covsInterpolation = "nocb"
     data <- data |>
       group_by(ID) |>
-      fill(WT, AGE, SEX, .direction = "down")
+      fill(WT, AGE, SEX, .direction = "down") |>
+      ungroup()
+    ```
+
+    A subject with no value at all cannot be filled this way, so check for those:
+
+    ``` r
+    # Subjects without any weight
+    data |>
+      group_by(ID) |>
+      filter(all(is.na(WT))) |>
+      distinct(ID)
     ```
 
 4.  **Validate EVID and AMT consistency**
@@ -1532,7 +1575,7 @@ data_good <- data.frame(ID = 1, TIME = 0, AMT = 100, EVID = 1)
 
 #### Unsorted Data
 
-**rxode2** sorts each subject's records by time before solving, so unsorted data give the same simulation as sorted data. Sorting is still worthwhile: it is required by NONMEM and other tools, and an out-of-order time is often a sign of a data error worth investigating.
+**rxode2** sorts each subject's records by time before solving, so unsorted data give the same simulation as sorted data. Sorting is still worthwhile: it is required by NONMEM and other tools, and an out-of-order time is often a sign of a data error worth investigating. The exception is a time that restarts at a reset record, described below.
 
 ```{r}
 #| eval: false
@@ -1547,9 +1590,43 @@ data_unsorted <- data.frame(
 data_sorted <- data_unsorted |> arrange(ID, TIME)
 ```
 
+#### Time That Restarts Within a Subject
+
+Time may go back within a subject when the record where it restarts is a reset, `EVID = 3` (reset) or `EVID = 4` (reset and dose), as in NONMEM. Both the time and the compartments then start again. This is a convenient way to code the periods of a crossover study, with time measured from the start of each period:
+
+```{r}
+#| fig-width: 6
+#| fig-height: 3
+data_periods <- data.frame(
+  ID   = 1,
+  TIME = c(0, 2, 6, 12,  0, 2, 6, 12),   # time restarts in period 2
+  AMT  = c(100, 0, 0, 0,  50, 0, 0, 0),
+  EVID = c(1, 0, 0, 0,  4, 0, 0, 0)      # EVID = 4: reset and dose
+)
+
+mod_periods <- rxode2({
+  d/dt(central) = -0.125 * central
+  cp = central / 80
+})
+
+sim_periods <- rxSolve(mod_periods, data_periods, addDosing = TRUE,
+                       returnType = "data.frame")
+sim_periods[, c("resetno", "evid", "amt", "time", "cp")]
+```
+
+With `addDosing = TRUE`, the `resetno` column numbers the periods, and the `EVID = 4` record appears as a reset (`evid = 3`) followed by a dose (`evid = 1`). The second period starts with only its own 50 mg dose in the body.
+
+Do not sort such a dataset by `ID` and `TIME`: that mixes the records of the periods. Add a period column and sort by `ID`, period and `TIME` instead. Without the reset record, **rxode2** has no sign that a new period started. It sorts all the records onto one time scale, and the doses of both periods are given at time 0.
+
 #### Covariate NAs
 
-When a covariate is missing on some rows, **rxode2** fills the gap from the nearest non-missing value, looking backward in time first. So in the example below the observation rows use `WT = 70`, the same result as filling the values yourself. Filling them explicitly is still better practice: it makes the assumption visible, and other tools may treat missing values differently.
+When a covariate is missing on some rows, **rxode2** and **nlmixr2** fill it automatically, within each subject, according to `covsInterpolation`:
+
+- `"locf"` (the default), `"linear"` and `"midpoint"` use the last value before the gap;
+- `"nocb"` uses the next value after the gap;
+- `"spline"` and `"pchip"` interpolate across the gap.
+
+If there is no value on the side the method looks at, the value from the other side is used. In the example below the observation rows therefore use `WT = 70`. Filling the values explicitly is still better practice: it makes the assumption visible, and other tools may treat missing values differently.
 
 ```{r}
 #| eval: false
@@ -1562,7 +1639,7 @@ data_sparse_cov <- data.frame(
   WT = c(70, NA, NA)  # Missing on obs rows
 )
 
-# Make the fill explicit (LOCF)
+# Make the fill explicit (here LOCF, the same as the default)
 library(tidyr)
 data_filled <- data_sparse_cov |>
   fill(WT, .direction = "down")
