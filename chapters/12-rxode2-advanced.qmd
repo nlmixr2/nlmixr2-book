@@ -315,7 +315,8 @@ hutch <- rxode2({
 ev <- et(seq(0, 60, by = 0.5))
 
 sims <- lapply(c(0.5, 2.5, 3.5), function(tau) {
-  s <- as.data.frame(rxSolve(hutch, ev, params = c(r = 0.5, K = 10, tau = tau)))
+  s <- rxSolve(hutch, ev, params = c(r = 0.5, K = 10, tau = tau),
+               returnType = "data.frame")
   s$delay <- paste("tau =", tau)
   s
 })
@@ -677,10 +678,10 @@ titrate <- rxode2({
 })
 
 ev  <- et(amt = 100, cmt = "depot") |> et(seq(0, 120, by = 1))
-sim <- rxSolve(titrate, ev, addDosing = TRUE)
+sim <- rxSolve(titrate, ev, addDosing = TRUE, returnType = "data.frame")
 
 # Doses added by the model appear as dosing records
-subset(as.data.frame(sim), evid == 1, c(time, amt))
+subset(sim, evid == 1, c(time, amt))
 ```
 
 Here the subject receives the initial 100 mg, no dose at 24 h (the concentration is still above 1 mg/L), and 50 mg at 48, 72 and 96 h. Infusions work the same way; for example, `infuse(200, 100, central, 0, 0, 0)` starts a 200 mg infusion at 100 mg/h.
@@ -704,10 +705,9 @@ Rather than specifying observation times upfront, sampling times can be generate
 # Add observation times when concentration crosses threshold
 add_threshold_sampling <- function(base_events, model, threshold, params) {
   # Initial simulation
-  sim <- rxSolve(model, base_events, params = params)
+  df <- rxSolve(model, base_events, params = params, returnType = "data.frame")
 
   # Find threshold crossings
-  df <- as.data.frame(sim)
   crosses_up   <- which(diff(df$cp > threshold) == 1)
   crosses_down <- which(diff(df$cp > threshold) == -1)
 
@@ -968,10 +968,10 @@ The solved object is already a data frame (with extra classes that print a summa
 library(dplyr)
 
 sim <- rxSolve(mod_complex, ev, omega = omega, nSub = 100,
-               params = c(tCL = 10, tV = 80))
+               params = c(tCL = 10, tV = 80), returnType = "data.frame")
 
 # nSub simulations label subjects with sim.id, not id
-results <- as.data.frame(sim) |>
+results <- sim |>
   filter(time > 0) |>
   group_by(sim.id) |>
   summarise(
@@ -1084,8 +1084,8 @@ omega_w <- lotri(eta.CL ~ 0.04, eta.V ~ 0.0225)
 # if its compiled library is not already loaded
 results <- future.apply::future_lapply(doses, function(dose) {
   ev  <- et(amt = dose, ii = 24, addl = 6) |> et(seq(0, 168, by = 2))
-  sim <- as.data.frame(rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
-                               params = c(tCL = 10, tV = 80)))
+  sim <- rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
+                 params = c(tCL = 10, tV = 80), returnType = "data.frame")
   cmax_per_subj <- tapply(sim$cp, sim$sim.id, max)
   data.frame(
     dose        = dose,

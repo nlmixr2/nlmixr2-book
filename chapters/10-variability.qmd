@@ -89,16 +89,14 @@ ev <- et(amt = 100, ii = 24, addl = 6) |>
       et(seq(0, 168, by = 2))
 
 set.seed(42)
-sim <- rxSolve(mod, ev, omega = omega, nSub = 500)
+sim <- rxSolve(mod, ev, omega = omega, nSub = 500, returnType = "data.frame")
 ```
 
 ```{r}
 #| eval: true
 #| fig-height: 5
 #| fig-cap: "Population concentration-time profiles for 500 simulated subjects receiving 100 mg oral doses every 24 h for 7 days (log-normal BSV on CL, V, and ka). Thin blue lines are individual profiles; the dark line is the median across subjects at each time point."
-sim_df <- as.data.frame(sim)
-
-ggplot(sim_df, aes(x = time, y = cp, group = sim.id)) +
+ggplot(sim, aes(x = time, y = cp, group = sim.id)) +
   geom_line(alpha = 0.20, colour = "#2196F3", linewidth = 0.35) +
   stat_summary(aes(group = NULL), fun = median, geom = "line",
                colour = "#0D47A1", linewidth = 1.1) +
@@ -114,7 +112,7 @@ ggplot(sim_df, aes(x = time, y = cp, group = sim.id)) +
 #| fig-cap: "Distribution of individual PK parameters across 500 simulated subjects. The right-skewed histograms are characteristic of log-normal BSV: the bulk of subjects cluster near the typical value, with a long right tail. Vertical dashed lines mark the typical (median) value for each parameter."
 
 # One row per subject (parameters are constant across time for each individual)
-params_df <- sim_df[!duplicated(sim_df$sim.id), c("sim.id", "CL", "V", "ka")]
+params_df <- sim[!duplicated(sim$sim.id), c("sim.id", "CL", "V", "ka")]
 
 # Reshape to long format without extra dependencies
 params_long <- data.frame(
@@ -209,14 +207,14 @@ omega_add <- lotri({
 ev_add <- et(seq(0, 10, by = 0.5))
 
 set.seed(42)
-sim_add <- rxSolve(mod_additive, ev_add, omega = omega_add, nSub = 500)
+sim_add_df <- rxSolve(mod_additive, ev_add, omega = omega_add, nSub = 500,
+                      returnType = "data.frame")
 ```
 
 ```{r}
 #| eval: true
 #| fig-height: 5
 #| fig-cap: "Population response-time profiles for 500 simulated subjects under additive BSV. Each subject has a unique slope and intercept drawn from normal distributions centred on the typical values. Thin lines are individuals; the bold line is the median."
-sim_add_df <- as.data.frame(sim_add)
 
 ggplot(sim_add_df, aes(x = time, y = response, group = sim.id)) +
   geom_line(alpha = 0.20, colour = "#FF9800", linewidth = 0.35) +
@@ -662,16 +660,15 @@ ev_icov <- et(id = 1:100) |>
            et(amt = 100) |>
            et(seq(0, 24, by = 2))
 
-sim_icov <- rxSolve(mod_cov, ev_icov,
-                    omega = omega_cov,
-                    iCov = cov_example)
+sim_icov_df <- rxSolve(mod_cov, ev_icov,
+                       omega = omega_cov,
+                       iCov = cov_example, returnType = "data.frame")
 ```
 
 ```{r}
 #| eval: true
 #| fig-height: 5
 #| fig-cap: "Concentration-time profiles for 100 subjects with individual body weights drawn from N(70, 15) kg. Subjects are coloured by weight quartile. Heavier subjects (blue, Q4) have higher clearance and volume from allometric scaling, producing lower and faster-declining profiles than lighter subjects (red, Q1)."
-sim_icov_df <- as.data.frame(sim_icov)
 
 # Weight is propagated from iCov into the output; compute quartile groups
 wt_subj  <- sim_icov_df[!duplicated(sim_icov_df$id), "WT"]
@@ -772,16 +769,16 @@ ev_multi <- et(id = 1:n_subjects) |>
             et(seq(0, 24, by = 2))
 
 # Simulate with individual covariates
-sim_cov <- rxSolve(mod_multi_cov, ev_multi,
-                   omega = omega_cov,
-                   iCov = cov_data)   # Individual covariate data
+sim_cov_df <- rxSolve(mod_multi_cov, ev_multi,
+                      omega = omega_cov,
+                      iCov = cov_data,   # Individual covariate data
+                      returnType = "data.frame")
 ```
 
 ```{r}
 #| eval: true
 #| fig-height: 4
 #| fig-cap: "Individual CL versus body weight for 100 simulated subjects, coloured by CRCL quartile. Reference lines show the expected CL at CRCL = 50, 100, and 150 mL/min (no BSV). Points lying above the CRCL = 100 line have above-average renal function; those below have impaired renal function. Residual scatter around each reference line reflects BSV (ω² = 0.02)."
-sim_cov_df <- as.data.frame(sim_cov)
 
 # One row per subject with their covariates and derived PK parameters
 params_multi <- sim_cov_df[!duplicated(sim_cov_df$id), c("id", "WT", "CRCL", "CL", "V")]
@@ -861,10 +858,9 @@ obs$amt  <- 0
 ev_vp <- merge(rbind(dose, obs), vp, by = "id")
 ev_vp <- ev_vp[order(ev_vp$id, ev_vp$time, -ev_vp$evid), ]
 
-sim_rs <- rxSolve(mod_cov, ev_vp, omega = omega_cov,
-                  resample = TRUE, seed = 42)
+wt_rs <- rxSolve(mod_cov, ev_vp, omega = omega_cov,
+                 resample = TRUE, seed = 42, returnType = "data.frame")
 
-wt_rs <- as.data.frame(sim_rs)
 wt_rs <- wt_rs$WT[!duplicated(wt_rs$id)]
 summary(wt_rs)
 length(unique(wt_rs))   # only weights that occur in the pool
@@ -1031,8 +1027,9 @@ ev_renal <- et(id = 1:4) |>
             et(seq(0, 24, by = 2))
 
 set.seed(42)
-sim_renal <- rxSolve(mod_renal, ev_renal,
-                     iCov = cov_renal[, c("id", "CRCL")])
+sim_renal_df <- rxSolve(mod_renal, ev_renal,
+                        iCov = cov_renal[, c("id", "CRCL")],
+                        returnType = "data.frame")
 ```
 
 ```{r}
@@ -1040,7 +1037,6 @@ sim_renal <- rxSolve(mod_renal, ev_renal,
 #| fig-height: 4
 #| fig-cap: "PK profiles for four renal function groups (one representative subject each) after a single 100 mg dose. As CRCL declines from normal (100) to severe impairment (30 mL/min), the renal component of clearance falls proportionally, raising and prolonging exposure. Peak concentration is the same in all groups because V is unchanged; at CRCL = 30, total CL falls from 22 to 11.5 L/h, so AUC and half-life roughly double."
 
-sim_renal_df <- as.data.frame(sim_renal)
 sim_renal_df <- merge(sim_renal_df, cov_renal[, c("id", "group")], by = "id")
 sim_renal_df$group <- factor(sim_renal_df$group,
                               levels = c("Normal", "Mild", "Moderate", "Severe"))
@@ -1090,9 +1086,9 @@ ev_sex <- et(id = 1:100) |>
           et(amt = 100) |>
           et(seq(0, 24, by = 2))
 
-sim_sex <- rxSolve(mod_sex, ev_sex,
-                   omega = omega_cov,
-                   iCov = cov_sex)
+sim_sex_df <- rxSolve(mod_sex, ev_sex,
+                      omega = omega_cov,
+                      iCov = cov_sex, returnType = "data.frame")
 ```
 
 ```{r}
@@ -1100,7 +1096,6 @@ sim_sex <- rxSolve(mod_sex, ev_sex,
 #| fig-height: 4
 #| fig-cap: "PK profiles for 100 simulated subjects split by sex. Males (20% higher CL) have lower and faster-declining concentrations than females. Bold lines show the group median at each time point; individual thin lines show within-sex BSV."
 
-sim_sex_df <- as.data.frame(sim_sex)
 sim_sex_df$sex_label <- ifelse(sim_sex_df$SEX == 1, "Male", "Female")
 
 sex_med <- aggregate(cp ~ time + sex_label, data = sim_sex_df, FUN = median)
@@ -1158,9 +1153,9 @@ ev_gt <- et(id = 1:300) |>
          et(amt = 100) |>
          et(seq(0, 24, by = 2))
 
-sim_gt <- rxSolve(mod_genotype, ev_gt,
-                  omega = omega_cov,
-                  iCov = cov_gt)
+sim_gt_df <- rxSolve(mod_genotype, ev_gt,
+                     omega = omega_cov,
+                     iCov = cov_gt, returnType = "data.frame")
 ```
 
 ```{r}
@@ -1168,7 +1163,6 @@ sim_gt <- rxSolve(mod_genotype, ev_gt,
 #| fig-height: 4
 #| fig-cap: "PK profiles for 300 simulated subjects stratified by metaboliser genotype (NM 70%, PM 20%, UM 10%). Poor metabolisers (PM, red) have 70% reduced CL and accumulate the highest concentrations; ultra-rapid metabolisers (UM, green) clear the drug twice as fast as the NM reference. Bold lines are group medians; within-group spread reflects BSV."
 
-sim_gt_df <- as.data.frame(sim_gt)
 sim_gt_df$gt_label <- ifelse(sim_gt_df$IS_PM == 1, "PM (70% \u2193 CL)",
                       ifelse(sim_gt_df$IS_UM == 1, "UM (2\u00d7 CL)",
                              "NM (reference)"))
@@ -1368,9 +1362,10 @@ ev_hepatic <- et(id = 1:4) |>
               et(seq(0, 24, by = 0.5))
 
 set.seed(42)
-sim_hepatic <- rxSolve(mod_hepatic, ev_hepatic,
-                       omega = lotri({ eta.CL ~ 0.02; eta.V ~ 0.01 }),
-                       iCov  = cov_hepatic[, c("id", "HF")])
+sim_hep_df <- rxSolve(mod_hepatic, ev_hepatic,
+                      omega = lotri({ eta.CL ~ 0.02; eta.V ~ 0.01 }),
+                      iCov  = cov_hepatic[, c("id", "HF")],
+                      returnType = "data.frame")
 ```
 
 ```{r}
@@ -1378,7 +1373,6 @@ sim_hepatic <- rxSolve(mod_hepatic, ev_hepatic,
 #| fig-height: 4
 #| fig-cap: "PK profiles for four hepatic function categories after a single 100 mg dose. The log-scale parameterisation multiplies the reference CL by exp(θ_k) for each non-reference category. Severe impairment (60% reduced CL) leaves the peak unchanged, because V is unaffected, but lowers the elimination rate constant to 40% of normal, so half-life and AUC are 2.5 times higher. Each group is one subject with BSV, so the curves also differ slightly by chance."
 
-sim_hep_df <- as.data.frame(sim_hepatic)
 sim_hep_df <- merge(sim_hep_df, cov_hepatic[, c("id", "group")], by = "id")
 sim_hep_df$group <- factor(sim_hep_df$group,
   levels = c("Normal", "Mild (\u221210%)", "Moderate (\u221235%)", "Severe (\u221260%)"))
@@ -1513,10 +1507,10 @@ omega_ped <- lotri({
 
 sim_ped <- rxSolve(mod_pediatric, ev_ped,
                    omega = omega_ped,
-                   iCov = cov_pediatric)
+                   iCov = cov_pediatric, returnType = "data.frame")
 
 # Visualize maturation effect
-df_ped <- as.data.frame(sim_ped) |>
+df_ped <- sim_ped |>
   filter(time == 0) |>
   mutate(
     CL_per_kg = CL / WT,
@@ -1634,7 +1628,8 @@ sigma_add <- lotri({ add.err ~ 0.0025 })   # SD = 0.05 mg/L
 
 set.seed(42)
 sim_add_err <- rxSolve(mod_add_error, ev_ruv,
-                       omega = omega_ruv, sigma = sigma_add, nSub = 100)
+                       omega = omega_ruv, sigma = sigma_add, nSub = 100,
+                       returnType = "data.frame")
 ```
 
 Additive residual error is often appropriate when we have narrow concentration ranges, or the assay SD is constant (e.g. immunoassays near the LLOQ).
@@ -1663,7 +1658,8 @@ sigma_prop <- lotri({ prop.err ~ 0.04 })   # CV = 20%
 
 set.seed(42)
 sim_prop_err <- rxSolve(mod_prop_error, ev_ruv,
-                        omega = omega_ruv, sigma = sigma_prop, nSub = 100)
+                        omega = omega_ruv, sigma = sigma_prop, nSub = 100,
+                        returnType = "data.frame")
 ```
 
 Proportional residual error is often what we would need for wider concentration range, and (or) situations in which CV is approximately constant (e.g. LC-MS/MS assays).
@@ -1701,7 +1697,8 @@ sigma_comb <- lotri({
 
 set.seed(42)
 sim_comb_err <- rxSolve(mod_combined_error, ev_ruv,
-                        omega = omega_ruv, sigma = sigma_comb, nSub = 100)
+                        omega = omega_ruv, sigma = sigma_comb, nSub = 100,
+                        returnType = "data.frame")
 ```
 
 A combined residual error model is where we would start for most real-world PK data, especially (but not necessarily) when data span several orders of magnitude.
@@ -1731,7 +1728,8 @@ sigma_pow <- lotri({ power.err ~ 0.01 })   # at cp = 1: SD = 0.1 mg/L
 
 set.seed(42)
 sim_pow_err <- rxSolve(mod_power_error, ev_ruv,
-                       omega = omega_ruv, sigma = sigma_pow, nSub = 100)
+                       omega = omega_ruv, sigma = sigma_pow, nSub = 100,
+                       returnType = "data.frame")
 ```
 
 This one is not often used. It might be useful for non-standard assays where error grows with concentration but more slowly than proportionally.
@@ -1762,7 +1760,8 @@ sigma_ln <- lotri({ log.err ~ 0.04 })   # sigma = 0.2 on log scale (~20% CV)
 
 set.seed(42)
 sim_ln_err <- rxSolve(mod_lognormal_error, ev_ruv,
-                      omega = omega_ruv, sigma = sigma_ln, nSub = 100)
+                      omega = omega_ruv, sigma = sigma_ln, nSub = 100,
+                      returnType = "data.frame")
 ```
 
 We'd use this for log-transformed data or multiplicative error structures; it guarantees positive predictions.
@@ -1775,16 +1774,16 @@ As we can see from the figure below, many of these are quite similar. Usually we
 #| fig-cap: "Absolute residual |Y_obs − Y_true| versus the true concentration for each error model (100 subjects, IV 100 mg dose, tCL = 10 L/h, tV = 20 L). The loess smoother (red) reveals the characteristic pattern of each model. Additive: flat band — SD is constant. Proportional and log-normal: rising linearly — SD proportional to cp. Combined: curves from a non-zero floor to a proportional slope. Power (λ = 0.5): intermediate square-root curve. Identifying which pattern best matches observed CWRES diagnostics guides error model selection."
 
 all_ruv_df <- rbind(
-  data.frame(cp = as.data.frame(sim_add_err)$cp,
-             cpobs = as.data.frame(sim_add_err)$cpobs,  model = "Additive"),
-  data.frame(cp = as.data.frame(sim_prop_err)$cp,
-             cpobs = as.data.frame(sim_prop_err)$cpobs, model = "Proportional"),
-  data.frame(cp = as.data.frame(sim_comb_err)$cp,
-             cpobs = as.data.frame(sim_comb_err)$cpobs, model = "Combined"),
-  data.frame(cp = as.data.frame(sim_pow_err)$cp,
-             cpobs = as.data.frame(sim_pow_err)$cpobs,  model = "Power (\u03bb = 0.5)"),
-  data.frame(cp = as.data.frame(sim_ln_err)$cp,
-             cpobs = as.data.frame(sim_ln_err)$cpobs,   model = "Log-normal")
+  data.frame(cp = sim_add_err$cp,
+             cpobs = sim_add_err$cpobs,  model = "Additive"),
+  data.frame(cp = sim_prop_err$cp,
+             cpobs = sim_prop_err$cpobs, model = "Proportional"),
+  data.frame(cp = sim_comb_err$cp,
+             cpobs = sim_comb_err$cpobs, model = "Combined"),
+  data.frame(cp = sim_pow_err$cp,
+             cpobs = sim_pow_err$cpobs,  model = "Power (\u03bb = 0.5)"),
+  data.frame(cp = sim_ln_err$cp,
+             cpobs = sim_ln_err$cpobs,   model = "Log-normal")
 )
 all_ruv_df$abs_res <- abs(all_ruv_df$cpobs - all_ruv_df$cp)
 all_ruv_df$model   <- factor(all_ruv_df$model,
@@ -1881,16 +1880,15 @@ sigma_rich <- lotri({
 })
 
 set.seed(42)
-sim_rich <- rxSolve(mod_full, ev_rich,
-                    omega = omega_rich, sigma = sigma_rich,
-                    nSub = 12)
+sim_rich_df <- rxSolve(mod_full, ev_rich,
+                       omega = omega_rich, sigma = sigma_rich,
+                       nSub = 12, returnType = "data.frame")
 ```
 
 ```{r}
 #| label: fig-scenario1-rich
 #| fig-cap: "Rich sampling phase 1 study simulation (12 subjects). Lines show true individual concentration profiles (cp); points show observed concentrations with combined additive and proportional residual error (cpobs). Inter-individual variability on CL, V, and ka produces the spread of profiles."
 #| eval: true
-sim_rich_df <- as.data.frame(sim_rich)
 
 # Separate continuous profile (all times) from observed points (non-dose times)
 obs_times_rich <- c(0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 24)
@@ -1931,16 +1929,15 @@ sigma_sparse <- lotri({
 })
 
 set.seed(42)
-sim_sparse <- rxSolve(mod_full, ev_sparse,
-                      omega = omega_sparse, sigma = sigma_sparse,
-                      nSub = 200)
+sim_sparse_df <- rxSolve(mod_full, ev_sparse,
+                         omega = omega_sparse, sigma = sigma_sparse,
+                         nSub = 200, returnType = "data.frame")
 ```
 
 ```{r}
 #| label: fig-scenario2-sparse
 #| fig-cap: "Sparse sampling phase 3 study simulation (200 subjects; 40 shown for clarity). Lines show true individual concentration profiles over 7 days of once-daily dosing; points mark the three sparse observations per subject (t = 2, 12, and 168 h). The wider spread of profiles relative to the rich sampling scenario reflects the higher BSV typical of a diverse phase 3 population."
 #| eval: true
-sim_sparse_df <- as.data.frame(sim_sparse)
 
 # Select 40 subjects for readability
 set.seed(1)
@@ -2003,19 +2000,19 @@ sigma_be <- lotri({
 # Simulate reference (F = 1.00) and test (F = 0.85) with identical random seeds
 # so that the same 12 subjects appear in both panels (paired crossover)
 set.seed(42)
-sim_ref  <- rxSolve(mod_be, ev_be, omega = omega_be, sigma = sigma_be,
-                    params = c(tF_nom = 1.00), nSub = 12)
+sim_ref_df <- rxSolve(mod_be, ev_be, omega = omega_be, sigma = sigma_be,
+                      params = c(tF_nom = 1.00), nSub = 12,
+                      returnType = "data.frame")
 set.seed(42)
-sim_test <- rxSolve(mod_be, ev_be, omega = omega_be, sigma = sigma_be,
-                    params = c(tF_nom = 0.85), nSub = 12)
+sim_test_df <- rxSolve(mod_be, ev_be, omega = omega_be, sigma = sigma_be,
+                       params = c(tF_nom = 0.85), nSub = 12,
+                       returnType = "data.frame")
 ```
 
 ```{r}
 #| label: fig-scenario3-be
 #| fig-cap: "Bioequivalence crossover simulation (12 subjects). The same seed produces matched subjects in both panels, so each colour represents the same individual under the reference (F = 1.00) and test (F = 0.85) formulations. Because the seed is the same, each subject has identical random effects (including eta.F) in both periods, so every test profile is exactly 85% of that subject's reference profile; IIV on F spreads subjects apart but does not change the test/reference ratio. A realistic crossover would add within-subject variability between periods (see IOV above)."
 #| eval: true
-sim_ref_df  <- as.data.frame(sim_ref)
-sim_test_df <- as.data.frame(sim_test)
 sim_ref_df$formulation  <- "Reference (F = 1.00)"
 sim_test_df$formulation <- "Test (F = 0.85)"
 sim_be_all <- rbind(sim_ref_df, sim_test_df)
@@ -2058,10 +2055,9 @@ sigma_pop <- lotri({
 })
 
 set.seed(42)
-sim_pop    <- rxSolve(mod_full, ev_pop,
+sim_pop_df <- rxSolve(mod_full, ev_pop,
                       omega = omega_pop, sigma = sigma_pop,
-                      nSub = 100)
-sim_pop_df <- as.data.frame(sim_pop)
+                      nSub = 100, returnType = "data.frame")
 ```
 
 ```{r}

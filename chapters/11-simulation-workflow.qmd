@@ -127,7 +127,8 @@ set.seed(123)
 
 results <- lapply(doses, function(dose) {
   ev     <- create_regimen(dose)
-  sim_df <- as.data.frame(rxSolve(mod, ev, omega = omega, nSub = n_patients))
+  sim_df <- rxSolve(mod, ev, omega = omega, nSub = n_patients,
+                    returnType = "data.frame")
 
   # Extract steady-state trough: t = 240 h (24 h after the 10th dose)
   ss <- sim_df[sim_df$time == 240, c("sim.id", "cp")]
@@ -227,8 +228,8 @@ regimens <- list(
 # Simulate each regimen (500 subjects) and extract steady-state metrics
 set.seed(123)
 results_freq <- lapply(names(regimens), function(freq_name) {
-  sim_df <- as.data.frame(rxSolve(mod, regimens[[freq_name]],
-                                  omega = omega, nSub = 500))
+  sim_df <- rxSolve(mod, regimens[[freq_name]],
+                    omega = omega, nSub = 500, returnType = "data.frame")
 
   # Steady-state day: last 24 h of simulation
   ss <- sim_df[sim_df$time >= 216 & sim_df$time <= 240, ]
@@ -291,8 +292,8 @@ ggplot(results_freq_combined, aes(x = regimen, y = fluctuation, fill = regimen))
 # Separate smaller simulation for visualisation
 set.seed(456)
 plot_list <- lapply(names(regimens), function(freq_name) {
-  sim_df <- as.data.frame(rxSolve(mod, regimens[[freq_name]],
-                                  omega = omega, nSub = 100))
+  sim_df <- rxSolve(mod, regimens[[freq_name]],
+                    omega = omega, nSub = 100, returnType = "data.frame")
   ss_df         <- sim_df[sim_df$time >= 216, ]
   ss_df$regimen <- freq_name
   ss_df$time_ss <- ss_df$time - 216
@@ -362,8 +363,10 @@ pop_impaired <- data.frame(
 ```{r}
 #| eval: true
 # Simulate standard 100 mg dose in both populations
-sim_normal   <- as.data.frame(rxSolve(mod_renal, ev_standard, params = pop_normal))
-sim_impaired <- as.data.frame(rxSolve(mod_renal, ev_standard, params = pop_impaired))
+sim_normal   <- rxSolve(mod_renal, ev_standard, params = pop_normal,
+                        returnType = "data.frame")
+sim_impaired <- rxSolve(mod_renal, ev_standard, params = pop_impaired,
+                        returnType = "data.frame")
 
 # Extract AUC over the last dosing interval (216→240 h) per subject
 get_auc_interval <- function(df) {
@@ -391,7 +394,8 @@ cat("Suggested adjusted dose:      ", adjusted_dose, "mg\n")
 # Verify: simulate adjusted dose in impaired population
 ev_adjusted  <- et(amt = adjusted_dose, ii = 24, addl = 9, cmt = "central") |>
                 et(c(216, 240))
-sim_adjusted <- as.data.frame(rxSolve(mod_renal, ev_adjusted, params = pop_impaired))
+sim_adjusted <- rxSolve(mod_renal, ev_adjusted, params = pop_impaired,
+                        returnType = "data.frame")
 auc_adj      <- get_auc_interval(sim_adjusted)
 
 cat("Mean AUC — impaired (", adjusted_dose, "mg): ",
@@ -470,13 +474,15 @@ sim_ped <- lapply(names(age_groups), function(grp) {
   # Fixed 100 mg (dose_adj = 1 for everyone)
   params_f <- data.frame(id = 1:500, wt = wts, dose_adj = 1.0,
                          eta.CL = eta_CL, eta.V = eta_V)
-  sim_f  <- as.data.frame(rxSolve(mod_pediatric, ev_ped, params = params_f))
+  sim_f  <- rxSolve(mod_pediatric, ev_ped, params = params_f,
+                    returnType = "data.frame")
   auc_f  <- get_auc_interval(sim_f)
 
   # Allometric: effective dose = 100 * (wt/70)^0.75 mg
   params_a <- params_f
   params_a$dose_adj <- (wts / 70)^0.75
-  sim_a  <- as.data.frame(rxSolve(mod_pediatric, ev_ped, params = params_a))
+  sim_a  <- rxSolve(mod_pediatric, ev_ped, params = params_a,
+                    returnType = "data.frame")
   auc_a  <- get_auc_interval(sim_a)
 
   rbind(
@@ -698,7 +704,7 @@ simulate_population <- function(pop_name, pop_data, dose_mcg_kg) {
   ev <- rbind(doses, obs)
   ev <- ev[order(ev$id, ev$time, -ev$evid), ]
 
-  df <- as.data.frame(rxSolve(mod_pbpk, ev, iCov = covs))
+  df <- rxSolve(mod_pbpk, ev, iCov = covs, returnType = "data.frame")
 
   # Per-subject exposure metrics
   do.call(rbind, lapply(split(df, df$id), function(s) {
@@ -859,8 +865,10 @@ params_ddi$inhibitor <- 1
 ev_ddi <- et(amt = 100, ii = 24, addl = 9, cmt = "central") |>
           et(c(216, 240))
 
-sim_ctrl_df <- as.data.frame(rxSolve(mod_ddi, ev_ddi, params = params_control))
-sim_ddi_df  <- as.data.frame(rxSolve(mod_ddi, ev_ddi, params = params_ddi))
+sim_ctrl_df <- rxSolve(mod_ddi, ev_ddi, params = params_control,
+                       returnType = "data.frame")
+sim_ddi_df  <- rxSolve(mod_ddi, ev_ddi, params = params_ddi,
+                       returnType = "data.frame")
 
 # AUC over the last dosing interval; Cmax/Cmin from the two endpoints
 calc_ddi_metrics <- function(df) {
@@ -939,7 +947,8 @@ simulate_trial <- function(n_per_group, auc_ratio, bsv_omega) {
     eta.V        = rnorm(2 * n_per_group, 0, sqrt(bsv_omega))
   )
 
-  df      <- as.data.frame(rxSolve(mod_trial, ev_trial, params = params_all))
+  df      <- rxSolve(mod_trial, ev_trial, params = params_all,
+                     returnType = "data.frame")
   auc_df  <- df[df$time == 48, c("sim.id", "auc")]
   auc_df$group <- ifelse(auc_df$sim.id <= n_per_group, "Reference", "Test")
 
@@ -1061,7 +1070,8 @@ sim_pu <- rxSolve(
   nSub     = 100,   # individuals per virtual study
   nStud    = 100,   # virtual studies (each draws new theta)
   dfSub    = 30,    # degrees of freedom for omega scaling
-  dfObs    = 200    # degrees of freedom for sigma scaling
+  dfObs    = 200,   # degrees of freedom for sigma scaling
+  returnType = "data.frame"
 )
 ```
 
@@ -1069,16 +1079,15 @@ sim_pu <- rxSolve(
 
 ### Step 3: Compute and plot prediction intervals
 
-With the solved object in hand, we compute the empirical 5th, 50th, and 95th percentiles directly across all subjects and studies to form the 90% prediction interval:
+With the simulation in hand, we compute the empirical 5th, 50th, and 95th percentiles directly across all subjects and studies to form the 90% prediction interval:
 
 ```{r}
 #| label: fig-param-uncertainty
 #| fig-cap: "90% prediction interval for once-daily 100 mg dosing over 7 days, accounting for both between-subject variability and parameter uncertainty (100 virtual studies × 100 subjects each)."
 #| eval: true
 # Compute quantiles directly from the simulation data (robust to confint format changes)
-df_pu <- as.data.frame(sim_pu)
-plot_ci <- do.call(rbind, lapply(sort(unique(df_pu$time)), function(t) {
-  q <- quantile(df_pu$cp[df_pu$time == t], c(0.05, 0.50, 0.95), names = FALSE)
+plot_ci <- do.call(rbind, lapply(sort(unique(sim_pu$time)), function(t) {
+  q <- quantile(sim_pu$cp[sim_pu$time == t], c(0.05, 0.50, 0.95), names = FALSE)
   data.frame(time = t, lo = q[1], med = q[2], hi = q[3])
 }))
 
@@ -1104,13 +1113,13 @@ The value of propagating parameter uncertainty becomes clear when you compare th
 sim_bsv <- rxSolve(mod_pu, ev_pu,
                    params = theta,
                    omega  = omega,
-                   nSub   = 5000)
+                   nSub   = 5000,
+                   returnType = "data.frame")
 
 # Compute 90% PI quantiles directly from each simulation
-make_pi <- function(sim_obj, label) {
-  df <- as.data.frame(sim_obj)
-  do.call(rbind, lapply(sort(unique(df$time)), function(t) {
-    q <- quantile(df$cp[df$time == t], c(0.05, 0.50, 0.95), names = FALSE)
+make_pi <- function(sim, label) {
+  do.call(rbind, lapply(sort(unique(sim$time)), function(t) {
+    q <- quantile(sim$cp[sim$time == t], c(0.05, 0.50, 0.95), names = FALSE)
     data.frame(time = t, lo = q[1], med = q[2], hi = q[3], source = label)
   }))
 }
@@ -1163,10 +1172,9 @@ par_df_ok <- par_df[par_df$tCL > 0.1 & par_df$tCL < 2.0 &
 cat("Retained", nrow(par_df_ok), "of", nrow(par_df), "parameter draws\n")
 
 # Simulate from the filtered parameter set
-sim_filtered <- rxSolve(mod_pu, ev_pu, params = par_df_ok)
+df_filt <- rxSolve(mod_pu, ev_pu, params = par_df_ok, returnType = "data.frame")
 
 # Compute 90% PI from the filtered simulation
-df_filt <- as.data.frame(sim_filtered)
 pi_filt <- do.call(rbind, lapply(sort(unique(df_filt$time)), function(t) {
   q <- quantile(df_filt$cp[df_filt$time == t], c(0.05, 0.50, 0.95), names = FALSE)
   data.frame(time = t, lo = q[1], med = q[2], hi = q[3])
@@ -1219,7 +1227,7 @@ sim_cbind <- rxSolve(mod_pu_wt, ev_pu, params = pars, omega = omega,
 | `dfSub` | Degrees of freedom for omega scaling (≈ number of subjects in the fit) |
 | `dfObs` | Degrees of freedom for sigma scaling (≈ number of observations in the fit) |
 | `rxCbindStudyIndividual()` | Pairs your own study-level parameter sets with a table of individuals (covariates); simulate with matching `nSub` and `nStud` |
-| `quantile()` on `as.data.frame(sim)$cp` | Computes empirical prediction-interval percentiles directly from the solved object |
+| `quantile()` on `sim$cp` | Computes empirical prediction-interval percentiles directly from the simulation |
 | `rxSimThetaOmega()` | Generates the parameter table so draws can be inspected or filtered |
 
 ## Example 8: Individual Profiles from Empirical Bayes Estimates
@@ -1289,8 +1297,8 @@ ev_ss8 <- et(amt = dose, ii = 24, addl = 6, cmt = "depot") |>
 
 ```{r}
 #| eval: true
-sim_sd8 <- as.data.frame(rxSolve(mod_ebe, ev_sd8, params = ebe_params))
-sim_ss8 <- as.data.frame(rxSolve(mod_ebe, ev_ss8, params = ebe_params))
+sim_sd8 <- rxSolve(mod_ebe, ev_sd8, params = ebe_params, returnType = "data.frame")
+sim_ss8 <- rxSolve(mod_ebe, ev_ss8, params = ebe_params, returnType = "data.frame")
 ```
 
 ### Step 4: Derive Exposure Metrics

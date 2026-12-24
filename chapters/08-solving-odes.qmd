@@ -701,8 +701,9 @@ Large population simulations can consume substantial RAM — a 100,000-subject r
 
 ```{r}
 #| eval: false
-sim <- rxSolve(mod, ev, omega = omega, nSub = 10000)
-sim <- as.data.frame(sim)[, c("sim.id", "time", "cp")]   # keep only what you need
+sim <- rxSolve(mod, ev, omega = omega, nSub = 10000,
+               returnType = "data.frame")   # skips the larger solved object
+sim <- sim[, c("sim.id", "time", "cp")]   # keep only what you need
 gc()                                   # release unused memory
 ```
 
@@ -720,8 +721,8 @@ simulate_and_save <- function(mod, ev, omega, n_total, chunk_size, output_dir) {
     cat("Processing chunk", i, "of", n_chunks, "\n")
 
     sim_chunk <- rxSolve(mod, ev, omega = omega, nSub = chunk_size,
-                         seed = i)               # reproducible, distinct per chunk
-    sim_chunk <- as.data.frame(sim_chunk)
+                         seed = i,               # reproducible, distinct per chunk
+                         returnType = "data.frame")
     # sim.id restarts at 1 in every chunk; make it unique across chunks
     sim_chunk$sim.id <- sim_chunk$sim.id + (i - 1) * chunk_size
     saveRDS(sim_chunk,
@@ -772,7 +773,7 @@ After every simulation, verify the output before proceeding:
 
 ```{r}
 #| eval: false
-sim <- rxSolve(mod, ev, params)
+sim <- rxSolve(mod, ev, params, returnType = "data.frame")
 
 # Quick checks
 any(is.na(sim$cp))
@@ -785,13 +786,12 @@ print(problem_times)
 
 # Reusable checker for multiple columns
 check_output <- function(sim, cols) {
-  df <- as.data.frame(sim)
   lapply(cols, function(col) {
     list(
-      has_na       = any(is.na(df[[col]])),
-      has_inf      = any(is.infinite(df[[col]])),
-      has_negative = any(df[[col]] < 0, na.rm = TRUE),
-      range        = range(df[[col]], na.rm = TRUE)
+      has_na       = any(is.na(sim[[col]])),
+      has_inf      = any(is.infinite(sim[[col]])),
+      has_negative = any(sim[[col]] < 0, na.rm = TRUE),
+      range        = range(sim[[col]], na.rm = TRUE)
     )
   }) |> setNames(cols)
 }
@@ -991,11 +991,12 @@ ev <- et(amt = 1000, cmt = 1) |>
       et(seq(0, 48, by = 0.5))
 
 # Solve
-sim <- rxSolve(mod_2cmt, ev, params = params, omega = omega, nSub = 100)
+sim <- rxSolve(mod_2cmt, ev, params = params, omega = omega, nSub = 100,
+               returnType = "data.frame")
 
 # Plot
 library(ggplot2)
-ggplot(as.data.frame(sim), aes(x = time, y = cp, group = sim.id)) +
+ggplot(sim, aes(x = time, y = cp, group = sim.id)) +
   geom_line(alpha = 0.2) +
   scale_y_log10() +
   theme_bw()
@@ -1074,11 +1075,11 @@ ev <- et(amt = 1000) |>
       et(seq(0, 48, by = 0.1))
 
 # Solve
-sim <- rxSolve(mod_pkpd, ev)
+sim <- rxSolve(mod_pkpd, ev, returnType = "data.frame")
 
 # Plot PK and PD
 library(tidyr)
-sim_long <- as.data.frame(sim) |>
+sim_long <- sim |>
   pivot_longer(cols = c(cp, effect))
 
 ggplot(sim_long, aes(x = time, y = value)) +

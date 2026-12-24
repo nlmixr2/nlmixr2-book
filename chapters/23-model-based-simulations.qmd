@@ -85,7 +85,7 @@ The default `rxSolve(fit, ev, nSub = N)` call samples ETAs from $\hat{\Omega}$, 
 
 ```{r}
 #| eval: false
-sim_pop <- rxSolve(fit, ev_new, nSub = 1000)
+sim_pop <- rxSolve(fit, ev_new, nSub = 1000, returnType = "data.frame")
 
 # Summarise predicted concentration distribution over time
 library(dplyr)
@@ -126,7 +126,7 @@ scenarios <- list(
 )
 
 sim_scenarios <- lapply(names(scenarios), function(nm) {
-  as.data.frame(rxSolve(fit, scenarios[[nm]], nSub = 500)) |>
+  rxSolve(fit, scenarios[[nm]], nSub = 500, returnType = "data.frame") |>
     mutate(scenario = nm)
 }) |>
   bind_rows()
@@ -160,14 +160,15 @@ The omega elements of `fit$thetaMat` are not used for this (a message says so); 
 #| eval: false
 # 200 studies × 200 subjects per study = 40 000 simulated profiles
 n_sub <- 200
-sim_uncertainty <- rxSolve(fit, ev_new, nStud = 200, nSub = n_sub)
+sim_uncertainty <- rxSolve(fit, ev_new, nStud = 200, nSub = n_sub,
+                           returnType = "data.frame")
 ```
 
 In the output, `sim.id` numbers the simulated subjects consecutively across studies, from 1 to `nStud * nSub`, with the `nSub` subjects of each study together. There is no separate study column, so derive one from `sim.id`. Then summarise in two steps: first within each study, then across studies:
 
 ```{r}
 #| eval: false
-sim_uncertainty <- as.data.frame(sim_uncertainty) |>
+sim_uncertainty <- sim_uncertainty |>
   mutate(study = (sim.id - 1) %/% n_sub + 1)
 
 # Step 1: within-study median at each time
@@ -225,7 +226,8 @@ cov_pop <- data.frame(wt = pmax(rnorm(n, mean = 70, sd = 15), 40))  # floor at 4
 
 ev_warf <- et(amt = 100) |> et(seq(0, 120, by = 1))
 
-sim_cov <- rxSolve(fit_warf_wt, ev_warf, params = cov_pop, nSub = n)
+sim_cov <- rxSolve(fit_warf_wt, ev_warf, params = cov_pop, nSub = n,
+                   returnType = "data.frame")
 ```
 
 The output does not contain the covariate itself, but `sim.id` follows the row order of `params`, so the covariates can be joined back:
@@ -235,7 +237,7 @@ The output does not contain the covariate itself, but `sim.id` follows the row o
 # AUC(0-120) per simulated subject, by the trapezoidal rule
 trapz <- function(x, y) sum(diff(x) * (head(y, -1) + tail(y, -1)) / 2)
 
-auc_cov <- as.data.frame(sim_cov) |>
+auc_cov <- sim_cov |>
   group_by(sim.id) |>
   summarise(auc = trapz(time, ipredSim), .groups = "drop") |>
   mutate(wt = cov_pop$wt[sim.id])
@@ -303,7 +305,7 @@ Use the smooth predictions for plotting concentration-time profiles and for comp
 # by which time the 12-hourly regimen is close to steady state
 trapz <- function(x, y) sum(diff(x) * (head(y, -1) + tail(y, -1)) / 2)
 
-metrics <- as.data.frame(sim_pop) |>
+metrics <- sim_pop |>
   filter(time >= 108, time <= 120) |>
   group_by(sim.id) |>
   summarise(
