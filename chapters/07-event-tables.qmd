@@ -679,60 +679,161 @@ ev <- et(dosing_schedule) |>
 
 ## Complex Real-World Examples
 
-### Example 1: Loading Dose + Maintenance
+The examples below build an event table for a realistic regimen and then simulate it, to show what the regimen does to the concentrations. They use two simple one-compartment models, one for intravenous and one for oral dosing, with typical parameter values and no variability:
 
 ```{r}
-#| eval: false
+#| label: regimen-models
+iv_model <- rxode2({
+  CL = 4.5; V = 50                 # L/h, L
+  d/dt(central) = -CL / V * central
+  cp = central / V                 # mg/L
+})
+
+oral_model <- rxode2({
+  ka = 1; CL = 3; V = 40           # 1/h, L/h, L
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - CL / V * central
+  cp = central / V                 # mg/L
+})
+```
+
+### Example 1: Loading Dose + Maintenance
+
+The line shows the whole profile, and the points show the sampling times in the event table:
+
+```{r}
+#| label: fig-regimen-loading
+#| fig-cap: "Two loading doses of 1000 mg followed by 750 mg every 12 hours. Points are the planned samples."
+#| fig-width: 6
+#| fig-height: 3
 # Vancomycin: 1000 mg q12h x2, then 750 mg q12h
 ev <- et(amt = 1000, rate = 500, ii = 12, addl = 1) |>  # Loading
       et(amt = 750, time = 24, rate = 375, ii = 12, addl = 13) |>  # Maintenance
       et(c(0, 1, 2, 11.5, 12, 13, 14, 23.5, 24, 25, 26, 35.5,
            48, 72, 96, 120, 144, 168))  # Trough and peak samples
+
+samples <- rxSolve(iv_model, ev, returnType = "data.frame")
+profile <- rxSolve(iv_model, ev |> et(seq(0, 192, by = 0.25)),
+                   returnType = "data.frame")
+
+ggplot(profile, aes(time, cp)) +
+  geom_line() +
+  geom_point(data = samples, color = "firebrick") +
+  scale_x_continuous(breaks = seq(0, 192, by = 24)) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
-### Example 2: Circadian Dosing
+### Example 2: Dosing at a Fixed Clock Time
+
+When time 0 is midnight on the first day, a dose at 8 AM is at hour 8 of each day:
 
 ```{r}
-#| eval: false
+#| label: fig-regimen-clock
+#| fig-cap: "100 mg given at 8 AM every day, with time 0 at midnight. Dashed lines mark the doses."
+#| fig-width: 6
+#| fig-height: 3
 # Drug dosed at 8 AM daily
 dosing_times <- seq(8, 168, by = 24)  # 8, 32, 56, 80, 104, 128, 152
 
 ev <- et(time = dosing_times, amt = 100, evid = 1, cmt = "depot") |>
       et(seq(0, 168, by = 1))  # Hourly observations
+
+sim <- rxSolve(oral_model, ev, returnType = "data.frame")
+
+ggplot(sim, aes(time, cp)) +
+  geom_vline(xintercept = dosing_times, linetype = "dashed", color = "grey70") +
+  geom_line() +
+  scale_x_continuous(breaks = seq(0, 168, by = 24)) +
+  labs(x = "Time since midnight on day 1 (h)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
 ### Example 3: Dose Titration
 
+Samples taken just before each dose show the troughs rising with each dose step:
+
 ```{r}
-#| eval: false
+#| label: fig-regimen-titration
+#| fig-cap: "Daily troughs (points) and full profile (line) during titration from 10 to 60 mg once daily. Dashed lines mark the dose changes."
+#| fig-width: 6
+#| fig-height: 3
 # Dose escalation study
 ev <- et(amt = 10, ii = 24, addl = 6, time = 0) |>      # Week 1: 10 mg
       et(amt = 20, ii = 24, addl = 6, time = 7*24) |>    # Week 2: 20 mg
       et(amt = 40, ii = 24, addl = 6, time = 14*24) |>   # Week 3: 40 mg
       et(amt = 60, ii = 24, addl = 13, time = 21*24) |>  # Weeks 4-5: 60 mg
       et(seq(0, 35*24, by = 24))  # Daily troughs
+
+troughs <- rxSolve(oral_model, ev, returnType = "data.frame")
+profile <- rxSolve(oral_model, ev |> et(seq(0, 35*24, by = 1)),
+                   returnType = "data.frame")
+
+ggplot(profile, aes(time / 24, cp)) +
+  geom_vline(xintercept = c(7, 14, 21), linetype = "dashed", color = "grey70") +
+  geom_line(color = "grey50") +
+  geom_point(data = troughs, color = "firebrick", size = 1) +
+  scale_x_continuous(breaks = seq(0, 35, by = 7)) +
+  labs(x = "Time (days)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
 ### Example 4: Drug Holiday
 
 ```{r}
-#| eval: false
+#| label: fig-regimen-holiday
+#| fig-cap: "100 mg once daily for 5 days, 2 days off, then 5 more days. Shaded areas are the days without a dose."
+#| fig-width: 6
+#| fig-height: 3
 # 5 days on, 2 days off
-week1_on <- et(amt = 100, ii = 24, addl = 4)      # Days 1-5
-week1_off <- et(seq(0, 7*24, by = 12))            # Observations all week
+week1_on <- et(amt = 100, ii = 24, addl = 4)               # Days 1-5
 week2_on <- et(amt = 100, time = 7*24, ii = 24, addl = 4)  # Days 8-12
+sampling <- et(seq(0, 14*24, by = 1))                      # Observations, both weeks
 
-ev <- rbind(week1_on,week1_off,week2_on)
+ev <- rbind(week1_on, week2_on, sampling)
+
+sim <- rxSolve(oral_model, ev, returnType = "data.frame")
+
+ggplot(sim, aes(time / 24, cp)) +
+  annotate("rect", xmin = c(5, 12), xmax = c(7, 14), ymin = -Inf, ymax = Inf,
+           fill = "grey85") +
+  geom_line() +
+  scale_x_continuous(breaks = 0:14) +
+  labs(x = "Time (days)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
 ### Example 5: Combination Therapy
 
+Each drug has its own depot and central compartment, so `cmt` sends each dose to the right drug:
+
 ```{r}
-#| eval: false
+#| label: fig-regimen-combination
+#| fig-cap: "Drug A, 100 mg every 12 hours, and drug B, 200 mg every 24 hours, given together for a week."
+#| fig-width: 6
+#| fig-height: 3
+combo_model <- rxode2({
+  d/dt(depot_A)   = -1 * depot_A
+  d/dt(central_A) =  1 * depot_A - 3 / 40 * central_A      # CL = 3, V = 40
+  d/dt(depot_B)   = -0.5 * depot_B
+  d/dt(central_B) =  0.5 * depot_B - 8 / 60 * central_B    # CL = 8, V = 60
+  A = central_A / 40
+  B = central_B / 60
+})
+
 # Drug A + Drug B with different schedules
 ev <- et(amt = 100, cmt = "depot_A", ii = 12, addl = 13) |>  # Drug A: q12h
       et(amt = 200, cmt = "depot_B", ii = 24, addl = 6) |>   # Drug B: q24h
-      et(seq(0, 168, by = 2))
+      et(seq(0, 168, by = 1))
+
+sim <- rxSolve(combo_model, ev, returnType = "data.frame")
+
+ggplot(sim, aes(time)) +
+  geom_line(aes(y = A, color = "Drug A")) +
+  geom_line(aes(y = B, color = "Drug B")) +
+  scale_x_continuous(breaks = seq(0, 168, by = 24)) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = NULL) +
+  theme_bw()
 ```
 
 ## Validation and Debugging
