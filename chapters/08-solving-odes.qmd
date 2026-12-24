@@ -715,9 +715,11 @@ If your model calls an R-based user-defined function (rather than one compiled t
 
 ### Memory Management
 
-Large population simulations can consume substantial RAM — a 100,000-subject run with dense time grids may exhaust available memory. Two complementary strategies help:
+Large population simulations can consume substantial RAM — a 100,000-subject run with dense time grids may exhaust available memory. `rxMemoryEstimate()` predicts the memory a solve needs (@sec-rxode2-advanced). `rxSolve()` makes the same estimate itself, and stops before solving if the solve needs more than 90% of the free RAM.
 
-**Drop unneeded columns immediately:**
+#### Keep Only What You Need
+
+If the simulation fits in memory but the result is large, return a plain data frame and drop the columns you do not need:
 
 ```{r}
 #| eval: false
@@ -727,43 +729,103 @@ sim <- sim[, c("sim.id", "time", "cp")]   # keep only what you need
 gc()                                   # release unused memory
 ```
 
-**Chunk large simulations and save each chunk to disk:**
+#### Solve in Chunks on Disk
 
-Breaking the run into pieces trades speed for a much smaller peak memory footprint. Each chunk can be processed independently and the results combined afterwards.
+If the simulation does not fit in memory, add the `file` argument. `rxSolve()` then splits the subjects into chunks, solves one chunk at a time, and writes each result to disk. There is no need to write a loop, choose random seeds for each chunk, or renumber the subjects:
+
+```{r}
+#| message: false
+library(dplyr)
+library(ggplot2)
+
+mod_pop <- rxode2({
+  CL = 10 * exp(eta.CL)
+  V  = 80 * exp(eta.V)
+  d/dt(central) = -CL / V * central
+  cp = central / V
+})
+omega_pop <- lotri({
+  eta.CL ~ 0.09
+  eta.V  ~ 0.04
+})
+
+# One set of records per subject: chunks are cut by subject ID
+ev_pop <- et(amt = 1000, ii = 24, addl = 1) |>
+  et(seq(0, 48, by = 1)) |>
+  et(id = 1:5000)
+
+out_dir <- file.path(tempdir(), "sim_results")
+
+rxSetSeed(42)
+sim_disk <- rxSolve(mod_pop, ev_pop, omega = omega_pop,
+                    file = file.path(out_dir, "pop"),
+                    chunkSize = 1000)   # normally left out
+
+dim(sim_disk)
+list.files(out_dir)
+```
+
+- `file` is the start of the file names, not a single file. The example writes to a temporary directory, which is deleted when R closes; use a folder in your project to keep the results. Solving again with the same `file` replaces them.
+- `chunkSize` is the number of subjects in each chunk. It is set here only to show several chunks. Leave it out, and **rxode2** chooses a size that fits in the free RAM.
+- The event table needs a set of records for each subject, as from `et(id = 1:5000)`. `nSub` cannot create the subjects in a chunked solve.
+- `parallel = 4` solves four chunks at a time with the **mirai** package.
+
+The parameters are drawn once for all subjects and then divided among the chunks, so with the same seed the results are the same as without chunks. The chunks are Parquet files if the **arrow** package is installed, and `.rds` files otherwise.
+
+#### Work with the Results on Disk
+
+The object that `rxSolve()` returns stays small, because the results remain on disk. You can use it directly in R: `head(sim_disk)` shows the first rows, `sim_disk$cp` reads a single column, and `as.data.frame(sim_disk)` reads everything, if it fits.
+
+With **arrow** installed, `as.arrow()` presents all the chunks as one dataset that works with **dplyr**. The calculation is done on the files, and only the result is read into R by `collect()`:
+
+```{r}
+#| warning: false
+sim_summary <- as.arrow(sim_disk) |>
+  group_by(time) |>
+  summarise(p05 = quantile(cp, 0.05),
+            p50 = median(cp),
+            p95 = quantile(cp, 0.95)) |>
+  collect() |>
+  arrange(time)
+
+head(sim_summary)
+```
+
+The `r format(nrow(sim_disk), big.mark = ",")` simulated rows are reduced to `r nrow(sim_summary)`, which are easy to plot:
+
+```{r}
+#| fig-width: 6
+#| fig-height: 3.5
+ggplot(sim_summary, aes(time)) +
+  geom_ribbon(aes(ymin = p05, ymax = p95), alpha = 0.2) +
+  geom_line(aes(y = p50)) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
+```
+
+Filtering works the same way. For example, this reads only the last concentration of each subject:
+
+```{r}
+troughs <- as.arrow(sim_disk) |>
+  filter(time == 48) |>
+  select(id, cp) |>
+  collect()
+
+summary(troughs$cp)
+```
+
+**arrow** calculates medians and other quantiles approximately, and warns about it once per session. If you need exact quantiles, `collect()` the columns first.
+
+To use the results in a later R session, open the chunk files again:
 
 ```{r}
 #| eval: false
-simulate_and_save <- function(mod, ev, omega, n_total, chunk_size, output_dir) {
-  dir.create(output_dir, showWarnings = FALSE)
-  n_chunks <- ceiling(n_total / chunk_size)
-
-  for (i in seq_len(n_chunks)) {
-    cat("Processing chunk", i, "of", n_chunks, "\n")
-
-    sim_chunk <- rxSolve(mod, ev, omega = omega, nSub = chunk_size,
-                         seed = i,               # reproducible, distinct per chunk
-                         returnType = "data.frame")
-    # sim.id restarts at 1 in every chunk; make it unique across chunks
-    sim_chunk$sim.id <- sim_chunk$sim.id + (i - 1) * chunk_size
-    saveRDS(sim_chunk,
-            file.path(output_dir, paste0("chunk_", i, ".rds")))
-
-    rm(sim_chunk)
-    gc()
-  }
-}
-
-# Simulate 100,000 subjects in chunks of 10,000
-simulate_and_save(mod, ev, omega,
-                  n_total    = 100000,
-                  chunk_size = 10000,
-                  output_dir = "sim_results")
-
-# Load and combine when needed
-files    <- list.files("sim_results", pattern = "chunk_.*\\.rds",
-                       full.names = TRUE)
-combined <- do.call(rbind, lapply(files, readRDS))
+sim_saved <- arrow::open_dataset(
+  Sys.glob(file.path(out_dir, "pop_chunk_*.parquet"))
+)
 ```
+
+The **rxode2** article on [out-of-memory solving](https://nlmixr2.github.io/rxode2/articles/rxode2-oom-solve.html) has more examples, including event tables that are themselves too large for memory.
 
 ## Debugging Simulations {#sec-debugging}
 
