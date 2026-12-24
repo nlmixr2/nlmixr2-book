@@ -125,6 +125,10 @@ quarto preview
 
 This starts a local web server and automatically rebuilds on file changes.
 
+### Saved Model Fits
+
+Most chapters assign fits with `:=` from **nlmixr2save**, which saves each fit in `_fits/` and reloads it while the model, data and options are unchanged. The folder is named after the **rxode2** and **nlmixr2est** versions, so upgrading either refits the models. Delete `_fits/` to refit everything. The directory is not in git.
+
 ### Build Options
 
 The book uses frozen computation by default to speed up builds. To re-run all code:
