@@ -783,7 +783,7 @@ window.Quarto = {
   <ul class="collapse">
   <li><a href="#model-code" id="toc-model-code" class="nav-link" data-scroll-target="#model-code"><span class="header-section-number">8.10.1</span> Model Code</a></li>
   <li><a href="#compilation-caching" id="toc-compilation-caching" class="nav-link" data-scroll-target="#compilation-caching"><span class="header-section-number">8.10.2</span> Compilation Caching</a></li>
-  <li><a href="#parallel-solving" id="toc-parallel-solving" class="nav-link" data-scroll-target="#parallel-solving"><span class="header-section-number">8.10.3</span> Parallel Solving</a></li>
+  <li><a href="#sec-parallel-solving" id="toc-sec-parallel-solving" class="nav-link" data-scroll-target="#sec-parallel-solving"><span class="header-section-number">8.10.3</span> Parallel Solving</a></li>
   <li><a href="#memory-management" id="toc-memory-management" class="nav-link" data-scroll-target="#memory-management"><span class="header-section-number">8.10.4</span> Memory Management</a></li>
   </ul></li>
   <li><a href="#sec-debugging" id="toc-sec-debugging" class="nav-link" data-scroll-target="#sec-debugging"><span class="header-section-number">8.11</span> Debugging Simulations</a>
@@ -1509,21 +1509,37 @@ window.Quarto = {
 <h3 data-number="8.10.2" class="anchored" data-anchor-id="compilation-caching"><span class="header-section-number">8.10.2</span> Compilation Caching</h3>
 <p><strong>rxode2</strong> caches compiled models, so a model is compiled only once; subsequent calls to <code>rxSolve()</code> reuse the cached binary. By default the cache lasts for the current R session; <code>rxCreateCache()</code> makes it persistent across sessions (see <a href="05-rxode2-introduction.html" class="quarto-xref"><span>Chapter 5</span></a>). If you encounter unexpected errors after changing a model, run <code>rxClean()</code> to unload the compiled models, clear the cache and force recompilation.</p>
 </section>
-<section id="parallel-solving" class="level3" data-number="8.10.3">
-<h3 data-number="8.10.3" class="anchored" data-anchor-id="parallel-solving"><span class="header-section-number">8.10.3</span> Parallel Solving</h3>
+<section id="sec-parallel-solving" class="level3" data-number="8.10.3">
+<h3 data-number="8.10.3" class="anchored" data-anchor-id="sec-parallel-solving"><span class="header-section-number">8.10.3</span> Parallel Solving</h3>
 <p><strong>rxode2</strong> solves subjects in parallel across CPU threads. The default number of threads comes from <code>getRxThreads()</code> and can be changed with <code>setRxThreads()</code> or the <code>cores</code> argument. Multithreading needs OpenMP; the macOS binaries on CRAN are built without it and always run single-threaded (see <a href="05-rxode2-introduction.html" class="quarto-xref"><span>Chapter 5</span></a>). The FORTRAN <code>lsoda</code> method is also single-threaded.</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb27"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Default: getRxThreads() threads</span></span>
-<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev, <span class="at">nSub =</span> <span class="dv">1000</span>)</span>
-<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Pin to a specific number of cores</span></span>
-<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev, <span class="at">nSub =</span> <span class="dv">1000</span>, <span class="at">cores =</span> <span class="dv">4</span>)</span>
-<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Single-threaded — useful when debugging</span></span>
-<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev, <span class="at">nSub =</span> <span class="dv">1000</span>, <span class="at">cores =</span> <span class="dv">1</span>)</span>
-<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Query how many cores are available on your machine</span></span>
-<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>parallel<span class="sc">::</span><span class="fu">detectCores</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb27"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a>mod_pk <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>    tcl <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">10</span>)</span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>    tv  <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">80</span>)</span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>    eta.cl <span class="sc">~</span> <span class="fl">0.09</span></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>    eta.v <span class="sc">~</span> <span class="fl">0.04</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>    CL <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> eta.cl)</span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>    V  <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv <span class="sc">+</span> eta.v)</span>
+<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(central) <span class="ot">&lt;-</span> <span class="sc">-</span>CL <span class="sc">/</span> V <span class="sc">*</span> central</span>
+<span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a>    cp <span class="ot">&lt;-</span> central <span class="sc">/</span> V</span>
+<span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>ev_pk <span class="ot">&lt;-</span> <span class="fu">et</span>(<span class="at">amt =</span> <span class="dv">1000</span>) <span class="sc">|&gt;</span> <span class="fu">et</span>(<span class="dv">0</span><span class="sc">:</span><span class="dv">24</span>)</span>
+<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a><span class="co"># Default: getRxThreads() threads</span></span>
+<span id="cb27-18"><a href="#cb27-18" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_pk, <span class="at">nSub =</span> <span class="dv">1000</span>)</span>
+<span id="cb27-19"><a href="#cb27-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-20"><a href="#cb27-20" aria-hidden="true" tabindex="-1"></a><span class="co"># Pin to a specific number of cores</span></span>
+<span id="cb27-21"><a href="#cb27-21" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_pk, <span class="at">nSub =</span> <span class="dv">1000</span>, <span class="at">cores =</span> <span class="dv">4</span>)</span>
+<span id="cb27-22"><a href="#cb27-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-23"><a href="#cb27-23" aria-hidden="true" tabindex="-1"></a><span class="co"># Single-threaded — useful when debugging</span></span>
+<span id="cb27-24"><a href="#cb27-24" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_pk, <span class="at">nSub =</span> <span class="dv">1000</span>, <span class="at">cores =</span> <span class="dv">1</span>)</span>
+<span id="cb27-25"><a href="#cb27-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-26"><a href="#cb27-26" aria-hidden="true" tabindex="-1"></a><span class="co"># Query how many cores are available on your machine</span></span>
+<span id="cb27-27"><a href="#cb27-27" aria-hidden="true" tabindex="-1"></a>parallel<span class="sc">::</span><span class="fu">detectCores</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
@@ -1546,7 +1562,7 @@ window.Quarto = {
 <h4 class="anchored" data-anchor-id="keep-only-what-you-need">Keep Only What You Need</h4>
 <p>If the simulation fits in memory but the result is large, return a plain data frame and drop the columns you do not need:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb28"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev, <span class="at">omega =</span> omega, <span class="at">nSub =</span> <span class="dv">10000</span>,</span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb28"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_pk, <span class="at">nSub =</span> <span class="dv">10000</span>,</span>
 <span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a>               <span class="at">returnType =</span> <span class="st">"data.frame"</span>)   <span class="co"># skips the larger solved object</span></span>
 <span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> sim[, <span class="fu">c</span>(<span class="st">"sim.id"</span>, <span class="st">"time"</span>, <span class="st">"cp"</span>)]   <span class="co"># keep only what you need</span></span>
 <span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a><span class="fu">gc</span>()                                   <span class="co"># release unused memory</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1622,12 +1638,12 @@ window.Quarto = {
 <pre><code># A tibble: 6 × 4
    time   p05   p50   p95
   &lt;dbl&gt; &lt;dbl&gt; &lt;dbl&gt; &lt;dbl&gt;
-1     0  9.06 12.5  17.2 
-2     1  8.20 11.0  14.5 
-3     2  7.26  9.60 12.6 
+1     0  9.05 12.5  17.1 
+2     1  8.19 11.0  14.6 
+3     2  7.26  9.61 12.6 
 4     3  6.30  8.42 11.1 
-5     4  5.31  7.40  9.92
-6     5  4.42  6.51  8.94</code></pre>
+5     4  5.32  7.40  9.92
+6     5  4.42  6.51  8.92</code></pre>
 </div>
 </div>
 <p>The 245,000 simulated rows are reduced to 49, which are easy to plot:</p>
@@ -1791,7 +1807,7 @@ window.Quarto = {
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">Loop with 1000 <code>rxSolve()</code> calls</td>
-<td style="text-align: right;">4.236</td>
+<td style="text-align: right;">4.248</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">One <code>rxSolve()</code> call</td>
@@ -1802,7 +1818,7 @@ window.Quarto = {
 </div>
 </div>
 <p>The times depend on the computer, but the results are the same and the single call is much faster.</p>
-<p><code>tryCatch()</code> is still useful around that one call in a script that must keep running. It catches the problems that affect the whole simulation: a missing parameter, for example, or a mistake in the event table. It does not detect the sets that could not be solved, so check the results for <code>NA</code> as well.</p>
+<p><code>tryCatch()</code> is still useful around that one call in a script that must keep running. It catches the problems that affect the whole simulation: a missing parameter, for example, or an event table without a time column. It does not detect the sets that could not be solved, so check the results for <code>NA</code> as well. A dose to a compartment that is not in the model is not an error either: the dose is ignored with a warning, so check the warnings too.</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb48"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb48-1"><a href="#cb48-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">tryCatch</span>(</span>
 <span id="cb48-2"><a href="#cb48-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">rxSolve</span>(mod_grid, ev_grid, <span class="at">params =</span> grid_1000),</span>
@@ -1815,7 +1831,7 @@ window.Quarto = {
 </section>
 <section id="solver-warnings-and-step-by-step-debugging" class="level3" data-number="8.11.4">
 <h3 data-number="8.11.4" class="anchored" data-anchor-id="solver-warnings-and-step-by-step-debugging"><span class="header-section-number">8.11.4</span> Solver Warnings and Step-by-Step Debugging</h3>
-<p><code>rxSolve()</code> has no <code>verbose</code> argument (passing one is an error). When some subjects in a population cannot be solved, <code>rxSolve()</code> warns “some ID(s) could not solve the ODEs correctly” and returns <code>NA</code> for those subjects; when no subject can be solved, it stops with “could not solve the system”. To find where a numerical failure first appears, turn warnings into errors so the run stops at the first one:</p>
+<p><code>rxSolve()</code> has no <code>verbose</code> argument (passing one is an error). When some subjects in a population cannot be solved, <code>rxSolve()</code> warns “some ID(s) could not solve the ODEs correctly” and returns <code>NA</code> for those subjects; when only one subject is solved and it fails, it stops with “could not solve the system”. To find where a numerical failure first appears, turn warnings into errors so the run stops at the first one:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb49"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb49-1"><a href="#cb49-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev, params)</span>
 <span id="cb49-2"><a href="#cb49-2" aria-hidden="true" tabindex="-1"></a><span class="fu">warnings</span>()          <span class="co"># Review any solver warnings</span></span>
@@ -2126,7 +2142,7 @@ window.Quarto = {
 </tbody>
 </table>
 <p>Alternative names are accepted for each parameter (names are not case-sensitive): <code>V</code>, <code>Vc</code> or <code>V1</code> for central volume; <code>Vp</code>, <code>Vt</code>, or <code>V2</code> for first peripheral volume; <code>Vp2</code>, <code>Vt2</code>, or <code>V3</code> for second peripheral volume; <code>Q</code>, <code>Q1</code>, <code>CLD</code> or <code>CL2</code> for the first intercompartmental clearance, and <code>Q2</code> or <code>CLD2</code> for the second. The full list of accepted names is in the <strong>rxode2</strong> documentation on model types. When <code>ka</code> is present, an implicit depot compartment is created and the dose is absorbed first-order into the central compartment — no <code>d/dt(depot)</code> line is needed. The implicit compartments are called <code>depot</code> and <code>central</code> and can be used in event tables and in statements such as <code>alag(depot)</code>.</p>
-<p>Micro-rate constants can replace macro-clearances: <code>k</code> or <code>k10</code> for the elimination rate, <code>k12</code> and <code>k21</code> for the first intercompartmental pair, <code>k13</code> and <code>k31</code> for the second. Micro and macro parameterisations must not be mixed in the same model.</p>
+<p>Micro-rate constants can replace macro-clearances: <code>k</code> or <code>k10</code> for the elimination rate, <code>k12</code> and <code>k21</code> for the first intercompartmental pair, <code>k13</code> and <code>k31</code> for the second. Micro and macro parameterizations must not be mixed in the same model.</p>
 <p>The return value of <code>linCmt()</code> is the concentration in the central compartment at each simulation time. Assign it to a named variable, such as <code>cp</code>. For estimation, follow it with a residual error line, such as <code>cp ~ add(add.sd)</code>, or put <code>linCmt()</code> itself on the left-hand side of the <code>~</code>.</p>
 <section id="check-what-was-inferred" class="level4">
 <h4 class="anchored" data-anchor-id="check-what-was-inferred">Check What Was Inferred</h4>
@@ -2569,7 +2585,7 @@ function() {
 <h2 data-number="8.14" class="anchored" data-anchor-id="troubleshooting-guide"><span class="header-section-number">8.14</span> Troubleshooting Guide</h2>
 <section id="problem-the-solver-fails" class="level3" data-number="8.14.1">
 <h3 data-number="8.14.1" class="anchored" data-anchor-id="problem-the-solver-fails"><span class="header-section-number">8.14.1</span> Problem: The solver fails</h3>
-<p><strong>Symptoms</strong>: <code>rxSolve()</code> stops with “could not solve the system”, or warns that “some ID(s) could not solve the ODEs correctly” and returns <code>NA</code> for those subjects</p>
+<p><strong>Symptoms</strong>: <code>rxSolve()</code> stops with “could not solve the system” (a single subject), or warns that “some ID(s) could not solve the ODEs correctly” and returns <code>NA</code> for those subjects</p>
 <p><strong>Causes &amp; Solutions</strong>:</p>
 <ol type="1">
 <li><strong>Too many steps</strong>: Increase <code>maxsteps</code></li>
@@ -2634,10 +2650,10 @@ function() {
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb76"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb76-1"><a href="#cb76-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Solution: seed both generators once, at the start of the script</span></span>
 <span id="cb76-2"><a href="#cb76-2" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">123</span>)     <span class="co"># R: rnorm(), sample(), ...</span></span>
 <span id="cb76-3"><a href="#cb76-3" aria-hidden="true" tabindex="-1"></a><span class="fu">rxSetSeed</span>(<span class="dv">123</span>)    <span class="co"># rxode2: rxSolve()</span></span>
-<span id="cb76-4"><a href="#cb76-4" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev, <span class="at">omega =</span> omega, <span class="at">nSub =</span> <span class="dv">100</span>)</span>
+<span id="cb76-4"><a href="#cb76-4" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_pk, <span class="at">nSub =</span> <span class="dv">100</span>)</span>
 <span id="cb76-5"><a href="#cb76-5" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb76-6"><a href="#cb76-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Or, for one call only</span></span>
-<span id="cb76-7"><a href="#cb76-7" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev, <span class="at">omega =</span> omega, <span class="at">nSub =</span> <span class="dv">100</span>, <span class="at">seed =</span> <span class="dv">123</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb76-7"><a href="#cb76-7" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_pk, <span class="at">nSub =</span> <span class="dv">100</span>, <span class="at">seed =</span> <span class="dv">123</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 </section>
 <section id="problem-nan-or-inf-values" class="level3" data-number="8.14.5">
@@ -2661,22 +2677,24 @@ function() {
 </section>
 <section id="best-practices" class="level2" data-number="8.15">
 <h2 data-number="8.15" class="anchored" data-anchor-id="best-practices"><span class="header-section-number">8.15</span> Best Practices</h2>
+<p>These examples use the population model <code>mod_pk</code> and event table <code>ev_pk</code> from <a href="#sec-parallel-solving" class="quarto-xref"><span>Section 8.10.3</span></a>.</p>
 <section id="start-simple" class="level3" data-number="8.15.1">
 <h3 data-number="8.15.1" class="anchored" data-anchor-id="start-simple"><span class="header-section-number">8.15.1</span> Start Simple</h3>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb78"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb78-1"><a href="#cb78-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Test with minimal complexity first</span></span>
 <span id="cb78-2"><a href="#cb78-2" aria-hidden="true" tabindex="-1"></a>ev_simple <span class="ot">&lt;-</span> <span class="fu">et</span>(<span class="at">amt =</span> <span class="dv">100</span>) <span class="sc">|&gt;</span> <span class="fu">et</span>(<span class="dv">0</span><span class="sc">:</span><span class="dv">24</span>)</span>
-<span id="cb78-3"><a href="#cb78-3" aria-hidden="true" tabindex="-1"></a>sim_test <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev_simple, <span class="at">nSub =</span> <span class="dv">1</span>)</span>
+<span id="cb78-3"><a href="#cb78-3" aria-hidden="true" tabindex="-1"></a>sim_test <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_simple, <span class="at">nSub =</span> <span class="dv">1</span>)</span>
 <span id="cb78-4"><a href="#cb78-4" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(sim_test)</span>
 <span id="cb78-5"><a href="#cb78-5" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb78-6"><a href="#cb78-6" aria-hidden="true" tabindex="-1"></a><span class="co"># If works, add complexity</span></span>
-<span id="cb78-7"><a href="#cb78-7" aria-hidden="true" tabindex="-1"></a>sim_full <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev_complex, <span class="at">omega =</span> omega, <span class="at">nSub =</span> <span class="dv">1000</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb78-7"><a href="#cb78-7" aria-hidden="true" tabindex="-1"></a>ev_complex <span class="ot">&lt;-</span> <span class="fu">et</span>(<span class="at">amt =</span> <span class="dv">1000</span>, <span class="at">ii =</span> <span class="dv">12</span>, <span class="at">addl =</span> <span class="dv">13</span>) <span class="sc">|&gt;</span> <span class="fu">et</span>(<span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">168</span>, <span class="at">by =</span> <span class="dv">1</span>))</span>
+<span id="cb78-8"><a href="#cb78-8" aria-hidden="true" tabindex="-1"></a>sim_full <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_complex, <span class="at">nSub =</span> <span class="dv">1000</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 </section>
 <section id="check-output-immediately" class="level3" data-number="8.15.2">
 <h3 data-number="8.15.2" class="anchored" data-anchor-id="check-output-immediately"><span class="header-section-number">8.15.2</span> Check Output Immediately</h3>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb79"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod, ev)</span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb79"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(mod_pk, ev_pk)</span>
 <span id="cb79-2"><a href="#cb79-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb79-3"><a href="#cb79-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Always check</span></span>
 <span id="cb79-4"><a href="#cb79-4" aria-hidden="true" tabindex="-1"></a><span class="fu">summary</span>(sim<span class="sc">$</span>cp)</span>
@@ -2690,7 +2708,7 @@ function() {
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb80"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb80-1"><a href="#cb80-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Good defaults for most models</span></span>
 <span id="cb80-2"><a href="#cb80-2" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(</span>
-<span id="cb80-3"><a href="#cb80-3" aria-hidden="true" tabindex="-1"></a>  mod, ev,</span>
+<span id="cb80-3"><a href="#cb80-3" aria-hidden="true" tabindex="-1"></a>  mod_pk, ev_pk,</span>
 <span id="cb80-4"><a href="#cb80-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">method =</span> <span class="st">"liblsoda"</span>,  <span class="co"># Handles stiff and non-stiff</span></span>
 <span id="cb80-5"><a href="#cb80-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">atol =</span> <span class="fl">1e-8</span>,          <span class="co"># Absolute tolerance on the states</span></span>
 <span id="cb80-6"><a href="#cb80-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">rtol =</span> <span class="fl">1e-6</span>,          <span class="co"># 0.0001% relative error</span></span>
@@ -2703,9 +2721,9 @@ function() {
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb81"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb81-1"><a href="#cb81-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Good: Explain non-default choices</span></span>
 <span id="cb81-2"><a href="#cb81-2" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(</span>
-<span id="cb81-3"><a href="#cb81-3" aria-hidden="true" tabindex="-1"></a>  mod, ev,</span>
-<span id="cb81-4"><a href="#cb81-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">atol =</span> <span class="fl">1e-12</span>,     <span class="co"># Tighter tolerance due to very small Cmin values</span></span>
-<span id="cb81-5"><a href="#cb81-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">maxsteps =</span> <span class="dv">50000</span>  <span class="co"># TMDD model requires many steps during binding phase</span></span>
+<span id="cb81-3"><a href="#cb81-3" aria-hidden="true" tabindex="-1"></a>  mod_pk, ev_pk,</span>
+<span id="cb81-4"><a href="#cb81-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">atol =</span> <span class="fl">1e-12</span>,      <span class="co"># Tighter tolerance due to very small Cmin values</span></span>
+<span id="cb81-5"><a href="#cb81-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">maxsteps =</span> <span class="dv">200000</span>  <span class="co"># More than the default 70000, for a long time between outputs</span></span>
 <span id="cb81-6"><a href="#cb81-6" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 </section>
@@ -2714,20 +2732,18 @@ function() {
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb82"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb82-1"><a href="#cb82-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Save complete simulation info</span></span>
 <span id="cb82-2"><a href="#cb82-2" aria-hidden="true" tabindex="-1"></a>sim_info <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb82-3"><a href="#cb82-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">model =</span> mod,</span>
-<span id="cb82-4"><a href="#cb82-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">events =</span> ev,</span>
-<span id="cb82-5"><a href="#cb82-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">params =</span> params,</span>
-<span id="cb82-6"><a href="#cb82-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">omega =</span> omega,</span>
-<span id="cb82-7"><a href="#cb82-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">solver_settings =</span> <span class="fu">list</span>(</span>
-<span id="cb82-8"><a href="#cb82-8" aria-hidden="true" tabindex="-1"></a>    <span class="at">method =</span> <span class="st">"liblsoda"</span>,</span>
-<span id="cb82-9"><a href="#cb82-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">atol =</span> <span class="fl">1e-8</span>,</span>
-<span id="cb82-10"><a href="#cb82-10" aria-hidden="true" tabindex="-1"></a>    <span class="at">rtol =</span> <span class="fl">1e-6</span></span>
-<span id="cb82-11"><a href="#cb82-11" aria-hidden="true" tabindex="-1"></a>  ),</span>
-<span id="cb82-12"><a href="#cb82-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">sim_date =</span> <span class="fu">Sys.Date</span>(),</span>
-<span id="cb82-13"><a href="#cb82-13" aria-hidden="true" tabindex="-1"></a>  <span class="at">results =</span> sim</span>
-<span id="cb82-14"><a href="#cb82-14" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb82-15"><a href="#cb82-15" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb82-16"><a href="#cb82-16" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(sim_info, <span class="st">"simulation_results.rds"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb82-3"><a href="#cb82-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">model =</span> mod_pk,   <span class="co"># includes the parameter values and omega</span></span>
+<span id="cb82-4"><a href="#cb82-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">events =</span> ev_pk,</span>
+<span id="cb82-5"><a href="#cb82-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">solver_settings =</span> <span class="fu">list</span>(</span>
+<span id="cb82-6"><a href="#cb82-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">method =</span> <span class="st">"liblsoda"</span>,</span>
+<span id="cb82-7"><a href="#cb82-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">atol =</span> <span class="fl">1e-8</span>,</span>
+<span id="cb82-8"><a href="#cb82-8" aria-hidden="true" tabindex="-1"></a>    <span class="at">rtol =</span> <span class="fl">1e-6</span></span>
+<span id="cb82-9"><a href="#cb82-9" aria-hidden="true" tabindex="-1"></a>  ),</span>
+<span id="cb82-10"><a href="#cb82-10" aria-hidden="true" tabindex="-1"></a>  <span class="at">sim_date =</span> <span class="fu">Sys.Date</span>(),</span>
+<span id="cb82-11"><a href="#cb82-11" aria-hidden="true" tabindex="-1"></a>  <span class="at">results =</span> sim</span>
+<span id="cb82-12"><a href="#cb82-12" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb82-13"><a href="#cb82-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb82-14"><a href="#cb82-14" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(sim_info, <span class="st">"simulation_results.rds"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 </section>
 </section>
