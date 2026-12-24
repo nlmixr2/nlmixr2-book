@@ -107,7 +107,7 @@ For dose individualisation, **posologyr** combines a population model written in
 
 For meta-analysis, **admixr2** fits PK/PD models to aggregate data (a mean vector and covariance matrix per study) instead of individual observations. It imports **rxode2** and **nlmixr2est** and adds four estimation methods to `nlmixr()`: a first-order analytical estimator (`est = "adfo"`), a Monte Carlo estimator (`"admc"`), a Gauss-Hermite quadrature estimator (`"adgh"`), and an iterative reweighting Monte Carlo estimator (`"adirmc"`). This lets published summary data be modelled with the same model language as individual data.
 
-The remaining optional packages serve more specialised purposes: **PopED** for optimal experimental design, which **babelmixr2** connects to **nlmixr2** models (@sec-optimal-design); **pmxNODE** [@Bram2024], which generates neural ordinary differential equation (NODE) code for **nlmixr2**, NONMEM, and Monolix; and **FME**, which **babelmixr2** uses for its MCMC and pseudo-random search methods.
+The remaining optional packages serve more specialised purposes: **PopED** for optimal experimental design, which **babelmixr2** connects to **nlmixr2** models (@sec-optimal-design); **pmxNODE** [@Bram2024], which generates neural ordinary differential equation (NODE) code for **nlmixr2**, NONMEM, and Monolix (see also **nlmixr2nn**, below); and **FME**, which **babelmixr2** uses for its MCMC and pseudo-random search methods.
 
 ## Other Packages Built on nlmixr2 and rxode2 {#sec-other-ecosystem-packages}
 
@@ -134,13 +134,37 @@ Several more are available only from GitHub at the time of writing. Development 
 
 | Package | Purpose | Repository |
 |------------------------|------------------------|------------------------|
-| **nlmixr2nn** | Neural networks (`nn()`) inside **rxode2** and **nlmixr2** models; also on the **nlmixr2** r-universe | `nlmixr2/nlmixr2nn` |
+| **nlmixr2nn** | Neural networks inside **rxode2** and **nlmixr2** models, written with `nn()` and trained with **torch** or a built-in optimizer; also on the **nlmixr2** r-universe | `nlmixr2/nlmixr2nn` |
 | **nlmixr2qual** | Qualification of an **nlmixr2** installation: refits reference models saved with **nlmixr2save** and reports PASS/FAIL against the stored results | `nlmixr2/nlmixr2qual` |
 | **nlmixr2llm** | Task-oriented documentation of the ecosystem for large language models and coding assistants | `nlmixr2/nlmixr2llm` |
 | `pkident` | Structural and practical identifiability of PK/PD models written in **rxode2** | `DaikiKumakura/pkident` |
 | `blockr.nlmixr2` | Blocks for **nlmixr2** modelling tasks in **blockr**'s Shiny boards (experimental) | `BristolMyersSquibb/blockr.nlmixr2` |
 | `luna` | Organising and tracking pharmacometric modelling workflows, with **nlmixr2** among the supported tools (under development) | `InsightRX/luna` |
 | Pharmpy | Python library for pharmacometrics that can run **nlmixr2** and **rxode2** models, with some of its automated tools supporting **nlmixr2** | `pharmpy/pharmpy` |
+
+**nlmixr2nn** and **pmxNODE** both put neural networks into pharmacometric models, in different ways. **pmxNODE** writes every weight into the model code, which keeps the model portable to NONMEM and Monolix but suits small networks. **nlmixr2nn** compiles the network and calls it from the model as `nn()`, so the model text stays short and larger networks are practical, but the model runs only in **rxode2** and **nlmixr2**. A typical use is to keep the known mechanism and let the network learn the part that is unknown, here the elimination rate:
+
+``` r
+library(nlmixr2)
+library(nlmixr2nn)
+
+ude <- function() {
+  ini({
+    add.sd <- 0.3
+    eta.nn ~ 0.2
+  })
+  model({
+    # a network of the amount and a random effect, with three hidden units
+    g <- nn(centr, eta.nn, nHidden = 3, act = "tanh")
+    d/dt(centr) <- -(1 / (1 + exp(-g))) * centr
+    centr ~ add(add.sd)
+  })
+}
+
+fit := nlmixr2(ude, data, est = "focei")
+```
+
+On platforms that the **torch** package supports, **nlmixr2nn** trains the network with libtorch directly. Install **torch** and run `torch::install_torch()` before installing **nlmixr2nn**, because the choice is made when the package is built. Without it, a built-in optimizer is used and nothing else is needed. At the time of writing, **nlmixr2nn** needs the development versions of **rxode2** and **nlmixr2est**.
 
 ## Installation Strategy {#sec-ecosystem-installation}
 
@@ -228,7 +252,7 @@ The ecosystem is easier to navigate if each package is associated with a modelli
 | Optimal design | **PopED** | **babelmixr2** to convert **nlmixr2** models |
 | Dose individualisation | **posologyr** | Therapeutic drug monitoring data |
 | Meta-analysis of aggregate data | **admixr2** | Published means and covariances per study |
-| Neural ODEs | **pmxNODE** | **nlmixr2nn** (GitHub) for networks inside models |
+| Neural networks and neural ODEs | **pmxNODE** (code for **nlmixr2**, NONMEM and Monolix) | **nlmixr2nn** (GitHub) for compiled networks inside **nlmixr2** models |
 
 This table is not a loading order. It is a map. In a small analysis, `library(nlmixr2)` plus a few custom plots may be enough. In a submission project, the same dataset may first be explored with **xgxr**, initialised with help from **nlmixr2autoinit**, fitted with **nlmixr2**, searched for covariates with **nlmixr2scm**, and then passed through `runBootstrap()`, **xpose.nlmixr2**, **ggPMX**, **nlmixr2rpt**, and a **targets** pipeline. The packages support different phases of the same modelling lifecycle.
 
