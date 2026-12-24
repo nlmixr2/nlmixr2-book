@@ -42,6 +42,7 @@ The plots in this chapter come from a simulated study. Sixty subjects receive a 
 #| label: diag-data
 
 set.seed(20261212)
+rxSetSeed(20261212)
 
 true_model <- function() {
   ini({
@@ -622,7 +623,7 @@ pmx_plot_eta_cats(ctr)    # ETA vs categorical covariates (boxplots by group)
 pmx_plot_eta_conts(ctr)   # ETA vs continuous covariates (scatter + smoother)
 ```
 
-The weight effects are already in the model, so none of the etas is related to weight (correlations between −0.08 and 0.07). Age has no effect in the true model, yet `eta.cl` has a correlation of 0.26 with age. With 60 subjects, correlations of that size occur by chance, so a candidate covariate needs a plausible mechanism and a formal test (@sec-covariate-modeling) before it goes into the model.
+The weight effects are already in the model, and age has no effect in the true model. Yet `eta.cl` has a correlation of −0.27 with age, and `eta.v1` one of 0.22 with weight. With 60 subjects, correlations of that size occur by chance, so a candidate covariate needs a plausible mechanism and a formal test (@sec-covariate-modeling) before it goes into the model.
 
 These plots require `cats` and `conts` to have been declared in `pmx_nlmixr()`. A systematic difference in ETA distributions across covariate groups (`eta_cats`) or a linear trend in the scatter plot (`eta_conts`) indicates that the covariate explains part of the between-subject variability in that parameter. Both plots are only reliable when ETA shrinkage is below 30%.
 
@@ -631,7 +632,7 @@ These plots require `cats` and `conts` to have been declared in `pmx_nlmixr()`. 
 ```{r}
 #| label: fig-xtras-covgrid
 #| fig-cap: "Pairs plot of the clearance and central volume etas against age, body weight and sex, from `eta_vs_cov_grid()`."
-#| fig-alt: "Five-by-five pairs plot of age, weight, sex, eta.cl and eta.v1, with histograms or bar charts on the diagonal, scatter plots with smoothers and box plots below it, and correlations above it. eta.cl has a Pearson correlation of 0.264 with age; all the other correlations are between -0.14 and 0.08."
+#| fig-alt: "Five-by-five pairs plot of age, weight, sex, eta.cl and eta.v1, with histograms or bar charts on the diagonal, scatter plots with smoothers and box plots below it, and correlations above it. eta.cl has a Pearson correlation of -0.266 with age and eta.v1 one of 0.222 with weight; all the other correlations are between -0.14 and 0.08."
 #| fig-width: 7
 #| fig-height: 6
 
@@ -642,7 +643,7 @@ eta_vs_cov_grid(xp_x, etavar = c(eta.cl, eta.v1), quiet = TRUE) +
   labs(caption = NULL)
 ```
 
-All the covariates in the database are included, so sex appears alongside age and weight. The plot tells the same story as `pmx_plot_eta_conts()`: no relationship with weight or sex, and a chance correlation of 0.26 between `eta.cl` and age, with the smoother pulled up by the oldest few subjects. The two etas are uncorrelated (−0.05).
+All the covariates in the database are included, so sex appears alongside age and weight. The plot tells the same story as `pmx_plot_eta_conts()`: no relationship with sex, and chance correlations of −0.27 between `eta.cl` and age, with the smoother pulled down by the oldest few subjects, and of 0.22 between `eta.v1` and weight. The two etas are nearly uncorrelated (0.07).
 
 ## Individual Fit Plots {#sec-diag-individual}
 
@@ -883,7 +884,7 @@ vpcCens(fit_cens, n = 500)
 vpcCensTad(fit_cens, n = 500)
 ```
 
-Each bin of the standard VPC mixes the three dose levels, so its percentiles are dominated by the 1000 mg group and the 5th percentile is close to zero; the prediction-corrected and stratified versions are more informative for this design. For a single-dose study, `vpcPlotTad()` gives the same picture as `vpcPlot()`. In the censoring VPCs, the observed fraction below 0.1 mg/L, which reaches 0.2 in the last bin, lies within the simulated interval.
+Each bin of the standard VPC mixes the three dose levels, so its percentiles are dominated by the 1000 mg group and the 5th percentile is close to zero; the prediction-corrected and stratified versions are more informative for this design. For a single-dose study, `vpcPlotTad()` gives the same picture as `vpcPlot()`. In the censoring VPCs, the observed fraction below 0.1 mg/L stays within the simulated interval until the last bin, where it reaches 0.29, just above the interval. The model that was fitted is the one that generated the data, so this excursion is due to chance; a single one like it is not evidence against a model.
 
 Key arguments for `vpcPlot()`:
 
@@ -1202,7 +1203,7 @@ get_prm(xp_wt) |>
   dplyr::select(type, name, value, rse, cv, shk)
 ```
 
-`rse` is a fraction, not a percentage, and omega values are shown as standard deviations. The weight exponent is poorly determined (RSE 151%), as expected with 12 subjects. The CV% is computed exactly for the transformation the eta enters through (here `exp()`, so $\sqrt{e^{\omega^2} - 1}$), and so matches the `BSV(CV%)` column of `fit_xw$parFixed`. Logit-normal and other transformations are handled too, by numerical integration. The `sigma(1,1)` row is an artefact of the **xpose** table structure (**nlmixr2** estimates residual error as thetas); its shrinkage column holds the epsilon shrinkage.
+`rse` is a fraction, not a percentage, and omega values are shown as standard deviations. The weight exponent is poorly determined (RSE `r round(100 * fit_xw$parFixedDf["dwt", "SE"] / fit_xw$parFixedDf["dwt", "Estimate"])`%), as expected with 12 subjects. The CV% is computed exactly for the transformation the eta enters through (here `exp()`, so $\sqrt{e^{\omega^2} - 1}$), and so matches the `BSV(CV%)` column of `fit_xw$parFixed`. Logit-normal and other transformations are handled too, by numerical integration. The `sigma(1,1)` row is an artefact of the **xpose** table structure (**nlmixr2** estimates residual error as thetas); its shrinkage column holds the epsilon shrinkage.
 
 The CV% calculation relies on the theta–eta associations that `nlmixr2_as_xtra()` reads from the model. It pairs every theta in a parameter's expression with that parameter's eta, so the weight exponent `dwt` is wrongly associated with `eta.cl` as well as `tcl`, and `eta.cl` gets two CV% values. `drop_prm_association(dwt)` removes the extra pair. Check the associations printed under the table whenever a parameter's expression contains covariate effects.
 
@@ -1227,14 +1228,14 @@ AIC(xp_set)
 ```{r}
 #| label: fig-xtras-shark
 #| fig-cap: "Shark plot comparing the base model with the weight model: the change in OFV as the individuals contributing most to it are removed one at a time."
-#| fig-alt: "Two series of points against the number of individuals removed: blue points rising from 0.1 to about 1.9, and three red points falling from about minus 2.2 to minus 2.7, with a solid line at minus 0.8 and a dashed significance line at minus 3.84 that no point reaches."
+#| fig-alt: "Two series of points against the number of individuals removed: blue points rising from 0.1 to about 2, and four red points falling from about minus 2.2 to minus 2.7, with a solid line at minus 0.8 and a dashed significance line at minus 3.84 that no point reaches."
 #| fig-width: 7
 #| fig-height: 5
 shark_plot(xp_set, base, wt_cl, df = 1, quiet = TRUE) +
   ggplot2::labs(caption = NULL)
 ```
 
-The solid line is the total change in OFV ($-0.8$) and the dashed line is the significance level for one degree of freedom ($-3.84$, $\alpha = 0.05$). Each point is the change in OFV after removing the individuals with the largest contributions, one at a time. The blue points remove the nine individuals whose OFV is lower with the weight model: once ID 10 is removed, the weight model is no longer better. The red points remove the three individuals who fit better without it, and even then the change stays above the significance line. A covariate effect whose apparent benefit comes from one or two individuals shows up here as a few blue points that cross zero immediately, as ID 10 does.
+The solid line is the total change in OFV ($-0.8$) and the dashed line is the significance level for one degree of freedom ($-3.84$, $\alpha = 0.05$). Each point is the change in OFV after removing the individuals with the largest contributions, one at a time. The blue points remove the eight individuals whose OFV is lower with the weight model: once ID 10 is removed, the weight model is no longer better. The red points remove the four individuals who fit better without it, and even then the change stays above the significance line. A covariate effect whose apparent benefit comes from one or two individuals shows up here as a few blue points that cross zero immediately, as ID 10 does.
 
 `expose_property()` and `expose_param()` copy summary values or parameter estimates into the set, and `reshape_set()` turns it into a table, which makes a quick run record:
 
