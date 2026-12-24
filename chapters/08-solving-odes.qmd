@@ -535,7 +535,29 @@ Sometimes you just can't use a tool out of the box, and **rxode2** is no excepti
 
 ### Jacobian Specification
 
-For very stiff systems, you can provide the Jacobian matrix. (The Jacobian matrix is a grid of all the first-order partial derivatives of the ODEs, acting as the multi-dimensional equivalent of a function's derivative, revealing how a small change in input variables affects each output variable locally.)
+Implicit solvers for stiff systems use the Jacobian matrix of the ODEs. (The Jacobian matrix is a grid of all the first-order partial derivatives of the ODEs, acting as the multi-dimensional equivalent of a function's derivative, revealing how a small change in input variables affects each output variable locally.)
+
+You rarely need to write it yourself, because **rxode2** can calculate it for you. When you solve with one of the implicit methods for stiff systems, such as `ros4`, `ros43`, `ros54p` or `sdirk43`, or with a combination that switches to one, such as `"t54+ros43"`, **rxode2** derives the Jacobian symbolically from the `d/dt()` equations and uses it in the solution:
+
+```{r}
+mod_auto <- rxode2({
+  k1 = 0.01
+  k2 = 0.0001
+
+  d/dt(A) = -k1 * A
+  d/dt(B) = k1 * A - k2 * B
+})
+
+# No Jacobian in the model: ros4 derives it automatically
+sim_auto <- rxSolve(mod_auto, et(amt = 100) |> et(0:24), method = "ros4")
+
+# The Jacobian elements in the model that was solved
+rxModelVars(sim_auto)$dfdy
+```
+
+To add the derived Jacobian to the model yourself, for example to look at the equations, build the model with `rxode2(..., calcJac = TRUE)`.
+
+You can also write the Jacobian by hand:
 
 ```{r}
 #| eval: false
@@ -558,7 +580,7 @@ mod <- rxode2({
 sim <- rxSolve(mod, ev, method = "lsoda")
 ```
 
-Not every solver uses a Jacobian you supply. The default `liblsoda` ignores it and approximates the Jacobian internally; in a test with a deliberately wrong Jacobian, `liblsoda` gave exactly the same answer as with no Jacobian at all. The FORTRAN `lsoda` and implicit methods such as `ros4` do use it, so choose one of these when you supply a Jacobian. Instead of writing the derivatives by hand, you can ask **rxode2** to derive them symbolically by building the model with `rxode2(..., calcJac = TRUE)`.
+Not every solver uses a Jacobian you supply. The default `liblsoda` ignores it and approximates the Jacobian internally; in a test with a deliberately wrong Jacobian, `liblsoda` gave exactly the same answer as with no Jacobian at all. The FORTRAN `lsoda` and implicit methods such as `ros4` do use it, so choose one of these when you supply a Jacobian. The difference is that `lsoda` only uses a Jacobian that is in the model, while the implicit methods derive one if it is missing.
 
 ::: callout-note
 ## When to Specify Jacobians
@@ -568,7 +590,7 @@ Only for:
 - Very stiff systems with convergence issues
 - Code where every millisecond counts
 
-Most models don't need explicit Jacobians.
+Most models don't need explicit Jacobians, and for solvers like `ros4` **rxode2** already derives one.
 :::
 
 <!-- ### Sensitivity Analysis -->
