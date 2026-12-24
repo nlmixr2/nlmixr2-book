@@ -19,3 +19,20 @@ local({
     nlmixr2save.prefix = paste0(sub("\\.[^.]*$", "", doc), "-")
   )
 })
+
+# `:=` compares the fit options, and the FOCEi options contain an optimizer
+# function. When nlmixr2est was installed with its source text (as development
+# versions often are), that text changes during a session, so `:=` would refit
+# instead of loading the saved fit. Leave the source text out of the options.
+setHook(packageEvent("nlmixr2est", "onLoad"), function(...) {
+  ns <- asNamespace("nlmixr2est")
+  get_optimizer <- ns$.foceiOuterOptGet
+  if (!is.function(get_optimizer)) return(invisible())
+  unlockBinding(".foceiOuterOptGet", ns)
+  assign(".foceiOuterOptGet", function(...) {
+    optimizer <- get_optimizer(...)
+    if (is.function(optimizer$fun)) optimizer$fun <- utils::removeSource(optimizer$fun)
+    optimizer
+  }, envir = ns)
+  lockBinding(".foceiOuterOptGet", ns)
+})
