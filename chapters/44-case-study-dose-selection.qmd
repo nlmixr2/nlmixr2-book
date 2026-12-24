@@ -294,7 +294,7 @@ vpcPlot(fit_hv, n = 200, stratify = "DIS_HEALTHY", idv = "tad", log_y = TRUE,
         xlab = "Time after dose (h)", ylab = "Osimertinib (ng/mL)")
 ```
 
-The observed percentiles fall inside the simulated intervals in both populations. In the healthy-volunteer panel the interval for the 5th percentile widens sharply after about 48 hours. Concentrations below 1 ng/mL were removed from the data, but the simulated concentrations are not censored, so in the late bins the simulated 5th percentile can fall far below anything that could be observed. With more samples below the limit, a censored VPC (`cens = TRUE` with an `lloq`, @sec-model-diagnostics) would be the better check.
+The observed percentiles fall inside the simulated intervals in both populations, apart from the late 5th percentile in the healthy volunteers. In the healthy-volunteer panel the interval for the 5th percentile widens sharply after about 48 hours. Concentrations below 1 ng/mL were removed from the data, but the simulated concentrations are not censored, so in the late bins the simulated 5th percentile can fall far below anything that could be observed. With more samples below the limit, a censored VPC (`cens = TRUE` with an `lloq`, @sec-model-diagnostics) would be the better check.
 
 In a real analysis, the uncertainty of the final estimates would also be checked with a nonparametric bootstrap, using `bootstrapFit()` from **nlmixr2extra** or `runBootstrap()` from **nlmixr2boot** (@sec-model-evaluation). It is not run here because it refits the model hundreds of times:
 
@@ -506,27 +506,22 @@ The model can also predict exposure in patients outside the Phase 1 population, 
 ```{r}
 #| label: dose-special-populations
 
-set.seed(20260711)
-rxSetSeed(20260711)
-
-scenario_patients <- function(wt) {
-  virtual_patients[1:500, ] |> mutate(WT = wt)
+# The same seed for every scenario, so that the same random effects are used in each
+simulate_scenario <- function(scenario, wt, ...) {
+  rxSetSeed(20260711)
+  patients <- virtual_patients[1:500, ] |> mutate(WT = wt)
+  rxSolve(fit_hv, steady_state_events(best_dose, patients), ...,
+          returnType = "data.frame") |>
+    exposure_metrics() |>
+    mutate(Scenario = scenario)
 }
 
 special <- bind_rows(
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(45)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Weight 45 kg"),
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(62)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Weight 62 kg (reference)"),
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(90)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Weight 90 kg"),
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(62)),
-          params = c(lcl = unname(fit_hv$theta["lcl"]) + log(0.5)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Clearance halved")
+  simulate_scenario("Weight 45 kg", 45),
+  simulate_scenario("Weight 62 kg (reference)", 62),
+  simulate_scenario("Weight 90 kg", 90),
+  simulate_scenario("Clearance halved", 62,
+                    params = c(lcl = unname(fit_hv$theta["lcl"]) + log(0.5)))
 )
 
 special |>
@@ -540,7 +535,7 @@ special |>
   kable(digits = c(0, 0, 2, 2))
 ```
 
-The weight effect on clearance (exponent 0.56) is modest, so exposure changes less than in proportion to weight. Halving clearance roughly doubles AUC and pushes many patients over the safety limit, which would argue for a lower dose with an interacting drug of that strength.
+The weight effect on clearance (exponent 0.56) is modest, so exposure changes less than in proportion to weight. Halving clearance doubles AUC and pushes many patients over the safety limit, which would argue for a lower dose with an interacting drug of that strength.
 
 ## Phase 2 Design Considerations {#sec-phase2-design}
 
