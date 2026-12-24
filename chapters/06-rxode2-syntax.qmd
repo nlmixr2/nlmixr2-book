@@ -1111,7 +1111,7 @@ print(model)
 
 ## Common Model Errors {#sec-syntax-errors}
 
-Some mistakes stop the model from compiling. Others compile, and only show up when you solve the model, as an error or as wrong results.
+Some mistakes stop the model from compiling. Others compile, and either cause an error when you solve the model or, worse, give no error at all and quietly produce wrong results.
 
 ::: callout-warning
 ## Mistakes that stop the model from compiling
@@ -1122,12 +1122,25 @@ Some mistakes stop the model from compiling. Others compile, and only show up wh
 :::
 
 ::: callout-warning
-## Mistakes that only show up when the model is solved
+## Mistakes that do not stop the model from compiling
 
 - **Undefined variables**: **rxode2** treats any name the model does not define as an input, because it cannot know what the data or `params` will contain. If the value is missing when you solve the model, you get an error such as `The following parameter(s) are required for solving: CL`. To see which inputs a model expects, use `rxModelVars(model)$params`.
-- **Inconsistent compartment names**: `central` and `Central` are different names, but using both is valid syntax, so nothing is reported when the model compiles. If the compartment is `central`, then `Central` in an expression is an undefined variable, and `d/dt(Central)` creates a second compartment.
+- **Inconsistent compartment names**: `central` and `Central` are different names, but using both is valid syntax, so nothing is reported when the model compiles. If the compartment is `central`, then `Central` in an expression is an undefined variable, which gives an error unless the data has a column with that name. `d/dt(Central)` is more dangerous, because it creates a second compartment and the model can still be solved and estimated. See the example below.
 - **Declaring random effects or residual errors in an `rxode2({})` block**: `eta.CL ~ 0.1` there is a hidden assignment, not a random effect, and gives no error. Use a model function with `ini({})` and `model({})`.
 :::
+
+Here a capital letter in one line removes the elimination of the drug:
+
+``` r
+d/dt(depot)   <- -ka * depot
+d/dt(central) <-  ka * depot
+d/dt(Central) <- -cl / v * central   # should be part of d/dt(central)
+cp <- central / v
+```
+
+The concentration rises and never falls, because the elimination is in a separate compartment that nothing uses. With the `theo_sd` data, a FOCEi fit of this model still finishes with a normal exit message and reports a clearance, although clearance has no effect on the predictions. Only the results show the problem: the objective function value is 349, compared with 177 for the correct model, and the predictions do not follow the data.
+
+To catch this, check that the compartments are the ones you intended, with `rxModelVars(model)$state`, and simulate and plot the model before you fit it.
 
 ## Next Steps
 
