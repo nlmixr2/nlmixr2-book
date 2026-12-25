@@ -10,7 +10,7 @@ Part III asks the reverse question: given observed concentration-time data from 
 
 The structural model — the ODEs describing what the body does to the drug, or what the drug does to the body — is identical in both contexts. What changes is the direction of inference.
 
-With **rxode2** you simulate forward: supply the parameters, receive the predictions.
+With **rxode2** you simulate forward: supply the parameters, receive the predictions. This example uses the simple `rxode2({...})` block:
 
 ```{r}
 #| eval: false
@@ -30,7 +30,7 @@ With **nlmixr2** you estimate backward: supply the data, receive the parameters.
 
 ```{r}
 #| eval: false
-# nlmixr2: data known, parameters estimated
+# Data known, parameters estimated
 mod_est <- function() {
   ini({
     tCL <- 10          # initial estimate for population clearance (L/h)
@@ -52,7 +52,7 @@ mod_est <- function() {
 fit <- nlmixr(mod_est, data, est = "focei")
 ```
 
-The `model({...})` block is the same ODE system. The additions are entirely in the `ini({...})` block and the observation line (`cp ~ add(add.sd)`):
+The ODE system is the same. Compared with the simple block, the function adds the `ini({...})` block and the observation line (`cp ~ add(add.sd)`). These are also **rxode2** syntax, so `rxSolve(mod_est, ev)` simulates from this same function (@sec-same-language):
 
 | Addition | What it does |
 |------------------------------------|------------------------------------|
@@ -417,7 +417,7 @@ For most work, start with SAEM or FOCEi, shown in the first two rows:
 | ITS | `"its"` | Iterative two-stage | A fast start for another method |
 | Laplace | `"laplace"`, `"flaplace"` | Integral approximation | Categorical, count, and time-to-event data (@sec-laplace-agq) |
 | AGQ | `"agq"` | Integral approximation | The most accurate likelihood, when there are few random effects (@sec-laplace-agq) |
-| Stieltjes | `"stieltjes"` | Integral approximation | Refining a FOCEi-type fit, like NONMEM's `STIELTJES` |
+| Stieltjes | `"stieltjes"` | Integral approximation | Following NONMEM's `STIELTJES`; its grid can also help when AGQ needs too many points (@sec-agq-stieltjes) |
 | Importance sampling | `"imp"`, `"impmap"`, `"qrpem"` | Monte Carlo EM | Checking a FOCEi fit when its approximation is in doubt (@sec-imp) |
 | Nonparametric | `"npag"`, `"npb"` | Nonparametric | Random effects that are not normally distributed (@sec-other-methods) |
 | Variational | `"emvi"`, `"fbvi"`, `"vae"` | Machine learning | Experimental, fast fits (@sec-other-methods) |
@@ -520,19 +520,37 @@ head(preds$CWRES)
 head(preds$IWRES)
 ```
 
-## Comparing nlmixr2 syntax with rxode2
+## One Model Language for rxode2 and nlmixr2 {#sec-same-language}
 
-Your **rxode2** knowledge transfers directly:
+**nlmixr2** doesn't have its own model syntax. A model function with `ini({})` and `model({})` blocks is an **rxode2** model. You can simulate from the function and fit it without changing anything:
 
-| Concept              | **rxode2**            | **nlmixr2**                        |
-|----------------------|-------------------|--------------------------------|
-| **Model definition** | `rxode2({...})`   | `model({...})` inside function |
-| **Parameters**       | Given             | Estimated (ini block)          |
-| **ODEs**             | `d/dt(cmt) = ...` | Same!                          |
-| **Solving**          | `rxSolve()`       | Automatic during fitting       |
-| **Output**           | Simulated data    | Parameter estimates + fits     |
+```{r}
+#| eval: true
+#| message: false
+rxSetSeed(1307)
 
-The key addition **nlmixr2** requires over **rxode2** is initial guesses (in the `ini{}` block) and an observation model linking the ODE prediction to the observed data.
+# Simulate three subjects from the model function that was fitted above
+rxSolve(theo_model, et(amt = 320) |> et(c(1, 4, 12)) |> et(id = 1:3),
+        returnType = "data.frame") |>
+  head()
+```
+
+The simulation already includes the between-subject variability and the residual error (`sim`), because both are part of the model.
+
+**rxode2** has two ways to write a model. The function form does more than the simpler `rxode2({...})` block:
+
+| | `rxode2({...})` block | Model function |
+|----------------------|-----------------------|---------------------------|
+| **ODEs and equations** | Yes | Yes, written the same way |
+| **Parameter values** | Given to `rxSolve()` | Stored in `ini({})`; can be changed in `rxSolve()` |
+| **Between-subject variability** | Given to `rxSolve()` as `omega` | Stored in `ini({})` |
+| **Residual error** (`cp ~ add(add.sd)`) | Not available; written by hand | Part of the model |
+| **Simulate with `rxSolve()`** | Yes | Yes |
+| **Fit with `nlmixr2()`** | No | Yes |
+
+The block is handy for a quick simulation. For most other work, use the function form, even if you only plan to simulate. You can then change the model by piping (@sec-rxode2-piping) and fit it later without rewriting it.
+
+What **nlmixr2** adds is estimation: it uses the values in `ini({})` as starting points and finds the values that best fit your data.
 
 ## Initial Estimates
 
@@ -818,7 +836,7 @@ Rinse, repeat...
 
 ## Summary
 
-**nlmixr2** extends **rxode2** with the estimation layer needed for population PK/PD modelling. The model language is identical, applying the same ODE equations and the same algebraic syntax, with two additions: the `ini{}` block providing starting values for the optimiser, and the observation operator (`~`) linking model predictions to the data. The objective function value (−2LL) drives model comparison, and %RSE summarises parameter precision. Start simple, add complexity one step at a time, and check diagnostics and VPCs early and often.
+**nlmixr2** extends **rxode2** with the estimation layer needed for population PK/PD modelling. The model language is the same: one model function, with its `ini{}` and `model{}` blocks, can be simulated with **rxode2** and fitted with **nlmixr2**. The objective function value (−2LL) drives model comparison, and %RSE summarises parameter precision. Start simple, add complexity one step at a time, and check diagnostics and VPCs early and often.
 
 ## Next Steps
 
