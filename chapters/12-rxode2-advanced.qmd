@@ -10,13 +10,13 @@ Debugging, model diagnostics, parallelization basics, and memory management are 
 
 ## Custom Functions in Models
 
-**rxode2** supports user-defined functions (UDFs) inside models, enabling you to encapsulate complex logic, create reusable components, and keep models readable. There are three approaches to using UDFs in **rxode2**, each with different performance characteristics.
+**rxode2** supports user-defined functions (UDFs) inside models, enabling you to encapsulate complex logic, create reusable components, and keep models readable. There are three approaches to using UDFs in **rxode2**, which differ in speed, threading, and how they get derivatives.
 
-| Approach | Performance | Threading | Use Case |
-|------------------|-------------------|------------------|------------------|
-| R-based function | Slower | Single-threaded | Quick prototyping, complex R logic |
-| R-to-C conversion (`rxFun()`) | Fast | Multi-threaded | Production models, estimation |
-| Direct C function (`rxFun()`) | Fastest | Multi-threaded | Maximum performance |
+| Approach | Solving speed | Threading | Derivatives | Use case |
+|---------------|---------------|---------------|---------------|---------------|
+| R-based function | Slow: calls back to R at every evaluation | Single-threaded | Finite differences | Quick prototyping, complex R logic |
+| R-to-C conversion (`rxFun()`) | Fast: compiled C | Multi-threaded | Generated for you | Most models, especially for estimation |
+| Direct C function (`rxFun()`) | Fast: compiled C | Multi-threaded | Finite differences, unless you write them (`rxD()`) | Functions that `rxFun()` can't convert, or existing C code |
 
 : UDF approaches in **rxode2**
 
@@ -69,7 +69,7 @@ For serious use, it's best to convert functions to C with `rxFun()` as described
 
 ### Converting R Functions to C with `rxFun()`
 
-We've showed you the pure-R method, but to be frank, it's not very useful under most scenarios. The `rxFun()` function automatically translates an R function into equivalent C code and registers it with **rxode2**. This eliminates the R-to-C overhead and supports multi-threaded execution.
+We've showed you the pure-R method, but to be frank, it's not very useful under most scenarios. The `rxFun()` function automatically translates an R function into equivalent C code and registers it with **rxode2**. The solver then no longer has to call back to R at every evaluation, and it can use multiple threads.
 
 ```{r}
 #| eval: false
@@ -93,6 +93,8 @@ Added derivative table for 'sigmoid'
 ```
 
 Notice that `rxFun()` automatically generates analytical derivative functions for each argument. These derivatives are used by **nlmixr2** during estimation (e.g., for sensitivity equations), which can significantly improve fitting performance. We'll cover that in detail when we get to **nlmixr2**.
+
+The conversion is the only step that takes extra time, and it happens once, when you call `rxFun()`. For `sigmoid()` it took about 0.4 seconds, including the derivatives. After that, the model runs compiled C code, just as if you had written the C yourself.
 
 The function can then be used in the model exactly as before.
 
@@ -130,7 +132,9 @@ If the function contains explicit `return()` statements, `rxFun()` will still co
 
 ### Direct C Functions
 
-For maximum performance, you can write C code directly and register it with `rxFun()`. This is useful when the function logic is complex or when you want full control over the implementation (and you're comfortable writing C, of course).
+You can also write C code directly and register it with `rxFun()`. This is useful when `rxFun()` can't convert the function, for example because it needs a loop, or when you already have the C code (and you're comfortable writing C, of course).
+
+Don't expect it to be faster than a converted R function, because both end up as compiled C. In a test with 3,000 subjects on one thread, a model with the converted `sigmoid()` solved in 0.33 seconds and one with the same function written in C took 0.39 seconds, with identical results. Writing the C yourself is also more work for estimation: `rxFun()` creates the derivatives when it converts an R function, but not when you supply C code.
 
 ```{r}
 #| eval: false
@@ -145,7 +149,7 @@ double hill_equation(double conc, double emax, double ec50, double n) {
 rxFun("hill_equation", c("conc", "emax", "ec50", "n"), hill_equation)
 ```
 
-If you're really feeling adventurous, you can supply analytical derivatives using `rxD()`. Each element in the list is a function that returns a string containing the C expression for the derivative with respect to that argument:
+Without derivatives, **rxode2** uses finite differences when it needs them. If you're really feeling adventurous, you can supply analytical derivatives using `rxD()`. Each element in the list is a function that returns a string containing the C expression for the derivative with respect to that argument:
 
 ```{r}
 #| eval: false
