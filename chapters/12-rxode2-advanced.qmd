@@ -981,7 +981,45 @@ ev_df <- as.data.frame(et(amt = 100, ii = 24, addl = 6) |> et(seq(0, 168, by = 1
 rxMemoryEstimate(ev_df, model = mod_complex, nsim = 100000)
 ```
 
-The printout breaks the total down by component. For a one-compartment model with hourly output for a week, it grows from about 11 MB for 1,000 subjects to about 1.1 GB for 100,000 subjects, which tells you in advance when to simulate in chunks (see @sec-rxode2-performance).
+The printout breaks the total down by component. For a one-compartment model with hourly output for a week, it grows from about 11 MB for 1,000 subjects to about 1.1 GB for 100,000 subjects, which tells you in advance when the simulation won't fit in memory.
+
+#### Solving Out of Memory with Arrow and DuckDB
+
+**rxode2** uses this estimate itself when you solve in chunks. Give `rxSolve()` a `file`, and it uses `rxMemoryEstimate()` and the free RAM to choose how many subjects to solve at a time. It then writes each chunk to disk, so the full result never has to fit in memory:
+
+```{r}
+#| eval: false
+# Chunks are cut by subject, so the event table needs the subject IDs
+ev_big <- et(amt = 100, ii = 24, addl = 6) |>
+  et(seq(0, 168, by = 1)) |>
+  et(id = 1:100000)
+
+rxSetSeed(42)
+big <- rxSolve(mod_complex, ev_big, omega = omega,
+               params = c(tCL = 10, tV = 80),
+               file = "results/big")   # start of the chunk file names
+```
+
+With the **arrow** package installed, the chunks are Parquet files. You can then summarize them with **dplyr** through **arrow** or **DuckDB** (the **duckdb** and **dbplyr** packages). The work is done on the files, and `collect()` reads only the result into R:
+
+```{r}
+#| eval: false
+library(dplyr)
+
+as.arrow(big) |>
+  arrow::to_duckdb() |>       # leave this line out to use arrow itself
+  filter(time == 168) |>
+  summarise(p05 = quantile(auc, 0.05, na.rm = TRUE),
+            p50 = median(auc, na.rm = TRUE),
+            p95 = quantile(auc, 0.95, na.rm = TRUE)) |>
+  collect()
+```
+
+DuckDB calculates exact medians and quantiles, while **arrow** approximates them. **rxode2** also uses DuckDB, if it is installed, for quick looks at the results such as `head(big)` and `big$cp`. Set `options(rxode2.oom.backend = )` to `"duckdb"`, `"arrow"` or `"rds"` to choose the engine yourself.
+
+@sec-solve-on-disk works through an example, including how to solve several chunks in parallel and reopen the results later.
+
+#### Measuring What R Allocates
 
 To see what R itself allocates, use the **profmem** package, which needs to be installed before this code will work.
 
