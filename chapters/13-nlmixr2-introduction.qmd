@@ -69,13 +69,17 @@ Once estimated, the fitted model can be handed back to **rxode2** for simulation
 
 ## So what is nlmixr2?
 
-**nlmixr2** is an R package for fitting nonlinear mixed-effects models (NLME) to pharmacokinetic and pharmacodynamic data.
+**nlmixr2** is an R package for fitting nonlinear models to data, with or without random effects. It fits two kinds of model, written in the same way:
+
+- **Nonlinear mixed-effects models (NLME)** have random effects that describe how subjects differ. This is the usual choice for population pharmacokinetic and pharmacodynamic data, and most of Part III is about it.
+- **Nonlinear models without random effects** estimate one set of parameters for all the data. Examples are data from a single subject, a dose-response curve, an *in vitro* experiment, or a pooled analysis (@sec-no-random-effects).
 
 ### Key Capabilities
 
 | Feature | Description |
 |------------------------------------|------------------------------------|
-| **Multiple algorithms** | SAEM, FOCEi, AGQ, and more |
+| **Mixed-effects models** | SAEM, FOCEi, AGQ, and more |
+| **Models without random effects** | `nlm`, `bobyqa`, `nls`, and more, as well as FOCEi |
 | **Flexible models** | Any **rxode2** model can be estimated, given suitable data |
 | **Covariate modeling** | Readily-available techniques and tools for estimating covariate effects |
 | **Model comparison** | Likelihood ratio tests, AIC, BIC, many more |
@@ -117,6 +121,55 @@ Simulation studies consistently showed NLME to be superior to both alternatives 
 A practical consequence of the mixed-effects structure is that individual parameter estimates (EBEs, empirical Bayes estimates) are pulled toward the population mean in proportion to how little information is available for that subject, a phenomenon that has come to be called *η-shrinkage* in pharmacometrics [@Karlsson2007]. A patient with many rich samples will have an EBE close to a subject-specific fit; a patient with a single trough concentration will have an EBE that is largely driven by the population prior. Shrinkage is not a flaw, but is the correct Bayesian behaviour given limited data - although it has important consequences for diagnostics.
 
 Savic and Karlsson [-@Savic2009] showed that high η-shrinkage (conventionally above 20–30%) distorts EBE-based plots. Distributions of individual etas become non-normal and asymmetric even under a correctly specified model, covariate relationships may be masked or artificially induced, and EBE–EBE correlations become unreliable. A companion phenomenon, *ε-shrinkage* (the tendency of individual predictions to collapse toward the observations when data are sparse) similarly reduces the power of common diagnostic plots to detect structural or residual error misspecification [@Savic2009]. Reporting η- and ε-shrinkage values alongside diagnostic plots is now standard practice. The **nlmixr2** fit summary prints η-shrinkage for each random effect (the `Shrink(SD)%` column), and `fit$shrink` gives both, with ε-shrinkage in its `IWRES` column.
+
+### Models Without Random Effects {#sec-no-random-effects}
+
+Not every model needs random effects. With data from one subject, or from an experiment with no subjects at all, there is no between-subject variability to estimate. Every parameter is then a fixed effect, plus the residual error.
+
+**nlmixr2** fits these models too. Write the model function as usual, but without the random effects: no `eta` lines in `ini({})`, such as `eta.CL ~ 0.09` in the first example of this chapter, and no `eta` terms in the `model({})` equations.
+
+This example fits an Emax dose-response curve. The model has no differential equations, and there are no dosing records. The dose is an ordinary data column, here called `level`, because **rxode2** can read a column named `DOSE` as a dosing amount:
+
+```{r}
+#| label: ch13-no-random-effects
+#| eval: true
+#| message: false
+#| warning: false
+library(nlmixr2)
+
+set.seed(42)
+dose_resp <- data.frame(ID = 1, TIME = 0,
+                        level = rep(c(0, 5, 10, 25, 50, 100, 200), each = 4))
+dose_resp$DV <- 100 * dose_resp$level / (20 + dose_resp$level) +
+  rnorm(nrow(dose_resp), sd = 5)
+
+emax_mod <- function() {
+  ini({
+    emax   <- 80; label("Maximum effect")
+    ed50   <- 10; label("Dose at half the maximum effect")
+    add.sd <- 3
+  })
+  model({
+    effect <- emax * level / (ed50 + level)
+    effect ~ add(add.sd)
+  })
+}
+
+fit_emax := nlmixr2(emax_mod, dose_resp, est = "nlm",
+                    control = nlmControl(print = 0))
+
+fit_emax$parFixed
+```
+
+The data were simulated with a maximum effect of 100 and an ED50 of 20, and both are inside their confidence intervals. (Assigning with `:=` saves the fit to a file; see [the preface](../index.qmd#sec-why-save-fits).)
+
+The result is a normal **nlmixr2** fit, with standard errors, an objective function value, and predictions (the `IPRED` column). The estimation method has to suit the model:
+
+- **Direct optimizers**, such as `"nlm"`, `"nlminb"`, `"bobyqa"`, and `"nls"`, are only for models without random effects (@sec-direct-optimizers).
+- **FOCEi** fits models with or without random effects.
+- **SAEM** needs random effects, and stops with an error if the model has none.
+
+If your data come from several subjects who differ from each other, a model without random effects ignores those differences. This is the naive pooled approach described above, with the same drawbacks.
 
 ## Your First nlmixr2 Model
 
