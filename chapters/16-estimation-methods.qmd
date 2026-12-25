@@ -583,6 +583,12 @@ Key `bobyqaControl()` arguments:
 | `maxfun` | `100000` | Maximum number of function evaluations before termination. |
 | `covMethod` | `"r"` | Covariance method after convergence: `"r"` (Hessian) or `""` to skip. |
 
+::: callout-warning
+## Check that `bobyqa` has converged
+
+With its default settings, `bobyqa` can stop too early and still report success. For the dose-response example in @sec-no-random-effects, it stopped at an objective function value of 146, but `nlm` reached 129. Setting `bobyqaControl(sigdig = 6)` gave the same answer as `nlm`. Compare the result with a second method, and keep the fit with the lower objective function value.
+:::
+
 ### `est = "nlm"` {#sec-nlm-est}
 
 `est = "nlm"` uses R's `stats::nlm()` — a **gradient-based** Newton-type optimizer. It can use **nlmixr2**'s analytical gradients when available, or fall back to numerical finite differences.
@@ -698,7 +704,7 @@ Other packages add methods when they are loaded:
 
 - **babelmixr2** sends the model to other software or packages: `"nonmem"` and `"monolix"` (@sec-babelmixr2), `"pknca"` for initial estimates from noncompartmental analysis (@sec-initial-estimates), `"poped"` for optimal design (@sec-optimal-design), `"saemix"` (the **saemix** package's SAEM), `"nlmer"` (`lme4::nlmer()`), and `"fmeMcmc"` and `"pseudoOptim"` (MCMC and pseudo-random search from the **FME** package). The last four are described in @sec-babelmixr2-estimators.
 - **nlmixr2bayes** adds Bayesian estimation with Stan: `"nuts"`, `"advi"` and `"pathfinder"` (@sec-nlmixr2bayes).
-- **admixr2** fits models to aggregate data, such as the mean and covariance of each study's observations, rather than to individual data, for model-based meta-analysis: `"adfo"` (first order), `"adgh"` (Gauss–Hermite quadrature), `"admc"` (Monte Carlo) and `"adirmc"` (iterative reweighting Monte Carlo).
+- **admixr2** fits models to aggregate data, such as the mean and covariance of each study's observations, rather than to individual data, for model-based meta-analysis: `"adfo"` (first order), `"adgh"` (Gauss–Hermite quadrature), `"admc"` (Monte Carlo) and `"adirmc"` (iterative reweighting Monte Carlo). @sec-admixr2 has an example.
 
 ## Estimation Through Other R Packages {#sec-babelmixr2-estimators}
 
@@ -821,6 +827,102 @@ fit_po <- nlmixr(one.cmt.box, theo_sd, est = "pseudoOptim",
 
 With these bounds, 2000 iterations reached an objective of 216.2 (tka 0.44, tcl 0.97, tv 3.49, add.sd 1.38), the same as FOCEI on this pooled model. Convergence depends on the width of the box: with wider bounds the same number of iterations can stop well short of the optimum. The method is most useful for finding a region of good starting values in a poorly understood model, which a gradient-based fit then refines.
 
+## Meta-Analysis of Published Data with admixr2 {#sec-admixr2}
+
+All the methods so far need individual data: one row per subject and time. Published trials usually report only a mean and a standard deviation at each time. **admixr2** fits a population model to these summaries, and can combine several trials in one fit [@Valitalo2021pharmacometric; @vandeBeek2025aggregate]. This is called *model-based meta-analysis*. The trials can differ in dose, sampling times, and size.
+
+**admixr2** is a separate package, available from CRAN. You write the model as an ordinary **nlmixr2** model function:
+
+```{r}
+#| eval: false
+library(nlmixr2)
+library(admixr2)
+
+pk_1cmt <- function() {
+  ini({
+    tcl <- log(3);  label("Clearance (L/h)")
+    tv  <- log(30); label("Volume (L)")
+    eta.cl ~ 0.09
+    eta.v  ~ 0.09
+    prop.sd <- 0.2
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
+    cp ~ prop(prop.sd)
+  })
+}
+```
+
+This example uses two simulated trials in place of published ones, so that the true values are known. Only the mean and SD at each time are kept:
+
+```{r}
+#| eval: false
+# Stand-in for two published trials: simulate each one, then keep only
+# the mean and SD at each time, as a paper would report them
+true_values <- pk_1cmt |>
+  ini(tcl = log(5), tv = log(50), eta.cl = 0.06, eta.v = 0.04, prop.sd = 0.1)
+
+published <- function(dose, times, n) {
+  sim <- rxSolve(true_values, et(amt = dose) |> et(times), nSub = n,
+                 returnType = "data.frame")
+  list(mean = as.numeric(tapply(sim$sim, sim$time, mean)),
+       sd   = as.numeric(tapply(sim$sim, sim$time, sd)))
+}
+
+set.seed(42)
+rxSetSeed(42)
+times_a <- c(0.5, 1, 2, 4, 8, 12, 24)
+times_b <- c(1, 6, 12)
+pub_a <- published(dose = 100, times_a, n = 60)
+pub_b <- published(dose = 200, times_b, n = 120)
+```
+
+Describe each trial with `admStudy()`, then fit them together. The summaries go in the control function, so `admData()` takes the place of the data set:
+
+```{r}
+#| eval: false
+trial_a <- admStudy(E = pub_a$mean, sd = pub_a$sd, n = 60,
+                    times = times_a, dose = 100)
+trial_b <- admStudy(E = pub_b$mean, sd = pub_b$sd, n = 120,
+                    times = times_b, dose = 200)
+
+fit_meta <- nlmixr2(pk_1cmt, admData(), est = "adgh",
+                    control = adghControl(studies = admStudies(trial_a, trial_b)))
+
+fit_meta$parFixed
+```
+
+```
+              Parameter   Est.      SE   %RSE  Back-transformed(95%CI) BSV(CV%)
+tcl     Clearance (L/h)  1.598 0.02330  1.458     4.942 (4.721, 5.173)    27.81
+tv           Volume (L)  3.916 0.01838 0.4694     50.21 (48.43, 52.05)    19.66
+prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)
+```
+
+The true clearance is 5 L/h and the true volume is 50 L. The true between-subject variability is 25% for clearance and 20% for volume. The fit comes close to all four without seeing any individual data. (This output is from **admixr2** 0.4.2, with the shrinkage column left out. It can't calculate shrinkage without individual data.)
+
+The result is an **nlmixr2** fit, so you can pass it to `rxSolve()` to simulate a new trial (@sec-simulating-from-fits).
+
+**admixr2** adds four estimation methods, each with its own control function:
+
+| `est =` | Method | Control function |
+|---|---|---|
+| `"adfo"` | First order | `adfoControl()` |
+| `"adgh"` | Gauss–Hermite quadrature | `adghControl()` |
+| `"admc"` | Monte Carlo | `admControl()` |
+| `"adirmc"` | Iterative reweighting Monte Carlo | `adirmcControl()` |
+
+Its [estimator comparison](https://leidenpharmacology.github.io/admixr2/articles/estimator-comparison.html) article explains how to choose between them.
+
+When you use published data, keep these points in mind:
+
+- **Check what the error bars show.** Many figures plot the standard error of the mean, which is much smaller than the SD. Give it as `sem =` instead of `sd =`, and **admixr2** converts it using `n`. If you mix them up, the variability estimates will be wrong.
+- **You can use a published model instead of data.** Pass the model and its reported estimates to `admStudy()` with `model =` and `est =`. A fit that includes a published model reports no standard errors.
+- **All the trials share one set of population parameters.** If they enrolled different populations, account for that with covariates, which the [covariates](https://leidenpharmacology.github.io/admixr2/articles/covariates.html) article describes.
+
 ## Choosing the Right Method {#sec-choosing-method}
 
 The choice of estimation method depends on the nature of the model and the data. The table below summarises when each method is appropriate.
@@ -834,7 +936,8 @@ The choice of estimation method depends on the nature of the model and the data.
 | **FO / FOi** | Quick exploratory checks or model debugging only. Not suitable for final estimates or published results. |
 | **nlme** | Simple models with diagonal omega, fast estimation needed, or interoperability with the **nlme** ecosystem. Not suitable for correlated random effects or complex variance structures, or anything else really. |
 | **IMP / QRPEM** | You want a NONMEM-style importance-sampling EM, or the FOCEI linearisation is in doubt for sparse data and a strongly nonlinear model. |
-| **bobyqa / nlm** | The model has no random effects (a pooled or population-only fit), with any observation model. Use `bobyqa` by default; switch to `nlm` when smoother gradients are available and speed matters. |
+| **bobyqa / nlm** | The model has no random effects (a pooled or population-only fit), with any observation model. Start with `nlm`; use `bobyqa` when gradients are unreliable, with a tighter tolerance (@sec-bobyqa). |
+| **admixr2** | You have only published means and SDs, not individual data (@sec-admixr2). |
 
 ### A brief foray into random effects
 

@@ -74,6 +74,8 @@ Once estimated, the fitted model can be handed back to **rxode2** for simulation
 - **Nonlinear mixed-effects models (NLME)** have random effects that describe how subjects differ. This is the usual choice for population pharmacokinetic and pharmacodynamic data, and most of Part III is about it.
 - **Nonlinear models without random effects** estimate one set of parameters for all the data. Examples are data from a single subject, a dose-response curve, an *in vitro* experiment, or a pooled analysis (@sec-no-random-effects).
 
+With the **admixr2** package, you can also fit mixed-effects models to published means and standard deviations from several trials, for a model-based meta-analysis (@sec-admixr2).
+
 ### Key Capabilities
 
 | Feature | Description |
@@ -128,7 +130,7 @@ Not every model needs random effects. With data from one subject, or from an exp
 
 **nlmixr2** fits these models too. Write the model function as usual, but without the random effects: no `eta` lines in `ini({})`, such as `eta.CL ~ 0.09` in the first example of this chapter, and no `eta` terms in the `model({})` equations.
 
-This example fits an Emax dose-response curve. The model has no differential equations, and there are no dosing records. The dose is an ordinary data column, here called `level`, because **rxode2** can read a column named `DOSE` as a dosing amount:
+This example fits an Emax dose-response curve. The model has no differential equations, and there are no dosing records. The dose is an ordinary data column, here called `level`, because **rxode2** can read a column named `DOSE` as a dosing amount. `DV` is the observed response. The data also need a `TIME` column, so it is set to 0 throughout:
 
 ```{r}
 #| label: ch13-no-random-effects
@@ -158,14 +160,14 @@ emax_mod <- function() {
 fit_emax := nlmixr2(emax_mod, dose_resp, est = "nlm",
                     control = nlmControl(print = 0))
 
-fit_emax$parFixed
+fit_emax$parFixed   # estimates, standard errors, and confidence intervals
 ```
 
 The data were simulated with a maximum effect of 100 and an ED50 of 20, and both are inside their confidence intervals. (Assigning with `:=` saves the fit to a file; see [the preface](../index.qmd#sec-why-save-fits).)
 
 The result is a normal **nlmixr2** fit, with standard errors, an objective function value, and predictions (the `IPRED` column). The estimation method has to suit the model:
 
-- **Direct optimizers**, such as `"nlm"`, `"nlminb"`, `"bobyqa"`, and `"nls"`, are only for models without random effects (@sec-direct-optimizers).
+- **Direct optimizers**, such as `"nlm"`, `"nlminb"`, `"bobyqa"`, and `"nls"`, are only for models without random effects (@sec-direct-optimizers). They can stop too early, so check the result with a second method and keep the fit with the lower objective function value.
 - **FOCEi** fits models with or without random effects.
 - **SAEM** needs random effects, and stops with an error if the model has none.
 
