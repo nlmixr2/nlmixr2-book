@@ -1133,7 +1133,7 @@ V_c/F = V_c\left(\frac{WT}{70}\right)^{\theta_{WT}}(1 + \theta_{NVAF,V}\,\mathrm
     Cc ~ lnorm(expSd)
   })
 }
-&lt;environment: 0x56ed468752e8&gt;</code></pre>
+&lt;environment: 0x5fb8822256c8&gt;</code></pre>
 </div>
 </div>
 <p>The published model puts its between-subject variability on the micro-constants, with a variance of 1.55 (a CV of 124%) on <span class="math inline">\(k_{12}\)</span>. With the sparse sampling of this simulated study, FOCEi does not recover such a large random effect on a distribution rate constant reliably, so the chapter simulates from the published model with the random effects on <span class="math inline">\(k_{12}\)</span> and <span class="math inline">\(k_{21}\)</span> removed. All fixed effects, and the variability on ka, the elimination rate constant and <span class="math inline">\(V_c\)</span>, are as published:</p>
@@ -1903,22 +1903,19 @@ V_c/F = V_c\left(\frac{WT}{70}\right)^{\theta_{WT}}(1 + \theta_{NVAF,V}\,\mathrm
 <span id="cb21-17"><a href="#cb21-17" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
 <span id="cb21-18"><a href="#cb21-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">id =</span> <span class="fu">row_number</span>(), <span class="at">DOSE =</span> <span class="dv">5</span>, <span class="at">STUDY_P3 =</span> <span class="dv">1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p>Steady state at 5 mg twice daily is simulated directly with <code>ss = 1</code>, sampling every quarter hour over one dosing interval. <code>rxSolve()</code> on the fit with <code>nStud</code> and <code>thetaMat</code> draws a set of fixed effects for each simulated study (<a href="23-model-based-simulations.html" class="quarto-xref"><span>Chapter 23</span></a>). <code>omega = NA</code> and <code>sigma = NA</code> remove the between-subject variability and the residual error, so every study simulates the same typical patients with different parameter values:</p>
+<p>Steady state at 5 mg twice daily is simulated directly with <code>ss = 1</code>, sampling every quarter hour over one dosing interval. <code>rxSolve()</code> on the fit with <code>nStud</code> draws a set of fixed effects for each simulated study, using the covariance matrix from the fit (<a href="23-model-based-simulations.html#sec-param-uncertainty" class="quarto-xref"><span>Section 23.5</span></a>). <code>omega = NA</code> removes the between-subject variability, so every study simulates the same typical patients with different parameter values. The exposures are calculated from <code>Cc</code>, the predicted concentration, which has no residual error:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">20260814</span>)</span>
 <span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="fu">rxSetSeed</span>(<span class="dv">20260814</span>)</span>
 <span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>theta_names <span class="ot">&lt;-</span> <span class="fu">intersect</span>(<span class="fu">names</span>(fit_final<span class="sc">$</span>theta), <span class="fu">rownames</span>(fit_final<span class="sc">$</span>cov))</span>
-<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>theta_cov <span class="ot">&lt;-</span> fit_final<span class="sc">$</span>cov[theta_names, theta_names]</span>
-<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>ss_events <span class="ot">&lt;-</span> <span class="fu">et</span>(<span class="at">amt =</span> <span class="dv">5</span>, <span class="at">ii =</span> <span class="dv">12</span>, <span class="at">ss =</span> <span class="dv">1</span>) <span class="sc">|&gt;</span></span>
-<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">et</span>(<span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">12</span>, <span class="at">by =</span> <span class="fl">0.25</span>)) <span class="sc">|&gt;</span></span>
-<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">et</span>(<span class="at">id =</span> scenarios<span class="sc">$</span>id) <span class="sc">|&gt;</span></span>
-<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">as.data.frame</span>() <span class="sc">|&gt;</span></span>
-<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(scenarios, <span class="at">by =</span> <span class="st">"id"</span>)</span>
-<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a>forest_sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(fit_final, ss_events, <span class="at">nStud =</span> <span class="dv">500</span>, <span class="at">thetaMat =</span> theta_cov,</span>
-<span id="cb22-14"><a href="#cb22-14" aria-hidden="true" tabindex="-1"></a>                      <span class="at">omega =</span> <span class="cn">NA</span>, <span class="at">sigma =</span> <span class="cn">NA</span>, <span class="at">returnType =</span> <span class="st">"data.frame"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>ss_events <span class="ot">&lt;-</span> <span class="fu">et</span>(<span class="at">amt =</span> <span class="dv">5</span>, <span class="at">ii =</span> <span class="dv">12</span>, <span class="at">ss =</span> <span class="dv">1</span>) <span class="sc">|&gt;</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">et</span>(<span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">12</span>, <span class="at">by =</span> <span class="fl">0.25</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">et</span>(<span class="at">id =</span> scenarios<span class="sc">$</span>id) <span class="sc">|&gt;</span></span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">as.data.frame</span>() <span class="sc">|&gt;</span></span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(scenarios, <span class="at">by =</span> <span class="st">"id"</span>)</span>
+<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>forest_sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(fit_final, ss_events, <span class="at">nStud =</span> <span class="dv">500</span>,</span>
+<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>                      <span class="at">omega =</span> <span class="cn">NA</span>, <span class="at">returnType =</span> <span class="st">"data.frame"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>AUC over the dosing interval comes from the trapezoidal rule. Each scenario is divided by the reference patient of the same simulated study, so the ratios carry the correlation between the parameters:</p>
 <div class="cell">

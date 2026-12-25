@@ -1167,25 +1167,26 @@ Lower `workers`, or set `rxThreads` (e.g. `rxThreads = 1`) so their product is &
 </section>
 <section id="sec-parallel-sims" class="level2" data-number="27.5">
 <h2 data-number="27.5" class="anchored" data-anchor-id="sec-parallel-sims"><span class="header-section-number">27.5</span> Parallelising Simulations</h2>
-<p>Simulating under many dosing scenarios or for many virtual populations scales naturally with <code>future_lapply()</code>. Each scenario produces an independent result. Here <code>sigma = NA</code> sets the residual error to zero, so the simulated concentrations include between-subject variability only.</p>
+<p>Simulating under many dosing scenarios or for many virtual populations scales naturally with <code>future_lapply()</code>. Each scenario produces an independent result. Here <code>sigma = NA</code> sets the residual error to zero, so the simulated concentrations include between-subject variability only. For simulations like this one, a single <code>rxSolve()</code> call with threads is often faster, because workers have to start up and copy their output back (<a href="12-rxode2-advanced.html#sec-future-mirai" class="quarto-xref"><span>Section 12.8.4</span></a>).</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>doses <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="dv">50</span>, <span class="dv">100</span>, <span class="dv">200</span>, <span class="dv">400</span>, <span class="dv">800</span>)</span>
 <span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="fu">plan</span>(multisession, <span class="at">workers =</span> parallelly<span class="sc">::</span><span class="fu">availableCores</span>(<span class="at">omit =</span> <span class="dv">1</span>L))</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="fu">plan</span>(multisession, <span class="at">workers =</span> <span class="fu">length</span>(doses))   <span class="co"># one worker per dose</span></span>
 <span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>sim_results <span class="ot">&lt;-</span> <span class="fu">future_lapply</span>(doses, <span class="cf">function</span>(dose) {</span>
 <span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>  ev <span class="ot">&lt;-</span> <span class="fu">et</span>(<span class="at">amt =</span> dose, <span class="at">ii =</span> <span class="dv">24</span>, <span class="at">addl =</span> <span class="dv">6</span>) <span class="sc">|&gt;</span></span>
 <span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>        <span class="fu">et</span>(<span class="fu">seq</span>(<span class="dv">0</span>, <span class="dv">168</span>, <span class="at">by =</span> <span class="dv">1</span>))</span>
-<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>  sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(fit, ev, <span class="at">nSub =</span> <span class="dv">500</span>, <span class="at">sigma =</span> <span class="cn">NA</span>)</span>
-<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>  sim<span class="sc">$</span>dose <span class="ot">&lt;-</span> dose</span>
-<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>  sim</span>
-<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>}, <span class="at">future.seed =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>   <span class="at">future.packages =</span> <span class="fu">c</span>(<span class="st">"nlmixr2"</span>, <span class="st">"rxode2"</span>))</span>
-<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a><span class="fu">plan</span>(sequential)</span>
-<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
-<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>all_sims <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(sim_results)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>  sim <span class="ot">&lt;-</span> <span class="fu">rxSolve</span>(fit, ev, <span class="at">nSub =</span> <span class="dv">500</span>, <span class="at">sigma =</span> <span class="cn">NA</span>,</span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>                 <span class="at">cores =</span> <span class="dv">1</span>)   <span class="co"># one thread per worker</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>  sim<span class="sc">$</span>dose <span class="ot">&lt;-</span> dose</span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>  sim</span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>}, <span class="at">future.seed =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>   <span class="at">future.packages =</span> <span class="fu">c</span>(<span class="st">"nlmixr2"</span>, <span class="st">"rxode2"</span>))</span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a><span class="fu">plan</span>(sequential)</span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>all_sims <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(sim_results)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 </section>
 <section id="sec-progress" class="level2" data-number="27.6">
@@ -1291,7 +1292,7 @@ Lower `workers`, or set `rxThreads` (e.g. `rxThreads = 1`) so their product is &
 </div>
 <p><strong>Guidelines:</strong></p>
 <ul>
-<li>For CPU-bound jobs (ODE solving, optimisation): one worker per physical core is optimal. Hyperthreading cores rarely help for numerical work.</li>
+<li>For CPU-bound jobs (ODE solving, optimization): keep the number of workers times the threads in each worker at or below the number of physical cores. Each worker starts its own <strong>rxode2</strong> threads, by default half of the logical CPUs, so the workers compete for the same cores unless you lower this with <code>cores</code> in <code>rxSolve()</code> or <code>rxControl()</code>. One worker per physical core only makes sense with <code>cores = 1</code>. Hyperthreading cores rarely help for numerical work.</li>
 <li>For jobs with heavy memory use (large datasets, many subjects): reduce workers to stay within available RAM. A rough check: <code>object.size(data) * n_workers</code> should be well under total RAM.</li>
 <li>For very short jobs (&lt; 1 s each): the worker startup overhead (~0.5–2 s per worker) dominates. Use sequential or reduce worker count.</li>
 </ul>

@@ -1568,9 +1568,9 @@ window.Quarto = {
 <span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a><span class="fu">gc</span>()                                   <span class="co"># release unused memory</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 </section>
-<section id="solve-in-chunks-on-disk" class="level4">
-<h4 class="anchored" data-anchor-id="solve-in-chunks-on-disk">Solve in Chunks on Disk</h4>
-<p>If the simulation does not fit in memory, add the <code>file</code> argument. <code>rxSolve()</code> then splits the subjects into chunks, solves one chunk at a time, and writes each result to disk. There is no need to write a loop, choose random seeds for each chunk, or renumber the subjects:</p>
+<section id="sec-solve-on-disk" class="level4">
+<h4 class="anchored" data-anchor-id="sec-solve-on-disk">Solve in Chunks on Disk</h4>
+<p>If the results do not fit in memory, add the <code>file</code> argument. <code>rxSolve()</code> then splits the subjects into chunks, solves one chunk at a time, and writes each result to disk. There is no need to write a loop, choose random seeds for each chunk, or renumber the subjects:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb29"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
 <span id="cb29-2"><a href="#cb29-2" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
@@ -1614,9 +1614,9 @@ window.Quarto = {
 </div>
 <ul>
 <li><code>file</code> is the start of the file names, not a single file. The example writes to a temporary directory, which is deleted when R closes; use a folder in your project to keep the results. Solving again with the same <code>file</code> replaces them.</li>
-<li><code>chunkSize</code> is the number of subjects in each chunk. It is set here only to show several chunks. Leave it out, and <strong>rxode2</strong> chooses a size that fits in the free RAM.</li>
-<li>The event table needs a set of records for each subject, as from <code>et(id = 1:5000)</code>. <code>nSub</code> cannot create the subjects in a chunked solve.</li>
-<li><code>parallel = 4</code> solves four chunks at a time with the <strong>mirai</strong> package.</li>
+<li><code>chunkSize</code> is the number of subjects in each chunk. It is set here only to show several chunks. Leave it out, and <strong>rxode2</strong> uses <code>rxMemoryEstimate()</code> to choose a size that fits in the free RAM.</li>
+<li>The event table needs a set of records for each subject, as from <code>et(id = 1:5000)</code>. <code>nSub</code> cannot create the subjects in a chunked solve. The whole event table is still expanded in memory, so chunking helps when the results are much larger than the event table (<a href="12-rxode2-advanced.html" class="quarto-xref"><span>Chapter 12</span></a>).</li>
+<li><code>parallel = 4</code> solves four chunks at a time with the <strong>mirai</strong> package. Set <code>chunkSize</code> in this case: if the default puts all the subjects in one chunk, only one worker has anything to do. Each of the four workers uses as many threads as <code>rxSolve()</code> normally would, so set <code>cores</code> as well to stop them competing for the same cores (<a href="12-rxode2-advanced.html#sec-future-mirai" class="quarto-xref"><span>Section 12.8.4</span></a>).</li>
 </ul>
 <p>The parameters are drawn once for all subjects and then divided among the chunks, so with the same seed the results are the same as without chunks. The chunks are Parquet files if the <strong>arrow</strong> package is installed, and <code>.rds</code> files otherwise.</p>
 </section>
@@ -1674,7 +1674,7 @@ window.Quarto = {
 0.000684 0.293827 0.648536 0.870043 1.211669 6.143283 </code></pre>
 </div>
 </div>
-<p><strong>arrow</strong> calculates medians and other quantiles approximately, and warns about it once per session. If you need exact quantiles, <code>collect()</code> the columns first.</p>
+<p><strong>arrow</strong> calculates medians and other quantiles approximately, and warns about it once per session. If you need exact quantiles, use DuckDB on the same files by adding <code>arrow::to_duckdb()</code> after <code>as.arrow()</code> (this needs the <strong>duckdb</strong> and <strong>dbplyr</strong> packages), or <code>collect()</code> the columns first.</p>
 <p>To use the results in a later R session, open the chunk files again:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb38"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a>sim_saved <span class="ot">&lt;-</span> arrow<span class="sc">::</span><span class="fu">open_dataset</span>(</span>
@@ -1807,11 +1807,11 @@ window.Quarto = {
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">Loop with 1000 <code>rxSolve()</code> calls</td>
-<td style="text-align: right;">4.248</td>
+<td style="text-align: right;">4.316</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">One <code>rxSolve()</code> call</td>
-<td style="text-align: right;">0.012</td>
+<td style="text-align: right;">0.013</td>
 </tr>
 </tbody>
 </table>

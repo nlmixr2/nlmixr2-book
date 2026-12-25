@@ -1583,35 +1583,32 @@ V/F = \theta_{V}\left(\frac{WT}{62}\right)^{0.65}\left(\frac{ALB}{39}\right)^{1.
 <section id="sec-dose-uncertainty" class="level2" data-number="44.8">
 <h2 data-number="44.8" class="anchored" data-anchor-id="sec-dose-uncertainty"><span class="header-section-number">44.8</span> Parameter Uncertainty</h2>
 <p>The probabilities above use the final estimates as if they were exact. With 100 subjects they are not, and a dose that just passes a criterion may fail it if clearance is a little lower than estimated. Simulating many trials, each with parameters drawn from their estimated uncertainty, shows how robust the decision is.</p>
-<p><code>rxSolve()</code> does this with <code>nStud</code>, the number of simulated studies, and <code>thetaMat</code>, the covariance matrix of the fixed effects. <code>fit_hv$cov</code> also contains the variances of the omega estimates (<code>om.*</code> rows); <code>thetaMat</code> takes only the fixed effects. In the output, <code>sim.id</code> numbers the simulated studies and <code>id</code> the patients within each study. For each study, <strong>rxode2</strong> also draws a new <code>omega</code> from an inverse Wishart distribution with degrees of freedom set by the number of subjects in the fit, so the between-subject variability is uncertain too.</p>
+<p><code>rxSolve()</code> does this with <code>nStud</code>, the number of simulated studies. Because <code>fit_hv</code> has a covariance step, <code>rxSolve()</code> takes the covariance matrix of the fixed effects from the fit, so there is no need to supply <code>thetaMat</code> (<a href="23-model-based-simulations.html#sec-param-uncertainty" class="quarto-xref"><span>Section 23.5</span></a>). In the output, <code>sim.id</code> numbers the simulated studies and <code>id</code> the patients within each study. For each study, <strong>rxode2</strong> also draws a new <code>omega</code> from an inverse Wishart distribution with degrees of freedom set by the number of subjects in the fit, so the between-subject variability is uncertain too.</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">20260710</span>)</span>
 <span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="fu">rxSetSeed</span>(<span class="dv">20260710</span>)</span>
 <span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>theta_cov <span class="ot">&lt;-</span> fit_hv<span class="sc">$</span>cov[<span class="sc">!</span><span class="fu">grepl</span>(<span class="st">"^om</span><span class="sc">\\</span><span class="st">."</span>, <span class="fu">rownames</span>(fit_hv<span class="sc">$</span>cov)),</span>
-<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>                        <span class="sc">!</span><span class="fu">grepl</span>(<span class="st">"^om</span><span class="sc">\\</span><span class="st">."</span>, <span class="fu">colnames</span>(fit_hv<span class="sc">$</span>cov))]</span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>n_trials <span class="ot">&lt;-</span> <span class="dv">100</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>trial_patients <span class="ot">&lt;-</span> virtual_patients[<span class="dv">1</span><span class="sc">:</span><span class="dv">200</span>, ]</span>
 <span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>n_trials <span class="ot">&lt;-</span> <span class="dv">100</span></span>
-<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>trial_patients <span class="ot">&lt;-</span> virtual_patients[<span class="dv">1</span><span class="sc">:</span><span class="dv">200</span>, ]</span>
-<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>pta_trials <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(<span class="fu">lapply</span>(<span class="fu">c</span>(<span class="dv">40</span>, <span class="dv">80</span>, <span class="dv">160</span>), <span class="cf">function</span>(dose) {</span>
-<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">rxSolve</span>(fit_hv, <span class="fu">steady_state_events</span>(dose, trial_patients),</span>
-<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a>          <span class="at">nStud =</span> n_trials, <span class="at">thetaMat =</span> theta_cov,</span>
-<span id="cb21-13"><a href="#cb21-13" aria-hidden="true" tabindex="-1"></a>          <span class="at">returnType =</span> <span class="st">"data.frame"</span>) <span class="sc">|&gt;</span></span>
-<span id="cb21-14"><a href="#cb21-14" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(<span class="at">study =</span> sim.id, id) <span class="sc">|&gt;</span></span>
-<span id="cb21-15"><a href="#cb21-15" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
-<span id="cb21-16"><a href="#cb21-16" aria-hidden="true" tabindex="-1"></a>      <span class="at">Ctrough =</span> <span class="fu">last</span>(Cc),</span>
-<span id="cb21-17"><a href="#cb21-17" aria-hidden="true" tabindex="-1"></a>      <span class="at">AUC =</span> <span class="fu">sum</span>(<span class="fu">diff</span>(time) <span class="sc">*</span> (<span class="fu">head</span>(Cc, <span class="sc">-</span><span class="dv">1</span>) <span class="sc">+</span> <span class="fu">tail</span>(Cc, <span class="sc">-</span><span class="dv">1</span>)) <span class="sc">/</span> <span class="dv">2</span>),</span>
-<span id="cb21-18"><a href="#cb21-18" aria-hidden="true" tabindex="-1"></a>      <span class="at">.groups =</span> <span class="st">"drop"</span></span>
-<span id="cb21-19"><a href="#cb21-19" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
-<span id="cb21-20"><a href="#cb21-20" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(study) <span class="sc">|&gt;</span></span>
-<span id="cb21-21"><a href="#cb21-21" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
-<span id="cb21-22"><a href="#cb21-22" aria-hidden="true" tabindex="-1"></a>      <span class="at">efficacy =</span> <span class="fu">mean</span>(Ctrough <span class="sc">&gt;=</span> target_ctrough),</span>
-<span id="cb21-23"><a href="#cb21-23" aria-hidden="true" tabindex="-1"></a>      <span class="at">over_limit =</span> <span class="fu">mean</span>(AUC <span class="sc">&gt;</span> limit_auc),</span>
-<span id="cb21-24"><a href="#cb21-24" aria-hidden="true" tabindex="-1"></a>      <span class="at">.groups =</span> <span class="st">"drop"</span></span>
-<span id="cb21-25"><a href="#cb21-25" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
-<span id="cb21-26"><a href="#cb21-26" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">dose =</span> dose)</span>
-<span id="cb21-27"><a href="#cb21-27" aria-hidden="true" tabindex="-1"></a>}))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>pta_trials <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(<span class="fu">lapply</span>(<span class="fu">c</span>(<span class="dv">40</span>, <span class="dv">80</span>, <span class="dv">160</span>), <span class="cf">function</span>(dose) {</span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">rxSolve</span>(fit_hv, <span class="fu">steady_state_events</span>(dose, trial_patients),</span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>          <span class="at">nStud =</span> n_trials,</span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>          <span class="at">returnType =</span> <span class="st">"data.frame"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(<span class="at">study =</span> sim.id, id) <span class="sc">|&gt;</span></span>
+<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
+<span id="cb21-13"><a href="#cb21-13" aria-hidden="true" tabindex="-1"></a>      <span class="at">Ctrough =</span> <span class="fu">last</span>(Cc),</span>
+<span id="cb21-14"><a href="#cb21-14" aria-hidden="true" tabindex="-1"></a>      <span class="at">AUC =</span> <span class="fu">sum</span>(<span class="fu">diff</span>(time) <span class="sc">*</span> (<span class="fu">head</span>(Cc, <span class="sc">-</span><span class="dv">1</span>) <span class="sc">+</span> <span class="fu">tail</span>(Cc, <span class="sc">-</span><span class="dv">1</span>)) <span class="sc">/</span> <span class="dv">2</span>),</span>
+<span id="cb21-15"><a href="#cb21-15" aria-hidden="true" tabindex="-1"></a>      <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb21-16"><a href="#cb21-16" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
+<span id="cb21-17"><a href="#cb21-17" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(study) <span class="sc">|&gt;</span></span>
+<span id="cb21-18"><a href="#cb21-18" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
+<span id="cb21-19"><a href="#cb21-19" aria-hidden="true" tabindex="-1"></a>      <span class="at">efficacy =</span> <span class="fu">mean</span>(Ctrough <span class="sc">&gt;=</span> target_ctrough),</span>
+<span id="cb21-20"><a href="#cb21-20" aria-hidden="true" tabindex="-1"></a>      <span class="at">over_limit =</span> <span class="fu">mean</span>(AUC <span class="sc">&gt;</span> limit_auc),</span>
+<span id="cb21-21"><a href="#cb21-21" aria-hidden="true" tabindex="-1"></a>      <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb21-22"><a href="#cb21-22" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
+<span id="cb21-23"><a href="#cb21-23" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">dose =</span> dose)</span>
+<span id="cb21-24"><a href="#cb21-24" aria-hidden="true" tabindex="-1"></a>}))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>pta_trials <span class="sc">|&gt;</span></span>
