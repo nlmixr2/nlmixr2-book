@@ -15,7 +15,9 @@
 | FO / FOi | `"fo"` / `"foi"` | Fast | Quick exploratory checks only |
 | nlme | `"nlme"` | Fast | Simple models with diagonal omega |
 | IMP / QRPEM | `"imp"`, `"impmap"`, `"qrpem"` | Slow | NONMEM-style importance-sampling EM (@sec-imp) |
-| Population-only optimisers | `"bobyqa"`, `"nlm"`, … | Fast | Models with no random effects |
+| Population-only optimizers | `"nlm"`, `"trust"`, `"bobyqa"`, … | Fast | Models with no random effects |
+| Bayesian (**nlmixr2bayes**) | `"nuts"`, `"advi"`, `"pathfinder"` | Slow (`"nuts"`) | Prior information; full posterior distributions (@sec-nlmixr2bayes) |
+| Other packages (**babelmixr2**) | `"nlmer"`, `"saemix"`, `"nonmem"`, `"monolix"` | Varies | Cross-checking a fit with other software (@sec-babelmixr2-estimators) |
 
 For most workflows, SAEM and FOCEI are the workhorse methods: SAEM for robust initial fitting, then FOCEI for final parameter estimates and standard errors (although it is perfectly fine to use one or the other by themselves if you get a robust fit). The other methods are specialised tools used in specific circumstances; @sec-other-methods surveys the rest. The full list of available methods can be printed with `nlmixr2AllEst()`. With **nlmixr2est** 7.2.1 it lists more than 70 names, and loading packages such as **babelmixr2** adds more.
 
@@ -586,7 +588,7 @@ Key `bobyqaControl()` arguments:
 ::: callout-warning
 ## Check that `bobyqa` has converged
 
-With its default settings, `bobyqa` can stop too early and still report success. For the dose-response example in @sec-no-random-effects, it stopped at an objective function value of 146, but `nlm` reached 129. Setting `bobyqaControl(sigdig = 6)` gave the same answer as `nlm`. Compare the result with a second method, and keep the fit with the lower objective function value.
+With its default settings, `bobyqa` can stop too early and still report success. For the dose-response example in @sec-no-random-effects, it stopped at an objective function value of 146, but `nlm` reached 129. Setting `bobyqaControl(sigdig = 6)` gave the same answer as `nlm`. Compare the result with a second method, such as `trust`, and keep the fit with the lower objective function value.
 :::
 
 ### `est = "nlm"` {#sec-nlm-est}
@@ -612,6 +614,8 @@ The key `nlmControl()` argument is `solveType`, which controls how derivatives a
 
 **nlmixr2est** exports several additional direct optimizers — `est = "nlminb"`, `"optim"`, `"newuoa"`, `"n1qn1"`, `"lbfgsb3c"`, `"uobyqa"`, `"trust"`, `"nls"` — each with a matching `*Control()` function. `"neldermead"`, `"bfgs"`, `"cg"`, `"lbfgsb"`, `"sann"` and `"brent"` are shortcuts for `est = "optim"` with that `optim()` method. They share the same direct-optimization role and are used in the same circumstances. `bobyqa` and `nlm` are the two most commonly used; the others are available when a specific optimizer characteristic is needed (e.g. `lbfgsb3c` for box-constrained problems, `trust` for a trust-region Newton method run entirely in compiled code, `nls` for nonlinear least-squares).
 
+`trust` is a good second method to compare with `nlm`. In 12 fits of the dose-response model in @sec-no-random-effects, with different data and starting values, `nlm` found the best fit every time. With default settings, `trust` matched it in nine fits and stopped slightly early in the other three, by 0.1 to 0.5 objective function units. With `trustControl(sigdig = 6)`, it matched `nlm` in all 12.
+
 ## Other Estimation Methods {#sec-other-methods}
 
 `nlmixr2AllEst()` lists many more methods than the ones above. Most are variants of the FOCEI family that change one aspect of the algorithm; the rest are alternative estimation engines, wrappers around other software, or entries that run a simulation rather than an estimation. They are newer and less widely used than SAEM and FOCEI, so treat them as tools for specific problems rather than defaults. Each has its own control function (`impControl()`, `npagControl()` and so on), and `?nlmixr2Est` lists them all.
@@ -629,6 +633,11 @@ The FOCEI-family names are built from a base method (`foce`, `focei`, `focep`, `
 | `focep` | `"focep"`, `"ifocep"`, `"mfocep"` | FOCE+ (@sec-foce): no interaction, but the residual variance evaluated at the current ETAs. |
 
 The prefixes and suffixes combine (for example `"mfoceif"` or `"ifagq"`). On the theophylline benchmark below, `"foceif"`, `"mfocei"` and `"ifocei"` reach the same estimates and objective function as `"focei"` to within 0.05 units.
+
+### Two-stage methods: `its` and `stieltjes`
+
+- `est = "its"` is the iterative two-stage method. Each step finds every subject's most likely ETAs, then updates the population parameters and Ω from them. It is often used as a starting point for another method.
+- `est = "stieltjes"` follows NONMEM's `$ESTIMATION STIELTJES`. A FOCEi-type first stage gives tentative estimates. The second stage then estimates the parameters again with a more accurate integral, on a grid that stays fixed around each subject's first-stage estimates.
 
 ### Nonparametric methods: `npag` and `npb`
 
