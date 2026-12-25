@@ -522,7 +522,7 @@ head(preds$IWRES)
 
 ## One Model Language for rxode2 and nlmixr2 {#sec-same-language}
 
-**nlmixr2** doesn't have its own model syntax. A model function with `ini({})` and `model({})` blocks is an **rxode2** model. You can simulate from the function and fit it without changing anything:
+**nlmixr2** doesn't have its own model syntax. A model function with `ini({})` and `model({})` blocks is an **rxode2** model. You can simulate from the function below and fit it without changing anything:
 
 ```{r}
 #| eval: true
@@ -544,13 +544,45 @@ The simulation already includes the between-subject variability and the residual
 | **ODEs and equations** | Yes | Yes, written the same way |
 | **Parameter values** | Given to `rxSolve()` | Stored in `ini({})`; can be changed in `rxSolve()` |
 | **Between-subject variability** | Given to `rxSolve()` as `omega` | Stored in `ini({})` |
-| **Residual error** (`cp ~ add(add.sd)`) | Not available; written by hand | Part of the model |
+| **Observation model** (`cp ~ add(add.sd)`) | Not available; residual error is written by hand | Optional for simulation; required for fitting |
 | **Simulate with `rxSolve()`** | Yes | Yes |
-| **Fit with `nlmixr2()`** | No | Yes |
+| **Fit with `nlmixr2()`** | No | Yes, with an observation model |
+
+### What Fitting Requires
+
+To be fitted, a model function needs one thing that simulation doesn't: an **observation model**. This is the line with `~`, such as `cp ~ add(add.sd)`, that links the model's predictions to the observed data. Without it, **nlmixr2** has nothing to compare with the data, and the fit stops with an error.
+
+**rxode2** doesn't need that line. This function has no observation model, but it still simulates, including the between-subject variability:
+
+```{r}
+#| eval: true
+#| message: false
+sim_only <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv <- 3.45
+    eta.cl ~ 0.1
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv)
+    cp <- linCmt()    # a prediction, not linked to any data
+  })
+}
+
+rxSolve(sim_only, et(amt = 320) |> et(c(1, 4, 12)),
+        returnType = "data.frame")
+```
+
+To fit this model, add the observation line and a starting value for its residual error.
+
+### Which Form to Use
 
 The block is handy for a quick simulation. For most other work, use the function form, even if you only plan to simulate. You can then change the model by piping (@sec-rxode2-piping) and fit it later without rewriting it.
 
-What **nlmixr2** adds is estimation: it uses the values in `ini({})` as starting points and finds the values that best fit your data.
+What **nlmixr2** adds is estimation. It uses the values in `ini({})` as starting points and finds the values that best fit your data.
 
 ## Initial Estimates
 
