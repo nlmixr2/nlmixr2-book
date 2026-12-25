@@ -1604,6 +1604,32 @@ For the combined add+prop model, **nlmixr2** supports two variance formulations:
 
 The global default is `combined2`, which can be changed in the estimation control, e.g. `foceiControl(addProp = "combined1")` or `saemControl(addProp = "combined1")`. Appending `combined1()` or `combined2()` to the tilde expression overrides the global setting for that endpoint.
 
+### All Error Models Share One Likelihood Scale {#sec-ruv-likelihood}
+
+In **nlmixr2**, the log-likelihood is always that of the observations on their *original* scale, whichever residual error model you choose. This includes the log-normal model and the other transformations: `boxCox()`, `yeoJohnson()`, `logitNorm()` and `probitNorm()`. You can therefore compare the OFV, AIC, and BIC of additive, proportional, combined, power, and log-normal models directly, as long as the data and the estimation method are the same.
+
+This works because **nlmixr2** transforms both sides: it applies the same transformation $h$ to the observation and the prediction, and then adds the log of the Jacobian (the derivative of $h$) to return the likelihood to the original scale. When $h(Y)$ is normal with mean $h(F)$ and standard deviation $\sigma$:
+
+$$\log p(Y_{ij}) = \log \phi\!\left(h(Y_{ij});\, h(F_{ij}),\, \sigma^2\right) + \log\left|h'(Y_{ij})\right|$$
+
+where $\phi(x;\, \mu,\, \sigma^2)$ is the normal density. For the log-normal model, $h = \log$, so the last term is $-\log(Y_{ij})$.
+
+::: callout-important
+## Coming from NONMEM? Do not log-transform `DV`
+
+In NONMEM, a log-normal error model is usually fitted by log-transforming `DV` in the dataset and coding `Y = LOG(F) + EPS(1)`. That OFV is for the *log-transformed* data, so it cannot be compared with the OFV of an additive or proportional model fitted to the untransformed data.
+
+In **nlmixr2**, leave `DV` untransformed and write `cp ~ lnorm(lnorm.sd)`. The transformation and the Jacobian are handled for you, and the OFV can be compared with those of the other error models.
+
+To put an OFV from log-transformed data on the original scale, add twice the sum of the logged observations:
+
+$$\text{OFV}_\text{original} = \text{OFV}_\text{log} + 2\sum_{i,j} \log(Y_{ij})$$
+
+For example, we fitted the same one-compartment model with FOCEi to the 120 positive post-dose concentrations in `theo_sd`. Logging `DV` and using `add()` gave an OFV of −225.3, while `lnorm()` with the original `DV` gave 143.6. Adding $2\sum\log(Y_{ij})$ to the first gives 143.6 as well.
+:::
+
+### Setup for the Error Model Examples
+
 The remainder of this section uses rxSolve simulations to illustrate how each error model shapes the distribution of observations around the true profile. In these simulations, names ending in `.err` are the random errors themselves, and `lotri()` sets their *variances*. In an **nlmixr2** model, `add.sd` and `prop.sd` are *standard deviations*.
 
 ```{r}
@@ -1774,7 +1800,7 @@ sim_ln_err <- rxSolve(mod_lognormal_error, ev_ruv,
                       returnType = "data.frame")
 ```
 
-We'd use this for log-transformed data or multiplicative error structures; it guarantees positive predictions.
+We'd use this for multiplicative error structures; it guarantees positive simulated observations. When fitting, keep `DV` on its original scale, because `lnorm()` does the log transformation itself (@sec-ruv-likelihood).
 
 As we can see from the figure below, many of these are quite similar. Usually we would choose the one best-supported by the data during model-building, but we'll get into that later on when we look at **nlmixr2**.
 
