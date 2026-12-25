@@ -1585,7 +1585,7 @@ one_cmt_model <- function() {
 }
 ```
 
-The table below lists the core error model types. The full catalogue — including log, Box-Cox, and Student-*t* variants — is accessible via `?rxResidualError`.
+The table below lists the core error model types. The full catalog, including logit-normal, probit-normal, and Student-*t* variants, is accessible via `?rxResidualError`.
 
 | Model | **nlmixr2** tilde syntax | Notes |
 |------------------------|------------------------|------------------------|
@@ -1595,7 +1595,9 @@ The table below lists the core error model types. The full catalogue — includi
 | Combined (`combined1`) | `cp ~ add(add.sd) + prop(prop.sd) + combined1()` | SD = σ_add + σ_prop·F |
 | Combined (`combined2`) | `cp ~ add(add.sd) + prop(prop.sd) + combined2()` | SD = √(σ²_add + (σ_prop·F)²) |
 | Power | `cp ~ pow(pow.sd, lam)` | SD = σ·F\^λ |
-| Log-normal | `cp ~ lnorm(lnorm.sd)` | Log-scale additive |
+| Log-normal | `cp ~ lnorm(lnorm.sd)` | Log-scale additive; Box-Cox with λ = 0 |
+| Box-Cox | `cp ~ add(add.sd) + boxCox(lambda)` | Positive values only |
+| Yeo-Johnson | `cp ~ add(add.sd) + yeoJohnson(lambda)` | Box-Cox version for negative and positive values |
 
 For the combined add+prop model, **nlmixr2** supports two variance formulations:
 
@@ -1837,6 +1839,28 @@ ggplot(all_ruv_df, aes(x = cp, y = abs_res)) +
   theme_bw() +
   theme(strip.text = element_text(face = "bold"))
 ```
+
+### Box-Cox and Yeo-Johnson Transformations {#sec-ruv-boxcox}
+
+The log-normal and additive models are both special cases of the Box-Cox transformation [@box_analysis_1964], which is defined for positive values:
+
+$$h(y;\, \lambda) = \begin{cases} \dfrac{y^\lambda - 1}{\lambda} & \lambda \neq 0 \\[1ex] \log(y) & \lambda = 0 \end{cases}$$
+
+With an additive error on the transformed scale, $\lambda = 0$ is the log-normal model and $\lambda = 1$ is the ordinary additive model. Values in between give a compromise between the two.
+
+**nlmixr2** syntax: `cp ~ add(add.sd) + boxCox(lambda)`
+
+You can fix $\lambda$ or estimate it as a parameter in `ini({})`. An estimate near 0 suggests that the simpler `lnorm()` is enough, and one near 1 suggests `add()`.
+
+The Yeo-Johnson transformation [@yeo_new_2000] is a version of Box-Cox that supports both negative and positive values, as well as zero. This makes it useful for endpoints such as a change from baseline:
+
+$$h(y;\, \lambda) = \begin{cases} \dfrac{(y + 1)^\lambda - 1}{\lambda} & y \geq 0,\ \lambda \neq 0 \\[1ex] \log(y + 1) & y \geq 0,\ \lambda = 0 \\[1ex] -\dfrac{(1 - y)^{2 - \lambda} - 1}{2 - \lambda} & y < 0,\ \lambda \neq 2 \\[1ex] -\log(1 - y) & y < 0,\ \lambda = 2 \end{cases}$$
+
+**nlmixr2** syntax: `effect ~ add(add.sd) + yeoJohnson(lambda)`
+
+For values of zero or more, this is the Box-Cox transformation of $y + 1$. As with Box-Cox, $\lambda = 1$ is the ordinary additive model. However, $\lambda = 0$ gives $\log(y + 1)$ for positive values, so it is *not* the log-normal model.
+
+Both transformations keep the likelihood on the original scale (@sec-ruv-likelihood), so you can compare them with the other error models.
 
 ## Practical Considerations
 
