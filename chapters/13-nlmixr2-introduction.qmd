@@ -586,7 +586,45 @@ What **nlmixr2** adds is estimation. It uses the values in `ini({})` as starting
 
 ## Initial Estimates
 
-Good initial estimates help convergence. They can come from three sources.
+Good initial estimates help convergence. If you have data, start with one of the two automatic tools. You can also take values from the literature, calculate them yourself, or reuse an earlier fit.
+
+### Automatic Estimates from the Data
+
+**nlmixr2autoinit** is the most complete option. It needs only the dataset, so you can use it before you have chosen a model. It combines several methods, including NCA and a search over many parameter values. It suggests values for one-, two- and three-compartment models, for Michaelis–Menten elimination, and for the residual error:
+
+```{r}
+#| eval: false
+library(nlmixr2autoinit)
+
+inits <- getPPKinits(theo_sd)
+inits$Recommended_initial_estimates
+```
+
+**babelmixr2** updates a model that you have already written. It runs an NCA with **PKNCA**, then puts the results into the `ini()` block as starting values and bounds. The model must use common parameter names, such as `ka`, `cl` and `v`:
+
+```{r}
+#| eval: false
+library(babelmixr2)
+
+prepared <- nlmixr2(theo_model, theo_sd, est = "pknca",
+                    control = pkncaControl(concu = "mg/L", doseu = "mg",
+                                           timeu = "hr", volumeu = "L"))
+
+# Fit the updated model
+fit := nlmixr2(prepared$ui, theo_sd, est = "focei")
+```
+
+On the theophylline data, both give usable starting values, and **nlmixr2autoinit** is closer to the final estimates:
+
+| | ka (1/h) | CL/F (L/h) | V/F (L) |
+|----------------------------|---------:|---------:|---------:|
+| **nlmixr2autoinit** | 1.58 | 3.04 | 33.0 |
+| **babelmixr2**, `est = "pknca"` | 2.44 | 4.49 | 37.7 |
+| Final estimates from the fit | 1.58 | 2.75 | 31.6 |
+
+**nlmixr2autoinit** took about 30 seconds, and `est = "pknca"` took one or two. The between-subject variances from **nlmixr2autoinit** are fixed defaults of 0.1, not estimates from the data. @sec-initial-estimates covers both tools in detail.
+
+### Values from the Literature
 
 Literature values for pharmacokinetically similar drugs give a reasonable starting point:
 
@@ -606,7 +644,9 @@ ini({
 })
 ```
 
-Non-compartmental analysis (NCA) results from the same dataset directly inform the structural parameter estimates.
+### NCA by Hand
+
+You can also run a non-compartmental analysis (NCA) yourself. This takes more code, but you control every step:
 
 ```{r}
 #| eval: false
@@ -633,6 +673,8 @@ ini({
 ```
 
 For theophylline the NCA values land almost exactly on the final population estimates, which is typical when sampling is rich.
+
+### Values from an Earlier Fit
 
 Previous fits to the same or similar data allow warm-starting a new model. A fitted model can be piped straight into `model()` or `ini()` (@sec-rxode2-piping): the result starts from the previous final estimates, and `ini()` can override individual values.
 
