@@ -1606,9 +1606,9 @@ For the combined add+prop model, **nlmixr2** supports two variance formulations:
 
 The global default is `combined2`, which can be changed in the estimation control, e.g. `foceiControl(addProp = "combined1")` or `saemControl(addProp = "combined1")`. Appending `combined1()` or `combined2()` to the tilde expression overrides the global setting for that endpoint.
 
-### All Error Models Share One Likelihood Scale {#sec-ruv-likelihood}
+### Error Models Share One Likelihood Scale {#sec-ruv-likelihood}
 
-In **nlmixr2**, the log-likelihood is always that of the observations on their *original* scale, whichever residual error model you choose. This includes the log-normal model and the other transformations: `boxCox()`, `yeoJohnson()`, `logitNorm()` and `probitNorm()`. You can therefore compare the OFV, AIC, and BIC of additive, proportional, combined, power, and log-normal models directly, as long as the data and the estimation method are the same.
+In **nlmixr2**, the mixed-effects methods (the FOCEI family, Laplace, AGQ, and SAEM) report the log-likelihood of the observations on their *original* scale, whichever residual error model you choose. This includes the log-normal model and the other transformations: `boxCox()`, `yeoJohnson()`, `logitNorm()` and `probitNorm()`. The additive, proportional, combined, power, and log-normal models are therefore all on the same scale. For the same data and estimation method, you can compare them with AIC or BIC, or with a likelihood ratio test when the models are nested.
 
 This works because **nlmixr2** transforms both sides: it applies the same transformation $h$ to the observation and the prediction, and then adds the log of the Jacobian (the derivative of $h$) to return the likelihood to the original scale. When $h(Y)$ is normal with mean $h(F)$ and standard deviation $\sigma$:
 
@@ -1616,14 +1616,22 @@ $$\log p(Y_{ij}) = \log \phi\!\left(h(Y_{ij});\, h(F_{ij}),\, \sigma^2\right) + 
 
 where $\phi(x;\, \mu,\, \sigma^2)$ is the normal density. For the log-normal model, $h = \log$, so the last term is $-\log(Y_{ij})$.
 
+::: callout-warning
+## When the scales are not comparable
+
+- **Direct optimizers:** in the version used for this book, `"nlminb"`, `"bobyqa"`, `"nlm"`, and the other methods in @sec-direct-optimizers leave out the Jacobian. Their OFV for `lnorm()` is the one for log-transformed data, and an estimated `boxCox()` or `yeoJohnson()` $\lambda$ can be badly wrong. Use `est = "focei"` for these models; it also works without random effects.
+- **Censored data:** a censored observation contributes a probability, which needs no Jacobian, but **nlmixr2** currently adds one. With `CENS` in the data, don't compare a transformed error model with an untransformed one.
+- **Zeros:** `lnorm()` needs positive `DV` values, but **nlmixr2** may fit zeros without a warning and give badly distorted estimates. Remove or censor them, and use the same records for every model you compare.
+:::
+
 ::: callout-important
 ## Coming from NONMEM? Do not log-transform `DV`
 
 In NONMEM, a log-normal error model is usually fitted by log-transforming `DV` in the dataset and coding `Y = LOG(F) + EPS(1)`. That OFV is for the *log-transformed* data, so it cannot be compared with the OFV of an additive or proportional model fitted to the untransformed data.
 
-In **nlmixr2**, leave `DV` untransformed and write `cp ~ lnorm(lnorm.sd)`. The transformation and the Jacobian are handled for you, and the OFV can be compared with those of the other error models.
+In **nlmixr2**, leave `DV` untransformed and write `cp ~ lnorm(lnorm.sd)`. The mixed-effects methods handle the transformation and the Jacobian for you, so the OFV is on the same scale as those of the other error models.
 
-To put an OFV from log-transformed data on the original scale, add twice the sum of the logged observations:
+To put an OFV from log-transformed, uncensored data on the original scale, add twice the sum of the logged observations:
 
 $$\text{OFV}_\text{original} = \text{OFV}_\text{log} + 2\sum_{i,j} \log(Y_{ij})$$
 
@@ -1860,7 +1868,7 @@ $$h(y;\, \lambda) = \begin{cases} \dfrac{(y + 1)^\lambda - 1}{\lambda} & y \geq 
 
 For values of zero or more, this is the Box-Cox transformation of $y + 1$. As with Box-Cox, $\lambda = 1$ is the ordinary additive model. However, $\lambda = 0$ gives $\log(y + 1)$ for positive values, so it is *not* the log-normal model.
 
-Both transformations keep the likelihood on the original scale (@sec-ruv-likelihood), so you can compare them with the other error models.
+With the mixed-effects methods, both transformations keep the likelihood on the original scale, so you can compare them with the other error models. Don't estimate $\lambda$ with the direct optimizers (@sec-ruv-likelihood).
 
 ## Practical Considerations
 
@@ -2141,6 +2149,53 @@ ggplot(sim_pop_df, aes(x = time, y = cp)) +
   theme_bw() +
   theme(panel.grid.minor = element_blank())
 ```
+
+#### A Shortcut: `confint()` and `plot()`
+
+You don't need to remember the `stat_summary()` code above. `confint()` calculates the percentiles from a solved **rxode2** object, and `plot()` draws them. The only change to the simulation is to leave out `returnType = "data.frame"`, because `confint()` needs the solved object:
+
+```{r}
+#| eval: true
+#| message: false
+set.seed(42)
+sim_pop <- rxSolve(mod_full, ev_pop,
+                   omega = omega_pop, sigma = sigma_pop,
+                   nSub = 100)
+
+# level = 0.90 gives the 5th, 50th and 95th percentiles
+ci_pop <- confint(sim_pop, "cp", level = 0.90, ci = FALSE)
+head(ci_pop)
+```
+
+```{r}
+#| label: fig-pop-confint
+#| fig-cap: "The same 100-subject simulation summarized with confint() and drawn with plot(). The line is the median and the ribbon is the 5th–95th percentile prediction interval."
+#| eval: true
+#| message: false
+#| warning: false
+plot(ci_pop, log = "y", xlab = "Time (h)", ylab = "Concentration (mg/L)")
+```
+
+These are the same median and 5th--95th percentiles as in @fig-pop-profiles. Use `"cpobs"` instead of `"cp"` to include the residual error. The result of `plot()` is a **ggplot2** object, so you can add to it with `+`, and the result of `confint()` is a data frame you can use in your own plots or tables.
+
+With `ci = FALSE`, `confint()` returns only the percentiles. If you simulate several studies with `nStud`, leave it out to also get a confidence band around each percentile:
+
+```{r}
+#| label: fig-pop-confint-band
+#| fig-cap: "Percentiles from 100 simulated studies of 100 subjects each. The lines are the 5th, 50th and 95th percentiles, and the band around each one is its 90% interval across the studies."
+#| eval: true
+#| message: false
+#| warning: false
+set.seed(42)
+sim_studies <- rxSolve(mod_full, ev_pop,
+                       omega = omega_pop, sigma = sigma_pop,
+                       nSub = 100, nStud = 100)
+
+ci_studies <- confint(sim_studies, "cp", level = 0.90)
+plot(ci_studies, log = "y", xlab = "Time (h)", ylab = "Concentration (mg/L)")
+```
+
+Here the bands show only how much the percentiles vary between studies of 100 subjects. To include parameter uncertainty as well, simulate with `thetaMat`. With a single study, `confint()` needs at least 2,500 subjects to calculate the bands; with fewer, it says so and returns only the percentiles.
 
 ### Individual Profiles
 
