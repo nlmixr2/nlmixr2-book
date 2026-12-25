@@ -365,6 +365,46 @@ fit_agq3 <- nlmixr(fit_saem, est = "agq",
                    control = agqControl(nAGQ = 3, print = 0))
 ```
 
+### AGQ or Stieltjes Quadrature? {#sec-agq-stieltjes}
+
+Both methods add up the likelihood at a set of points around each subject's most likely ETAs. They differ in where they put the points:
+
+- **AGQ** uses a full grid, with `nAGQ` points for every random effect. The number of points is `nAGQ`^n^ for n random effects, so it grows very quickly.
+- **Stieltjes** puts the points on a few shells around the center, in a limited set of directions. With the default grid it uses 20 × n × (n − 1) points for two or more random effects, which grows much more slowly.
+
+The table shows how far each method's −2LL was from an accurate reference value. The data are simulated yes/no responses from 40 subjects, with the parameters held at the values used in the simulation. The number of points per subject is in parentheses:
+
+| Random effects | Laplace | AGQ, `nAGQ = 2` | AGQ, `nAGQ = 3` | Stieltjes (default grid) |
+|----------:|-----------:|--------------:|--------------:|--------------:|
+| 1 | 1.5 (1) | 1.3 (2) | 0.3 (3) | 0.4 (10) |
+| 2 | 3.0 (1) | 1.7 (4) | 0.3 (9) | 0.4 (40) |
+| 4 | 7.0 (1) | 3.2 (16) | 0.5 (81) | 1.2 (240) |
+| 6 | 10.1 (1) | 3.5 (64) | 0.4 (729) | 1.6 (600) |
+| 8 | 13.5 (1) | 4.4 (256) | 0.6 (6,561) | 2.1 (1,120) |
+| 10 | 17.3 (1) | 4.5 (1,024) | 0.5 (59,049) | 1.9 (1,800) |
+
+: Error in −2LL (number of points per subject) {#tbl-agq-stieltjes}
+
+- **Up to about five random effects, use AGQ.** `nAGQ = 3` is more accurate than Stieltjes and needs fewer points.
+- **From about six random effects, Stieltjes can be a useful compromise.** It needs fewer points than `nAGQ = 3`, and in this example its error was less than half that of `nAGQ = 2`. With 10 random effects, one evaluation of the objective function took about 2 seconds with Stieltjes and 17 seconds with `nAGQ = 3`.
+- **When accuracy matters most, use AGQ** and increase `nAGQ` until the objective function stops changing. A finer Stieltjes grid helped much less: with four random effects, 576 points instead of 240 only reduced the error from 1.2 to 0.9.
+
+These results depend on the data. With count data and eight random effects, Stieltjes was no better than `nAGQ = 2`, and Laplace was closer than both.
+
+There are two ways to use the Stieltjes points:
+
+``` r
+# The grid follows each subject's ETAs during the fit, as in AGQ
+fit_st <- nlmixr(fit_saem, est = "agq",
+                 control = agqControl(agqRule = "stieltjes", print = 0))
+
+# Two stages with a fixed grid, like NONMEM's STIELTJES
+fit_st2 <- nlmixr(fit_saem, est = "stieltjes",
+                  control = stieltjesControl(print = 0))
+```
+
+Prefer the first one, unless you want to follow NONMEM's method. On the theophylline data, the fixed grid of `est = "stieltjes"` moved the log Ka estimate to 0.25, against 0.46 with AGQ. Letting the grid follow the ETAs gave 0.46 again.
+
 Because Laplace and AGQ are FOCEI-family methods, the `mceta` ETA-initialisation strategies described in @sec-mceta are also available and can be particularly useful for AGQ fits where accurate individual likelihoods matter most.
 
 ### When to use each
@@ -637,7 +677,7 @@ The prefixes and suffixes combine (for example `"mfoceif"` or `"ifagq"`). On the
 ### Two-stage methods: `its` and `stieltjes`
 
 - `est = "its"` is the iterative two-stage method. Each step finds every subject's most likely ETAs, then updates the population parameters and Ω from them. It is often used as a starting point for another method.
-- `est = "stieltjes"` follows NONMEM's `$ESTIMATION STIELTJES`. A FOCEi-type first stage gives tentative estimates. The second stage then estimates the parameters again with a more accurate integral, on a grid that stays fixed around each subject's first-stage estimates.
+- `est = "stieltjes"` follows NONMEM's `$ESTIMATION STIELTJES`. A FOCEi-type first stage gives tentative estimates. The second stage then estimates the parameters again by quadrature, on a grid that stays fixed around each subject's first-stage estimates. @sec-agq-stieltjes compares it with AGQ.
 
 ### Nonparametric methods: `npag` and `npb`
 
