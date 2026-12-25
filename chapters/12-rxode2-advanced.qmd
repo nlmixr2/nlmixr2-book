@@ -1268,53 +1268,61 @@ As models grow in complexity, software engineering discipline — modular design
 
 ### 1. Code Organization
 
-Wrapping models in constructor functions keeps them self-contained and makes it easy to build hierarchies of related models:
+A model function is already a self-contained unit: it holds the equations, the parameter values, and the random effects together. There is no need to wrap `rxode2({})` in another function. Write each base model once as a model function:
 
 ```{r}
 #| eval: false
-# Good: Modular design with constructor functions
-create_pk_model <- function() {
-  rxode2({
-    CL = tCL * exp(eta.CL)
-    V  = tV  * exp(eta.V)
-    ke = CL / V
-    d/dt(central) = -ke * central
-    cp = central / V
+pk_1cmt <- function() {
+  ini({
+    tcl <- log(10); label("Clearance (L/h)")
+    tv  <- log(80); label("Central volume (L)")
+    eta.cl ~ 0.04
+    eta.v  ~ 0.0225
   })
-}
-
-create_pkpd_model <- function() {
-  rxode2({
-    CL = tCL * exp(eta.CL)
-    V  = tV  * exp(eta.V)
-    ke = CL / V
-    d/dt(central) = -ke * central
-    cp = central / V
-
-    Emax   = 100
-    EC50   = 10
-    effect = Emax * cp / (EC50 + cp)
+  model({
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
   })
 }
 ```
 
-### Shipping Models in a Package
-
-Once a set of models is used across projects, put them in an R package. `rxPkg()` creates a package containing compiled **rxode2** models: each model becomes a package data object available under its own name once the package is loaded, and the package is set up to recompile the models against the user's installed **rxode2** version. It uses the **usethis** package, which must be installed.
+Then build related models from it by piping (@sec-rxode2-piping), instead of copying the equations. A later correction to `pk_1cmt` then carries over to every model built from it:
 
 ```{r}
 #| eval: false
-pk_1cmt <- rxode2({
+pkpd_1cmt <- pk_1cmt |>
+  model({
+    effect <- emax * cp / (ec50 + cp)
+  }, append = TRUE) |>
+  ini(emax = 100, ec50 = 10)
+
+ev  <- et(amt = 1000) |> et(0:24)
+sim <- rxSolve(pkpd_1cmt, ev, nSub = 100)
+```
+
+The same functions can be fitted with **nlmixr2** once you add a residual error line, such as `cp ~ prop(prop.sd)`.
+
+### Shipping Models in a Package
+
+Once a set of models is used across projects, put them in an R package. Model functions need nothing special: they are ordinary R functions, so save them in the package's `R/` folder and export them.
+
+If you want the models compiled in advance, `rxPkg()` creates a package containing compiled **rxode2** models: each model becomes a package data object available under its own name once the package is loaded, and the package is set up to recompile the models against the user's installed **rxode2** version. It uses the **usethis** package, which must be installed.
+
+```{r}
+#| eval: false
+pk_compiled <- rxode2({
   ke = CL / V
   d/dt(central) = -ke * central
   cp = central / V
 })
 
 # Create (and by default install) a package called myPkModels
-rxPkg(pk_1cmt, package = "myPkModels")
+rxPkg(pk_compiled, package = "myPkModels")
 ```
 
-Packaged models are classic `rxode2({})` models. The package also gets skeleton documentation for each model and the `DESCRIPTION` entries it needs; edit these as for any package. To add another model to an existing package, compile it in the package directory and call `rxUse(model)`.
+Models packaged this way are classic `rxode2({})` models. The package also gets skeleton documentation for each model and the `DESCRIPTION` entries it needs; edit these as for any package. To add another model to an existing package, compile it in the package directory and call `rxUse(model)`.
 
 ### 2. Testing
 
@@ -1332,7 +1340,8 @@ test_model <- function(mod) {
 
     test_params = function() {
       ev     <- et(amt = 100) |> et(0:24)
-      params <- data.frame(CL = c(5, 10, 20), V = c(40, 80, 160))
+      params <- data.frame(tcl = log(c(5, 10, 20)), tv = log(c(40, 80, 160)),
+                           eta.cl = 0, eta.v = 0)
       sim    <- rxSolve(mod, ev, params = params)   # all sets in one call
       stopifnot(all(is.finite(sim$cp)))
     }
@@ -1346,51 +1355,52 @@ test_model <- function(mod) {
     }, error = function(e) cat("FAILED:", e$message, "\n"))
   }
 }
+
+test_model(pk_1cmt)
+test_model(pkpd_1cmt)   # the same tests work for models built from it
 ```
 
 ### 3. Documentation
 
-Documenting model functions with roxygen-style comments makes them usable as package components and helps collaborators understand parameter meanings:
+A model function documents much of itself: `label()` gives the meaning and units of each parameter, and stays with the model when it is printed or fitted. If the model goes in a package, add roxygen comments for the help page:
 
 ```{r}
 #| eval: false
-#' Two-Compartment PK Model
+#' Two-compartment PK model
 #'
-#' @description Two-compartment model with first-order elimination.
+#' Two-compartment model with first-order elimination and between-subject
+#' variability on clearance and central volume. Doses go to `central`.
 #'
-#' @details Model parameters (supplied to `rxSolve()`):
-#' \describe{
-#'   \item{CL}{Clearance (L/h)}
-#'   \item{V1}{Central volume (L)}
-#'   \item{Q}{Intercompartmental clearance (L/h)}
-#'   \item{V2}{Peripheral volume (L)}
-#' }
-#'
-#' @return An rxode2 model object
-#'
+#' @return An rxode2/nlmixr2 model function, for `rxSolve()` or `nlmixr2()`
 #' @examples
-#' mod <- create_2cmt_model()
-#' sim <- rxSolve(mod, et(amt = 1000) |> et(0:48),
-#'               params = c(CL = 10, V1 = 40, Q = 5, V2 = 60))
-create_2cmt_model <- function() {
-  rxode2({
-    k10 = CL / V1
-    k12 = Q  / V1
-    k21 = Q  / V2
-
-    d/dt(central)    = -k10 * central - k12 * central + k21 * peripheral
-    d/dt(peripheral) =  k12 * central - k21 * peripheral
-
-    cp = central / V1
+#' rxSolve(pk_2cmt, et(amt = 1000) |> et(0:48))
+#' @export
+pk_2cmt <- function() {
+  ini({
+    tcl <- log(10); label("Clearance (L/h)")
+    tv1 <- log(40); label("Central volume (L)")
+    tq  <- log(5);  label("Intercompartmental clearance (L/h)")
+    tv2 <- log(60); label("Peripheral volume (L)")
+    eta.cl ~ 0.04
+    eta.v1 ~ 0.0225
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v1 <- exp(tv1 + eta.v1)
+    q  <- exp(tq)
+    v2 <- exp(tv2)
+    d/dt(central)    <- -(cl + q) / v1 * central + q / v2 * peripheral
+    d/dt(peripheral) <-  q / v1 * central - q / v2 * peripheral
+    cp <- central / v1
   })
 }
 ```
 
 ## Summary
 
-This chapter covered three groups of advanced **rxode2** capabilities. **Extending the model language**: user-defined functions (R-based, `rxFun()` R-to-C, and direct C) encapsulate reusable logic and unlock multi-threaded execution; `delay()` turns a model into a delay differential equation; random number generators, sticky variables, and `simeta()` simulate stochastic events inside the model; and `ini()`, `model()`, `rxRename()`, `rxAppendModel()`, `zeroRe()`, `rxFixPop()` and `modelExtract()` edit models without rewriting them. **Advanced simulation control**: `bolus()`, `infuse()` and related functions make dosing decisions during the solve; `splitBolus()` divides a dose between absorption pathways; threshold-triggered sampling densifies observations; inline output variables, `keep`, dense output, and `returnType` control what is computed and returned; `rxStack()`, `geom_amt()`, `geom_cens()` and `rxShiny()` help with plotting and interactive exploration; and **microbenchmark**, `rxMemoryEstimate()`, and **profmem** identify bottlenecks before they become problems. **Ecosystem integration**: the **tidyverse**, **data.table**, targets, and future connect **rxode2** to the broader R workflow ecosystem, and `rxPkg()` ships compiled models in an R package.
+This chapter covered three groups of advanced **rxode2** capabilities. **Extending the model language**: user-defined functions (R-based, `rxFun()` R-to-C, and direct C) encapsulate reusable logic and unlock multi-threaded execution; `delay()` turns a model into a delay differential equation; random number generators, sticky variables, and `simeta()` simulate stochastic events inside the model; and `ini()`, `model()`, `rxRename()`, `rxAppendModel()`, `zeroRe()`, `rxFixPop()` and `modelExtract()` edit models without rewriting them. **Advanced simulation control**: `bolus()`, `infuse()` and related functions make dosing decisions during the solve; `splitBolus()` divides a dose between absorption pathways; threshold-triggered sampling densifies observations; inline output variables, `keep`, dense output, and `returnType` control what is computed and returned; `rxStack()`, `geom_amt()`, `geom_cens()` and `rxShiny()` help with plotting and interactive exploration; and **microbenchmark**, `rxMemoryEstimate()`, and **profmem** identify bottlenecks before they become problems. **Ecosystem integration**: the **tidyverse**, **data.table**, **targets**, **future**, and **mirai** connect **rxode2** to the broader R workflow ecosystem, and model functions can be shared in an R package.
 
-The engineering practices in the final section — modular constructor functions, automated test suites, and roxygen documentation — apply equally when models move from simulation into **nlmixr2** estimation, which is the subject of Part III.
+The engineering practices in the final section — model functions extended by piping, automated test suites, and labels and roxygen documentation — apply equally when models move from simulation into **nlmixr2** estimation, which is the subject of Part III.
 
 ## Next Steps
 
