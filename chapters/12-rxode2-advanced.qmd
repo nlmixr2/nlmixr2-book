@@ -1007,7 +1007,7 @@ big <- rxSolve(mod_complex, ev_big, omega = omega,
 
 Only the results are kept out of memory. **rxode2** currently expands the whole event table in memory, and does so again for every chunk ([rxode2 issue #1982](https://github.com/nlmixr2/rxode2/issues/1982)). Chunking therefore helps when the results are much larger than the event table, such as a model with many output variables. For a small model like this one, it can use *more* memory than a normal solve and take longer.
 
-In a test with 6,000 subjects, a normal solve of this model needed about 90 MB and the chunked solve about 700 MB. With 60 more output variables, the normal solve needed about 550 MB. The chunked solve needed about 450 MB when the events were a plain data frame with only the needed columns, but about 800 MB with the `et()` table.
+In a test with 6,000 subjects, a normal solve of this model needed about 90 MB and the chunked solve about 700 MB. With 60 more output variables, the normal solve needed about 550 MB. The chunked solve needed about 350 to 450 MB when the events were a plain data frame with only the needed columns, but about 800 MB with the `et()` table.
 :::
 
 With the **arrow** package installed, the chunks are Parquet files. You can then summarize them with **dplyr** through **arrow** or **DuckDB** (the **duckdb** and **dbplyr** packages). The work is done on the files, and `collect()` reads only the result into R:
@@ -1161,7 +1161,7 @@ The **future** package parallelizes at a different level from **rxode2**'s built
 ::: callout-important
 ## Try threads first
 
-For simulations, **rxode2**'s own threads are usually faster than **future** or **mirai**. Threads share memory, but workers are separate R processes: they take time to start, and each one has to copy its output back to the main session. That copying often takes longer than the solving.
+For simulations, **rxode2**'s own threads are usually faster than **future** or **mirai**. Threads share memory, but workers are separate R processes: they take time to start, and each one has to copy its output back to the main session. That copying can take as long as the solving.
 
 In a test with six doses, one `rxSolve()` call with all the subjects took 0.21 seconds for 1,000 subjects per dose and 1.9 seconds for 10,000. Four **mirai** workers that returned the full output took 0.29 and 2.2 seconds, plus about 5 seconds to start.
 
@@ -1171,7 +1171,7 @@ Workers are worth trying when each job is long and returns only a small summary,
 ::: callout-warning
 ## Workers and threads compete for the same cores
 
-Each **future** or **mirai** worker is a new R session that starts its own **rxode2** threads, by default half of the logical CPUs. On a 22-CPU computer, four workers with 11 threads each ask for 44 threads, so they compete with each other. Set `cores` in `rxSolve()` so that the number of workers times `cores` is no more than the number of physical cores, which `parallelly::availableCores(logical = FALSE)` reports.
+Each **future** or **mirai** worker is a new R session that starts its own **rxode2** threads, by default half of the logical CPUs. On a 22-CPU computer, four workers with 11 threads each ask for 44 threads, so they compete with each other. Set `cores` in `rxSolve()` so that the number of workers times `cores` is no more than the number of physical cores. Check that number in your processor's specification, because R can report the logical CPUs instead (`parallelly::availableCores(logical = FALSE)` gives 22 on this computer, which has 16 physical cores).
 :::
 
 #### future
@@ -1226,9 +1226,12 @@ rxSetSeed(42)
 big <- rxSolve(mod_w, ev_id, omega = omega_w,
                params = c(tCL = 10, tV = 80),
                file = "results/pop",   # start of the chunk file names
+               chunkSize = 5000,       # 4 chunks, one for each worker
                parallel = 4,           # mirai workers
                cores = 2)              # threads in each worker
 ```
+
+Set `chunkSize` when you use `parallel`. By default a chunk holds as many subjects as fit in the free RAM, which may be all of them, and then only one worker has anything to do. Don't expect a small model like this one to solve faster this way: in a quick test, four workers took about as long as solving the chunks one after another.
 
 @sec-solve-on-disk shows how to work with the result.
 
@@ -1292,7 +1295,7 @@ pk_1cmt <- function() {
 }
 ```
 
-Then build related models from it with pipes (@sec-rxode2-piping), instead of copying the equations. A later correction to `pk_1cmt` then carries over to every model built from it:
+Then build related models from it with pipes (@sec-rxode2-piping), instead of copying the equations. If you correct `pk_1cmt` and rerun the script, every model built from it is corrected too:
 
 ```{r}
 #| eval: false
