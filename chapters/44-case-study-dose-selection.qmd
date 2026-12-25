@@ -448,7 +448,7 @@ The acceptable doses are `r paste(acceptable_doses, collapse = ", ")` mg, and `r
 
 The probabilities above use the final estimates as if they were exact. With 100 subjects they are not, and a dose that just passes a criterion may fail it if clearance is a little lower than estimated. Simulating many trials, each with parameters drawn from their estimated uncertainty, shows how robust the decision is.
 
-`rxSolve()` does this with `nStud`, the number of simulated studies, and `thetaMat`, the covariance matrix of the fixed effects. `fit_hv$cov` also contains the variances of the omega estimates (`om.*` rows); `thetaMat` takes only the fixed effects. In the output, `sim.id` numbers the simulated studies and `id` the patients within each study. For each study, **rxode2** also draws a new `omega` from an inverse Wishart distribution with degrees of freedom set by the number of subjects in the fit, so the between-subject variability is uncertain too.
+`rxSolve()` does this with `nStud`, the number of simulated studies. Because `fit_hv` has a covariance step, `rxSolve()` takes the covariance matrix of the fixed effects from the fit, so there is no need to supply `thetaMat` (@sec-param-uncertainty). In the output, `sim.id` numbers the simulated studies and `id` the patients within each study. For each study, **rxode2** also draws a new `omega` from an inverse Wishart distribution with degrees of freedom set by the number of subjects in the fit, so the between-subject variability is uncertain too.
 
 ```{r}
 #| results: hide
@@ -457,15 +457,12 @@ The probabilities above use the final estimates as if they were exact. With 100 
 set.seed(20260710)
 rxSetSeed(20260710)
 
-theta_cov <- fit_hv$cov[!grepl("^om\\.", rownames(fit_hv$cov)),
-                        !grepl("^om\\.", colnames(fit_hv$cov))]
-
 n_trials <- 100
 trial_patients <- virtual_patients[1:200, ]
 
 pta_trials <- bind_rows(lapply(c(40, 80, 160), function(dose) {
   rxSolve(fit_hv, steady_state_events(dose, trial_patients),
-          nStud = n_trials, thetaMat = theta_cov,
+          nStud = n_trials,
           returnType = "data.frame") |>
     group_by(study = sim.id, id) |>
     summarise(

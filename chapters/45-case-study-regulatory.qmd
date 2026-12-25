@@ -562,7 +562,7 @@ scenarios <- bind_rows(
   mutate(id = row_number(), DOSE = 5, STUDY_P3 = 1)
 ```
 
-Steady state at 5 mg twice daily is simulated directly with `ss = 1`, sampling every quarter hour over one dosing interval. `rxSolve()` on the fit with `nStud` and `thetaMat` draws a set of fixed effects for each simulated study (@sec-simulating-from-fits). `omega = NA` and `sigma = NA` remove the between-subject variability and the residual error, so every study simulates the same typical patients with different parameter values:
+Steady state at 5 mg twice daily is simulated directly with `ss = 1`, sampling every quarter hour over one dosing interval. `rxSolve()` on the fit with `nStud` draws a set of fixed effects for each simulated study, using the covariance matrix from the fit (@sec-param-uncertainty). `omega = NA` and `sigma = NA` remove the between-subject variability and the residual error, so every study simulates the same typical patients with different parameter values:
 
 ```{r}
 #| label: reg-forest-sim
@@ -570,16 +570,13 @@ Steady state at 5 mg twice daily is simulated directly with `ss = 1`, sampling e
 set.seed(20260814)
 rxSetSeed(20260814)
 
-theta_names <- intersect(names(fit_final$theta), rownames(fit_final$cov))
-theta_cov <- fit_final$cov[theta_names, theta_names]
-
 ss_events <- et(amt = 5, ii = 12, ss = 1) |>
   et(seq(0, 12, by = 0.25)) |>
   et(id = scenarios$id) |>
   as.data.frame() |>
   left_join(scenarios, by = "id")
 
-forest_sim <- rxSolve(fit_final, ss_events, nStud = 500, thetaMat = theta_cov,
+forest_sim <- rxSolve(fit_final, ss_events, nStud = 500,
                       omega = NA, sigma = NA, returnType = "data.frame")
 ```
 
