@@ -8,7 +8,7 @@ Chapters 5–11 introduced **rxode2**'s model language and core simulation workf
 
 Debugging, model diagnostics, parallelization basics, and memory management are covered alongside the solver itself in @sec-debugging and @sec-rxode2-performance.
 
-## Custom Functions in Models
+## Custom Functions in Models {#sec-custom-functions}
 
 **rxode2** supports user-defined functions (UDFs) inside models, enabling you to encapsulate complex logic, create reusable components, and keep models readable. There are three approaches to using UDFs in **rxode2**, which differ in speed, threading, and how they get derivatives.
 
@@ -20,7 +20,7 @@ Debugging, model diagnostics, parallelization basics, and memory management are 
 
 : UDF approaches in **rxode2**
 
-All approaches require the function to be defined outside the `rxode2({...})` call, they can't be used inline.
+With `rxode2({...})`, the function has to be defined outside the call. In a model function, you can also define an R function inside the model function itself, so the model carries it along and **rxode2** converts it to C for you (@sec-functions-in-model).
 
 ### R-Based User Functions
 
@@ -1271,7 +1271,7 @@ mirai::daemons(0)   # stop the workers
 
 As models grow in complexity, software engineering discipline — modular design, automated testing, and clear documentation — becomes as important as pharmacometric expertise. The patterns below apply equally to models used for simulation and to models shared with **nlmixr2** for estimation.
 
-### 1. Code Organization
+### Code Organization {#sec-code-organization}
 
 A model function is already a self-contained unit: it holds the equations, the parameter values, and the random effects together. There is no need to wrap `rxode2({})` in another function. It is also the better design, because a model function can be piped directly. You can change an equation, a parameter value, or a random effect in one step, and the original model stays as it was. A function that only returns an `rxode2({})` model has to be called first, and its parameter values and random effects are kept somewhere else.
 
@@ -1311,6 +1311,44 @@ sim <- rxSolve(pkpd_1cmt, ev, nSub = 100)
 
 The same functions can be fitted with **nlmixr2** once you add a residual error line, such as `cp ~ prop(prop.sd)`.
 
+#### Keeping Custom Functions Inside the Model {#sec-functions-in-model}
+
+If a model needs a custom function, define it in the model function, next to `ini({})` and `model({})`. Everything the model needs is then in one place. This needs **rxode2** 5.1.8 or later:
+
+```{r}
+#| eval: false
+pkpd_emax <- function() {
+  # Used only by this model
+  emax_effect <- function(conc, emax, ec50) {
+    emax * conc / (ec50 + conc)
+  }
+  ini({
+    tcl  <- log(10);  label("Clearance (L/h)")
+    tv   <- log(80);  label("Central volume (L)")
+    emax <- 100;      label("Maximum effect")
+    ec50 <- 10;       label("Concentration at half the maximum effect (mg/L)")
+    eta.cl ~ 0.04
+    add.sd <- 1
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv)
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
+    effect <- emax_effect(cp, emax, ec50)
+    effect ~ add(add.sd)
+  })
+}
+
+sim <- rxSolve(pkpd_emax, ev, nSub = 100)
+```
+
+- **No `rxFun()` call is needed.** **rxode2** converts the function to C, with its derivatives, when it builds the model. If it can't convert the function, or the function uses a variable that it doesn't define, the model calls it from R instead, which is slower.
+- **The function belongs to this model only.** Other models don't see it, and a function with the same name in your workspace doesn't replace it.
+- **It stays with the model.** It is still there after you pipe the model, print its code with `$fun`, or save the built model and load it in a new R session.
+
+To share one function between several models, register it with `rxFun()` or put it in a package instead (@sec-custom-functions).
+
 ### Shipping Models in a Package
 
 Once a set of models is used across projects, put them in an R package. Model functions need nothing special: they are ordinary R functions, so save them in the package's `R/` folder and export them.
@@ -1331,7 +1369,7 @@ rxPkg(pk_compiled, package = "myPkModels")
 
 Models packaged this way are classic `rxode2({})` models. The package also gets skeleton documentation for each model and the `DESCRIPTION` entries it needs; edit these as for any package. To add another model to an existing package, compile it in the package directory and call `rxUse(model)`.
 
-### 2. Testing
+### Testing
 
 Automated tests catch regressions when models are updated and provide confidence before large simulation runs:
 
@@ -1367,7 +1405,7 @@ test_model(pk_1cmt)
 test_model(pkpd_1cmt)   # the same tests work for models built from it
 ```
 
-### 3. Documentation
+### Documentation
 
 A model function documents much of itself: `label()` gives the meaning and units of each parameter, and stays with the model when it is printed or fitted. If the model goes in a package, add roxygen comments for the help page:
 
