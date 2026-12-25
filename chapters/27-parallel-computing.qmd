@@ -291,7 +291,7 @@ future_lapply(jobs, function(x) {
 
 ## Parallelising Simulations {#sec-parallel-sims}
 
-Simulating under many dosing scenarios or for many virtual populations scales naturally with `future_lapply()`. Each scenario produces an independent result. Here `sigma = NA` sets the residual error to zero, so the simulated concentrations include between-subject variability only.
+Simulating under many dosing scenarios or for many virtual populations scales naturally with `future_lapply()`. Each scenario produces an independent result. Here `sigma = NA` sets the residual error to zero, so the simulated concentrations include between-subject variability only. For simulations like this one, a single `rxSolve()` call with threads is often faster, because workers have to start up and copy their output back (@sec-future-mirai).
 
 ```{r}
 #| eval: false
@@ -302,7 +302,8 @@ plan(multisession, workers = parallelly::availableCores(omit = 1L))
 sim_results <- future_lapply(doses, function(dose) {
   ev <- et(amt = dose, ii = 24, addl = 6) |>
         et(seq(0, 168, by = 1))
-  sim <- rxSolve(fit, ev, nSub = 500, sigma = NA)
+  sim <- rxSolve(fit, ev, nSub = 500, sigma = NA,
+                 cores = 1)   # one thread per worker
   sim$dose <- dose
   sim
 }, future.seed = TRUE,
@@ -420,7 +421,7 @@ availableCores(omit = 1L)
 
 **Guidelines:**
 
-- For CPU-bound jobs (ODE solving, optimisation): one worker per physical core is optimal. Hyperthreading cores rarely help for numerical work.
+- For CPU-bound jobs (ODE solving, optimization): keep the number of workers times the threads in each worker at or below the number of physical cores. Each worker starts its own **rxode2** threads, by default half of the logical CPUs, so the workers compete for the same cores unless you lower this with `cores` in `rxSolve()` or `rxControl()`. One worker per physical core only makes sense with `cores = 1`. Hyperthreading cores rarely help for numerical work.
 - For jobs with heavy memory use (large datasets, many subjects): reduce workers to stay within available RAM. A rough check: `object.size(data) * n_workers` should be well under total RAM.
 - For very short jobs (\< 1 s each): the worker startup overhead (\~0.5–2 s per worker) dominates. Use sequential or reduce worker count.
 

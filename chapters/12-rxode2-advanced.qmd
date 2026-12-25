@@ -1142,9 +1142,27 @@ sim_mid  <- targets::tar_read(sim_mid)
 sim_high <- targets::tar_read(sim_high)
 ```
 
-### future for Parallel Execution
+### future and mirai for Parallel Execution {#sec-future-mirai}
 
-The **future** package parallelizes at a different level from **rxode2**'s built-in `cores` argument: instead of parallelizing subjects within a single `rxSolve()` call, it runs multiple independent simulation calls — different dose levels, schedules, or covariate populations — simultaneously on separate workers.
+The **future** package parallelizes at a different level from **rxode2**'s built-in `cores` argument: instead of parallelizing subjects within a single `rxSolve()` call, it runs multiple independent simulation calls — different dose levels, schedules, or covariate populations — simultaneously on separate workers. The **mirai** package does the same job, and **rxode2** has support for it built in.
+
+::: callout-important
+## Try threads first
+
+For simulations, **rxode2**'s own threads are usually faster than **future** or **mirai**. Threads share memory, but workers are separate R processes: they take time to start, and each one has to copy its output back to the main session. That copying often takes longer than the solving.
+
+In a test with six doses, one `rxSolve()` call with all the subjects took 0.21 seconds for 1,000 subjects per dose and 1.9 seconds for 10,000. Four **mirai** workers that returned the full output took 0.29 and 2.2 seconds, plus about 5 seconds to start.
+
+Workers are worth trying when each job is long and returns only a small summary, as in the examples below, or when the jobs are model fits (@sec-parallel-computing).
+:::
+
+::: callout-warning
+## Workers and threads compete for the same cores
+
+Each **future** or **mirai** worker is a new R session that starts its own **rxode2** threads, by default half of the logical CPUs. On a 22-CPU computer, four workers with 11 threads each ask for 44 threads, so they compete with each other. Set `cores` in `rxSolve()` so that the number of workers times `cores` is no more than the number of physical cores, which `parallelly::availableCores(logical = FALSE)` reports.
+:::
+
+#### future
 
 ```{r}
 #| eval: false
@@ -1167,7 +1185,8 @@ omega_w <- lotri(eta.CL ~ 0.04, eta.V ~ 0.0225)
 results <- future.apply::future_lapply(doses, function(dose) {
   ev  <- et(amt = dose, ii = 24, addl = 6) |> et(seq(0, 168, by = 2))
   sim <- rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
-                 params = c(tCL = 10, tV = 80), returnType = "data.frame")
+                 params = c(tCL = 10, tV = 80), returnType = "data.frame",
+                 cores = 2)   # 4 workers x 2 threads = 8 cores
   cmax_per_subj <- tapply(sim$cp, sim$sim.id, max)
   data.frame(
     dose        = dose,
@@ -1180,6 +1199,58 @@ results_df <- do.call(rbind, results)
 
 future::plan(future::sequential)   # release workers when done
 ```
+
+#### mirai
+
+For one large simulation, `rxSolve()` can use **mirai** for you. With `file`, it solves the subjects in chunks and writes them to disk, and `parallel` sets how many chunks are solved at once. It starts the workers (**mirai** calls them daemons) and stops them when it is done. Because the results stay on disk, they are not copied back to the main session:
+
+```{r}
+#| eval: false
+ev_id <- et(amt = 100, ii = 24, addl = 6) |>
+  et(seq(0, 168, by = 2)) |>
+  et(id = 1:20000)
+
+rxSetSeed(42)
+big <- rxSolve(mod_w, ev_id, omega = omega_w,
+               params = c(tCL = 10, tV = 80),
+               file = "results/pop",   # start of the chunk file names
+               parallel = 4,           # mirai workers
+               cores = 2)              # threads in each worker
+```
+
+@sec-solve-on-disk shows how to work with the result.
+
+For separate scenarios, use **mirai** directly. This is the **future** example again:
+
+```{r}
+#| eval: false
+sim_dose <- function(dose) {
+  rxSetSeed(1000 + dose)   # a different, repeatable seed for each job
+  ev  <- et(amt = dose, ii = 24, addl = 6) |> et(seq(0, 168, by = 2))
+  sim <- rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
+                 params = c(tCL = 10, tV = 80), returnType = "data.frame",
+                 cores = 2)
+  cmax_per_subj <- tapply(sim$cp, sim$sim.id, max)
+  data.frame(
+    dose        = dose,
+    median_cmax = median(cmax_per_subj),
+    q95_cmax    = as.numeric(quantile(cmax_per_subj, 0.95))
+  )
+}
+
+mirai::daemons(4)
+mirai::everywhere(library(rxode2))
+
+# Extra arguments, such as mod_w, are sent to the workers;
+# [] waits for the results
+results <- mirai::mirai_map(doses, sim_dose,
+                            mod_w = mod_w, omega_w = omega_w)[]
+results_df <- do.call(rbind, results)
+
+mirai::daemons(0)   # stop the workers
+```
+
+`rxSolve()` with `parallel` starts and stops its own workers, so it also stops any you started with `mirai::daemons()`. The **rxode2** article on [parallel solving with mirai](https://nlmixr2.github.io/rxode2/articles/rxode2-mirai-parallel.html) has more examples.
 
 ## Best Practices for Advanced Features
 
