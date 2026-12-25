@@ -134,7 +134,7 @@ If the function contains explicit `return()` statements, `rxFun()` will still co
 
 You can also write C code directly and register it with `rxFun()`. This is useful when `rxFun()` can't convert the function, for example because it needs a loop, or when you already have the C code (and you're comfortable writing C, of course).
 
-Don't expect it to be faster than a converted R function, because both end up as compiled C. In a test with 3,000 subjects on one thread, a model with the converted `sigmoid()` solved in 0.33 seconds and one with the same function written in C took 0.39 seconds, with identical results. Writing the C yourself is also more work for estimation: `rxFun()` creates the derivatives when it converts an R function, but not when you supply C code.
+Expect about the same speed as a converted R function, because both end up as compiled C. In tests with `sigmoid()` and 3,000 subjects on one thread, the two were within about 20% of each other, and which one was faster depended on the exponent. Writing the C yourself is also more work for estimation: `rxFun()` creates the derivatives when it converts an R function, but not when you supply C code.
 
 ```{r}
 #| eval: false
@@ -693,21 +693,27 @@ Event tables can go beyond fixed dosing schedules. The two patterns below are co
 
 ### Dosing from Inside the Model
 
-Adaptive dosing (titration, rescue doses, holding a dose) can be written directly in the model. When the model code runs at a record time, `bolus()`, `infuse()` (fixed rate), `infuseDur()` (fixed duration), `reset()`, `replace()`, `multiply()` and the general `evid_()` insert a new event into the subject's event history, and the solver continues with it. Because the decision is made during the solve, it applies to every subject of a population simulation at once and can depend on any model quantity, including random effects and covariates.
+Adaptive dosing (titration, rescue doses, holding a dose) can be written directly in the model. When the model code runs at a record time, `bolus()`, `infuse()` (fixed rate), `infuseDur()` (fixed duration), `reset()`, `replace()`, `multiply()` and the general `evid_()` insert a new event into the subject's event history, and the solver continues with it. Because the decision is made during the solve, it applies to every subject of a population simulation at once and can depend on any model quantity, including random effects and covariates. Write these models as functions, so that you can leave out arguments you don't need or give them by name:
 
 ```{r}
 #| eval: false
-titrate <- rxode2({
-  ka = 0.5; CL = 1.2; V = 20
-  d/dt(depot)   = -ka * depot
-  d/dt(central) =  ka * depot - CL / V * central
-  cp = central / V
+titrate <- function() {
+  ini({
+    ka <- 0.5
+    cl <- 1.2
+    v  <- 20
+  })
+  model({
+    d/dt(depot)   <- -ka * depot
+    d/dt(central) <-  ka * depot - cl / v * central
+    cp <- central / v
 
-  # Once a day, if the concentration is below 1 mg/L, give 50 mg now
-  if (t %% 24 == 0 && t > 0 && cp < 1) {
-    bolus(50, depot, 0, 0, 0)   # amt, cmt, ii, addl, ss
-  }
-})
+    # Once a day, if the concentration is below 1 mg/L, give 50 mg now
+    if (t %% 24 == 0 && t > 0 && cp < 1) {
+      bolus(50, depot)
+    }
+  })
+}
 
 ev  <- et(amt = 100, cmt = "depot") |> et(seq(0, 120, by = 1))
 sim <- rxSolve(titrate, ev, addDosing = TRUE, returnType = "data.frame")
@@ -716,13 +722,13 @@ sim <- rxSolve(titrate, ev, addDosing = TRUE, returnType = "data.frame")
 subset(sim, evid == 1, c(time, amt))
 ```
 
-Here the subject receives the initial 100 mg, no dose at 24 h (the concentration is still above 1 mg/L), and 50 mg at 48, 72 and 96 h. Infusions work the same way; for example, `infuse(200, 100, central, 0, 0, 0)` starts a 200 mg infusion at 100 mg/h.
+Here the subject receives the initial 100 mg, no dose at 24 h (the concentration is still above 1 mg/L), and 50 mg at 48, 72 and 96 h. Infusions work the same way; for example, `infuse(amt = 200, rate = 100, cmt = central)` starts a 200 mg infusion at 100 mg/h.
 
 ::: callout-important
 ## Things to know about in-model dosing
 
 - The model only makes decisions at times that are records in the event data (observations or doses), or that are added with `mtime()`. If the event table above had no records at 48–120 h, no extra doses would be given.
-- In the current CRAN release (**rxode2** 5.1.8), write out every argument, as in `bolus(50, depot, 0, 0, 0)`; the parser rejects calls that rely on the defaults.
+- Use the function form for these models. In a model function, **rxode2** fills in the defaults and matches named arguments, so `bolus(50, depot)` and `bolus(amt = 50, cmt = depot)` both work. A model written as `rxode2({...})` or as text needs every argument in order, as in `bolus(50, depot, 0, 0, 0)` (`amt`, `cmt`, `ii`, `addl`, `ss`), and gives a syntax error otherwise.
 - Doses requested for a time in the past are ignored, with a warning after solving. The number of events the model can add per subject is limited by the `maxExtra` argument of `rxSolve()`.
 :::
 
