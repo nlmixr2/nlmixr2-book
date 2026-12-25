@@ -649,7 +649,8 @@ omega_cov <- lotri({
 set.seed(42)
 
 # Give each subject its own weight with iCov
-# IMPORTANT: When using iCov, the event table must include subject IDs
+# Best practice: put the subject IDs in the event table too, since they set
+# how many subjects are simulated
 cov_example <- data.frame(
   id = 1:100,
   WT = rnorm(100, 70, 15)
@@ -734,14 +735,20 @@ cov_data$CRCL <- pmax(30, pmin(150, cov_data$CRCL))
 head(cov_data)
 ```
 
-**Important**: When using `iCov`, you must:
+The `iCov` column names must match the covariate names in the model. It is also best practice to:
 
 1.  Include an `id` column in the `iCov` data frame
 2.  Create an event table with matching subject IDs using `et(id = ...)`
-3.  Have one row per subject in `iCov`
-4.  Use column names in `iCov` that match covariate names in the model
+3.  Have exactly one row per subject in `iCov`
 
-The subjects simulated are the IDs in the event table, not the rows of `iCov`, and **rxode2** does not warn when the two disagree. If the event table has no IDs, only the first row of `iCov` is used and you get a single subject; if it has fewer IDs than `iCov` has rows, the extra rows are ignored.
+The IDs are not strictly required. An `et()` event table without IDs is treated as a single subject with ID 1, which is fine when you only want one subject. An `iCov` without an `id` column is matched to the event table's IDs by position, and **rxode2** stops if the number of rows differs from the number of IDs.
+
+Including both sets of IDs is safer because the event table, not `iCov`, decides which subjects are simulated:
+
+- If the `et()` event table has no IDs, **rxode2** uses only the `iCov` row with `id = 1` and returns one subject without a warning, however many rows `iCov` has.
+- If `iCov` has rows for subjects who are not in the event table, those rows are ignored without a warning.
+- If the event table has a subject who is not in `iCov`, `rxSolve()` stops with an error.
+- If the events are a plain data frame instead of an `et()` table, `rxSolve()` stops with an error when there is no `id` column.
 
 ```{r}
 #| eval: true
@@ -1418,7 +1425,7 @@ When in doubt, start with the power model for size covariates and the exponentia
     # In iCov: must have columns named WT, CRCL
     ```
 
-2.  **ID Matching**: `id` column in `iCov` must be present and unique, and match the IDs in the event table
+2.  **ID Matching**: Include a unique `id` column in `iCov` that matches the IDs in the event table
 
     ``` r
     # The event table's IDs determine the number of subjects (no nSub)
