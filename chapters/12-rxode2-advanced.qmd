@@ -985,7 +985,7 @@ The printout breaks the total down by component. For a one-compartment model wit
 
 #### Solving Out of Memory with Arrow and DuckDB
 
-**rxode2** uses this estimate itself when you solve in chunks. Give `rxSolve()` a `file`, and it uses `rxMemoryEstimate()` and the free RAM to choose how many subjects to solve at a time. It then writes each chunk to disk, so the full result never has to fit in memory:
+**rxode2** uses this estimate itself when you solve in chunks. Give `rxSolve()` a `file`, and it uses `rxMemoryEstimate()` and the free RAM to choose how many subjects to solve at a time. It then writes each chunk to disk, so the full result never has to fit in memory. This example shows the syntax:
 
 ```{r}
 #| eval: false
@@ -999,6 +999,14 @@ big <- rxSolve(mod_complex, ev_big, omega = omega,
                params = c(tCL = 10, tV = 80),
                file = "results/big")   # start of the chunk file names
 ```
+
+::: callout-warning
+## The event table still has to fit in memory
+
+Only the results are kept out of memory. **rxode2** currently expands the whole event table in memory, and does so again for every chunk ([rxode2 issue #1982](https://github.com/nlmixr2/rxode2/issues/1982)). Chunking therefore helps when the results are much larger than the event table, such as a model with many output variables. For a small model like this one, it can use *more* memory than a normal solve and take longer.
+
+In a test with 6,000 subjects, a normal solve of this model needed about 90 MB and the chunked solve about 700 MB. With 60 more output variables, the normal solve needed about 550 MB. The chunked solve needed about 450 MB when the events were a plain data frame with only the needed columns, but about 800 MB with the `et()` table.
+:::
 
 With the **arrow** package installed, the chunks are Parquet files. You can then summarize them with **dplyr** through **arrow** or **DuckDB** (the **duckdb** and **dbplyr** packages). The work is done on the files, and `collect()` reads only the result into R:
 
@@ -1015,7 +1023,7 @@ as.arrow(big) |>
   collect()
 ```
 
-DuckDB calculates exact medians and quantiles, while **arrow** approximates them. **rxode2** also uses DuckDB, if it is installed, for quick looks at the results such as `head(big)` and `big$cp`. Set `options(rxode2.oom.backend = )` to `"duckdb"`, `"arrow"` or `"rds"` to choose the engine yourself.
+DuckDB calculates exact medians and quantiles, while **arrow** approximates them. **rxode2** also uses DuckDB, if it is installed, for quick looks at the results such as `head(big)` and `big$cp`. To choose the engine yourself, set `options(rxode2.oom.backend = )` to `"duckdb"` or `"arrow"`. Setting it to `"rds"` before solving writes `.rds` files instead, which `as.arrow()` can't read.
 
 @sec-solve-on-disk works through an example, including how to solve several chunks in parallel and reopen the results later.
 
@@ -1049,6 +1057,8 @@ The solved object is already a data frame (with extra classes that print a summa
 #| message: false
 library(dplyr)
 
+set.seed(42)
+rxSetSeed(42)
 sim <- rxSolve(mod_complex, ev, omega = omega, nSub = 100,
                params = c(tCL = 10, tV = 80), returnType = "data.frame")
 
