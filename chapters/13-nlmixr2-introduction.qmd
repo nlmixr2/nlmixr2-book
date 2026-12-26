@@ -544,26 +544,69 @@ Keep these points in mind:
 - **They are not always available.** The default covariance methods of SAEM and FOCEi include the omegas, but some other choices of `covMethod` don't, and there are none if the covariance step was skipped. Check `rownames(fit$cov)`.
 - **Off-diagonal elements are included too.** If the model estimates a correlation between two ETAs, `fit$cov` has a row for their covariance, with a name such as `cov.eta.v.eta.cl`.
 
-### Residuals
+### Residuals {#sec-intro-residuals}
 
 Different residual types serve different purposes:
 
+| Residual | What it compares | How to get it |
+|------------|-----------------------------------------|----------------|
+| `RES` | Observation − population prediction (`PRED`) | Always there |
+| `IRES` | Observation − individual prediction (`IPRED`) | Always there |
+| `IWRES` | `IRES` divided by the residual standard deviation | Always there |
+| `WRES` | Weighted population residual (FO approximation) | `addCwres()` |
+| `CWRES` | Weighted population residual (FOCEi approximation) | `addCwres()` |
+| `NPDE`, `NPD` | Observation against its simulated distribution under the model | `addNpde()` |
+
+A FOCEi fit already has `WRES` and `CWRES`. A SAEM fit needs `addCwres()`, which we ran above:
+
 ```{r}
 #| eval: true
-# RES and IRES: raw population (DV - PRED) and individual (DV - IPRED) residuals
-head(preds$RES)
-head(preds$IRES)
-
-# WRES: population weighted residual (FO approximation)
-head(preds$WRES)
-
-# CWRES: conditional weighted residual (FOCEi; approximately N(0,1)
-# under a correct model). SAEM fits need addCwres() first
-head(preds$CWRES)
-
-# IWRES: individual weighted residual
-head(preds$IWRES)
+head(preds[, c("ID", "TIME", "RES", "IRES", "IWRES", "WRES", "CWRES")])
 ```
+
+#### Simulation-based residuals: NPDE and NPD {#sec-intro-npde}
+
+**Normalized prediction distribution errors** (NPDE) are very widely used [@brendel_metrics_2006; @Comets2008]. `WRES` and `CWRES` rely on an approximation of the model. NPDE use simulation instead: the fitted model is simulated many times (300 by default), and each observation is compared with its own simulated values. This works for any estimation method, including SAEM.
+
+Neither SAEM nor FOCEi calculates them by default. `addNpde()` adds them to the fit:
+
+```{r}
+#| eval: true
+#| output: false
+preds <- addNpde(fit)
+```
+
+```{r}
+#| eval: true
+head(preds[, c("ID", "TIME", "DV", "EPRED", "NPDE", "NPD")])
+```
+
+`EPRED` is the mean of the simulated values. An NPDE of 0 means that the observation is in the middle of its simulated distribution, and an NPDE of 2 means that it is higher than almost all of the simulated values.
+
+If the model is correct, NPDE follow a standard normal distribution, with a mean of 0 and a standard deviation of 1:
+
+```{r}
+#| eval: true
+c(mean = mean(preds$NPDE), sd = sd(preds$NPDE))
+```
+
+`NPD` is calculated in the same way, but without removing the correlation between observations from the same subject. NPD is usually better for plots, because removing the correlation can blur a trend. NPDE is better for statistical tests [@Nguyen2017]. In a plot against time, the points should scatter evenly around zero, mostly between −2 and 2:
+
+```{r}
+#| label: fig-theo-npd
+#| eval: true
+#| fig-cap: "NPD against time. The dashed lines at ±1.96 should contain about 95% of the points."
+#| fig-width: 7
+#| fig-height: 3.5
+ggplot(as.data.frame(preds), aes(TIME, NPD)) +
+  geom_hline(yintercept = 0) +
+  geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed") +
+  geom_point(alpha = 0.6) +
+  labs(x = "Time (h)", y = "NPD") +
+  theme_bw()
+```
+
+To calculate NPDE during the fit, use `table = tableControl(npde = TRUE)`. Use `nsim` to change the number of simulations. @sec-npd-npde explains the calculation, and @sec-diag-npd shows more plots.
 
 ## One Model Language for rxode2 and nlmixr2 {#sec-same-language}
 
