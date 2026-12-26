@@ -386,7 +386,7 @@ head(ind_params)
 
 The fit produces two types of predictions. `PRED` is the population prediction — what we would predict for a typical person using only fixed effects. `IPRED` is the individual prediction — what we predict for a specific subject using their estimated random effects. `RES` is the population residual (DV − PRED), `IRES` the individual residual (DV − IPRED), and `IWRES` the individual residual divided by the residual standard deviation.
 
-A SAEM fit does not include the FOCEi-based weighted residuals (`WRES`, `CWRES`) by default. `addCwres()` calculates them and adds them to the fit:
+A SAEM fit does not include the FOCEi-based weighted residuals (`WRES`, `CWRES`) by default. `addCwres()` calculates them and adds them to the fit. It also updates `fit` itself, and gives it a FOCEi objective function:
 
 ```{r}
 #| eval: true
@@ -485,12 +485,20 @@ The OFV measures how well the model fits the data. It is computed as −2 × log
 
 ```{r}
 #| eval: true
-fit$objf        # -2LL; for SAEM fits, calculated post hoc by Gaussian quadrature
+fit$objf        # -2LL; here from FOCEi, because addCwres() was run above
+fit$ofvType     # how the OFV was calculated
 AIC(fit)        # AIC = -2LL + 2*npar
 BIC(fit)        # BIC = -2LL + log(nobs)*npar
 ```
 
-`fit$objf` follows the NONMEM convention and leaves out the constant $n \log(2\pi)$, while `AIC()` and `BIC()` include it, so AIC is not simply `fit$objf` plus twice the number of parameters. Compare like with like. An OFV is also only comparable between fits made with the same likelihood approximation: the SAEM OFV here is computed by Gaussian quadrature, whereas a FOCEi fit reports a FOCEi OFV.
+`fit$objf` follows the NONMEM convention and leaves out the constant $n \log(2\pi)$, while `AIC()` and `BIC()` include it, so AIC is not simply `fit$objf` plus twice the number of parameters. Compare like with like. An OFV is also only comparable between fits made with the same likelihood approximation.
+
+This needs care with SAEM, which does not calculate an OFV while it estimates. Which one you get depends on what you do first:
+
+- **If you add CWRES**, the fit uses the **FOCEi** objective function. This is common, because many diagnostic plots need CWRES. You can add them with `addCwres(fit)`, as above, or with `tableControl(cwres = TRUE)` when you fit.
+- **If you ask for the OFV without adding CWRES**, for example with `fit$objf` or `AIC(fit)`, **nlmixr2** calculates it then, by **Gaussian quadrature**.
+
+The two values differ even though the estimates are the same, so check `fit$ofvType` before you compare fits. `setOfv(fit, "focei")` switches a SAEM fit to the FOCEi objective function (@sec-ofv).
 
 ### Standard Errors
 
