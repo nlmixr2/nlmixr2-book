@@ -6,6 +6,8 @@ The **targets** package makes those dependencies explicit. A target is a named s
 
 **nlmixr2targets** is a small target factory package for this ecosystem. It does not replace **targets**; it writes **targets** definitions that understand **nlmixr2** model objects and datasets. Its two central helpers are `tar_nlmixr()` for one model and one dataset, and `tar_nlmixr_multimodel()` for multiple **nlmixr2** models fitted to the same dataset. For **rxode2** simulation, data cleaning, summaries, and reports, ordinary `tar_target()` definitions remain the right tool.
 
+Most fits in this book are saved one at a time with the `:=` operator of **nlmixr2save** ([the preface](../index.qmd#sec-why-save-fits)). That is enough to avoid repeating a fit in one script. A pipeline goes further: it also tracks everything the fit depends on and everything that depends on the fit.
+
 ```{r}
 #| label: setup-targets
 #| include: false
@@ -186,7 +188,7 @@ Without a pipeline, changing one covariate derivation can force a modeller to re
 
 ## Fitting One nlmixr2 Model
 
-`nlmixr2targets::tar_nlmixr()` creates the target definitions needed to fit one **nlmixr2** model to one dataset. Internally it creates four targets, named after `name`:
+`nlmixr2targets::tar_nlmixr()` creates the target definitions needed to fit one **nlmixr2** model to one dataset. In the CRAN version it creates four targets, named after `name`:
 
 1.  `<name>_object_simple`, the simplified model object,
 2.  `<name>_data_simple`, the simplified dataset,
@@ -197,7 +199,7 @@ The simplification decides when a fit has to be rerun. The simplified model drop
 
 Two other details matter in practice. **targets** checks the code of every function it finds, and it cannot parse the **nlmixr2** initial-condition syntax `central(0) <- value`. `tar_nlmixr()` rewrites such lines to `central(initial) <- value` in the model function itself, and restores the original form before **nlmixr2** sees the model, so printing the function afterwards shows the rewritten form. The `table` argument (a `tableControl()`) decides which extra data columns are kept, for example with `keep =`, but it is not passed on to the estimation, which uses the default table settings.
 
-The development version of **nlmixr2targets** on GitHub changes some of this. It adds a fifth target per model, `<name>_covariates`, so that a model edit that leaves the covariates unchanged does not rebuild the simplified data. It passes `table` to the estimation. It adds an `error = "continue"` option, which records a failed model and lets the rest of the pipeline run. It forwards **targets** options such as `cue` and `memory`, and resources for **crew** controllers (`resources_fit`, `resources_data`), to the generated targets. It also replaces the hash-keyed model cache in `_targets/user/nlmixr2` with ordinary target values, so that fits can run on workers that do not share the project's disk. Building on a store made with the CRAN version then stops with an error, until the store is converted with a script that the package provides (which keeps the fits) or the old cache directory is deleted (which reruns them).
+The development version of **nlmixr2targets** on GitHub changes some of this. It adds a fifth target per model, `<name>_covariates`, which appears in the output below, so that a model edit that leaves the covariates unchanged does not rebuild the simplified data. It passes `table` to the estimation. It adds an `error = "continue"` option, which records a failed model and lets the rest of the pipeline run. It forwards **targets** options such as `cue` and `memory`, and resources for **crew** controllers (`resources_fit`, `resources_data`), to the generated targets. It also replaces the hash-keyed model cache in `_targets/user/nlmixr2` with ordinary target values, so that fits can run on workers that do not share the project's disk. Building on a store made with the CRAN version then stops with an error, until the store is converted with a script that the package provides (which keeps the fits) or the old cache directory is deleted (which reruns them).
 
 ```{r}
 #| label: nlmixr2targets-pheno-model
@@ -284,6 +286,7 @@ In practice, `pheno_model()` would usually live in `R/models.R`, and `_targets.R
 The next chunk runs the same model in a temporary targets project, with the default SAEM settings; the fit takes a few seconds.
 
 ```{r}
+#| results: hide
 #| label: nlmixr2targets-run-saem
 
 old_dir <- getwd()
@@ -339,6 +342,10 @@ pheno_fit_result <- tar_read(pheno_fit)
 tar_destroy(destroy = "all", ask = FALSE, verbose = FALSE)
 setwd(old_dir)
 unlink(tmp_nlmixr_targets, recursive = TRUE, force = TRUE)
+```
+
+```{r}
+#| label: nlmixr2targets-saem-estimates
 
 # parFixedDf holds the numeric parameter table (parFixed is formatted text).
 fixed_effects <- pheno_fit_result$parFixedDf
@@ -389,7 +396,7 @@ data.frame(
   kable()
 ```
 
-Each model gets its own chain of four targets, named after `name` and the first eight characters of a hash of the model expression as written in the call (here the symbols `pheno_model` and `pheno_high_add`). The descriptions are not part of the names, so renaming a model does not refit it; renaming the model function or variable does. Editing the model function does not change the names, but **targets** still sees the change through its dependencies and refits that model. The final target, here `pheno_fits`, collects the fits into a list named by the descriptions, and downstream targets consume it. A downstream comparison target could compute `AIC()` across the list:
+Each model gets its own chain of targets, named after `name` and the first eight characters of a hash of the model expression as written in the call (here the symbols `pheno_model` and `pheno_high_add`). The descriptions are not part of the names, so renaming a model does not refit it; renaming the model function or variable does. Editing the model function does not change the names, but **targets** still sees the change through its dependencies and refits that model. The final target, here `pheno_fits`, collects the fits into a list named by the descriptions, and downstream targets consume it. A downstream comparison target could compute `AIC()` across the list:
 
 ```{r}
 #| label: nlmixr2targets-model-comparison-target
@@ -437,8 +444,7 @@ rxode2_sim_targets <- list(
   # Solve the model under the regimen.
   tar_target(
     sim_output,
-    rxSolve(sim_model, sim_regimen) |>
-      as.data.frame()
+    rxSolve(sim_model, sim_regimen, returnType = "data.frame")
   ),
   # Reduce the simulated profile to decision-ready summaries.
   tar_target(
@@ -471,9 +477,8 @@ direct_model <- rxode2({
 direct_regimen <- et(time = seq(0, 72, by = 6)) |>
   et(amt = 100, ii = 12, addl = 4)
 
-# rxSolve() returns an rxode2 object; as.data.frame() makes summarizing easy.
-direct_sim <- rxSolve(direct_model, direct_regimen) |>
-  as.data.frame()
+# returnType = "data.frame" returns a plain data frame, which is easy to summarize.
+direct_sim <- rxSolve(direct_model, direct_regimen, returnType = "data.frame")
 
 data.frame(
   cmax = round(max(direct_sim$cp), 3),

@@ -33,7 +33,7 @@ Modern **rxode2** is not a single monolithic package but a coordinated family of
 | **rxode2lincmt** | Analytical solutions (with gradients) for one-, two-, and three-compartment linear models, used by `linCmt()` |
 | **lotri** | Lower-triangular matrix specification for `omega` and `sigma` matrices |
 | **dparser** | Parser generator used to read the **rxode2** modelling language |
-| **PreciseSums** | Numerically precise summation algorithms used internally |
+| **PreciseSums** | More accurate sums and products, used by `sum()` and `prod()` in model code (@sec-sumprod) |
 
 In normal use, you interact only with the top-level **rxode2** package. You may encounter these package names in `sessionInfo()` output or error tracebacks, so it is helpful to know what each one does. (Older versions of **rxode2** were also split into **rxode2parse**, **rxode2random**, and **rxode2et**; these were merged back into **rxode2** in version 3.0.0.)
 
@@ -60,8 +60,9 @@ ev_pop <- et(amt = 100, ii = 24, addl = 6) |>
   et(seq(0, 168, by = 1))
 
 set.seed(42)
-sim_pop <- rxSolve(mod_pop, ev_pop, omega = omega, nSub = 1000)
-head(as.data.frame(sim_pop))
+sim_pop <- rxSolve(mod_pop, ev_pop, omega = omega, nSub = 1000,
+                   returnType = "data.frame")
+head(sim_pop)
 ```
 
 The **lotri** syntax is used throughout this book wherever variability is specified in population simulations.
@@ -76,10 +77,9 @@ This compile-once-use-many architecture is what makes large population simulatio
 
 ### Define the Model
 
-An **rxode2** model is specified inside a call to `rxode2()` using a syntax that closely resembles standard mathematical notation. Differential equations are written with `d/dt()`, and algebraic helper variables are defined with `=` (or `<-`). Parameters that are not defined inside the model block — such as `CL` and `V` below — are automatically recognized as external inputs that must be supplied at solve time.
+The simplest **rxode2** model is specified inside a call to `rxode2()` using a syntax that closely resembles standard mathematical notation. Differential equations are written with `d/dt()`, and algebraic helper variables are defined with `=` (or `<-`). Parameters that are not defined inside the model block — such as `CL` and `V` below — are automatically recognized as external inputs that must be supplied at solve time.
 
 ```{r}
-#| eval: false
 mod <- rxode2({
   ke = CL / V
   d/dt(central) = -ke * central
@@ -89,14 +89,13 @@ mod <- rxode2({
 
 Printing the model object gives a compact summary of its state variables (`$state`), parameters (`$params`), and derived quantities (`$lhs`), which is useful for quickly checking that the model was parsed as intended.
 
-**rxode2** models can also be written as functions with `ini({})` and `model({})` blocks, the same form that **nlmixr2** uses for estimation. In that form the initial parameter values and variability are stored with the model itself. @sec-rxode2-syntax covers both styles.
+**rxode2** models can also be written as functions with `ini({})` and `model({})` blocks, the same form that **nlmixr2** uses for estimation. In that form the parameter values, the variability and the residual error are stored with the model itself, and the same function can be simulated and fitted. It does more than the simple block, so prefer it for most work. @sec-rxode2-syntax covers both styles.
 
 ### Create an Event Table
 
 An event table combines a dosing schedule with a set of observation times. The `et()` function creates event tables, and piping one event table into another `et()` call adds the new events to it. Here we use R's native pipe, `|>`; the **magrittr** pipe `%>%` also works if you have loaded a package that provides it, but **rxode2** itself does not.
 
 ```{r}
-#| eval: false
 ev <- et(amt = 100, ii = 24, addl = 6) |>   # 100 mg once daily for 7 days
       et(seq(0, 168, by = 1))                # observe every hour
 ```
@@ -108,7 +107,6 @@ The first `et()` call defines a 100 mg dose with a 24-hour interval and 6 additi
 `rxSolve()` takes the compiled model, the event table, and a set of parameter values, and returns a data frame of simulated concentrations and states at each observation time.
 
 ```{r}
-#| eval: false
 sim <- rxSolve(mod, ev, params = c(CL = 10, V = 80))
 head(as.data.frame(sim))
 ```
@@ -120,7 +118,8 @@ If the model cannot be solved with the supplied parameters — for example, if a
 The `plot()` method on an `rxSolve` output object produces quick exploratory graphs of all state variables and derived quantities in the model.
 
 ```{r}
-#| eval: false
+#| fig-width: 7
+#| fig-height: 5
 plot(sim)
 ```
 

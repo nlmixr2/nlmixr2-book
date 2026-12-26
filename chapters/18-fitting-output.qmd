@@ -44,7 +44,7 @@ A data frame in NONMEM-compatible format. Only `TIME` and `DV` are strictly requ
 
 ### `est`
 
-A character string specifying the estimation algorithm. All available methods are listed by `nlmixr2AllEst()`. The most commonly used are `"saem"`, `"focei"`, `"laplace"`, and `"agq"`. The method determines which control object is appropriate for the `control` argument. Guidance on choosing between methods — including how the number of random effects affects which algorithm is appropriate — is in @sec-choosing-method.
+A character string specifying the estimation algorithm. All available methods are listed by `nlmixr2AllEst()`. The most commonly used are `"saem"`, `"focei"`, `"laplace"`, and `"agq"`. The method determines which control object is appropriate for the `control` argument. Guidance on choosing between methods — including whether the number of random effects matters — is in @sec-choosing-method.
 
 ### `control`
 
@@ -66,7 +66,7 @@ If `control` is omitted or an empty list `list()`, the method defaults are used.
 
 A `tableControl()` object specifying which columns are computed and appended to the output data frame. This is discussed in detail in @sec-tablecontrol.
 
-### `save`
+### `save` {#sec-fit-save}
 
 The `save` argument (and the `nlmixr2.save` option its help page mentions) is accepted but has no effect in current versions of **nlmixr2est**: no file is written, whether it is `TRUE` or not. Use the **nlmixr2save** package instead; `library(nlmixr2)` attaches it.
 
@@ -79,6 +79,10 @@ fit := nlmixr2(my_model, data, est = "saem",
 
 The first time this runs, it fits the model and saves the result to `fit.zip` in the working directory. When the same line runs again, for example when a script or report is re-rendered, `:=` checks whether the model, data and options are unchanged. If they are, it loads the saved fit instead of re-estimating; if anything has changed, it fits the model again and overwrites the file. For the theophylline FOCEI fit this cut the run time from 2.5 seconds to 0.05; for a long SAEM run the saving is much larger.
 
+The file is named after the variable, so two scripts that both assign `fit` in the same directory replace each other's file. `options(nlmixr2save.dir = "fits", nlmixr2save.prefix = "analysis1-")` sets the directory and a prefix for the file names. A change of package version does not trigger a new fit in a non-interactive session: `:=` loads the saved fit with a warning. Delete the file, or use a new directory, to refit with the new version.
+
+Most fits in this book are assigned with `:=`, for the reasons given in [the preface](../index.qmd#sec-why-save-fits). For an analysis with several models, or with data preparation, simulations and reports that depend on the fits, **nlmixr2targets** is the more robust choice, because it tracks the whole chain of steps rather than single fits (@sec-nlmixr2targets).
+
 A fit can also be saved and loaded explicitly:
 
 ``` r
@@ -88,7 +92,7 @@ fit <- loadFit("fit_saem")       # reads it back
 
 The zip file holds the fit's components in formats that can be read outside R, and `loadFit()` warns if the fit was saved with a different version of **nlmixr2est** or **rxode2**. The reloaded fit behaves like the original: `$omega`, `$eta` and the other accessors work, and it can be simulated from or used as the starting point for another fit. `saveFit(fit, "fit_saem", data = FALSE)` leaves out the subject-level data, for sharing a fit without the dataset.
 
-`saveRDS()` and `readRDS()` also work, but the `.rds` file can only be read in R, and a fit saved with one version of the packages may not load correctly with another.
+Avoid `saveRDS()` and `readRDS()` for fits. The `.rds` file can only be read in R, and a fit saved with one version of the packages may not load correctly with another.
 
 ## Output Table Control {#sec-tablecontrol}
 
@@ -134,7 +138,7 @@ fit <- nlmixr2(my_model, data, est = "saem",
                table = tableControl(npde = TRUE, nsim = 500))
 ```
 
-Similarly, SAEM does not compute CWRES [@Hooker2007] by default, so you would need to request them. This also replaces the SAEM objective function (computed by Gaussian quadrature) with the FOCEi one:
+Similarly, SAEM does not compute CWRES [@Hooker2007] by default, so you would need to request them. The fit then uses the FOCEi objective function, instead of one computed by Gaussian quadrature:
 
 ``` r
 fit <- nlmixr2(my_model, data, est = "saem",
@@ -218,7 +222,7 @@ add.sd           0.697 0.0472 6.78    0.697 (0.604, 0.789)
   ...
 ```
 
-The printout shows the estimation method and how the objective function was obtained, timing, fixed effects with back-transformed values, between-subject variability and shrinkage, the covariance method, any run messages, and the first few rows of the output data frame. The heading of a SAEM fit says "OBJF by FOCEi approximation", but until CWRES are added the objective function is computed by Gaussian quadrature, as the next line says. A FOCEi fit also prints the OBJF/AIC/BIC table, strong parameter correlations, any `fit$runInfo` messages and the optimiser's exit message.
+The printout shows the estimation method and how the objective function was obtained, timing, fixed effects with back-transformed values, between-subject variability and shrinkage, the covariance method, any run messages, and the first few rows of the output data frame. The heading of a SAEM fit says "OBJF by FOCEi approximation", but a SAEM fit without CWRES has no objective function yet. As the next line says, asking for one calculates it by Gaussian quadrature. A FOCEi fit also prints the OBJF/AIC/BIC table, strong parameter correlations, any `fit$runInfo` messages and the optimiser's exit message.
 
 ## Parameter Estimates {#sec-param-estimates}
 
@@ -281,7 +285,7 @@ These come from the curvature of each subject's objective in the FOCEi-family in
 ## Goodness-of-Fit Metrics {#sec-gof-metrics}
 
 ``` r
-fit$objf                # OFV (Gaussian quadrature for SAEM until addCwres())
+fit$objf                # OFV (for SAEM: FOCEi if CWRES were added, otherwise Gaussian quadrature)
 AIC(fit)                # OFV + nobs * log(2 * pi) + 2 * npar
 BIC(fit)                # OFV + nobs * log(2 * pi) + log(nobs) * npar
 logLik(fit)             # log-likelihood object (compatible with lmtest, bbmle, etc.)
@@ -302,7 +306,7 @@ fit$cor        # correlation matrix of the estimated parameters
 fit$covMethod  # character: method used, e.g. "r,s (full)", "r", "s", "sa", "linFim"
 ```
 
-The covariance matrix `fit$cov` has one row/column per estimated population parameter: the fixed effects in `fit$theta` plus the estimated omega elements (named `om.eta.cl` and so on). For the theophylline model it is 7 × 7: four thetas and three variances. The square root of its diagonal gives the standard errors that appear in `fit$parFixed`. `covMethod` shows how it was computed, for example `"r,s (full)"` for a default FOCEI fit or `"sa"` for SAEM (see @sec-estimation-methods). If the covariance step was skipped, `fit$covMethod` and `fit$cov` are `NULL`.
+The covariance matrix `fit$cov` has one row/column per estimated population parameter: the fixed effects in `fit$theta` plus the estimated omega elements (named `om.eta.cl` and so on). For the theophylline model it is 7 × 7: four thetas and three variances. The square root of its diagonal gives the standard errors. Those of the fixed effects appear in `fit$parFixed`; @sec-intro-standard-errors shows how to get those of the omegas. `covMethod` shows how it was computed, for example `"r,s (full)"` for a default FOCEI fit or `"sa"` for SAEM (see @sec-estimation-methods). If the covariance step was skipped, `fit$covMethod` and `fit$cov` are `NULL`.
 
 For FOCEI fits, `fit$scaleInfo` is a data frame of the parameter scaling factors used during optimisation and the gradient step sizes used at each stage. This is primarily a diagnostic for the optimiser itself rather than the model. Its columns are:
 
@@ -463,7 +467,7 @@ This runs a post-hoc FOCEi linearisation at the final parameter estimates, attac
 fit <- addNpde(fit)
 ```
 
-Runs `nsim` (default 300) forward simulations from the fitted model and computes `EPRED`, `ERES`, `NPD`, `NPDE`, `PD`, and `PDE`, attaching them to the fit data frame. The `table` argument accepts a `tableControl()` object to override the simulation count:
+Runs `nsim` (default 300) forward simulations from the fitted model and computes `EPRED`, `ERES`, `NPD`, `NPDE`, `PD`, and `PDE` (and `EWRES` in the development version used for this book), attaching them to the fit data frame. The `table` argument accepts a `tableControl()` object to override the simulation count:
 
 ``` r
 fit <- addNpde(fit, table = tableControl(nsim = 1000))
@@ -530,16 +534,16 @@ tidy(fit)
 # # A tibble: 7 × 7
 #   effect   group         term       estimate std.error statistic    p.value
 #   <chr>    <chr>         <chr>         <dbl>     <dbl>     <dbl>      <dbl>
-# 1 fixed    <NA>          tka           0.474    0.202       2.34  1.04e-  2
-# 2 fixed    <NA>          tcl           1.01     0.0734     13.8   3.52e- 27
-# 3 fixed    <NA>          tv            3.46     0.0429     80.5   7.03e-110
-# 4 ran_pars ID            sd__eta.ka    0.626   NA          NA    NA
-# 5 ran_pars ID            sd__eta.cl    0.263   NA          NA    NA
-# 6 ran_pars ID            sd__eta.v     0.141   NA          NA    NA
-# 7 ran_pars Residual(add) add.sd        0.695    0.0952      7.30  1.47e- 11
+# 1 fixed    <NA>          tka           0.458    0.197       2.32  2.21e-  2
+# 2 fixed    <NA>          tcl           1.01     0.0739     13.7   1.33e- 26
+# 3 fixed    <NA>          tv            3.46     0.0430     80.5   1.56e-109
+# 4 ran_pars ID            sd__eta.ka    0.637    0.174      NA    NA
+# 5 ran_pars ID            sd__eta.cl    0.266    0.0581     NA    NA
+# 6 ran_pars ID            sd__eta.v     0.141    0.0304     NA    NA
+# 7 ran_pars Residual(add) add.sd        0.694    0.0945      7.34  2.36e- 11
 ```
 
-Estimates are returned on the estimation scale by default — log-transformed fixed effects appear in their log form, exactly as in `fit$parFixedDf`. The `p.value` is a two-sided t-test of the estimate against zero, using `stats::pt()` with `nobs - df` degrees of freedom. The residual error parameters have standard errors and p-values; the omega rows, reported as standard deviations, do not.
+Estimates are returned on the estimation scale by default — log-transformed fixed effects appear in their log form, exactly as in `fit$parFixedDf`. The `p.value` is a two-sided t-test of the estimate against zero, using `stats::pt()` with `nobs - df` degrees of freedom. The residual error parameters have standard errors and p-values; the omega rows, reported as standard deviations, have standard errors only in recent versions of **nlmixr2est**, and never a p-value.
 
 The `effects` argument selects which component to return:
 
@@ -637,7 +641,6 @@ The one-compartment oral absorption model fit to the theophylline data (`theo_sd
 
 ```{r}
 #| label: theo-broom-fit
-#| cache: true
 #| message: false
 #| warning: false
 
@@ -665,7 +668,7 @@ one_compartment <- function() {
   })
 }
 
-fit_theo <- nlmixr(one_compartment, theo_sd, est = "focei",
+fit_theo := nlmixr(one_compartment, theo_sd, est = "focei",
                    control = foceiControl(print = 0))
 ```
 

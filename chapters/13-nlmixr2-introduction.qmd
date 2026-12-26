@@ -10,7 +10,7 @@ Part III asks the reverse question: given observed concentration-time data from 
 
 The structural model — the ODEs describing what the body does to the drug, or what the drug does to the body — is identical in both contexts. What changes is the direction of inference.
 
-With **rxode2** you simulate forward: supply the parameters, receive the predictions.
+With **rxode2** you simulate forward: supply the parameters, receive the predictions. This example uses the simple `rxode2({...})` block:
 
 ```{r}
 #| eval: false
@@ -30,14 +30,14 @@ With **nlmixr2** you estimate backward: supply the data, receive the parameters.
 
 ```{r}
 #| eval: false
-# nlmixr2: data known, parameters estimated
+# Data known, parameters estimated
 mod_est <- function() {
   ini({
     tCL <- 10          # initial estimate for population clearance (L/h)
     tV  <- 80          # initial estimate for population volume (L)
     eta.CL ~ 0.09      # between-subject variance on CL
     eta.V  ~ 0.04      # between-subject variance on V
-    add.err <- 1       # additive residual error (mg/L)
+    add.sd <- 1        # additive residual SD (mg/L)
   })
   model({
     CL = tCL * exp(eta.CL)
@@ -45,21 +45,21 @@ mod_est <- function() {
     ke = CL / V
     d/dt(central) = -ke * central
     cp = central / V
-    cp ~ add(add.err)  # observation model
+    cp ~ add(add.sd)  # observation model
   })
 }
 
 fit <- nlmixr(mod_est, data, est = "focei")
 ```
 
-The `model({...})` block is the same ODE system. The additions are entirely in the `ini({...})` block and the observation line (`cp ~ add(add.err)`):
+The ODE system is the same. Compared with the simple block, the function adds the `ini({...})` block and the observation line (`cp ~ add(add.sd)`). These are also **rxode2** syntax, so `rxSolve(mod_est, ev)` simulates from this same function (@sec-same-language):
 
 | Addition | What it does |
 |------------------------------------|------------------------------------|
 | `tCL <- 10` | Provides a starting value for the optimiser; the result will be the estimated population mean |
 | `eta.CL ~ 0.09` | Declares between-subject variability on CL; the result will be the estimated variance |
-| `add.err <- 1` | Starting value for the residual error magnitude |
-| `cp ~ add(add.err)` | Specifies the observation model — how predictions relate to noisy measurements |
+| `add.sd <- 1` | Starting value for the residual standard deviation |
+| `cp ~ add(add.sd)` | Specifies the observation model — how predictions relate to noisy measurements |
 
 ### Estimating Parameters
 
@@ -69,13 +69,19 @@ Once estimated, the fitted model can be handed back to **rxode2** for simulation
 
 ## So what is nlmixr2?
 
-**nlmixr2** is an R package for fitting nonlinear mixed-effects models (NLME) to pharmacokinetic and pharmacodynamic data.
+**nlmixr2** is an R package for fitting nonlinear models to data, with or without random effects. It fits two kinds of model, written in the same way:
+
+- **Nonlinear mixed-effects models (NLME)** have random effects that describe how subjects differ. This is the usual choice for population pharmacokinetic and pharmacodynamic data, and most of Part III is about it.
+- **Nonlinear models without random effects** estimate one set of parameters for all the data. Examples are data from a single subject, a dose-response curve, an *in vitro* experiment, or a pooled analysis (@sec-no-random-effects).
+
+With the **admixr2** package, you can also fit mixed-effects models to published means and standard deviations from several trials, for a model-based meta-analysis (@sec-admixr2).
 
 ### Key Capabilities
 
 | Feature | Description |
 |------------------------------------|------------------------------------|
-| **Multiple algorithms** | SAEM, FOCEi, AGQ, and more |
+| **Mixed-effects models** | SAEM, FOCEi, AGQ, Bayesian estimation, and more |
+| **Models without random effects** | `nlm`, `bobyqa`, `nls`, and more, as well as FOCEi |
 | **Flexible models** | Any **rxode2** model can be estimated, given suitable data |
 | **Covariate modeling** | Readily-available techniques and tools for estimating covariate effects |
 | **Model comparison** | Likelihood ratio tests, AIC, BIC, many more |
@@ -117,6 +123,55 @@ Simulation studies consistently showed NLME to be superior to both alternatives 
 A practical consequence of the mixed-effects structure is that individual parameter estimates (EBEs, empirical Bayes estimates) are pulled toward the population mean in proportion to how little information is available for that subject, a phenomenon that has come to be called *η-shrinkage* in pharmacometrics [@Karlsson2007]. A patient with many rich samples will have an EBE close to a subject-specific fit; a patient with a single trough concentration will have an EBE that is largely driven by the population prior. Shrinkage is not a flaw, but is the correct Bayesian behaviour given limited data - although it has important consequences for diagnostics.
 
 Savic and Karlsson [-@Savic2009] showed that high η-shrinkage (conventionally above 20–30%) distorts EBE-based plots. Distributions of individual etas become non-normal and asymmetric even under a correctly specified model, covariate relationships may be masked or artificially induced, and EBE–EBE correlations become unreliable. A companion phenomenon, *ε-shrinkage* (the tendency of individual predictions to collapse toward the observations when data are sparse) similarly reduces the power of common diagnostic plots to detect structural or residual error misspecification [@Savic2009]. Reporting η- and ε-shrinkage values alongside diagnostic plots is now standard practice. The **nlmixr2** fit summary prints η-shrinkage for each random effect (the `Shrink(SD)%` column), and `fit$shrink` gives both, with ε-shrinkage in its `IWRES` column.
+
+### Models Without Random Effects {#sec-no-random-effects}
+
+Not every model needs random effects. With data from one subject, or from an experiment with no subjects at all, there is no between-subject variability to estimate. Every parameter is then a fixed effect, plus the residual error.
+
+**nlmixr2** fits these models too. Write the model function as usual, but without the random effects: no `eta` lines in `ini({})`, such as `eta.CL ~ 0.09` in the first example of this chapter, and no `eta` terms in the `model({})` equations.
+
+This example fits an Emax dose-response curve. The model has no differential equations, and there are no dosing records. The dose is an ordinary data column, here called `level`, because **rxode2** can read a column named `DOSE` as a dosing amount. `DV` is the observed response. The data also need a `TIME` column, so it is set to 0 throughout:
+
+```{r}
+#| label: ch13-no-random-effects
+#| eval: true
+#| message: false
+#| warning: false
+library(nlmixr2)
+
+set.seed(42)
+dose_resp <- data.frame(ID = 1, TIME = 0,
+                        level = rep(c(0, 5, 10, 25, 50, 100, 200), each = 4))
+dose_resp$DV <- 100 * dose_resp$level / (20 + dose_resp$level) +
+  rnorm(nrow(dose_resp), sd = 5)
+
+emax_mod <- function() {
+  ini({
+    emax   <- 80; label("Maximum effect")
+    ed50   <- 10; label("Dose at half the maximum effect")
+    add.sd <- 3
+  })
+  model({
+    effect <- emax * level / (ed50 + level)
+    effect ~ add(add.sd)
+  })
+}
+
+fit_emax := nlmixr2(emax_mod, dose_resp, est = "nlm",
+                    control = nlmControl(print = 0))
+
+fit_emax$parFixed   # estimates, standard errors, and confidence intervals
+```
+
+The data were simulated with a maximum effect of 100 and an ED50 of 20, and both are inside their confidence intervals. (Assigning with `:=` saves the fit to a file; see [the preface](../index.qmd#sec-why-save-fits).)
+
+The result is a normal **nlmixr2** fit, with standard errors, an objective function value, and predictions (the `IPRED` column). The estimation method has to suit the model:
+
+- **Direct optimizers**, such as `"nlm"`, `"nlminb"`, `"bobyqa"`, and `"nls"`, are only for models without random effects (@sec-direct-optimizers). They can stop too early, so check the result with a second method and keep the fit with the lower objective function value.
+- **FOCEi** fits models with or without random effects.
+- **SAEM** needs random effects, and stops with an error if the model has none.
+
+If your data come from several subjects who differ from each other, a model without random effects ignores those differences. This is the naive pooled approach described above, with the same drawbacks.
 
 ## Your First nlmixr2 Model
 
@@ -208,11 +263,12 @@ theo_model <- function() {
 ```{r}
 #| label: ch13-fit
 #| eval: true
-#| cache: true
 #| output: false
-fit <- nlmixr2(theo_model, theo_sd, est = "saem",
+fit := nlmixr2(theo_model, theo_sd, est = "saem",
                control = saemControl(print = 0))
 ```
+
+Assigning with `:=` instead of `<-` saves the fit to a file and reloads it the next time the same code runs ([the preface](../index.qmd#sec-why-save-fits)).
 
 ```{r}
 #| label: ch13-fit-print
@@ -226,6 +282,7 @@ Goodness-of-fit plots compare observed concentrations against both the populatio
 
 ```{r}
 #| label: fig-theo-gof
+#| results: hide
 #| eval: true
 #| fig-cap: "Goodness-of-fit: observed vs population (left) and individual (right) predictions on a log–log scale."
 #| fig-width: 8
@@ -240,10 +297,25 @@ p1 + p2
 
 `augPred()` generates smooth individual predicted profiles by interpolating predictions at a fine grid of time points between doses and observations, rather than only at the observed sample times. This avoids the jagged appearance that results from connecting sparse observations directly, and makes absorption and elimination phases clearly visible.
 
+The result has its own `plot()` method, which is the easiest way to look at the individual fits while you are exploring a model:
+
+```{r}
+#| label: fig-theo-augpred
+#| eval: true
+#| fig-cap: "Individual and population predictions with the observed data, from `plot(augPred(fit))`."
+#| fig-width: 8
+#| fig-height: 5
+plot(augPred(fit))
+```
+
+Use `plot(augPred(fit), log = "y")` for a log concentration axis.
+
+When you want more control, for example for a report, `augPred()` also returns the values as a data frame, so you can build the figure yourself with **ggplot2**:
+
 ```{r}
 #| label: fig-theo-ipred
 #| eval: true
-#| fig-cap: "Individual predicted profiles (lines) overlaid on observed data (points) for all 12 subjects."
+#| fig-cap: "A customized version: individual and population predictions (lines) and observed data (points) for all 12 subjects."
 ap <- augPred(fit)
 
 ggplot(ap, aes(x = time, y = values, colour = ind)) +
@@ -271,7 +343,7 @@ Convert to original scale:
 ```{r}
 #| eval: true
 typical_ka <- exp(fixef(fit)["tka"])  # about 1.58 1/h
-typical_cl <- exp(fixef(fit)["tcl"])  # about 2.75 L/h
+typical_cl <- exp(fixef(fit)["tcl"])  # about 2.76 L/h
 typical_v  <- exp(fixef(fit)["tv"])   # about 31.6 L
 ```
 
@@ -314,7 +386,7 @@ head(ind_params)
 
 The fit produces two types of predictions. `PRED` is the population prediction — what we would predict for a typical person using only fixed effects. `IPRED` is the individual prediction — what we predict for a specific subject using their estimated random effects. `RES` is the population residual (DV − PRED), `IRES` the individual residual (DV − IPRED), and `IWRES` the individual residual divided by the residual standard deviation.
 
-A SAEM fit does not include the FOCEi-based weighted residuals (`WRES`, `CWRES`) by default. `addCwres()` calculates them and adds them to the fit:
+A SAEM fit does not include the FOCEi-based weighted residuals (`WRES`, `CWRES`) by default. `addCwres()` calculates them and adds them to the fit. It also updates `fit` itself, and gives it a FOCEi objective function:
 
 ```{r}
 #| eval: true
@@ -324,22 +396,50 @@ preds <- addCwres(fit)
 
 ```{r}
 #| eval: true
-head(preds[, c("ID", "TIME", "DV", "PRED", "IPRED", "RES", "IRES", "WRES", "CWRES")])
+head(as.data.frame(preds)[, c("ID", "TIME", "DV", "PRED", "IPRED", "RES", "IRES", "WRES", "CWRES")])
 ```
 
 ## Estimation Methods in nlmixr2
 
-**nlmixr2** supports multiple algorithms:
+**nlmixr2** has many estimation methods, and other packages add more. You choose one with the `est` argument of `nlmixr2()`.
 
-| Method | Type | Speed | Precision | Best For |
-|---------------|---------------|---------------|---------------|---------------|
-| **SAEM** | Stochastic EM | Fast | Good | Initial model building; complex models; robust to poor starting values |
-| **FOCEi** | Linearisation | Moderate | Very good | Final estimates and standard errors; standard for regulatory submissions |
-| **Laplace** | Full Laplace | Moderate | Better than FOCEi | Non-normal outcomes; models where first-order linearisation is inadequate |
-| **AGQ** | Gaussian quadrature | Slow | Highest | Maximum accuracy; discrete or non-normal outcomes; few ETAs and fast-to-solve models |
-| **nlme** | Linearisation | Fast | Moderate | Quick exploratory fits; simple models with diagonal omega |
+### Mixed-Effects Methods in nlmixr2
 
-**Laplace** and **AGQ** (Adaptive Gaussian Quadrature) are higher-accuracy alternatives to FOCEI for situations where the standard first-order approximation is insufficient. They are covered in detail in @sec-laplace-agq.
+For most work, start with SAEM or FOCEi, shown in the first two rows:
+
+| Method | `est =` | Type | When to use it |
+|---------------|------------------|---------------|------------------------|
+| **SAEM** | `"saem"` | Stochastic EM | Complex models; when FOCEi is slow or unstable |
+| **FOCEi** | `"focei"` | Linearization | Simple to moderately complex models; common in regulatory submissions |
+| FOCE, FOCE+ | `"foce"`, `"focep"` | Linearization | Comparing with NONMEM's FOCE without interaction (@sec-foce) |
+| FO, FOi | `"fo"`, `"foi"` | Linearization | Quick checks only (@sec-fo-methods) |
+| nlme | `"nlme"` | Linearization | Quick fits of simple models, using the **nlme** package (@sec-nlme) |
+| ITS (development version) | `"its"` | Iterative two-stage | A fast start for another method |
+| Laplace | `"laplace"`, `"flaplace"` | Integral approximation | Categorical, count, and time-to-event data (@sec-laplace-agq) |
+| AGQ | `"agq"` | Integral approximation | The most accurate likelihood, when there are few random effects (@sec-laplace-agq) |
+| Stieltjes (development version) | `"stieltjes"` | Integral approximation | Following NONMEM's `STIELTJES`; sometimes an option when AGQ needs too many points (@sec-agq-stieltjes) |
+| Importance sampling | `"imp"`, `"impmap"`, `"qrpem"` | Monte Carlo EM | Checking a FOCEi fit when its approximation is in doubt (@sec-imp) |
+| Nonparametric | `"npag"`, `"npb"` | Nonparametric | Random effects that are not normally distributed (@sec-other-methods) |
+| Variational | `"emvi"`, `"fbvi"`, `"vae"` | Variational inference | Experimental, fast fits (@sec-other-methods) |
+
+The FOCEi family also has variants with other prefixes and suffixes, such as `"foceif"` and `"mfocei"`, which change how the fit is calculated (@sec-other-methods).
+
+### Mixed-Effects Methods from Other Packages
+
+These packages add methods to `nlmixr2()`. Load the package, and then use the same model function and the same call:
+
+| Package | `est =` | What it runs |
+|---------------|------------------|------------------------------|
+| **babelmixr2** | `"nlmer"` | `lme4::nlmer()`, with a Laplace approximation (@sec-babelmixr2-estimators) |
+| **babelmixr2** | `"saemix"` | The **saemix** package's SAEM (@sec-babelmixr2-estimators) |
+| **babelmixr2** | `"nonmem"`, `"monolix"` | NONMEM or Monolix, which you need to have installed (@sec-babelmixr2) |
+| **nlmixr2bayes** | `"nuts"` | Full Bayesian estimation with Stan's No-U-Turn sampler (@sec-nlmixr2bayes) |
+| **nlmixr2bayes** | `"advi"`, `"pathfinder"` | Faster Bayesian approximations with Stan, for use while developing a model (@sec-nlmixr2bayes) |
+| **admixr2** | `"adfo"`, `"adgh"`, `"admc"`, `"adirmc"` | Meta-analysis of published means and standard deviations (@sec-admixr2) |
+
+The **nlmixr2bayes** methods also need prior distributions, which you add to the `ini()` block.
+
+Models without random effects have their own methods, such as `"nlm"` (@sec-no-random-effects). To see every method available in your session, run `nlmixr2AllEst()`. @sec-estimation-methods describes them all in more detail.
 
 ### Typical Workflow
 
@@ -357,17 +457,22 @@ graph LR
     style D fill:#e1ffe1
 ```
 
-**SAEM** is the default choice for complex models, datasets with sparse or unbalanced sampling, or whenever convergence with gradient-based methods is unreliable. It is robust to poor initial estimates and scales well to models with many random effects.
+Both **SAEM** and **FOCEi** are reasonable first choices, and published comparisons don't show that one is always better:
 
-**FOCEi** is preferred when the linearisation approximation is adequate and precise standard errors are needed directly from the fit, as is typical for simpler PK models with rich data.
+- **For simple models, FOCEi is usually as accurate and faster.** This was the result for one- and two-compartment models, with rich, medium and sparse data [@Sukarnjanaset2018].
+- **For complex models, SAEM and other EM methods are often more stable.** This was found for physiologically based models [@Liu2016] and for a drug with two metabolites, where FOCE could not reliably estimate the parameter precision [@Bach2021].
+- **For poor starting values, the evidence is mixed.** SAEM was more robust than FOCEi in an early version of **nlmixr** [@mak_assessment_2023], but a comparison of the NONMEM methods on several models found no clear winner [@Johansson2014].
+
+Most of these studies used NONMEM, so their run times may not apply to **nlmixr2**. If a fit is important or looks doubtful, try both methods and more than one set of starting values. @sec-choosing-method looks at the evidence in more detail, including the effect of the number of random effects.
+
 
 ```{r}
 #| eval: false
-# SAEM — robust, suited to complex models
+# SAEM
 fit <- nlmixr2(model, data, est = "saem",
                control = saemControl(print = 0))
 
-# FOCEi — precise SEs, suited to simpler models with rich data
+# FOCEi
 fit <- nlmixr2(model, data, est = "focei",
                control = foceiControl(print = 0))
 ```
@@ -380,16 +485,24 @@ The OFV measures how well the model fits the data. It is computed as −2 × log
 
 ```{r}
 #| eval: true
-fit$objf        # -2LL; for SAEM fits, calculated post hoc by Gaussian quadrature
+fit$objf        # -2LL; here from FOCEi, because addCwres() was run above
+fit$ofvType     # how the OFV was calculated
 AIC(fit)        # AIC = -2LL + 2*npar
 BIC(fit)        # BIC = -2LL + log(nobs)*npar
 ```
 
-`fit$objf` follows the NONMEM convention and leaves out the constant $n \log(2\pi)$, while `AIC()` and `BIC()` include it, so AIC is not simply `fit$objf` plus twice the number of parameters. Compare like with like. An OFV is also only comparable between fits made with the same likelihood approximation: the SAEM OFV here is computed by Gaussian quadrature, whereas a FOCEi fit reports a FOCEi OFV.
+`fit$objf` follows the NONMEM convention and leaves out the constant $n \log(2\pi)$, while `AIC()` and `BIC()` include it, so AIC is not simply `fit$objf` plus twice the number of parameters. Compare like with like. An OFV is also only comparable between fits made with the same likelihood approximation.
 
-### Standard Errors
+This needs care with SAEM, which does not calculate an OFV while it estimates. Which one you get depends on what you do first:
 
-Uncertainty in parameter estimates is reported via `fit$parFixedDf`:
+- **If you add CWRES**, the fit uses the **FOCEi** objective function. This is common, because many diagnostic plots need CWRES. You can add them with `addCwres(fit)`, as above, or with `tableControl(cwres = TRUE)` when you fit.
+- **If you ask for the OFV without adding CWRES**, for example with `fit$objf` or `AIC(fit)`, **nlmixr2** calculates it then, by **Gaussian quadrature**.
+
+The two values differ even though the estimates are the same, so check `fit$ofvType` before you compare fits. `setOfv(fit, "focei")` switches a SAEM fit to the FOCEi objective function (@sec-ofv).
+
+### Standard Errors {#sec-intro-standard-errors}
+
+For the fixed effects and the residual error, `fit$parFixedDf` reports the uncertainty of the estimates:
 
 ```{r}
 #| eval: true
@@ -397,46 +510,239 @@ Uncertainty in parameter estimates is reported via `fit$parFixedDf`:
 fit$parFixedDf
 ```
 
-The %RSE (Relative Standard Error) summarises precision: below 30% indicates a well-estimated parameter, 30–50% is acceptable but uncertain, and above 50% suggests the parameter is poorly determined by the data. Currently, uncertainty in random effects is not provided.
+The %RSE (Relative Standard Error) summarizes precision: below 30% indicates a well-estimated parameter, 30–50% is acceptable but uncertain, and above 50% suggests the parameter is poorly determined by the data.
 
-### Residuals
+#### Standard errors of the between-subject variability
 
-Different residual types serve different purposes:
+The table above has no standard errors for the omegas (the variances of the random effects), but the fit does calculate them. They are in the covariance matrix `fit$cov`, where each variance is named `om.` followed by the name of its ETA. The standard errors are the square roots of the diagonal:
 
 ```{r}
 #| eval: true
-# RES and IRES: raw population (DV - PRED) and individual (DV - IPRED) residuals
-head(preds$RES)
-head(preds$IRES)
+omega_var <- diag(fit$omega)
+omega_se  <- sqrt(diag(fit$cov))[paste0("om.", names(omega_var))]
 
-# WRES: population weighted residual (FO approximation)
-head(preds$WRES)
-
-# CWRES: conditional weighted residual (FOCEi; approximately N(0,1)
-# under a correct model). SAEM fits need addCwres() first
-head(preds$CWRES)
-
-# IWRES: individual weighted residual
-head(preds$IWRES)
+data.frame(
+  variance = omega_var,
+  SE       = omega_se,
+  RSE_pct  = 100 * omega_se / omega_var,
+  row.names = names(omega_var)
+)
 ```
 
-## Comparing nlmixr2 syntax with rxode2
+`tidy()` from the **broom** package gives the same information as standard deviations instead of variances:
 
-Your **rxode2** knowledge transfers directly:
+```{r}
+#| eval: true
+broom::tidy(fit, effects = "ran_pars")
+```
 
-| Concept              | **rxode2**            | **nlmixr2**                        |
-|----------------------|-------------------|--------------------------------|
-| **Model definition** | `rxode2({...})`   | `model({...})` inside function |
-| **Parameters**       | Given             | Estimated (ini block)          |
-| **ODEs**             | `d/dt(cmt) = ...` | Same!                          |
-| **Solving**          | `rxSolve()`       | Automatic during fitting       |
-| **Output**           | Simulated data    | Parameter estimates + fits     |
+Keep these points in mind:
 
-The key addition **nlmixr2** requires over **rxode2** is initial guesses (in the `ini{}` block) and an observation model linking the ODE prediction to the observed data.
+- **Check which scale you are using.** The first table is for the variance $\omega^2$ and the second is for the standard deviation $\omega$. The %RSE of the variance is twice the %RSE of the standard deviation, so say which one you report.
+- **Omegas are often less precise than fixed effects**, especially with few subjects. This data set has only 12.
+- **Confidence intervals from these standard errors are rough.** A variance can't be negative, and its uncertainty is often not symmetric. A bootstrap (@sec-bootstrap) doesn't assume symmetry.
+- **They are not always available.** The default covariance methods of SAEM and FOCEi include the omegas, but some other choices of `covMethod` don't, and there are none if the covariance step was skipped. Check `rownames(fit$cov)`.
+- **Off-diagonal elements are included too.** If the model estimates a correlation between two ETAs, `fit$cov` has a row for their covariance, with a name such as `cov.eta.v.eta.cl`.
+
+### Residuals {#sec-intro-residuals}
+
+Different residual types serve different purposes:
+
+| Residual | What it compares | How to get it |
+|------------|-----------------------------------------|----------------|
+| `RES` | Observation − population prediction (`PRED`) | Always there |
+| `IRES` | Observation − individual prediction (`IPRED`) | Always there |
+| `IWRES` | `IRES` divided by the residual standard deviation | Always there |
+| `WRES` | Weighted population residual (FO approximation) | `addCwres()` |
+| `CWRES` | Weighted population residual (FOCEi approximation) | `addCwres()` |
+| `NPDE`, `NPD` | Observation against its simulated distribution under the model | `addNpde()` |
+
+A FOCEi fit already has `WRES` and `CWRES`. A SAEM fit needs `addCwres()`, which we ran above:
+
+```{r}
+#| eval: true
+head(as.data.frame(preds)[, c("ID", "TIME", "RES", "IRES", "IWRES", "WRES", "CWRES")])
+```
+
+#### Simulation-based residuals: NPDE and NPD {#sec-intro-npde}
+
+**Normalized prediction distribution errors** (NPDE) are very widely used [@brendel_metrics_2006; @Comets2008]. `WRES` and `CWRES` rely on an approximation of the model. NPDE use simulation instead: the fitted model is simulated many times (300 by default), and each observation is compared with its own simulated values. This works for any estimation method, including SAEM.
+
+Neither SAEM nor FOCEi calculates them by default. `addNpde()` adds them to the fit:
+
+```{r}
+#| eval: true
+#| output: false
+preds <- addNpde(fit)
+```
+
+```{r}
+#| eval: true
+head(as.data.frame(preds)[, c("ID", "TIME", "DV", "EPRED", "NPDE", "NPD")])
+```
+
+`EPRED` is the mean of the simulated values. An NPDE of 0 means that the observation is in the middle of its simulated distribution, and an NPDE of 2 means that it is higher than almost all of the simulated values.
+
+If the model is correct, NPDE follow a standard normal distribution, with a mean of 0 and a standard deviation of 1:
+
+```{r}
+#| eval: true
+c(mean = mean(preds$NPDE), sd = sd(preds$NPDE))
+```
+
+`NPD` is calculated in the same way, but without removing the correlation between observations from the same subject. NPD is usually better for plots, because removing the correlation can blur a trend. NPDE is better for statistical tests [@Nguyen2017]. In a plot against time, the points should scatter evenly around zero, mostly between −2 and 2:
+
+```{r}
+#| label: fig-theo-npd
+#| eval: true
+#| fig-cap: "NPD against time. The dashed lines at ±1.96 should contain about 95% of the points."
+#| fig-width: 7
+#| fig-height: 3.5
+ggplot(as.data.frame(preds), aes(TIME, NPD)) +
+  geom_hline(yintercept = 0) +
+  geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed") +
+  geom_point(alpha = 0.6) +
+  labs(x = "Time (h)", y = "NPD") +
+  theme_bw()
+```
+
+To calculate NPDE during the fit, use `table = tableControl(npde = TRUE)`. Use `nsim` to change the number of simulations. @sec-npd-npde explains the calculation, and @sec-diag-npd shows more plots.
+
+## One Model Language for rxode2 and nlmixr2 {#sec-same-language}
+
+**nlmixr2** doesn't have its own model syntax. A model function with `ini({})` and `model({})` blocks is an **rxode2** model. You can simulate from the function below and fit it without changing anything:
+
+```{r}
+#| eval: true
+#| message: false
+rxSetSeed(1307)
+
+# Simulate three subjects from the model function that was fitted above
+rxSolve(theo_model, et(amt = 320) |> et(c(1, 4, 12)) |> et(id = 1:3),
+        returnType = "data.frame") |>
+  head()
+```
+
+The simulation already includes the between-subject variability and the residual error (`sim`), because both are part of the model.
+
+**rxode2** has two ways to write a model. The function form does more than the simpler `rxode2({...})` block:
+
+| | `rxode2({...})` block | Model function |
+|----------------------|-----------------------|---------------------------|
+| **ODEs and equations** | Yes | Yes, written the same way |
+| **Parameter values** | Given to `rxSolve()` | Stored in `ini({})`; can be changed in `rxSolve()` |
+| **Between-subject variability** | Given to `rxSolve()` as `omega` | Stored in `ini({})` |
+| **Observation model** (`cp ~ add(add.sd)`) | Not available; residual error is written by hand | Optional for simulation; required for fitting |
+| **Simulate with `rxSolve()`** | Yes | Yes |
+| **Fit with `nlmixr2()`** | No | Yes, with an observation model |
+
+### Simulating with `est = "rxSolve"` {#sec-est-rxsolve}
+
+You can also simulate by calling `nlmixr2()` with `"rxSolve"` as the estimation method. Nothing is estimated: **nlmixr2** prepares the model and data, and then calls `rxSolve()`. Solving options go in `rxControl()`. With the same seed, the two give the same result here:
+
+```{r}
+#| eval: true
+#| message: false
+ev <- et(amt = 320) |> et(c(1, 4, 12)) |> et(id = 1:3)
+
+rxSetSeed(1307)
+sim_direct <- rxSolve(theo_model, ev)
+
+rxSetSeed(1307)
+sim_est <- nlmixr2(theo_model, ev, est = "rxSolve", control = rxControl())
+
+all.equal(sim_direct$sim, sim_est$sim)
+```
+
+The difference is in the preparation. Before every method, including `"rxSolve"`, **nlmixr2** runs a set of *hooks*: functions that check or adjust the model, the data and the options. Calling `rxSolve()` directly skips them. When you simulate, the hooks can for example:
+
+- check that every covariate in the model is a column in the data;
+- remove random effects whose variance is zero;
+- run extra steps that another package has added for its own features.
+
+These steps usually don't change the results, but they can bring a simulation closer to how **nlmixr2** treats the same model in a fit.
+
+Use `rxSolve()` for everyday simulation. Try `est = "rxSolve"` if a simulation doesn't match how **nlmixr2** treats the same model in a fit. The related method `est = "predict"` gives predictions without the random variability.
+
+### What Fitting Requires
+
+To be fitted, a model function needs one thing that simulation doesn't: an **observation model**. This is the line with `~`, such as `cp ~ add(add.sd)`, that links the model's predictions to the observed data. Without it, **nlmixr2** has nothing to compare with the data, and the fit stops with an error.
+
+**rxode2** doesn't need that line. This function has no observation model, but it still simulates, including the between-subject variability:
+
+```{r}
+#| eval: true
+#| message: false
+sim_only <- function() {
+  ini({
+    tka <- 0.45
+    tcl <- 1
+    tv <- 3.45
+    eta.cl ~ 0.1
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl + eta.cl)
+    v <- exp(tv)
+    cp <- linCmt()    # a prediction, not linked to any data
+  })
+}
+
+rxSolve(sim_only, et(amt = 320) |> et(c(1, 4, 12)),
+        returnType = "data.frame")
+```
+
+To fit this model, add the observation line and a starting value for its residual error.
+
+### Which Form to Use
+
+The block is handy for a quick simulation. For most other work, use the function form, even if you only plan to simulate. You can then change the model by piping (@sec-rxode2-piping) and fit it later without rewriting it.
+
+What **nlmixr2** mainly adds is estimation. It uses the values in `ini({})` as starting points and finds the values that best fit your data.
 
 ## Initial Estimates
 
-Good initial estimates help convergence. They can come from three sources.
+Good initial estimates help convergence. If you have data, start with one of the two automatic tools. You can also take values from the literature, calculate them yourself, or reuse an earlier fit.
+
+### Automatic Estimates from the Data
+
+**nlmixr2autoinit** is the most complete option. It needs only the dataset, so you can use it before you have chosen a model. It combines several methods, including NCA and a search over many parameter values. It suggests values for one-, two- and three-compartment models, for Michaelis–Menten elimination, and for the residual error:
+
+```{r}
+#| eval: false
+library(nlmixr2autoinit)
+
+inits <- getPPKinits(theo_sd)
+inits$Recommended_initial_estimates
+```
+
+**babelmixr2** updates a model that you have already written. It runs an NCA with **PKNCA**, then puts the results into the `ini()` block as starting values and bounds. The model must use common parameter names, such as `ka`, `cl` and `v`:
+
+```{r}
+#| eval: false
+library(babelmixr2)
+
+prepared <- nlmixr2(theo_model, theo_sd, est = "pknca",
+                    control = pkncaControl(concu = "mg/L", doseu = "mg",
+                                           timeu = "hr", volumeu = "L"))
+
+# Fit the updated model
+fit := nlmixr2(prepared$ui, theo_sd, est = "focei")
+```
+
+On the theophylline data, both give usable starting values, and **nlmixr2autoinit** is closer to the final estimates:
+
+| | ka (1/h) | CL/F (L/h) | V/F (L) |
+|----------------------------|---------:|---------:|---------:|
+| **nlmixr2autoinit** | 1.58 | 3.04 | 33.0 |
+| **babelmixr2**, `est = "pknca"` | 2.44 | 4.49 | 37.7 |
+| Final estimates from the fit | 1.58 | 2.76 | 31.6 |
+
+The `est = "pknca"` values are rougher because it uses simple rules: clearance from the AUC up to the last sample within 24 hours, and volume from Cmax. The NCA by hand below extrapolates to infinity, so it gets closer.
+
+**nlmixr2autoinit** took about 30 seconds, and `est = "pknca"` took one or two. The between-subject variances from **nlmixr2autoinit** are fixed defaults of 0.1, not estimates from the data. @sec-initial-estimates covers both tools in detail.
+
+### Values from the Literature
 
 Literature values for pharmacokinetically similar drugs give a reasonable starting point:
 
@@ -456,7 +762,9 @@ ini({
 })
 ```
 
-Non-compartmental analysis (NCA) results from the same dataset directly inform the structural parameter estimates.
+### NCA by Hand
+
+You can also run a non-compartmental analysis (NCA) yourself. This takes more code, but you control every step:
 
 ```{r}
 #| eval: false
@@ -484,12 +792,14 @@ ini({
 
 For theophylline the NCA values land almost exactly on the final population estimates, which is typical when sampling is rich.
 
+### Values from an Earlier Fit
+
 Previous fits to the same or similar data allow warm-starting a new model. A fitted model can be piped straight into `model()` or `ini()` (@sec-rxode2-piping): the result starts from the previous final estimates, and `ini()` can override individual values.
 
 ```{r}
 #| eval: false
 # Use previous model as starting point
-previous_fit <- readRDS("previous_model.rds")
+previous_fit <- loadFit("previous_model")      # saved with saveFit()
 
 new_model <- previous_fit |>
   ini(tcl = log(2.5))      # everything else starts at the previous estimates
@@ -517,9 +827,13 @@ For reliable parameter estimation, we need adequate data, which means observatio
 
 Rich sampling designs, typical of early clinical studies, collect many samples per subject (8-12) from fewer individuals (12-24). This provides information on all parameters and is ideal for characterising the full PK profile. Sparse sampling designs, common in late-stage trials, collect only 2-4 samples from many subjects (100+). This supports estimation of typical values but makes between-subject variability harder to characterise precisely.
 
-### Data Quality
+### Data Quality {#sec-intro-data-quality}
 
-Before fitting, it is worth checking the data for common problems. The following uses base R:
+Explore your data before you fit a model. This step, called **exploratory data analysis** (EDA), is one of the best ways to find data errors, such as wrong units, swapped samples, missing doses, and impossible times. A model can still converge on data with these errors, and give misleading estimates. EDA also shows the shape of the profiles, which helps you to choose a model and its starting values.
+
+**Plot the data first.** A plot of every subject, like the one in @fig-theo-profiles, often shows problems that a summary table hides. Look for subjects or single points that don't follow the others, and check covariates for impossible values.
+
+**Then check the numbers.** The following uses base R:
 
 ```{r}
 #| eval: true
@@ -546,11 +860,41 @@ any(obs$DV <= 0, na.rm = TRUE)                  # Negative/zero?
 any(duplicated(obs[, c("ID", "TIME")]))         # Duplicate sample times?
 ```
 
+Some of the DVs are zero. They are all samples taken at time 0, before the drug was absorbed, so they are not errors here. A check only tells you where to look; you still have to decide whether each finding is a real problem.
+
+#### Packages that help
+
+Several packages make this work easier:
+
+- [**xgxr**](https://opensource.nibr.com/xgx/) [@xgxr] is made for PK/PD data. It has plotting functions for concentrations and responses, and `xgx_check_data()`, which checks a NONMEM-style data set.
+- [**ggquickeda**](https://smouksassi.github.io/ggquickeda/) is a point-and-click **shiny** app, so you can explore the data without writing plotting code. `run_ggquickeda(theo_sd)` opens it with your data. It makes **ggplot2** plots, including Kaplan-Meier curves, and **table1** summary tables.
+- [**edar**](https://github.com/soutomas/edar/) works alongside **xgxr**. It adds quick summary tables of every continuous or categorical variable (`summ_by()`, `summ_cat()`), histograms and box plots of all of them in one call (`gghist()`, `ggbox()`), and tables ready for Word. It doesn't check the data set for you, as `xgx_check_data()` does.
+- General packages such as **skimr**, **visdat**, and **DataExplorer** summarize any data set and show missing values. They don't know about doses or `EVID`, so use them together with PK/PD checks.
+
+For example, `xgx_check_data()` does most of the checks above in one call:
+
+```{r}
+#| eval: true
+#| output: false
+library(xgxr)
+checks <- xgx_check_data(theo_sd, covariates = "WT")
+```
+
+```{r}
+#| eval: true
+as.data.frame(checks$summary[, c("Category", "Description", "YTYPE", "Statistic")])
+checks$cts_covariates    # continuous covariates
+```
+
+`YTYPE` is the type of measurement. This data set has no such column, so **xgxr** uses the compartment (`CMT`) instead: 1 is the doses and 2 is the concentrations. `checks$data_subset` lists the records that may need attention.
+
+@sec-exploratory-analysis shows a full exploratory analysis with **xgxr**, and @sec-data-checking and @sec-data-validation describe more checks of the data structure.
+
 ## Common Issues for Beginners
 
 ### Convergence failure
 
-If the fit reports that it did not converge, the most common causes are poor initial estimates, a model that is too complex for the available data, or genuine data quality problems. Start by reviewing the initial estimates - values that are orders of magnitude from the truth will send the optimiser in the wrong direction from the first iteration. NCA-derived estimates (which we'll talk about in detail later) or literature values are almost always better starting points than arbitrary guesses. If initial estimates look reasonable, try removing between-subject variability terms one at a time: a model with five ETAs requires substantially more information than one with two, and overparameterisation is a frequent cause of non-convergence in early development datasets. Switching from FOCEi to SAEM often resolves convergence problems, because SAEM is a stochastic algorithm that is far less sensitive to starting values.
+If the fit reports that it did not converge, the most common causes are poor initial estimates, a model that is too complex for the available data, or genuine data quality problems. Start by reviewing the initial estimates - values that are orders of magnitude from the truth will send the optimiser in the wrong direction from the first iteration. Values from the data (such as NCA for a PK model) or from the literature are almost always better starting points than arbitrary guesses. If initial estimates look reasonable, try removing between-subject variability terms one at a time: a model with five ETAs requires substantially more information than one with two, and overparameterisation is a frequent cause of non-convergence in early development datasets. Trying the other main method, SAEM instead of FOCEi or the reverse, can also help, but neither one always copes with poor starting values (@sec-choosing-method).
 
 ### Parameter at boundary
 
@@ -572,7 +916,7 @@ Begin with a fixed-effects-only model (one ETA at most) and confirm that the str
 
 ### Invest in initial estimates
 
-The single most effective thing you can do to prevent convergence problems is to provide good starting values. Non-compartmental analysis of the same dataset gives direct empirical estimates of clearance, volume, and half-life that can be log-transformed and used directly in the `ini({})` block. Published population PK models for the same drug or drug class are another reliable source. Avoid round numbers like `tcl <- 1` unless they genuinely reflect your prior knowledge. An initial estimate one log-unit from the truth will slow convergence or cause failure where a well-informed estimate might not.
+The single most effective thing you can do to prevent convergence problems is to provide good starting values. For a PK model, non-compartmental analysis of the same dataset gives direct empirical estimates of clearance, volume, and half-life that can be log-transformed and used directly in the `ini({})` block. Published population PK models for the same drug or drug class are another reliable source. For other types of models, such as exposure-response or time-to-event, take the starting values from plots and simple summaries of the data (@tbl-start-values). Avoid round numbers like `tcl <- 1` unless they genuinely reflect your prior knowledge. An initial estimate one log-unit from the truth will slow convergence or cause failure where a well-informed estimate might not.
 
 ### Check diagnostics throughout, not just at the end
 
@@ -580,18 +924,55 @@ Diagnostic plots are most useful as a guide during model development, not just a
 
 ### Save every fit
 
-Write each fitted object to disk with `saveRDS()` immediately after a successful run. Fits can take minutes to hours, and losing a result to a session crash or accidental overwrite is avoidable. A simple naming convention (e.g. `model_1cmt_v1.rds`, `model_1cmt_v2_bsv_cl.rds`) makes it straightforward to compare models or return to an earlier version.
+Fits can take minutes to hours, so save each one as soon as it finishes. Use **nlmixr2save**, which `library(nlmixr2)` attaches:
 
-### Keep a modelling log
+```{r}
+#| eval: false
+# Fit and save in one step; the file is named after the variable
+model_1cmt_v1 := nlmixr2(theo_model, theo_sd, est = "focei")
 
-Population PK/PD modelling is an iterative process that can span weeks or months and many dozens or even hundreds of model runs. Consider using something like **shinyMixR**, which we'll cover in detail later on in the book, to track what you're doing and why. Even a simple plain-text or structured log recording what was changed between runs, why, and what the resulting OFV and key diagnostics were is invaluable, both for your own use and for the methods section of any subsequent report or regulatory submission.
+# Or save a fit that you already have, and load it later
+saveFit(fit, "model_1cmt_v1")            # writes model_1cmt_v1.zip
+fit <- loadFit("model_1cmt_v1")
+```
+
+Avoid `saveRDS()` for fits. An `.rds` file stores the R object exactly as it is in memory, so a fit saved with one version of the packages may not work with another. `saveFit()` stores the parts of the fit separately, mostly as CSV files and R code, so they don't depend on the package version in the same way. `loadFit()` also warns you if the versions have changed.
+
+Give each model its own name (such as `model_1cmt_v1` and `model_1cmt_v2_bsv_cl`), so that you can compare models or return to an earlier one. @sec-fit-save has more details.
+
+### Keep a modeling log {#sec-modeling-log}
+
+Population PK/PD modeling is an iterative process that can take weeks or months and dozens or even hundreds of model runs. Record what you changed in each run, why, and what happened to the OFV and the key diagnostics. You will need this yourself, and for the methods section of a report or regulatory submission. There are two main ways to do this with **nlmixr2**, and you can combine them:
+
+- **shinyMixR** organizes a project of model runs in an app, where you run, describe, and compare models (@sec-shinymixr).
+- **nlmixr2log** logs your fits automatically while you work in ordinary R code. It can send them to different run trackers: a **shinyMixR** project, a **pins** board, or an **MLflow** server, or several of these at once.
+
+With **nlmixr2log**, you turn logging on once, and then fit models as usual:
+
+```{r}
+#| eval: false
+library(nlmixr2log)
+nlmixr2log("shinyMixR", loc = "my_project")    # or "pins" or "mlflow"
+
+model_1cmt_v1 := nlmixr2(theo_model, theo_sd, est = "focei")
+
+runs <- nlmixr2logRuns()                       # every run, with its OFV
+old_fit <- nlmixr2logLoad(runs$id[1])          # get back any earlier fit
+```
+
+Each fit is stored with its data. If you fit again under the same name, the earlier run is kept, so you can go back to a model that you changed or discarded. Simulations and plots made from a fit are logged with it. **nlmixr2log** is still in development and is not on CRAN yet.
+
+An automatic log records what you ran, but not why. Whichever tool you use, write down the reason for each change, even if it is only in a plain text file.
 
 ## Complete Example: Step by Step
 
 Here's a complete workflow:
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+#| fig-width: 6
+#| fig-height: 4
 # ============================================
 # STEP 1: LOAD AND EXPLORE DATA
 # ============================================
@@ -626,22 +1007,46 @@ model <- function() {
   })
 }
 
+```
+
+```{r}
+#| results: hide
+#| message: false
+#| warning: false
 # ============================================
 # STEP 3: FIT WITH SAEM
 # ============================================
-fit_saem <- nlmixr(model, theo_sd, est = "saem",
-                   control = saemControl(print = 0))
+fit_saem := nlmixr2(model, theo_sd, est = "saem",
+                    control = saemControl(print = 0))
+```
 
+```{r}
 print(fit_saem)
 
+```
+
+```{r}
+#| results: hide
+#| message: false
+#| warning: false
 # ============================================
 # or STEP 4: FIT WITH FOCEi
 # ============================================
-fit_focei <- nlmixr(model, theo_sd, est = "focei",
-                    control = foceiControl(print = 0))
+fit_focei := nlmixr2(model, theo_sd, est = "focei",
+                     control = foceiControl(print = 0))
+```
 
+```{r}
 print(fit_focei)
 
+```
+
+```{r}
+#| include: false
+invisible(fit_saem$objf)  # calculated once here, so its progress bar is not shown below
+```
+
+```{r}
 # ============================================
 # STEP 5: EXAMINE RESULTS
 # ============================================
@@ -659,6 +1064,43 @@ head(ranef(fit_focei))
 cat("SAEM OFV:", fit_saem$objf, "\n")
 cat("FOCEi OFV:", fit_focei$objf, "\n")
 
+```
+
+Another option is the **broom** package, which returns the results as ordinary tables. They are easy to filter, plot, or combine across fits:
+
+```{r}
+#| message: false
+# ============================================
+# or STEP 5: EXAMINE RESULTS WITH BROOM
+# ============================================
+library(broom)
+
+# All parameters, with confidence intervals
+tidy(fit_focei, conf.int = TRUE)[
+  , c("term", "estimate", "std.error", "conf.low", "conf.high")]
+
+# Fixed effects, back-transformed from the log scale
+tidy(fit_focei, effects = "fixed", conf.int = TRUE, exponentiate = NA)
+
+# One row of statistics for the whole fit (OBJF, AIC, BIC, ...)
+glance(fit_focei)
+
+# Compare the two fits side by side
+both <- rbind(
+  cbind(method = "SAEM",  tidy(fit_saem)),
+  cbind(method = "FOCEi", tidy(fit_focei))
+)
+both[order(both$term), c("term", "method", "estimate", "std.error")]
+```
+
+Here the two methods give very similar estimates. `tidy()` reports the between-subject variability as standard deviations (such as `sd__eta.cl`), not variances. @sec-broom describes more options.
+
+```{r}
+#| results: hide
+#| message: false
+#| warning: false
+#| fig-width: 8
+#| fig-height: 4
 # ============================================
 # STEP 6: DIAGNOSTICS
 # ============================================
@@ -669,17 +1111,22 @@ pmx_plot_eta_box(pmx)
 
 vpcPlot(fit_saem) + vpcPlot(fit_focei)
 
+```
+
+```{r}
+#| eval: false
 # ============================================
 # STEP 7: SAVE RESULTS
 # ============================================
-saveRDS(fit_focei, "theo_final_model.rds")
+# `:=` has already saved both fits; this keeps a named copy of the final one
+saveFit(fit_focei, "theo_final_model")    # writes theo_final_model.zip
 ```
 
 Rinse, repeat...
 
 ## Summary
 
-**nlmixr2** extends **rxode2** with the estimation layer needed for population PK/PD modelling. The model language is identical, applying the same ODE equations and the same algebraic syntax, with two additions: the `ini{}` block providing starting values for the optimiser, and the observation operator (`~`) linking model predictions to the data. The objective function value (−2LL) drives model comparison, and %RSE summarises parameter precision. Start simple, add complexity one step at a time, and check diagnostics and VPCs early and often.
+**nlmixr2** extends **rxode2** with the estimation layer needed for population PK/PD modeling. The model language is the same: one model function, with its `ini{}` and `model{}` blocks, can be simulated with **rxode2** and fitted with **nlmixr2**. The objective function value (−2LL) drives model comparison, and %RSE summarizes parameter precision. Start simple, add complexity one step at a time, and check diagnostics and VPCs early and often.
 
 ## Next Steps
 

@@ -18,7 +18,39 @@ The GitHub packages are under active development and depend on **nlmixr2utils**;
 
 The connection between these approaches and the internal diagnostics in @sec-model-diagnostics is important. Visual predictive checks (VPCs) and normalised prediction distribution errors (NPDEs) assess *internal* consistency — whether the model can reproduce the data it was built on. Bootstrap and external validation assess *robustness* — whether the model would have arrived at similar estimates if the data had been slightly different (bootstrap), or whether it transfers to a different group of subjects (external validation). A model can pass internal diagnostics while still having poorly determined parameters or failing to generalise; the two sets of tools answer different questions.
 
-Throughout this chapter, `fit_warf_wt` and `warf_wt_cl` refer to the covariate model and its specification from @sec-covariate-modeling, and `warf` is the warfarin PK dataset filtered to concentration observations.
+Throughout this chapter, `fit_warf_wt` and `warf_wt_cl` refer to the covariate model and its specification from @sec-covariate-modeling, and `warf` is the warfarin PK dataset filtered to concentration observations. They are repeated here so that the code in this chapter can be run on its own:
+
+```{r}
+#| message: false
+#| warning: false
+library(nlmixr2)
+library(ggplot2)
+
+warf <- subset(nlmixr2data::warfarin, dvid == "cp")
+
+warf_wt_cl <- function() {
+  ini({
+    tka    <- log(1.15)
+    tcl    <- log(0.135)
+    tv     <- log(8.1)
+    dCLdWT <- 0.75
+    eta.ka ~ 0.45
+    eta.cl ~ 0.25
+    eta.v  ~ 0.25
+    prop.sd <- 0.15
+    add.sd  <- 0.08
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    CL <- exp(tcl + dCLdWT * log(wt / 70) + eta.cl)
+    V  <- exp(tv  + eta.v)
+    linCmt() ~ add(add.sd) + prop(prop.sd)
+  })
+}
+
+fit_warf_wt := nlmixr2(warf_wt_cl, warf, est = "focei",
+                       control = foceiControl(print = 0))
+```
 
 ## Visual Predictive Check of the Covariate Model {#sec-vpc-covariate}
 
@@ -26,7 +58,12 @@ The full VPC toolkit is described in @sec-model-diagnostics; this section focuse
 
 Adding a weight covariate should correct the directional pattern visible in the base model's VPC: if heavier subjects were systematically underpredicted at early time points without the covariate, the covariate model should remove that pattern. A stratified VPC by weight group is the most direct confirmation:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| results: hide
+#| fig-width: 7
+#| fig-height: 4
 # Weight tertiles computed over subjects (not observation rows)
 sub_wt <- unique(warf[, c("id", "wt")])
 warf$wt_grp <- cut(warf$wt,
@@ -188,7 +225,7 @@ bootstrapPlot(fit_warf_wt)
 bootstrapPlot(fit_warf_wt)
 ```
 
-The evaluations are cached alongside the bootstrap fits and stored in `fit_warf_wt$bootstrap$plotData`, so the plot is redrawn instantly and only new replicates are evaluated when the run is extended. A warning is given if any bootstrap estimates fit the original data *better* than the original estimates, which indicates that the original fit did not reach the minimum. For the warfarin model, a 20-replicate bootstrap gave a mean ΔOFV of about 35 against 9 for the reference distribution, with one replicate at over 200: the estimates from individual resamples, in particular those of `tka` and `dCLdWT`, spread considerably further than the likelihood of the original data supports — consistent with the wide bootstrap interval for `dCLdWT` (−0.30 to 1.04 from those 20 replicates) compared with its profile interval (0.11 to 1.15; @sec-llp).
+The evaluations are cached alongside the bootstrap fits and stored in `fit_warf_wt$bootstrap$plotData`, so the plot is redrawn instantly and only new replicates are evaluated when the run is extended. A warning is given if any bootstrap estimates fit the original data *better* than the original estimates, which indicates that the original fit did not reach the minimum. For the warfarin model, a 20-replicate bootstrap gave a mean ΔOFV of about 35 against 9 for the reference distribution, with one replicate at over 200: the estimates from individual resamples, in particular those of `tka` and `dCLdWT`, spread considerably further than the likelihood of the original data supports — consistent with the wide bootstrap interval for `dCLdWT` (−0.30 to 1.04 from those 20 replicates) compared with its profile interval (0.12 to 1.15; @sec-llp).
 
 `bootplot()` in **nlmixr2extra** draws the same diagnostic for a fit that has been through `bootstrapFit()`. Its posthoc evaluations use the FOCE objective function, so for models with proportional or combined residual error fitted with FOCEI its ΔOFV values are shifted and the plot should not be relied on; `bootstrapPlot()` evaluates them on the fit's own objective function.
 
@@ -271,7 +308,7 @@ plot(sir, type = "parameters")      # histograms of the resampled vectors
 
 The initial proposal is a multivariate normal built from `fit$cov`, which for a FOCEI fit covers the thetas, the residual error parameters and the omegas together, so the proposal carries their correlations. When the fit has no usable covariance matrix, `runSIR()` stops rather than invent one, and asks for relative standard errors (`rseTheta`, `rseOmega`, `rseSigma`), a covariance matrix (`covmatInput`) or a set of parameter vectors such as bootstrap results (`rawresInput`) in `runSIRControl()`. The same function sets proposal inflation (`thetaInflation`, `omegaInflation`, `sigmaInflation`), the correlation cap (`capCorrelation`, default 0.8), Box-Cox proposal updates (`boxcox = TRUE`) and recovery of an interrupted run from its output directory. The other plot types are `"resampling"`, `"convergence"`, `"intervals"` and `"rsecor"`.
 
-For the warfarin covariate model the five iterations (7,000 objective function evaluations) take about five minutes on four workers. The 95% interval for the weight exponent `dCLdWT` is 0.23–1.05, close to the Wald interval of 0.18–1.06, and the intervals of the other parameters are similarly close to their Wald counterparts. In the last iteration `runSIR()` warned that the effective sample size was about 70 and the proposal efficiency 3.4%, meaning the importance weights rested on relatively few samples; the warning suggests checking `plot(sir, type = "convergence")` before increasing `nSamples` or widening the proposal. This model also illustrates that SIR is not always the cheaper option: with a refit taking well under a second, 200 bootstrap refits on the same four workers take about a minute. The cost advantage of SIR grows with the cost of a single estimation.
+For the warfarin covariate model the five iterations (7,000 objective function evaluations) take about five minutes on four workers. The 95% interval for the weight exponent `dCLdWT` is 0.23–1.05, close to the Wald interval of 0.21–1.05, and the intervals of the other parameters are similarly close to their Wald counterparts. In the last iteration `runSIR()` warned that the effective sample size was about 70 and the proposal efficiency 3.4%, meaning the importance weights rested on relatively few samples; the warning suggests checking `plot(sir, type = "convergence")` before increasing `nSamples` or widening the proposal. This model also illustrates that SIR is not always the cheaper option: with a refit taking well under a second, 200 bootstrap refits on the same four workers take about a minute. The cost advantage of SIR grows with the cost of a single estimation.
 
 When it finishes, `runSIR()` registers its covariance on the fit, so `nlmixr2est::setCov(fit_warf_wt, "sir")` switches the reported standard errors — and the parameter uncertainty used by `rxSolve(fit_warf_wt, nStud = ...)` (@sec-param-uncertainty) — to the SIR covariance. The resampled parameter vectors themselves are stored in `attr(sir, "resampledMat")`, one row per vector, for simulations that should use the non-normal SIR distribution directly.
 
@@ -362,10 +399,10 @@ For the warfarin covariate model, profiling two parameters takes under half a mi
 
 | Parameter | Estimate | Wald 95% CI | Profile 95% CI | Interval ratio |
 |-----------|----------|----------------|----------------|----------------|
-| `dCLdWT` | 0.62 | 0.18 to 1.06 | 0.11 to 1.15 | 1.07 |
-| `tka` | −0.58 | −1.06 to −0.11 | −1.01 to 0.02 | 1.43 |
+| `dCLdWT` | 0.63 | 0.21 to 1.05 | 0.12 to 1.15 | 1.01 |
+| `tka` | −0.57 | −1.05 to −0.10 | −1.00 to 0.02 | 1.38 |
 
-The profile for the weight exponent is nearly symmetric and only slightly wider than the Wald interval, so the Wald approximation is adequate for it. The profile for `tka` is asymmetric — the upper half-width is 1.43 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.11; `runLLP()` warns when the ratio exceeds 1.3. On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹. `profile()` from **nlmixr2extra** gives the same bounds for `dCLdWT` (0.11 to 1.15).
+The profile for the weight exponent is nearly symmetric and only slightly wider than the Wald interval, so the Wald approximation is adequate for it. The profile for `tka` is asymmetric — the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio exceeds 1.3. On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹. `profile()` from **nlmixr2extra** gives the same bounds for `dCLdWT` (0.12 to 1.15).
 
 Because `parFixedDf` already provides Wald CIs for every parameter, a targeted profile is typically restricted to the parameters where the normality assumption is most questionable — boundary-adjacent variance parameters, covariate effects near zero, absorption parameters with high shrinkage, or any parameter for which the Wald and bootstrap CIs disagree substantially. The profile bounds can be used directly in the covariate effect reporting described in @sec-covariate-reporting, replacing or supplementing the Wald intervals without requiring a complete bootstrap. Models also run in NONMEM can be profiled with PsN's `llp` tool via **babelmixr2**.
 
@@ -383,7 +420,10 @@ The ideal external dataset comes from a different study with the same drug and a
 
 The warfarin dataset contains 32 subjects. Reserving 8 subjects as a test set provides an illustrative demonstration; in a real application, the test set should be large enough to represent the full covariate range and the clinical scenarios of interest:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| results: hide
 set.seed(2024)
 all_ids   <- unique(warf$id)
 train_ids <- sample(all_ids, size = 24)   # 75% for development
@@ -393,8 +433,8 @@ warf_train <- warf[warf$id %in% train_ids, ]
 warf_test  <- warf[warf$id %in% test_ids,  ]
 
 # Fit the covariate model on the training set only
-fit_train <- nlmixr(warf_wt_cl, warf_train, est = "focei",
-                    control = foceiControl(print = 0))
+fit_train := nlmixr2(warf_wt_cl, warf_train, est = "focei",
+                     control = foceiControl(print = 0))
 ```
 
 ### Applying the Training Model to Test Data
@@ -403,9 +443,12 @@ The external validation step keeps every population parameter — fixed effects,
 
 `fit_train$ui` is the model with its initial estimates replaced by the final training estimates, and `est = "posthoc"` computes the empirical Bayes estimates of the ETAs for new data without estimating any population parameter:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| results: hide
 # All population parameters fixed at the training estimates; only EBEs estimated
-fit_ext <- nlmixr(fit_train$ui, warf_test, est = "posthoc")
+fit_ext := nlmixr2(fit_train$ui, warf_test, est = "posthoc")
 ```
 
 The result is an ordinary fit object, with PRED, IPRED, residuals and EBEs for the test subjects, and can be passed to the usual diagnostics (@sec-model-diagnostics). Its `parFixedDf` shows the training estimates; the standard errors reported with them do not describe the training fit and should be ignored. Fixing only the fixed effects with `fix()` and refitting with `est = "focei"` is not equivalent: the omegas and residual error would then be re-estimated on the test data.
@@ -414,7 +457,7 @@ The result is an ordinary fit object, with PRED, IPRED, residuals and EBEs for t
 
 @brendel_metrics_2006 define a set of external model evaluation metrics that have become standard in pharmacometrics. The three most widely used are computed on the population predictions (PRED) — which use fixed effects only and no individual random effects — because population predictions reflect the structural model directly without the adaptive component that individual predictions (IPRED) introduce:
 
-``` r
+```{r}
 ext_df <- as.data.frame(fit_ext)
 ext_df <- ext_df[ext_df$DV > 0, ]   # relative errors are undefined for DV = 0
 
@@ -446,7 +489,11 @@ The relative errors divide by the observation, so observations equal to zero (th
 
 An observed vs predicted scatter plot provides additional context:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 5
+#| fig-height: 4
 ggplot(ext_df, aes(x = PRED, y = DV)) +
   geom_point(alpha = 0.6) +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey40") +
@@ -462,7 +509,12 @@ A slope close to 1 and intercept close to 0 in the log-log regression confirms p
 
 A VPC on the test set with the training-derived fixed effects is the most direct graphical assessment of external predictive performance:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| results: hide
+#| fig-width: 7
+#| fig-height: 4
 vpcPlot(fit_ext, n = 500)
 ```
 
@@ -472,10 +524,12 @@ If the prediction intervals are appropriately wide and the observed test data fa
 
 When external validation uses a dataset split, a useful supplementary check is to compare the parameter estimates from the training fit against a freely estimated fit on the test set. Large differences in any parameter point to instability that the bootstrap may not have flagged — for example, a covariate whose effect varies systematically between the training and test groups:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
 # Free re-estimation on the test set (not fixing any parameters)
-fit_test_free <- nlmixr(warf_wt_cl, warf_test, est = "focei",
-                        control = foceiControl(print = 0))
+fit_test_free := nlmixr2(warf_wt_cl, warf_test, est = "focei",
+                         control = foceiControl(print = 0))
 
 # Compare fixed-effect estimates on the natural (back-transformed) scale;
 # ratios of log-scale estimates such as tcl are not meaningful
@@ -488,7 +542,7 @@ stab$Ratio <- stab$Test / stab$Training
 print(stab, digits = 3)
 ```
 
-Ratios between approximately 0.8 and 1.2 for structural parameters (CL, V, KA) suggest acceptable stability given the small test-set size. For the split above, CL and V agree within 15% (ratios 1.09 and 1.15), while KA differs by 60% — unsurprising for a parameter whose EBE shrinkage exceeds 45% even in the full data. The covariate exponent `dCLdWT` will be estimated with wider uncertainty from the 8-subject test set, so some departure from the training estimate is expected (here 0.29 against 0.69); the important question is whether the *direction* (positive or negative) is preserved, as it is here. The residual error estimates from 8 subjects are too imprecise to be compared meaningfully.
+Ratios between approximately 0.8 and 1.2 for structural parameters (CL, V, KA) suggest acceptable stability given the small test-set size. For the split above, CL and V agree within 15% (ratios 1.10 and 1.15), while KA differs by 60% — unsurprising for a parameter whose EBE shrinkage exceeds 45% even in the full data. The covariate exponent `dCLdWT` will be estimated with wider uncertainty from the 8-subject test set, so some departure from the training estimate is expected (here 0.29 against 0.69); the important question is whether the *direction* (positive or negative) is preserved, as it is here. The residual error estimates from 8 subjects are too imprecise to be compared meaningfully.
 
 ## Posterior Predictive Checks {#sec-ppc}
 
@@ -506,7 +560,10 @@ Metrics for a different regimen — steady-state AUC or trough under once-daily 
 
 `rxSolve()` applied to the fit simulates replicates of the original study: the same subjects, doses, sampling times and covariates, with new random effects and residual errors drawn from the estimated distributions. With `nStud = K` it simulates $K$ replicate studies, and by default draws the fixed effects for each study from their estimated uncertainty (`fit$cov`), so that each replicate also reflects parameter uncertainty — which makes this a *posterior* predictive check in the strict sense. The simulated observations, including residual error, are in the `sim` column:
 
-``` r
+```{r}
+#| results: hide
+#| message: false
+#| warning: false
 library(dplyr)
 library(tidyr)
 
@@ -523,7 +580,7 @@ For the warfarin model 500 replicates of the 32-subject study take under a secon
 
 The same function computes the metrics from the observed concentrations and from each simulated replicate. Simulated concentrations can be slightly negative because of the additive residual error, so they are truncated at zero, as an assay would report them:
 
-``` r
+```{r}
 trap <- function(t, c) sum(diff(t) * (head(c, -1) + tail(c, -1)) / 2)
 
 # Observed: one AUC and Cmax per subject
@@ -545,7 +602,7 @@ sim_nca <- sim |>
 
 The PPC compares two levels of summary: the distribution of individual metrics across subjects (visualised as density plots or boxplots), and scalar summary statistics of that distribution (median, 10th and 90th percentile). The latter is the more formal check: for each summary statistic, the observed value is placed against the distribution of the same statistic computed across the $K$ replicates.
 
-``` r
+```{r}
 summ <- function(d) {
   d |> summarise(med_auc  = median(auc),
                  p10_auc  = quantile(auc, 0.10),
@@ -561,13 +618,15 @@ p_vals <- sapply(names(obs_stat), function(m) mean(sim_stat[[m]] < obs_stat[[m]]
 round(p_vals, 3)
 ```
 
-For the warfarin covariate model, the observed median $\text{AUC}_{0-\text{last}}$ is 500 mg·h/L against a simulated median of 486 (90% of replicates between 437 and 540; p = 0.65), and the observed median $C_\text{max}$ is 10.0 mg/L against 10.0 (9.0–11.1; p = 0.52).
+For the warfarin covariate model, the observed median $\text{AUC}_{0-\text{last}}$ is 500 mg·h/L against a simulated median of 486 (90% of replicates between 437 and 540; p = 0.64), and the observed median $C_\text{max}$ is 10.0 mg/L against 10.0 (9.0–11.1; p = 0.50).
 
 A p-value near 0.5 means the observed statistic sits near the centre of the simulated distribution — the model is well calibrated for that metric. Values below 0.05 or above 0.95 indicate that the model systematically under- or over-predicts the metric at the population level. Because the p-values are derived from simulation rather than from a parametric test, they do not require any distributional assumption and are valid even for asymmetric metrics like AUC.
 
 Visualising the full simulated distribution alongside the observed statistic conveys more information than the scalar p-value alone:
 
-``` r
+```{r}
+#| fig-width: 6
+#| fig-height: 3.5
 labels <- c(med_auc  = "Median AUC(0-last) (mg·h/L)",
             med_cmax = "Median Cmax (mg/L)")
 
@@ -589,11 +648,11 @@ sim_stat |>
 
 The median is only one summary statistic. A complete PPC also checks whether the model reproduces the *spread* of exposure across subjects — relevant for characterising between-subject variability and for identifying whether the covariate structure adequately explains the observed range. The 10th and 90th percentiles computed above are checked in exactly the same way:
 
-``` r
+```{r}
 p_vals[c("p10_auc", "p90_auc")]
 ```
 
-For the warfarin model the observed 90th percentile of AUC (720 mg·h/L) lies in the middle of its simulated distribution (p = 0.50), as does the 10th percentile (p = 0.76). If the model reproduces the median but not the tails, between-subject variability is misspecified — omega is too small or too large. If neither the median nor the tails are reproduced, the structural model or covariate is the more likely culprit.
+For the warfarin model the observed 90th percentile of AUC (720 mg·h/L) lies in the middle of its simulated distribution (p = 0.51), as does the 10th percentile (p = 0.76). If the model reproduces the median but not the tails, between-subject variability is misspecified — omega is too small or too large. If neither the median nor the tails are reproduced, the structural model or covariate is the more likely culprit.
 
 ### Relationship to VPC and NPDE
 

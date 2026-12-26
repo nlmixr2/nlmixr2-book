@@ -67,7 +67,7 @@ Character expressions can be used in comparisons as well as numbers, but this co
 | Operator | Description | Example                     |
 |----------|-------------|-----------------------------|
 | `&&`     | Logical AND | `age >= 65 && wt < 50`      |
-| `\|\|`   | Logical OR  | `time == 0 \|\| time == 24` |
+| `||`   | Logical OR  | `time == 0 || time == 24` |
 | `!`      | Logical NOT | `!(cmt == 1)`               |
 
 The single-character forms `&` and `|` are also accepted and behave the same way inside a model.
@@ -256,7 +256,7 @@ Assignment statements can be:
 - *Special assignments*, including:
   - *Compartment declaration* statements, which can be used to change the default dosing compartment and the assumed compartment number(s) as well as add extra compartment names at the conclusion of the solving or fitting process (useful for multiple-endpoint **nlmixr2** models). These are specified by `cmt(compartment name)`.
   - *Parameter declaration* statements, which can be used to specify that input parameters are encoded in an explicit order instead of in the order in which they are parsed. This is useful for keeping the parameter order the same when using different ODE models. These are specified by `param(par1, par2,...)`.
-  - *Variable interpolation* statements, which specify the interpolation method for specific covariates. These include `locf(cov1, cov2, ...)` for last observation carried forward, `nocb(cov1, cov2, ...)` for next observation carried backward, `linear(cov1, cov2, ...)` for linear interpolation and `midpoint(cov1, cov2, ...)` for midpoint interpolation.
+  - *Variable interpolation* statements, which specify the interpolation method for specific covariates. These include `locf(cov1, cov2, ...)` for last observation carried forward, `nocb(cov1, cov2, ...)` for next observation carried backward, `linear(cov1, cov2, ...)` for linear interpolation, `midpoint(cov1, cov2, ...)` for midpoint interpolation, `spline(cov1, cov2, ...)` for a natural cubic spline and `pchip(cov1, cov2, ...)` for a monotone piecewise cubic (PCHIP) curve.
 
 Expressions in assignment and conditional statements can be numeric or logical (`TRUE` or `FALSE`).
 
@@ -272,7 +272,7 @@ Identifiers in a model specification can refer to:
 
 - *State variables* in the dynamic system (such as compartments in a pharmacokinetic or pharmacodynamic model).
 - *Implied input variables*, including `t` (time), `tlast` (last time point), and `podo` (oral dose, in the case of absorption transit models).
-- *Special constants* such as `pi` or predefined constants inherited from R.
+- *Special constants*: `pi`, and the mathematical constants of R's C interface, such as `M_PI`, `M_E` and `M_LN2` (listed under [Reserved terms](#reserved-terms) below). These are not the constants you see at the R prompt: other R objects, such as `LETTERS` or a variable in your workspace, are not available by name in a model.
 - *Model parameters* such as `ka` (rate of absorption) and `CL` (clearance).
 - *Other identifiers*, as created by assignments as part of the model specification; these are referred as LHS (left-hand side) variables.
 
@@ -280,9 +280,12 @@ Currently, the **rxode2** modeling language only recognizes system state variabl
 
 ### Reserved terms
 
-**rxode2** models use a number of reserved terms (internal variables, or used to define event records) which cannot be used as variable names and cannot be assigned, or used as a state, but can be accessed in the **rxode2** code. These include `addl`, `amt`, `cmt`, `dur`, `dvid`, `id`, `print`, `printf`, `rate`, `Rprintf` and `ss`. The variables `evid` and `ii` are also reserved and may never be used anywhere in model code. Details of what these are may be found in @sec-event-tables.
+Some names are reserved in **rxode2** models. They cannot be assigned or used as the name of a state. They fall into several groups:
 
-In addition to these event-related terms, the following are also reserved (although most can be accessed).
+- *Event table items*: `addl`, `amt`, `cmt`, `dur`, `dvid`, `id`, `rate` and `ss`. Model code can read their values, although `id` can only be compared with a subject's ID, as in `id == "1"`. The items `evid` and `ii` cannot be used in model code at all. @sec-event-tables explains what each one means.
+- *Printing statements*: `print`, `printf` and `Rprintf`. These are not variables. They are statements that write text to the console while the model is solved, which can help with debugging, for example `printf("central: %f\n", central)`. A model that prints is solved on a single thread.
+
+In addition to these terms, the following are also reserved (although most can be accessed).
 
 | Reserved Name | Meaning | Alias |
 |-------------------|-------------------|----------------------------------|
@@ -593,11 +596,11 @@ Initial estimates for RUV (residual error) parameters, however, use the assignme
 ```         
 ini({
   # ...
-  add.err <- 0.1
+  add.sd <- 0.1
 })
 model({
   # ...
-  cp ~ add(add.err)
+  cp ~ add(add.sd)
 })
 ```
 :::
@@ -689,10 +692,21 @@ By convention occasions are numbered 1, 2, 3, and so on. Each unique value in th
 
 BSV (`eta.*`) and IOV (`iov.*`) coexist in the same model. BSV captures the persistent characteristics of each individual; IOV captures the additional fluctuation from visit to visit. An individual who tends to have high clearance (positive `eta.CL`) can still show visit-to-visit variation around that individual mean (positive or negative `iov.CL` on each occasion).
 
+### Correlated IOV
+
+IOV terms can be correlated with each other. Write them as a block, in the same way as correlated BSV terms:
+
+```
+iov.CL + iov.V ~ c(0.05,
+                   0.01, 0.02) | occ
+```
+
+Simulation supports this from **rxode2** 5.1.7. Estimation supports it from **nlmixr2est** 7.1.0, but only with the FOCEi family of methods, which includes FOCE, Laplace and adaptive Gaussian quadrature.
+
 ::: callout-note
 ## Current Limitations
 
-Covariance between IOV terms is not currently supported. A correlated IOV block such as `iov.CL + iov.V ~ c(0.05, 0.01, 0.02) | occ` is accepted when the model is parsed, but simulation then fails, so declare each `iov.*` term independently (diagonal omega structure for the IOV block). Correlation between IOV and BSV terms is also not supported at the time of writing.
+SAEM, importance sampling (`"imp"`, `"impmap"`, `"qrpem"`), and the variational and nonparametric methods do not estimate correlated IOV terms. They stop with an error that asks you to give each occasion parameter its own variance, as in the first example of this section (`iov.CL ~ 0.05 | occ`). An IOV term cannot be correlated with a BSV term, because the two belong to different levels of variability.
 :::
 
 ## Residual Error Models {#sec-syntax-residual}
@@ -738,10 +752,10 @@ Combined additive and proportional models can be expressed in two different ways
 The first variant, `combined1`, assumes that the additive and proportional components are on the standard deviation scale, or:
 
 $$
-y = f+(a+b \cdot f^c) \cdot err
+y = f + (a + b \cdot f^c) \cdot \epsilon
 $$
 
-This represents a linear combination of a constant error term (`a`) and a term proportional to the structural model `f` (`b`). The `c` parameter in this expression is usually fixed to 1.
+This represents a linear combination of a constant error term (`a`) and a term proportional to the structural model `f` (`b`). The `c` parameter in this expression is usually fixed to 1, and $\epsilon$ is a random error from a standard normal distribution.
 
 The second variant, `combined2`, assumes that additive and proportional components of the residual error are combined on the variance scale:
 
@@ -775,21 +789,21 @@ Sometimes, if our residual error distribution is not normal, using the default n
 | T-distribution | `+dt(df)` |
 | Cauchy | `+dcauchy()` |
 
-By default, the likelihood for all of these transformations is calculated on the untransformed scale.
+By default, the likelihood for all of these transformations is calculated on the untransformed scale. The exceptions are described in @sec-ruv-likelihood.
 
 These functions require additional estimated parameters `lambda` (Box-Cox, Yeo-Johnson), a standard deviation (logit-normal, probit-normal and log-normal) and, optionally, lower and upper bounds (logit-normal and probit-normal). For bounded transformations like the logit-normal or the probit-normal the low (`lo`) and high (`hi`) values default to 0 and 1 respectively if missing.
 
 `probitNorm()` and `logitNorm()` can be combined with the `yeoJohnson()` transformation if necessary (it usually isn't); `lnorm()` cannot, and **rxode2** reports that the two are incompatible. `dt()` and `dcauchy()` can be combined with the other transformations if needed. An example of a proportional error model with Box-Cox and Cauchy in a PK model could be coded like this:
 
 ```         
-cp ~ prop(add.err) + boxCox(lambda) + dcauchy()
+cp ~ prop(prop.sd) + boxCox(lambda) + dcauchy()
 ```
 
 where `cp` is modeled concentration, and `lambda` is a parameter in the model.
 
 ### Autocorrelated residuals
 
-Residuals from the same subject are normally assumed to be independent, but with frequent sampling they are often correlated over time. Adding `ar()` to a normal residual error model makes successive residuals for the same endpoint follow a continuous-time first-order autoregressive (AR(1)) process:
+Residuals from the same subject are normally assumed to be independent, but with frequent sampling they are often correlated over time. Adding `ar()` to a normal residual error model makes successive residuals for the same endpoint follow a continuous-time first-order autoregressive (AR(1)) process [@Karlsson1995]:
 
 ```         
 cp ~ add(add.sd) + ar(ar1.cor)
@@ -920,6 +934,42 @@ model <- rxode2({
 
 Like `f()`, the lag time can be an estimated parameter (`alag(depot) = tlag`) or a covariate-dependent expression.
 
+### Delay Differential Equations — `delay()`
+
+`alag()` shifts when a *dose* reaches a compartment. To make the system respond to an *earlier value of a state*, use `delay(state, tau)`, which returns the value the state had `tau` time units ago. This turns the model into a delay differential equation (DDE). In this example, the drug inhibits production of the response only after a delay:
+
+```{r}
+#| eval: false
+dde_model <- function() {
+  ini({
+    tcl   <- log(5)
+    tv    <- log(50)
+    tkin  <- log(10)
+    tkout <- log(0.5)
+    tic50 <- log(1)
+    ttau  <- log(4)      # the delay is estimated like any other parameter
+    eta.kin ~ 0.04
+    prop.sd <- 0.1
+  })
+  model({
+    cl   <- exp(tcl)
+    v    <- exp(tv)
+    kin  <- exp(tkin + eta.kin)
+    kout <- exp(tkout)
+    ic50 <- exp(tic50)
+    tau  <- exp(ttau)
+
+    d/dt(central) <- -cl / v * central
+    cdelay <- delay(central, tau) / v        # concentration tau hours ago
+    resp(0) <- kin / kout
+    d/dt(resp) <- kin * (1 - cdelay / (ic50 + cdelay)) - kout * resp
+    resp ~ prop(prop.sd)
+  })
+}
+```
+
+Delay models can be both simulated and estimated, and the delay itself can be an estimated parameter. @sec-rxode2-delay covers how delay models are solved and how to set the history of a state before time zero.
+
 ### Modelled Infusion Rate — `rate()`
 
 When `rate(cmt)` is set in the model, **rxode2** can take the zero-order input rate from the model instead of the event table. This is useful when the release rate is part of the pharmacokinetic model itself — for example, a drug delivery implant whose release rate varies with a covariate.
@@ -1046,7 +1096,7 @@ model <- rxode2({
 
 ## Syntax Validation
 
-You can always check the syntax of your model before using it, simply by compiling and printing it. (Models with syntax errors won't compile, and printing can identify structural problems if there are any).
+You can always check the syntax of your model before using it, simply by compiling and printing it. (Models with syntax errors won't compile, and printing can identify structural problems if there are any). This does not check that every parameter has a value: the model below compiles, although `CL` and `V` must still be supplied when it is solved.
 
 ```{r}
 #| eval: false
@@ -1059,18 +1109,38 @@ model <- rxode2({
 print(model)
 ```
 
-## Common Syntax Errors {#sec-syntax-errors}
+## Common Model Errors {#sec-syntax-errors}
+
+Some mistakes stop the model from compiling. Others compile, and either cause an error when you solve the model or, worse, give no error at all and quietly produce wrong results.
 
 ::: callout-warning
-## Some common mistakes
+## Mistakes that stop the model from compiling
 
 - **Missing multiplication**: `2x` should be `2 * x`
 - **Using `=` instead of `==`**: `if (time = 0)` should be `if (time == 0)`
-- **Declaring random effects or residual errors in an `rxode2({})` block**: `eta.CL ~ 0.1` there is a hidden assignment, not a random effect; use a model function with `ini({})` and `model({})`
-- **Using reserved names as parameters**: `rate`, `dur`, `amt`, and other event-table names refer to the dosing record
-- **Undefined variables**: All parameters must be defined or provided in input data
-- **Inconsistent compartment names**: `central` and `Central` are different
+- **Assigning to a reserved name**: `rate = 3` fails, because `rate`, `dur`, `amt`, and other event-table names refer to the dosing record
 :::
+
+::: callout-warning
+## Mistakes that do not stop the model from compiling
+
+- **Undefined variables**: **rxode2** treats any name the model does not define as an input, because it cannot know what the data or `params` will contain. If the value is missing when you solve the model, you get an error such as `The following parameter(s) are required for solving: CL`. To see which inputs a model expects, use `rxModelVars(model)$params`.
+- **Inconsistent compartment names**: `central` and `Central` are different names, but using both is valid syntax, so nothing is reported when the model compiles. If the compartment is `central`, then `Central` in an expression is an undefined variable, which gives an error unless the data has a column with that name. `d/dt(Central)` is more dangerous, because it creates a second compartment and the model can still be solved and estimated. See the example below.
+- **Declaring random effects or residual errors in an `rxode2({})` block**: `eta.CL ~ 0.1` there is a hidden assignment, not a random effect, and gives no error. Use a model function with `ini({})` and `model({})`.
+:::
+
+Here a capital letter in one line removes the elimination of the drug:
+
+``` r
+d/dt(depot)   <- -ka * depot
+d/dt(central) <-  ka * depot
+d/dt(Central) <- -cl / v * central   # should be part of d/dt(central)
+cp <- central / v
+```
+
+The concentration rises and never falls, because the elimination is in a separate compartment that nothing uses. With the `theo_sd` data and random effects on clearance and volume, a FOCEi fit of this model still finishes with a normal exit message and reports a clearance, although clearance has no effect on the predictions. Only the results show the problem: the objective function value is 349, compared with 177 for the correct model, and the predictions do not follow the data.
+
+To catch this, check that the compartments are the ones you intended, with `rxModelVars(model)$state`, and simulate and plot the model before you fit it.
 
 ## Next Steps
 

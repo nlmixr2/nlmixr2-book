@@ -120,7 +120,7 @@ ini({
 
 For exponential parameterisations, the approximate conversion from variance (ω²) to CV% is ω ≈ CV/100 for small CV, or more precisely $\text{CV} \approx \sqrt{e^{\omega^2} - 1} \times 100$. As a quick reference: a variance of 0.01 gives roughly 10% CV, 0.04 gives roughly 20%, and 0.09 gives roughly 30%. The **lotri** package (introduced in @sec-rxode2-ecosystem and discussed in the simulation context in @sec-bsv-correlated; syntax reference at @sec-syntax-lotri) provides the lower-triangular syntax for correlated random effects.
 
-### Correlated Random Effects
+### Correlated Random Effects {#sec-correlated-etas}
 
 When between-subject variability on two or more parameters is expected to be correlated, the **lotri** syntax specifies the full variance-covariance block:
 
@@ -139,15 +139,42 @@ ini({
 })
 ```
 
-The pattern extends naturally to three or more correlated parameters:
+You can also write the same block with one line for each random effect. Each line gives the covariances with the random effects above it in the block, and then the variance:
 
 ``` r
+ini({
+  tcl <- 1.0
+  tv <- 20
+  tka <- 0.5
+
+  eta.cl ~ 0.1                # Var(eta.cl)
+  eta.v ~ c(0.01, 0.15)       # Cov(eta.cl, eta.v), Var(eta.v)
+
+  eta.ka ~ 0.2
+})
+```
+
+Both forms define the same model, so use the one you find easier to read. You will see the second form often, because it is the standard form that **rxode2** and **nlmixr2** use when they show a model. Even if you write `eta.cl + eta.v ~ c(...)`, printing `rxode2(model_function)` or `nlmixr2(model_function)` shows one line for each random effect.
+
+Both forms extend to three or more correlated parameters:
+
+``` r
+# One statement for the whole block
 eta.1 + eta.2 + eta.3 ~ c(var1,
                            cov12, var2,
                            cov13, cov23, var3)
+
+# One line for each random effect
+eta.1 ~ var1
+eta.2 ~ c(cov12, var2)
+eta.3 ~ c(cov13, cov23, var3)
 ```
 
-Separate `~` declarations define independent omega blocks. This structure - multiple blocks, each internally correlated - allows the modeller to specify which parameters share variability without imposing a fully correlated omega matrix, which would result in overparameterization for most datasets.
+In the second form, keep the lines of a block together and in order. A line with a single value, such as `eta.ka ~ 0.2`, starts a new block, which is independent of the ones before it.
+
+If you give a block as standard deviations or correlations, with `sd()` or `cor()`, use the first form. For now, the second form reads those values as variances and covariances without a warning ([lotri issue 63](https://github.com/nlmixr2/lotri/issues/63)).
+
+This structure - multiple blocks, each internally correlated - allows the modeller to specify which parameters share variability without imposing a fully correlated omega matrix, which would result in overparameterization for most datasets.
 
 ### Inter-Occasion Variability (IOV)
 
@@ -170,7 +197,7 @@ IOV variance is typically smaller than BSV for the same parameter. Failing to in
 
 ### Residual Error (Sigma)
 
-Residual error parameters are specified with `<-` assignments, following the same conventions as fixed effects. Common naming patterns include `add.sd` or `add.err` for additive error and `prop.sd` or `prop.err` for proportional error:
+Residual error parameters are specified with `<-` assignments, following the same conventions as fixed effects. This book names them `add.sd` for additive error and `prop.sd` for proportional error, as a reminder that they are on the standard deviation scale. You will also see `add.err` and `prop.err` in other code; the name does not change the scale:
 
 ``` r
 ini({
@@ -194,9 +221,10 @@ ini({
   tv2 <- c(0, 30, 1000)    # Peripheral volume (L)
 
   # Correlated BSV on disposition parameters
-  eta.cl + eta.v1 + eta.q ~ c(0.09,               # Var(eta.cl) ≈ 30% CV
-                               0.01, 0.04,         # Cov, Var(eta.v1) ≈ 20% CV
-                               0.005, 0.01, 0.04)  # Covs, Var(eta.q)
+  # (covariances with the etas above, then the variance)
+  eta.cl ~ 0.09                     # Variance 0.09 ≈ 30% CV
+  eta.v1 ~ c(0.01, 0.04)            # Variance 0.04 ≈ 20% CV
+  eta.q ~ c(0.005, 0.01, 0.04)      # Variance 0.04 ≈ 20% CV
 
   # Uncorrelated BSV on V2
   eta.v2 ~ 0.09
@@ -221,7 +249,24 @@ Several practical pointers:
 
 **Residual error.** A rough visual inspection of the data is enough to set residual error initial values. Plot a few concentration-time profiles and estimate the typical scatter around what a plausible model prediction might look like. For a proportional error model, a starting CV of 15–25% (i.e., `prop.sd <- 0.15` to `0.25`) covers most PK datasets. For additive error, the starting value should be in the same units as the dependent variable and of the same order as the observed scatter.
 
-**The data themselves.** Non-compartmental analysis (NCA) provides direct empirical summaries of the data (AUC, Cmax, half-life, Vss, CL) without assuming any structural model. These summaries translate directly into starting values: the NCA-derived median CL is a sensible starting point for `tcl`, the median apparent volume for `tv`, and so on. The **PKNCA** package automates this process for standard PK studies and can generate initial estimates for a population PK model from a rich dataset. We'll go into more detail in a later chapter.
+**The data themselves.** Simple summaries and plots of your data often give good starting values. What to look at depends on the type of model:
+
+| Type of model | Where to find starting values in the data |
+|---|---|
+| PK | Non-compartmental analysis (NCA): clearance, volume, and half-life |
+| Exposure-response (Emax) | A plot of response against dose or concentration: baseline from the response without drug, Emax from the largest change, and EC50 from the concentration that gives half of that change |
+| Indirect response (turnover) | Baseline from the values before dosing. Once the drug is gone, `kout` is about 0.69 divided by the half-life of the return to baseline, and `kin` is the baseline times `kout` |
+| Time-to-event | For a constant hazard, the number of events divided by the total follow-up time. For a Weibull model, start with a shape of 1, which is a constant hazard |
+| Binary | The observed proportion with the event, on the logit scale |
+| Count | The mean count, on the log scale for a Poisson model |
+
+: Starting values from the data for common types of models. {#tbl-start-values}
+
+As a source of starting values, NCA is for PK models, or for the PK part of a PK/PD model. It summarizes the concentrations (AUC, Cmax, half-life, CL) without assuming a compartmental model, so the median NCA clearance is a sensible start for `tcl`, and the median apparent volume for `tv`. It works best when each subject has many samples. The **PKNCA** package does the calculations, and **babelmixr2** and **nlmixr2autoinit** can turn them into starting values for you (@sec-initial-estimates).
+
+For a PK/PD model, a common approach is to fit the PK model first, and use its estimates as the starting values for the PK part of the combined model.
+
+If you can't read a value from the data, use the literature. For any type of model, simulate with your starting values and plot the result over the data before you fit.
 
 ## The `model()` Block: Structural Model {#sec-model-block}
 
@@ -419,11 +464,11 @@ model({
 })
 ```
 
-This step-by-step style is readable, but as discussed in the next section, it prevents the model parser from detecting mu-referencing: `eta.cl` here is not mu-referenced at all. For SAEM-based estimation, the single-expression form is preferable.
+This step-by-step style is readable, but as discussed in the next section, it prevents the model parser from detecting mu-referencing: `eta.cl` here is not mu-referenced at all. For SAEM and other EM methods, the single-expression form is preferable.
 
 ### Mu-Referencing {#sec-mu-referencing}
 
-Mu-referencing describes a structural property of how individual parameters are written that directly governs how efficiently SAEM can update fixed effects. A model is mu-referenced with respect to a given ETA when that ETA appears additively alongside a population mean — its *mu* — that is a deterministic function of fixed effects and covariates only. Understanding this property is one of the most practically important aspects of model specification for stochastic estimation.
+Mu-referencing describes a structural property of how individual parameters are written that affects how efficiently many estimation methods, especially the expectation-maximization (EM) methods, can update the fixed effects. A model is mu-referenced with respect to a given ETA when that ETA appears additively alongside a population mean — its *mu* — that is a deterministic function of fixed effects and covariates only. Understanding this property is one of the most practically important aspects of model specification for stochastic estimation.
 
 #### Concept
 
@@ -436,21 +481,45 @@ The term $\mu_i$ is the population mean of $\log(\text{CL}_i)$ for individual $i
 ``` r
 model({
   CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl)
-  #     └───────────── μᵢ ──────────────┘  └─ηᵢ┘
+  #         └────────── μᵢ ───────────┘   └ ηᵢ ┘
 })
 ```
 
-#### Why SAEM Needs It
+The `exp()` is not part of $\mu_i$: it is the transformation back from the log scale, applied to the sum $\mu_i + \eta_i$.
 
-SAEM alternates between a simulation step that samples individual parameters from their conditional distribution and a maximisation step that updates the fixed effects. When an ETA is mu-referenced, the M-step update for the linked fixed effects has a closed-form analytical solution: the update is a simple function of the empirical means of the individual conditional expectations, requiring no numerical optimisation per iteration. This is what makes SAEM fast.
+#### Which Methods Benefit {#sec-mu-referencing-methods}
 
-When a fixed effect is not mu-referenced (it has no ETA added to it on the transformed scale), the M-step cannot exploit this closed form: **nlmixr2** estimates it by a separate numerical optimisation at each iteration, which is substantially slower and less stable. In practice, a model with non-mu-referenced etas may converge to a different or inferior solution and take several times longer than an equivalent mu-referenced model.
+Mu-referencing helps most EM methods, not only SAEM. An EM method repeats two steps. The E-step finds the likely values of each subject's random effects, given the current parameters. The M-step then updates the parameters. For a mu-referenced fixed effect, the M-step is simple: it is a regression on the subjects' individual values, which needs no extra solutions of the model. A fixed effect that is not mu-referenced needs a separate numerical optimization or gradient step, which is slower and can be less stable.
 
-FOCEI and Laplace maximise the marginal likelihood numerically regardless of parameterisation, so mu-referencing does not affect their correctness. It can, however, improve numerical conditioning and the accuracy of the covariance matrix even for gradient-based methods, so it's a good idea to use mu-referencing wherever you can.
+| Methods | Benefit from mu-referencing |
+|---|---|
+| SAEM: `saem` | Large: simple updates of the fixed effects and mu-referenced covariate effects |
+| Importance-sampling EM: `imp`, `impmap`, `qrpem` | Large, for the same reason |
+| Iterative two-stage: `its` | Large, for the same reason |
+| Variational methods: `emvi`, `vae` | Yes: other fixed effects need a separate optimization or gradient step |
+| FOCEi variants with an `m` or `i` prefix, such as `mfocei` and `ifocei` | Yes: they use a similar regression, so the outer optimizer has fewer parameters. This matters most with many covariates |
+| `focei`, `foce`, `laplace`, `agq` | Little: they optimize all of the fixed effects numerically in either case |
+
+: Estimation methods that benefit from mu-referencing. {#tbl-mu-methods}
+
+@sec-estimation-methods describes these methods. The EM methods in NONMEM (`ITS`, `IMP`, `IMPMAP`, and `SAEM`) also benefit, so **babelmixr2** writes mu-referenced control streams for them.
+
+The table shows how much this can matter. We simulated 120 subjects from a one-compartment model and fitted them twice: with mu-referencing, and with the same model written as `cl <- exp(tcl) * exp(eta.cl)`, which **nlmixr2** doesn't convert to mu-referenced form. The times leave out compiling the model:
+
+| Method | Time, mu-referenced | Time, not mu-referenced | OFV, mu-referenced | OFV, not mu-referenced |
+|---|---|---|---|---|
+| `imp` | 9.0 s | 32.7 s | 751.8 | 780.9 |
+| `qrpem` | 7.3 s | 20.5 s | 751.8 | 777.9 |
+| `its` | 2.8 s | 4.5 s | 751.9 | 855.8 |
+| `focei` | 1.2 s | 1.0 s | 751.7 | 751.7 |
+
+: Fits of the same model and data with and without mu-referencing. {#tbl-mu-benchmark}
+
+Without mu-referencing, the three EM methods were slower and also stopped before they reached the best fit. FOCEi gave the same result either way. `mfocei` was no faster than `focei` here, because the model has no covariates. SAEM took 4.8 s with mu-referencing and 7.0 s without it, and gave similar estimates for both. These numbers are from a single simulated data set, so the size of the difference will vary.
 
 #### Writing Mu-Referenced Models
 
-The practical rule is to include all fixed-effect and covariate terms that contribute to the population mean of an ETA inside the same transformation expression as that ETA:
+**Write your models in mu-referenced form yourself**, even though **nlmixr2** can now convert many other forms (@sec-mu-automatic). The practical rule is to include all fixed-effect and covariate terms that contribute to the population mean of an ETA inside the same transformation expression as that ETA:
 
 ``` r
 # Mu-referenced — all terms additive on log scale inside exp()
@@ -467,12 +536,12 @@ model({
 })
 ```
 
-A common source of confusion: the expressions `exp(tcl + eta.cl) * (WT / 70)^dCLdWT` and `exp(tcl + eta.cl + dCLdWT * log(WT / 70))` are mathematically identical, and they compute the same value for every individual. However, the parser identifies the mu structure from the form it sees. In the first form it finds `tcl + eta.cl` but does not recognise the weight term as a mu-referenced covariate, so `dCLdWT` is estimated by the slower route. Writing everything inside a single `exp()` guarantees unambiguous detection and is best practice.
+A common source of confusion: the expressions `exp(tcl + eta.cl) * (WT / 70)^dCLdWT` and `exp(tcl + eta.cl + dCLdWT * log(WT / 70))` are mathematically identical, and they compute the same value for every individual. However, the parser identifies the mu structure from the form it sees. In the first form it finds `tcl + eta.cl`, but it does not recognize the weight term as a mu-referenced covariate. Unless the method converts the model first (@sec-mu-automatic), `dCLdWT` is then estimated by the slower route. Writing everything inside a single `exp()` avoids the question and is best practice.
 
 The step-by-step build-up style from the previous section:
 
 ``` r
-# Not detected as mu-referenced: eta.cl is added to no theta in the
+# Not mu-referenced as written: eta.cl is added to no theta in the
 # expression where it appears
 CL_typ <- exp(tcl)
 CL_typ <- CL_typ * (WT / 70)^0.75
@@ -480,7 +549,7 @@ CL_typ <- CL_typ * (CRCL / 100)^dCLdCRCL
 CL <- CL_typ * exp(eta.cl)
 ```
 
-The equivalent single-expression form is preferred for SAEM:
+The equivalent single-expression form is preferred, especially for SAEM and the other EM methods:
 
 ``` r
 # ✓  Unambiguously mu-referenced
@@ -508,6 +577,67 @@ model({
 })
 ```
 
+#### Automatic Mu-Referencing: mu2 to mu7 {#sec-mu-automatic}
+
+Mu-referencing in its original form needs a sum such as `tcl + dCLdWT * lnWT + eta.cl`, where `lnWT` is a column in the data. Most methods that use mu-referencing can also convert other forms to this one before the fit. When the fit is done, they report the model and its parameters as you wrote them. The types are numbered:
+
+| Type | What you write | How it is fitted |
+|---|---|---|
+| mu2: a calculation from data columns | `exp(tcl + eta.cl + b * log(WT / 70))` | `log(WT / 70)` becomes a data column |
+| mu3: a calculation from model variables | `w70 <- WT / 70`, then `exp(tcl + eta.cl + b * log(w70))` | The same, after working out `w70` |
+| mu4: a comparison with a text value that the model assigns | `size <- "large"` in an `if` block, then `exp(tcl + eta.cl + b * (size == "large"))` | The comparison becomes a 0/1 data column |
+| mu5: a multiplier for a 0/1 covariate | `exp(tcl + eta.cl) * (1 + b * SEX)` | `exp(tcl + eta.cl + log(1 + b) * SEX)` |
+| mu6: a power outside `exp()` | `exp(tcl + eta.cl) * (WT / 70)^b` | `exp(tcl + eta.cl + b * log(WT / 70))` |
+| mu7: a typical value that is not on the log scale | `cl <- tvcl * exp(eta.cl)` | `exp(log(tvcl) + eta.cl)` |
+
+: Forms that **nlmixr2** converts to mu-referenced form. {#tbl-mu-types}
+
+The mu5, mu6, and mu7 types can be combined, and they also work when a parameter is built over several lines. They need the development version of **nlmixr2est**, which this book uses.
+
+Don't rely on the conversion for new models. It is there to help with models that were written in another form, and it has limits:
+
+- Some forms are not converted. With SAEM, `(tcl + eta.cl) * (WT / 70)^b` and `exp(tcl + eta.cl) * (1 + b * (WT - 70) / 70)` leave `b` to be estimated numerically, and so does `exp(tcl) * exp(eta.cl)` for `tcl`.
+- Not every method converts the model. `saem`, `imp`, `impmap`, `qrpem`, `its`, `vae`, `nlme`, the nonparametric methods, the `m` and `i` variants of FOCEi, and the NONMEM and Monolix methods of **babelmixr2** do. Plain `focei` and `emvi` don't, and in the version used for this book, mu5, mu6, and mu7 are not used with `fast = TRUE`. This may change in later releases.
+- An older version of **nlmixr2est** may not convert the same forms.
+- `muRefTable` only shows what you wrote, so you can't check a mu5, mu6, or mu7 conversion before the fit.
+
+##### Seeing What Was Converted {#sec-mu-converted}
+
+After the fit, `fit$runInfo` lists every expression that was converted, with its type. The same notes appear when you print the fit. For example, this model uses four of the types:
+
+``` r
+model({
+  ka <- exp(tka + eta.ka)
+  cl <- exp(tcl + eta.cl + cl.wt * log(WT / 70)) * (1 + cl.sex * SEX)
+  v  <- tv * exp(eta.v) * (WT / 70)^v.wt
+  cp <- linCmt()
+  cp ~ add(add.sd)
+})
+
+fit$runInfo
+#> [1] "μ₅ item: log(1+cl.sex)"
+#> [2] "μ₇ item: log(tv)"
+#> [3] "μ₆ item: (WT/70)^v.wt"
+#> [4] "μ₂ item: log(0.0142857142857143 * WT)"
+```
+
+The mu5, mu6, and mu7 notes name the converted parameter. The mu2, mu3, and mu4 notes name the covariate expression, and `fit$ui$muRefTable` shows which parameter it belongs to (here, `cl.wt`). `fit$runInfo` can also contain other notes about the fit.
+
+With SAEM in the development version, `fit$saemMstep` shows how each fixed effect was updated. A parameter that was converted, or was mu-referenced from the start, is `closed-form`. One that had to be estimated numerically is `regress`:
+
+``` r
+fit$saemMstep
+#>    theta      update
+#> 1    tka closed-form
+#> 2    tcl closed-form
+#> 3     tv closed-form
+#> 4 cl.sex closed-form
+#> 5  cl.wt closed-form
+#> 6   v.wt closed-form
+```
+
+The conversion is controlled by `muRefCovAlg` in the control function, such as `saemControl(muRefCovAlg = FALSE)` to turn it off.
+
 #### Checking Mu-Referencing in nlmixr2
 
 The parsed model reports what it detected, so you can check before fitting. `muRefTable` lists each mu-referenced ETA with its fixed effect and any mu-referenced covariate terms:
@@ -520,10 +650,10 @@ ui$muRefTable
 #> 2    tv  eta.v    id
 ```
 
-An ETA missing from this table is not mu-referenced, and a covariate effect missing from the `covariates` column is not mu-referenced either. Where the parser expected a mu-reference but could not find one, it warns that "some etas defaulted to non-mu referenced". SAEM still estimates such a model, but less efficiently. When this occurs for a primary PK parameter, revising the model expression to achieve mu-referencing (by rewriting separate multiplicative factors as additive terms inside a single `exp()`) can substantially reduce run time.
+An ETA missing from this table is not mu-referenced, and a covariate effect missing from the `covariates` column is not mu-referenced either, unless the method converts it during the fit (@tbl-mu-types). Where the parser expected a mu-reference but could not find one, it warns that "some etas defaulted to non-mu referenced". SAEM and the other EM methods still estimate such a model, but less efficiently. When this occurs for a primary PK parameter, revising the model expression to achieve mu-referencing (by rewriting separate multiplicative factors as additive terms inside a single `exp()`) can substantially reduce run time.
 
 ::: callout-tip
-The warfarin model in @sec-complete-examples is written with explicit mu-referencing: `cl <- exp(lcl + eta.cl + ALLC * log(wt / 70))`. This style should be used for any model that will be estimated with SAEM. (Ideally, mu-referencing should be used for all estimation methods, though it is not essential for the others.)
+The warfarin model in @sec-complete-examples is written with explicit mu-referencing: `cl <- exp(lcl + eta.cl + ALLC * log(wt / 70))`. Use this style for any model that you will fit with SAEM or another EM method (@tbl-mu-methods). It is a good habit for all methods, because it lets you change the method later without rewriting the model.
 :::
 
 ### Special Model Operators
@@ -555,19 +685,63 @@ model({
 })
 ```
 
-#### Cumulative Exposure
+#### Cumulative and Interval Exposure {#sec-interval-auc}
 
-A running AUC variable is defined as a state variable with its own differential equation, as in the simulation context:
+To calculate the AUC, add a compartment that integrates the concentration:
 
-``` r
-model({
-  d/dt(central) = -CL / V * central
-  d/dt(AUC)     = central / V    # Integrates concentration over time
+```{r}
+#| message: false
+auc_model <- function() {
+  ini({
+    tka <- log(1)
+    tcl <- log(3)
+    tv <- log(30)
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl)
+    v <- exp(tv)
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    cp <- central / v
+    d/dt(AUC) <- cp          # integrates the concentration over time
+  })
+}
 
-  Cp = central / V
-  Cp ~ prop(prop.sd)
-})
+# 100 mg once a day for 7 days
+ev <- et(amt = 100, ii = 24, addl = 6, cmt = "depot") |>
+  et(seq(24, 168, by = 24))
 ```
+
+This compartment is never emptied, so it gives the *running* AUC, from the first dose until now. It keeps growing for as long as the drug is given. The AUC of each dosing interval is often more useful, for example to compare exposure between days, or as the exposure in an exposure-response model. There are two ways to get it.
+
+**Subtract, after the simulation or fit.** The AUC of an interval is the running AUC at its end minus the running AUC at its start. This doesn't change the model or the data:
+
+```{r}
+#| message: false
+sim <- rxSolve(auc_model, ev, returnType = "data.frame")
+data.frame(time = sim$time, running = sim$AUC,
+           interval = diff(c(0, sim$AUC)))
+```
+
+The running AUC goes on rising, while the interval AUC levels off at steady state, where it equals dose/CL (100/3 = 33.3). With more than one subject, calculate the differences for each subject separately.
+
+**Reset the compartment.** If the model itself needs the interval AUC, for example to drive a response, set the compartment back to 0 at the end of each interval. Use a record with `evid = 5`, which replaces the amount in a compartment (@sec-event-replace):
+
+```{r}
+#| message: false
+ev_reset <- ev |>
+  et(time = seq(24, 144, by = 24) + 0.001,    # just after each observation
+     amt = 0, evid = 5, cmt = "AUC")
+
+rxSolve(auc_model, ev_reset, returnType = "data.frame")[, c("time", "AUC")]
+```
+
+::: callout-important
+Put the reset slightly *after* the observation. If both have the same time, the reset happens first and the observation gives an AUC of 0, whatever the order of the rows in the data.
+:::
+
+The same records work when you fit a model. Add rows to the data with `EVID = 5`, `AMT = 0`, and `CMT = "AUC"`, at a time just after the end of each interval. Remember that between resets, `AUC` is the exposure since the last reset, so it is only the AUC of a full interval at the end of that interval.
 
 ### Observation Models {#sec-observation-models}
 
@@ -674,7 +848,6 @@ The theophylline dataset (`theo_sd`) ships with **nlmixr2data** and is the stand
 
 ```{r}
 #| label: ex1-theophylline
-#| cache: true
 
 one_compartment <- function() {
   ini({
@@ -697,7 +870,7 @@ one_compartment <- function() {
   })
 }
 
-fit1 <- nlmixr(one_compartment, theo_sd, est = "focei",
+fit1 := nlmixr(one_compartment, theo_sd, est = "focei",
                control = foceiControl(print = 0, outerOpt="bobyqa"))
 print(fit1)
 ```
@@ -708,11 +881,10 @@ FOCEi converges happily on this dataset. We have set `outerOpt = "bobyqa"`, a de
 
 The `warfarin` dataset from **nlmixr2data** contains single-dose oral warfarin PK and PD data from 32 subjects, including weight (`wt`) as a covariate. The dataset distinguishes observation types via a `dvid` column: `"cp"` for warfarin concentration and `"pca"` for the pharmacodynamic prothrombin complex activity response. For a PK-only model, we subset to the `"cp"` rows.
 
-This example uses a one-transit-compartment absorption model with allometric scaling on clearance and volume. Weight exponents are fixed at theoretical values (0.75 for CL, 1.0 for V), so only the baseline typical values and BSV are estimated. SAEM is a natural choice for this type of model: it does not require the objective function gradient and tends to be more robust when BSV is large.
+This example uses a one-transit-compartment absorption model with allometric scaling on clearance and volume. Weight exponents are fixed at theoretical values (0.75 for CL, 1.0 for V), so only the baseline typical values and BSV are estimated. The example uses SAEM, but FOCEi would also be a reasonable choice (@sec-choosing-method).
 
 ```{r}
 #| label: ex2-warfarin-allo
-#| cache: true
 
 pk_data <- warfarin[warfarin$dvid == "cp", ]
 
@@ -723,8 +895,8 @@ one_comp_transit_allo <- function() {
     lv       <- log(8)     # log V (L) at 70 kg
     ALLC     <- fix(0.75)  # allometric exponent on CL (fixed)
     ALLV     <- fix(1.00)  # allometric exponent on V (fixed)
-    prop.err <- 0.15
-    add.err  <- 0.6
+    prop.sd <- 0.15
+    add.sd  <- 0.6
     eta.ktr  ~ 0.5
     eta.cl   ~ 0.3
     eta.v    ~ 0.3
@@ -737,11 +909,11 @@ one_comp_transit_allo <- function() {
     d/dt(trans)   =  ktr * depot - ktr * trans
     d/dt(central) =  ktr * trans - (cl / v) * central
     cp = central / v
-    cp ~ prop(prop.err) + add(add.err)
+    cp ~ prop(prop.sd) + add(add.sd)
   })
 }
 
-fit2 <- nlmixr(one_comp_transit_allo, pk_data, est = "saem",
+fit2 := nlmixr(one_comp_transit_allo, pk_data, est = "saem",
                control = saemControl(print = 0))
 print(fit2)
 ```
@@ -758,7 +930,6 @@ If you run this, get some coffee first! It will take a few minutes.
 
 ```{r}
 #| label: ex3-myelosuppression
-#| cache: true
 
 wbc_model <- function() {
   ini({
@@ -769,7 +940,7 @@ wbc_model <- function() {
     eta.CIRC0 ~ 0.1
     eta.MTT   ~ 0.03
     eta.SLOPU ~ 0.2
-    prop.err  <- 10
+    prop.sd  <- 10
   })
   model({
     CIRC0 = exp(log_CIRC0 + eta.CIRC0)
@@ -804,17 +975,17 @@ wbc_model <- function() {
     d/dt(circ)   =  KTR * tr3  - KTR * circ
 
     CIRC = circ
-    CIRC ~ prop(prop.err)
+    CIRC ~ prop(prop.sd)
   })
 }
 
 # number of first-phase and EM steps has been reduced for time purposes
-fit3 <- nlmixr(wbc_model, wbcSim, est = "saem",
+fit3 := nlmixr(wbc_model, wbcSim, est = "saem",
                control = saemControl(print = 50, nBurn=50, nEm=100))
 print(fit3)
 ```
 
-The four estimated parameters - baseline cell count (CIRC0), mean transit time (MTT), drug sensitivity slope (SLOPU), and feedback exponent (GAMMA) — are all estimated with good precision. CIRC0 reflects the equilibrium WBC count in the absence of treatment; MTT captures the maturation delay from proliferating progenitors to circulating cells; SLOPU quantifies the drug's inhibitory potency on the proliferating pool; and GAMMA governs how strongly the feedback signal stimulates proliferation as cells are depleted. Setting initial conditions of all WBC compartments to CIRC0 enforces steady state at the start of dosing, a standard assumption for chemotherapy naïve patients.
+The four estimated parameters - baseline cell count (CIRC0), mean transit time (MTT), drug sensitivity slope (SLOPU), and feedback exponent (GAMMA) — all have small standard errors in this shortened run, although `nlmixr2` notes that they come from an estimate that has not fully converged; a real analysis would use more iterations. CIRC0 reflects the equilibrium WBC count in the absence of treatment; MTT captures the maturation delay from proliferating progenitors to circulating cells; SLOPU quantifies the drug's inhibitory potency on the proliferating pool; and GAMMA governs how strongly the feedback signal stimulates proliferation as cells are depleted. Setting initial conditions of all WBC compartments to CIRC0 enforces steady state at the start of dosing, a standard assumption for chemotherapy naïve patients.
 
 ## Advanced Specification Features {#sec-advanced-features}
 
@@ -855,6 +1026,7 @@ The `model()` pipe replaces the `CL` line in the model block. It adds `dCLdWT` a
 Helper functions defined in the global environment can be called from within `model()`. Here a Cockcroft–Gault creatinine clearance is calculated from serum creatinine (`SCR`, mg/dL), weight, age and sex, then used as a covariate on clearance:
 
 ```{r}
+#| results: hide
 #| eval: true
 cockcroft_gault <- function(SCR, WT, AGE, female) {
   crcl <- (140 - AGE) * WT / (72 * SCR)
@@ -966,7 +1138,7 @@ ev <- et(amt = 100, evid = 7) |> et(seq(0, 24, by = 0.5))
 
 ## Common Specification Errors {#sec-specification-errors}
 
-The errors below are specific to the estimation context. General **rxode2** syntax errors are covered in @sec-syntax-errors.
+The errors below are specific to the estimation context. General **rxode2** model errors are covered in @sec-syntax-errors.
 
 ### Mismatched Parameter Names
 
@@ -1141,7 +1313,7 @@ The conventions below reflect common practice in the **nlmixr2** community and i
 | ETAs              | `eta.` prefix         | `eta.cl`, `eta.v`            |
 | Individual params | Uppercase             | `CL`, `V`, `Ka`              |
 | Covariate effects | `dParamdCov`          | `dCLdWT`, `dVdAGE`           |
-| Residual error    | `.err` suffix         | `prop.err`, `add.err`        |
+| Residual error    | `.sd` suffix          | `prop.sd`, `add.sd`          |
 | Compartments      | Lowercase descriptive | `depot`, `central`, `effect` |
 
 ### Code Organisation
@@ -1159,7 +1331,8 @@ my_model <- function() {
     dCLdWT <- 0.75; label("Weight effect on clearance")
 
     # ---- Between-Subject Variability ----
-    eta.cl + eta.v ~ c(0.09, 0.01, 0.04)
+    eta.cl ~ 0.09
+    eta.v ~ c(0.01, 0.04)    # covariance with eta.cl, then the variance
 
     # ---- Residual Error ----
     prop.sd <- 0.15
@@ -1184,6 +1357,6 @@ my_model <- function() {
 
 **nlmixr2** model specification centres on two blocks. The `ini()` block collects everything the optimiser needs as a starting point: typical values for fixed effects (with optional bounds and the ability to fix parameters), variance-covariance structure for between-subject variability using **lotri** notation, and initial values for residual error parameters. The `model()` block contains the same ODE and algebraic equations used in **rxode2** simulation, plus individual parameter definitions that combine typical values with ETAs, and observation model declarations using the `~` operator. Multiple endpoints are implemented by adding one observation line per endpoint and mapping observation records to those endpoints with `DVID`, `CMT`, or an explicit `|` mapping.
 
-The estimation-specific additions relative to **rxode2** simulation are minimal: the `ini()` block, the observation model line, and the wrapping function structure. Everything else — ODE syntax, conditional logic, covariate expressions, parameter transformations, compartment definitions — is the same language described in Part II. The best way to verify a new model specification is to simulate from it first using `rxSolve()` before committing to a potentially slow fitting run.
+The model function used for estimation is an ordinary **rxode2** model, so everything described in Part II works in it, and you can simulate from it without changes (@sec-same-language). The one thing a fit needs that a simulation doesn't is the observation model, the `~` line that links the predictions to the data. The best way to verify a new model specification is to simulate from it first using `rxSolve()` before committing to a potentially slow fitting run.
 
 Models, though, are nothing without data, and the next chapter looks at this topic in detail.

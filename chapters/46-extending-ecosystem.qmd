@@ -13,7 +13,7 @@ This appendix is for readers who want to change the **nlmixr2** packages or buil
 | **nlmixr2extra** | Bootstrap, covariate selection, profiling, and other tools that run on fits | Fit-level analyses |
 | **nlmixr2plot** | Goodness-of-fit plots, `vpcPlot()`, `modelDiagram()` | Plots |
 | **nlmixr2data**, **nlmixr2save** | Example datasets; `saveFit()` and `loadFit()` | Datasets, fit storage |
-| **lotri**, **dparser**, **PreciseSums**, **rxode2ll**, **rxode2lincmt** | Lower-level pieces that **rxode2** is built on: matrix specification, the grammar parser, accurate summation, log-likelihoods of the residual distributions, and the linear compartment solutions | Rarely touched directly |
+| **lotri**, **dparser**, **PreciseSums**, **rxode2ll**, **rxode2lincmt** | Lower-level pieces that **rxode2** is built on: matrix specification, the grammar parser, accurate sums and products, log-likelihoods of the residual distributions, and the linear compartment solutions | Rarely touched directly |
 
 The companion packages—**babelmixr2**, **nonmem2rx**, **monolix2rx**, **nlmixr2lib**, **nlmixr2rpt**, **nlmixr2targets** and others—each have their own repository in the [**nlmixr2** GitHub organisation](https://github.com/nlmixr2). A problem that shows up in `nlmixr2()` output is usually in **nlmixr2est**; a problem in the model code, or in a simulation, is usually in **rxode2**. If you are not sure, open an issue or a discussion first and the maintainers will move it to the right place.
 
@@ -274,7 +274,7 @@ head(eta)
 
 ## Extending the Model Language {#sec-custom-rxode2}
 
-**rxode2** can be extended at several levels, from a function used in one script to compiled code shipped in a package. @sec-rxode2-advanced covers the first two levels, R functions called from a model and `rxFun()`, which converts an R function, or registers a C function, for use in models with derivatives for estimation. This section covers the levels above them.
+**rxode2** can be extended at several levels, from a function used in one script to compiled code shipped in a package. @sec-rxode2-advanced covers the first two levels, R functions called from a model and `rxFun()`, which converts an R function, or registers a C function, for use in models with derivatives for estimation. A function that only one model needs can go inside its model function (@sec-functions-in-model). This section covers the levels above them.
 
 ### Model Macros with `rxUdfUi()`
 
@@ -351,9 +351,9 @@ The expanded model is an ordinary model: it can be printed, piped, simulated, an
 
 Macros are a good way to share model components across an organisation: an absorption model, a covariate parameterisation, or a PD submodel can be written once, tested, and inserted into any model by one call.
 
-### Compiled Functions in a Package
+### Compiled Functions in a Package {#sec-package-functions}
 
-`rxFun()` registers a function for the current session. A package can instead make C functions available to every model, with analytical derivatives for estimation, whenever the package is loaded. The package registers each scalar C function with `R_RegisterCCallable()` in its initialisation routine, then, in `.onAttach()`, adds a row for each function to **rxode2**'s translation table and gives the derivatives with `rxode2::rxD()`. The example is adapted from the **rxode2** article [C/C++ functions from a package](https://nlmixr2.github.io/rxode2/articles/rxode2-pkg-exported-funs.html):
+`rxFun()` registers a function for the current session. A package can instead make C functions available to every model, with analytical derivatives for estimation, whenever the package is attached with `library()`. The package registers each scalar C function with `R_RegisterCCallable()` in its initialisation routine, then, in `.onAttach()`, adds a row for each function to **rxode2**'s translation table and gives the derivatives with `rxode2::rxD()`. The example is adapted from the **rxode2** article [C/C++ functions from a package](https://nlmixr2.github.io/rxode2/articles/rxode2-pkg-exported-funs.html):
 
 ``` r
 .onAttach <- function(libname, pkgname) {
@@ -392,7 +392,7 @@ These are for package authors writing compiled code; the **rxode2** article [Sol
 
 ### ODE Solvers
 
-The ODE solvers are part of **rxode2**'s compiled code and cannot be added from another package, but **rxode2** already provides a large set. `rxSolve()` chooses among them with `method =`: `"liblsoda"` (the default, which switches between stiff and non-stiff methods and solves subjects in parallel), `"lsoda"`, `"dop853"`, `"indLin"`, the SUNDIALS solver `"cvode"`, Rosenbrock, Radau and SDIRK methods for stiff systems such as `"ros4"`, `"radauiia5"` and `"sdirk43"`, and many explicit Runge–Kutta methods—174 names in all, listed in `?rxSolve`. Tolerances are set with `atol`, `rtol` and `maxsteps` (@sec-solving-odes). Estimation uses the same solver settings through the estimation control, for example `foceiControl(rxControl = rxControl(method = "dop853"))`. A new solver is a contribution to **rxode2** itself.
+The ODE solvers are part of **rxode2**'s compiled code and cannot be added from another package, but **rxode2** already provides a large set. `rxSolve()` chooses among them with `method =`: `"liblsoda"` (the default, which switches between stiff and non-stiff methods and solves subjects in parallel), `"lsoda"`, `"dop853"`, the SUNDIALS solver `"cvode"`, Rosenbrock, Radau and SDIRK methods for stiff systems such as `"ros4"`, `"radauiia5"` and `"sdirk43"`, many explicit Runge–Kutta methods, and the still experimental inductive linearization, `"indLin"`—174 names in all, listed in `?rxSolve`. Tolerances are set with `atol`, `rtol` and `maxsteps` (@sec-solving-odes). Estimation uses the same solver settings through the estimation control, for example `foceiControl(rxControl = rxControl(method = "dop853"))`. A new solver is a contribution to **rxode2** itself.
 
 ### Reusable Model Templates
 

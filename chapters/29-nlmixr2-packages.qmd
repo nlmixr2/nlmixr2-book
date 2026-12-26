@@ -45,7 +45,7 @@ The **rxode2** `DESCRIPTION` makes clear that this layer is not just one package
 | **dparser** | Parser for the **rxode2** model language |
 | **rxode2ll** | Log-likelihood functions for the distributions used in **rxode2** and **nlmixr2** models |
 | **rxode2lincmt** | Analytical linear compartment solutions and their gradients, used by `linCmt()` |
-| **PreciseSums** | Numerically stable summation and products (see the `sumProd` option in @sec-sumprod) |
+| **PreciseSums** | More accurate sums and products, used by `sum()` and `prod()` in model code and by the `sumProd` option (@sec-sumprod) |
 | **Rcpp**, **RcppArmadillo**, **BH**, **sitmo** | C++ interfaces, linear algebra, and thread-safe random number generation used by the compiled code |
 | **data.table** | Fast tabular work for large simulation and event-table outputs |
 | **ggplot2** | Plotting support for **rxode2** objects |
@@ -97,7 +97,7 @@ For model libraries and repeated model-building patterns, **nlmixr2lib** provide
 
 For generating starting values, **nlmixr2autoinit**, from the UCL Pharmacometrics group, fills a practical gap at the beginning of population PK model development: producing initial estimates for structural PK parameters, residual unexplained variability, and inter-individual variability. Its pipeline combines adaptive single-point methods, naive pooled graphical approaches, noncompartmental analysis methods, and parameter sweeping. This makes it most useful when a new dataset has enough concentration-time information to support automated initialisation, but the analyst does not yet have reliable starting values from prior models. **nlmixr2auto** builds on it to automate model selection with stepwise procedures and metaheuristic searches. Initial estimates are covered in @sec-initial-estimates and automated model selection in @sec-nlmixr2auto.
 
-For workflow management, **nlmixr2targets** connects **nlmixr2** fits to the **targets** pipeline framework. It is useful when an analysis contains many models, diagnostics, simulations, reports, and derived tables that need to be rebuilt reproducibly. @sec-nlmixr2targets covers this style of workflow.
+For workflow management, start with **nlmixr2save** from the core stack: `:=` saves each fit and reuses it while the model, data and options are unchanged ([the preface](../index.qmd#sec-why-save-fits)). For larger projects, **nlmixr2targets** connects **nlmixr2** fits to the **targets** pipeline framework. It is useful when an analysis contains many models, diagnostics, simulations, reports, and derived tables that need to be rebuilt reproducibly. @sec-nlmixr2targets covers this style of workflow.
 
 For reporting, **nlmixr2rpt** is the package named by the source for automated Microsoft Word and PowerPoint reporting. It belongs near the end of an analysis, after the model, diagnostics, and uncertainty assessments are stable. Reporting with **nlmixr2rpt** is discussed in @sec-nlmixr2rpt.
 
@@ -105,9 +105,9 @@ For interactive model management, **shinyMixR** provides a Shiny-based interface
 
 For dose individualisation, **posologyr** combines a population model written in **rxode2** with therapeutic drug monitoring data to compute empirical Bayes estimates for a patient and to optimise that patient's dosing regimen. It imports **rxode2** directly and is covered in @sec-posologyr.
 
-For meta-analysis, **admixr2** fits PK/PD models to aggregate data (a mean vector and covariance matrix per study) instead of individual observations. It imports **rxode2** and **nlmixr2est** and adds four estimation methods to `nlmixr()`: a first-order analytical estimator (`est = "adfo"`), a Monte Carlo estimator (`"admc"`), a Gauss-Hermite quadrature estimator (`"adgh"`), and an iterative reweighting Monte Carlo estimator (`"adirmc"`). This lets published summary data be modelled with the same model language as individual data.
+For meta-analysis, **admixr2** fits PK/PD models to aggregate data (a mean vector and covariance matrix per study) instead of individual observations. It imports **rxode2** and **nlmixr2est** and adds four estimation methods to `nlmixr()`: a first-order analytical estimator (`est = "adfo"`), a Monte Carlo estimator (`"admc"`), a Gauss-Hermite quadrature estimator (`"adgh"`), and an iterative reweighting Monte Carlo estimator (`"adirmc"`). This lets published summary data be modeled with the same model language as individual data. @sec-admixr2 has a worked example.
 
-The remaining optional packages serve more specialised purposes: **PopED** for optimal experimental design, which **babelmixr2** connects to **nlmixr2** models (@sec-optimal-design); **pmxNODE** [@Bram2024], which generates neural ordinary differential equation (NODE) code for **nlmixr2**, NONMEM, and Monolix; and **FME**, which **babelmixr2** uses for its MCMC and pseudo-random search methods.
+The remaining optional packages serve more specialised purposes: **PopED** for optimal experimental design, which **babelmixr2** connects to **nlmixr2** models (@sec-optimal-design); **pmxNODE** [@Bram2024], which generates neural ordinary differential equation (NODE) code for **nlmixr2**, NONMEM, and Monolix (see also **nlmixr2nn**, below); and **FME**, which **babelmixr2** uses for its MCMC and pseudo-random search methods.
 
 ## Other Packages Built on nlmixr2 and rxode2 {#sec-other-ecosystem-packages}
 
@@ -115,6 +115,7 @@ Outside the optional list, a growing number of packages use **rxode2** or **nlmi
 
 | Package | Purpose | Uses |
 |------------------------|------------------------|------------------------|
+| **nlmixr2bayes** | Bayesian estimation of **nlmixr2** models with Stan, linked to the **rxode2**/**nlmixr2est** likelihoods (`est = "nuts"`; @sec-nlmixr2bayes) | Imports **nlmixr2est**, **rxode2** |
 | **campsis** | PK/PD simulation platform with interchangeable **rxode2** and **mrgsolve** engines; **campsismod** defines the models and **campsisnca** adds NCA of the simulations | Suggests **rxode2** |
 | **SimuRg** | Building ODE-based PK/PD models, fitting them with external engines such as Monolix, simulating them, and producing goodness-of-fit plots | Imports **rxode2** |
 | **tidyvpc** | Visual predictive checks with stratification, censoring, prediction correction, and binless intervals (@sec-tidyvpc) | Suggests **nlmixr2** |
@@ -133,14 +134,37 @@ Several more are available only from GitHub at the time of writing. Development 
 
 | Package | Purpose | Repository |
 |------------------------|------------------------|------------------------|
-| **nlmixr2bayes** | Bayesian estimation with Stan, linked to the **rxode2**/**nlmixr2est** likelihoods (`est = "nuts"`) | `nlmixr2/nlmixr2bayes` |
-| **nlmixr2nn** | Neural networks (`nn()`) inside **rxode2** and **nlmixr2** models; also on the **nlmixr2** r-universe | `nlmixr2/nlmixr2nn` |
+| **nlmixr2nn** | Neural networks inside **rxode2** and **nlmixr2** models, written with `nn()` and trained with **torch** or a built-in optimizer; also on the **nlmixr2** r-universe | `nlmixr2/nlmixr2nn` |
 | **nlmixr2qual** | Qualification of an **nlmixr2** installation: refits reference models saved with **nlmixr2save** and reports PASS/FAIL against the stored results | `nlmixr2/nlmixr2qual` |
 | **nlmixr2llm** | Task-oriented documentation of the ecosystem for large language models and coding assistants | `nlmixr2/nlmixr2llm` |
 | `pkident` | Structural and practical identifiability of PK/PD models written in **rxode2** | `DaikiKumakura/pkident` |
 | `blockr.nlmixr2` | Blocks for **nlmixr2** modelling tasks in **blockr**'s Shiny boards (experimental) | `BristolMyersSquibb/blockr.nlmixr2` |
 | `luna` | Organising and tracking pharmacometric modelling workflows, with **nlmixr2** among the supported tools (under development) | `InsightRX/luna` |
 | Pharmpy | Python library for pharmacometrics that can run **nlmixr2** and **rxode2** models, with some of its automated tools supporting **nlmixr2** | `pharmpy/pharmpy` |
+
+**nlmixr2nn** and **pmxNODE** both put neural networks into pharmacometric models, in different ways. **pmxNODE** writes every weight into the model code, which keeps the model portable to NONMEM and Monolix but suits small networks. **nlmixr2nn** compiles the network and calls it from the model as `nn()`, so the model text stays short and larger networks are practical, but the model runs only in **rxode2** and **nlmixr2**. A typical use is to keep the known mechanism and let the network learn the part that is unknown, here the elimination rate:
+
+``` r
+library(nlmixr2)
+library(nlmixr2nn)
+
+ude <- function() {
+  ini({
+    add.sd <- 0.3
+    eta.nn ~ 0.2
+  })
+  model({
+    # a network of the amount and a random effect, with three hidden units
+    g <- nn(centr, eta.nn, nHidden = 3, act = "tanh")
+    d/dt(centr) <- -(1 / (1 + exp(-g))) * centr
+    centr ~ add(add.sd)
+  })
+}
+
+fit <- nlmixr2(ude, data, est = "focei")
+```
+
+On platforms that the **torch** package supports, **nlmixr2nn** trains the network with libtorch directly. Install **torch** and run `torch::install_torch()` before installing **nlmixr2nn** from source, because the choice is made when the package is built. Without it, a built-in optimizer is used and nothing else is needed. At the time of writing, **nlmixr2nn** needs the development versions of **rxode2** and **nlmixr2est**.
 
 ## Installation Strategy {#sec-ecosystem-installation}
 
@@ -216,19 +240,21 @@ The ecosystem is easier to navigate if each package is associated with a modelli
 | Stepwise covariate modelling | `nlmixr2scm::runSCM()` | `workers` and `rxThreads` for parallel candidate fits |
 | Bootstrap uncertainty | `nlmixr2boot::runBootstrap()` | `workers` and `rxThreads` for parallel bootstrap fits |
 | SIR, likelihood profiles, SSE | **nlmixr2sir**, **nlmixr2llp**, **nlmixr2sse** | `workers` and `rxThreads` in each control function |
-| Exploratory PK/PD graphics | **xgxr** | Data summaries, PK/PD plot themes, readable time/log scales |
+| Exploratory PK/PD graphics and data checks | **xgxr**, **ggquickeda**, **edar** | Data checks and summaries, PK/PD plot themes, readable time/log scales, point-and-click plots |
 | Automatic initial estimates | **nlmixr2autoinit** | **nlmixr2auto** for automated model selection |
 | Exploratory diagnostics | **xpose.nlmixr2** | **xpose** plotting functions |
 | Structured diagnostic reporting | **ggPMX** | Project-specific plot themes |
 | Cross-platform translation | **babelmixr2** | **nonmem2rx**, **monolix2rx** for import workflows |
 | Model templates | **nlmixr2lib** | Custom model libraries for a project |
+| Reuse a fit without repeating it | `:=` from **nlmixr2save** | **nlmixr2targets** when other steps depend on the fits |
 | Reproducible pipelines | **nlmixr2targets** | **targets**, **future**, and project-specific functions |
 | Word/PowerPoint reporting | **nlmixr2rpt** | Quarto or R Markdown for bespoke reports |
+| Automatic log of every fit | **nlmixr2log** (in development) | Logs to **shinyMixR**, **pins**, or **MLflow** (@sec-modeling-log) |
 | Interactive model management | **shinyMixR** | Useful for teaching and team review |
 | Optimal design | **PopED** | **babelmixr2** to convert **nlmixr2** models |
 | Dose individualisation | **posologyr** | Therapeutic drug monitoring data |
 | Meta-analysis of aggregate data | **admixr2** | Published means and covariances per study |
-| Neural ODEs | **pmxNODE** | **nlmixr2nn** (GitHub) for networks inside models |
+| Neural networks and neural ODEs | **pmxNODE** (code for **nlmixr2**, NONMEM and Monolix) | **nlmixr2nn** (GitHub) for compiled networks inside **nlmixr2** models |
 
 This table is not a loading order. It is a map. In a small analysis, `library(nlmixr2)` plus a few custom plots may be enough. In a submission project, the same dataset may first be explored with **xgxr**, initialised with help from **nlmixr2autoinit**, fitted with **nlmixr2**, searched for covariates with **nlmixr2scm**, and then passed through `runBootstrap()`, **xpose.nlmixr2**, **ggPMX**, **nlmixr2rpt**, and a **targets** pipeline. The packages support different phases of the same modelling lifecycle.
 

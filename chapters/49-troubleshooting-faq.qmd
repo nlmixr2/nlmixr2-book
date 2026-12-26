@@ -34,7 +34,7 @@ two_cmt <- function() {
     linCmt() ~ add(add.sd)
   })
 }
-fit2 <- nlmixr2(two_cmt, theo_sd, est = "focei", control = foceiControl(print = 0))
+fit2 := nlmixr2(two_cmt, theo_sd, est = "focei", control = foceiControl(print = 0))
 
 fit2$message
 fit2$warnings
@@ -43,7 +43,7 @@ fit2$conditionNumberCov
 fit2$parFixedDf[, c("Estimate", "%RSE", "BSV(CV%)", "Shrink(SD)%")]
 ```
 
-The optimiser reports a normal exit, yet the full covariance matrix could not be used, the relative standard errors of the clearance and peripheral parameters run to thousands of percent, the condition number is enormous, and the shrinkage of `eta.vp` is near 100%. Each of these on its own says that the data cannot support the model; together they are unambiguous. The remedy is a simpler model, not different estimation settings.
+The optimiser reports a normal exit, yet the full covariance matrix could not be used, the relative standard errors of the clearance and peripheral parameters run to tens of thousands of percent or more, the condition number is enormous, and the shrinkage of `eta.vp` is near 100%. Each of these on its own says that the data cannot support the model; together they are unambiguous. The remedy is a simpler model, not different estimation settings.
 
 When a model fails outright, work from something that runs towards what does not:
 
@@ -141,7 +141,7 @@ The FOCEi family records warnings in `fit$warnings`. Some describe routine event
 
 **nlmixr2** tries the sandwich estimator `"r,s"` first and falls back to `"r"` or `"s"` alone when one of the matrices is not positive definite, recording the reason in `fit$warnings`:
 
-- `full R matrix non-positive definite; using s (full)`: the Hessian could not be used, so the standard errors come from the gradient cross-product only.
+- `full R matrix non-positive definite; using s (full)`, or in newer versions `"r,s (full)" needs a positive-definite R; using "s (full)"`: the Hessian could not be used, so the standard errors come from the gradient cross-product only.
 - `R matrix non-positive definite but corrected by R = sqrtm(R%*%R)`: the Hessian was made positive definite. The standard errors are approximate.
 - `covariance step failed` and `"r,s" not usable (R not PD; S not PD); no covariance`: no standard errors at all.
 
@@ -157,7 +157,7 @@ The FOCEi family records warnings in `fit$warnings`. Some describe routine event
 - Use several threads for the ODE solving within a fit (@sec-rxthreads). The future framework runs *separate* fits in parallel (@sec-parallel-fits); setting a `future::plan()` does not speed up a single fit.
 - Loosen the solver tolerances only with care, since tolerances that are too loose make the gradients noisy and convergence harder (@sec-solver-settings).
 
-**R runs out of memory.** Large simulations are the usual cause, since `rxSolve()` keeps every variable for every subject and time. Simulate only the times that are needed, keep only the needed columns, and for many studies simulate in batches and summarise each batch before the next (@sec-parallel-sims). Fit objects are also large, because they contain the data and the compiled models; save them to disk with `saveFit()` and keep only the ones in use in the session. `memory.limit()` no longer exists in current versions of R.
+**R runs out of memory.** Large simulations are the usual cause, since `rxSolve()` keeps every variable for every subject and time. Simulate only the times that are needed, keep only the needed columns, and if the results are still too large but the event table fits, add the `file` argument so that `rxSolve()` solves in chunks and keeps the results on disk, where **arrow** or DuckDB can summarize them (@sec-solve-on-disk). For many studies, you can also simulate in batches and summarize each batch before the next (@sec-parallel-sims). Fit objects are also large, because they contain the data and the compiled models; save them to disk with `saveFit()` and keep only the ones in use in the session. `memory.limit()` no longer exists in current versions of R.
 
 ## Diagnostics and Evaluation {#sec-diagnostic-issues}
 
@@ -192,7 +192,7 @@ Errors in dose times, units or sample times are the most common reason. If the p
 
 ## Model Comparison {#sec-model-selection-issues}
 
-**OFV differences that do not make sense.** OFVs are comparable only when they are computed in the same way (@sec-model-comparison). `fit$ofvType` gives the type of each: `"focei"` for a FOCEi fit, `"foce"` for FOCE, and for a SAEM fit an OFV calculated afterwards by Gaussian quadrature (`"gauss3_1.6"`). Put SAEM fits on the FOCEi objective with `setOfv(fit, "focei")` before comparing them with FOCEi fits. The two models must also have been fitted to exactly the same observations.
+**OFV differences that do not make sense.** OFVs are comparable only when they are computed in the same way (@sec-model-comparison). `fit$ofvType` gives the type of each: `"focei"` for a FOCEi fit and `"foce"` for FOCE. For a SAEM fit, it is `"FOCEi"` if CWRES were added, and otherwise `"gauss3_1.6"` once an OFV has been calculated by Gaussian quadrature. Put SAEM fits on the FOCEi objective with `setOfv(fit, "focei")` before comparing them with FOCEi fits. The two models must also have been fitted to exactly the same observations.
 
 **The likelihood ratio test.** It applies only to nested models; the degrees of freedom are the number of parameters, fixed effects, variances and residual error parameters together, that differ between them. A difference of 3.84 corresponds to *p* = 0.05 for one parameter. For non-nested models use AIC or BIC (`AIC(fit)`, `BIC(fit)`), and weigh the statistical evidence together with diagnostic plots, VPCs and the plausibility of the estimates (@sec-selection-workflow).
 
@@ -202,7 +202,7 @@ Errors in dose times, units or sample times are the most common reason. If the p
 
 **Can I use my NONMEM or Monolix models?** **nonmem2rx** and **monolix2rx** translate NONMEM control streams and Monolix projects to rxode2/nlmixr2 models, and can check the translation against the original software's predictions. **babelmixr2** works the other way, running **nlmixr2** models in NONMEM or Monolix (@sec-babelmixr2).
 
-**Which estimation method should I use?** FOCEi is the default for continuous data and gives standard errors and an OFV directly. SAEM is more robust for complex models, such as ODE models with many random effects, and is often a good way to get estimates to start FOCEi from. FOCE differs from FOCEi in leaving out the interaction between the random effects and the residual error, which matters when the error model is proportional. @sec-estimation-methods compares the methods.
+**Which estimation method should I use?** Start with FOCEi or SAEM. For simple models with continuous data, FOCEi is usually faster and just as accurate. For complex models, SAEM is often more stable. If a fit looks doubtful, run both. FOCE differs from FOCEi in leaving out the interaction between the random effects and the residual error, which matters when the error model is proportional. @sec-choosing-method compares the methods and cites the studies behind this advice.
 
 **How many subjects and samples do I need?** It depends on the model and the design: a few well-timed samples per subject can support a model that many poorly timed ones cannot. Optimal design (@sec-optimal-design) and stochastic simulation and estimation (@sec-sse) answer the question for a particular model.
 

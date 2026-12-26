@@ -27,9 +27,6 @@ suppressPackageStartupMessages({
 
 # Apply the xgxr pharmacometrics plotting theme globally.
 xgx_theme_set()
-
-# Keep stochastic examples reproducible.
-set.seed(20260419)
 ```
 
 ## Study Question
@@ -265,12 +262,12 @@ theo_1cmt_model <- function() {
 
 The residual error is combined additive and proportional. A purely proportional model cannot describe the pre-dose concentrations at time zero, where the prediction is zero, and on these data the combined model lowers the objective function by about 12 points compared with an additive-only model, for one extra parameter.
 
-The model is fitted with FOCEI. For this rich, small dataset the fit runs in seconds, and FOCEI directly provides standard goodness-of-fit quantities such as CWRES.
+The model is fitted with FOCEI. For this rich, small dataset the fit runs in seconds, and FOCEI directly provides standard goodness-of-fit quantities such as CWRES. As in most chapters of this book that fit models, the fit is assigned with `:=`, which saves it to a file and reloads it while the model, data and options are unchanged ([the preface](../index.qmd#sec-why-save-fits)).
 
 ```{r}
 #| label: pk-case-fit-model
 
-fit_theo <- nlmixr(
+fit_theo := nlmixr(
   theo_1cmt_model,
   theo_data,
   est = "focei",
@@ -409,7 +406,7 @@ ggplot(fit_df, aes(sample = CWRES)) +
 
 ## Individual Fits
 
-Individual fits are especially important in a small rich dataset. `augPred()` evaluates the model on a denser time grid for each subject, producing smooth population and individual prediction curves in addition to the observed concentrations.
+Individual fits are especially important in a small rich dataset. `augPred()` evaluates the model on a denser time grid for each subject, producing smooth population and individual prediction curves in addition to the observed concentrations. For a quick look, `plot(augPred(fit_theo))` is enough. The code below builds a customized figure from the same values.
 
 ```{r}
 #| label: pk-case-augpred
@@ -449,13 +446,13 @@ These panels show the practical meaning of the ETAs. The population curve is the
 
 ## Simulation-Based Diagnostics and VPC
 
-The standard residual diagnostics rely on a linearisation of the model. Simulation-based diagnostics compare the observed data with the full predictive distribution. `addNpde()` adds EPRED, NPD, NPDE, PD, and related columns to the fit object. The number of simulations is kept small here for rendering speed; a report-quality analysis would use more simulations.
+The standard residual diagnostics rely on a linearization of the model. Simulation-based diagnostics compare the observed data with the full predictive distribution. `addNpde()` adds EPRED, NPD, NPDE, PD, and related columns to the fit object. It uses 300 simulations and a fixed random seed by default, so the results are the same each time; both are arguments of `tableControl()`, as in `addNpde(fit, table = tableControl(nsim = 1000, seed = 42))`.
 
 ```{r}
 #| label: pk-case-add-npde
 
 # Add simulation-based diagnostic quantities to the fit object.
-fit_theo_npde <- addNpde(fit_theo, nsim = 20)
+fit_theo_npde <- addNpde(fit_theo)
 
 npde_df <- as.data.frame(fit_theo_npde)
 
@@ -490,7 +487,7 @@ ggplot(npd_long, aes(x = x_value, y = NPD)) +
   xgx_annotate_status("DRAFT")
 ```
 
-The visual predictive check asks whether simulated data from the fitted model reproduce the central tendency and variability of the observed concentrations. Again, the simulation count is small for the book build. On the log scale, the lower observed percentile in the first bin drops far below the rest of the plot: that bin contains the pre-dose samples at time zero, several of which are exactly 0, and `vpcPlot()` draws values below its `log_y_min` argument (default 0.001) at that floor.
+The visual predictive check asks whether simulated data from the fitted model reproduce the central tendency and variability of the observed concentrations. The number of simulations (`n`) is kept small here for rendering speed; a report-quality analysis would use more. `vpcPlot()` also has a fixed `seed` by default. On the log scale, the lower observed percentile in the first bin drops far below the rest of the plot: that bin contains the pre-dose samples at time zero, several of which are exactly 0, and `vpcPlot()` draws values below its `log_y_min` argument (default 0.001) at that floor.
 
 ```{r}
 #| label: pk-case-vpc
@@ -591,8 +588,8 @@ scenario_profiles <- lapply(c(55, 70, 85), function(wt) {
     v = typical_v * (wt / 70)
   )
 
-  rxSolve(typical_sim_model, sim_event, params = scenario_parameters) |>
-    as.data.frame() |>
+  rxSolve(typical_sim_model, sim_event, params = scenario_parameters,
+          returnType = "data.frame") |>
     mutate(WT = wt)
 })
 

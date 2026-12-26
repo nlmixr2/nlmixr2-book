@@ -25,7 +25,7 @@ Columns are matched by name, ignoring case, so `TIME`, `time` and `Time` are the
 | `DUR` | Numeric | Infusion duration, as an alternative to `RATE` | Bolus doses |
 | `II` | Numeric | Dosing interval, for `ADDL` and `SS` | |
 | `ADDL` | Integer | Number of additional doses after this one, every `II` | |
-| `SS` | 0, 1, 2 | Steady-state dose (@sec-datasets-ss) | |
+| `SS` | 0, 1, 2, 3 | Steady-state dose (@sec-datasets-ss) | |
 | `DVID` | Number or name | Endpoint of an observation in a model with several (@sec-datasets-endpoints) | `CMT` is used |
 | `CENS` | -1, 0, 1 | Censoring: `1` left-censored (below the limit), `-1` right-censored | No censoring |
 | `LIMIT` | Numeric | The other bound of a censored observation (@sec-datasets-censoring) | Censored to −∞ or +∞ |
@@ -116,6 +116,8 @@ rxSolve(pk1, bid, returnType = "data.frame")
 
 These concentrations agree with those from 20 days of explicit dosing. The combined steady state holds from the `SS = 2` record onwards: between 0 and 12 hours the evening doses have not been added yet, so observations should not be placed there.
 
+`SS = 3`, from NONMEM, is like `SS = 1`, but the search for steady state starts from the amounts already in the compartments. By default **rxode2** does this for `SS = 1` too, so the two give the same result; the `ssReset` option of `rxSolve()` makes `SS = 1` start from the initial conditions, as in NONMEM. `SS = 3` needs the development version of **rxode2** (5.1.8.9000); version 5.1.8 treats it as an ordinary dose, without a warning.
+
 ### Turning Compartments Off and Resetting
 
 A compartment can be emptied and switched off with an `EVID = 2` record whose `CMT` is the negative compartment—`-1`, or `"-depot"` with names. A later dose into the compartment turns it on again. Here the unabsorbed drug is removed at 2 hours, as when a patient vomits after an oral dose:
@@ -131,7 +133,7 @@ off <- data.frame(
 rxSolve(pk1, off, returnType = "data.frame")[, c("time", "depot", "central")]
 ```
 
-`EVID = 3` resets every compartment to its initial value, which is what a washout between the periods of a crossover study amounts to; `EVID = 4` resets and doses in one record. Time is not reset, so the times after a reset continue from those before it.
+`EVID = 3` resets every compartment to its initial value, which is what a washout between the periods of a crossover study amounts to; `EVID = 4` resets and doses in one record. The times after a reset can either continue from those before it or start again, for example from 0 in each period; the reset record is what allows time to go back within a subject (@sec-event-tables).
 
 ## Observation Records {#sec-datasets-observations}
 
@@ -227,9 +229,9 @@ crcl <- data.frame(
 )
 ```
 
-Between records the value is carried forward (`covsInterpolation = "locf"`); `"nocb"`, NONMEM's convention, `"linear"` and `"midpoint"` can be chosen with `rxControl()`, for example `foceiControl(rxControl = rxControl(covsInterpolation = "nocb"))`.
+Between records the value is carried forward (`covsInterpolation = "locf"`); `"nocb"`, NONMEM's convention, `"linear"`, `"midpoint"`, `"spline"` and `"pchip"` can be chosen with `rxControl()`, for example `foceiControl(rxControl = rxControl(covsInterpolation = "nocb"))`.
 
-Missing covariate values are filled within each subject: an `NA` takes the last earlier value, and `NA`s before the first value take that first value. A subject whose covariate is `NA` on every row gets 0, which is almost never right; **nlmixr2** warns, and the warning is kept in `fit$warnings`. Impute missing covariates deliberately before fitting rather than relying on these rules.
+Missing covariate values are filled within each subject: an `NA` takes the last earlier value, or the next later one with `"nocb"`. If there is no value on that side, it takes the nearest one on the other side. `"spline"` and `"pchip"` interpolate across the gap instead. A subject whose covariate is `NA` on every row gets 0, which is almost never right; **nlmixr2** warns, and the warning is kept in `fit$warnings`. Impute missing covariates deliberately before fitting rather than relying on these rules.
 
 The fit output includes the covariates used by the model. Other columns, such as a study or dose group identifier needed for plots, are kept with `nlmixr2(..., table = tableControl(keep = c("STUDY", "DOSEGRP")))`.
 

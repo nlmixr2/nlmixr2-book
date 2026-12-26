@@ -120,14 +120,13 @@ The parameter bounds come from the `<P>` lines, the variance matrix from the `<I
 
 ```{r}
 #| label: ubiquity-fit
-#| cache: true
 #| message: false
 #| warning: false
 #| results: hide
 library(nlmixr2)
 source(file.path(tempdir(), "system_nlmixr2.R"))
 
-fit_ubq <- nlmixr2(my_model, theo_sd, est = "focei",
+fit_ubq := nlmixr2(my_model, theo_sd, est = "focei",
                    control = foceiControl(print = 0))
 ```
 
@@ -143,8 +142,8 @@ The same model function is the route to NONMEM and Monolix. `system_fetch_templa
 
 A few points to check in the generated model:
 
-- Every typical value keeps the bounds of its `<P>` line, so a parameter bounded below by `eps` gets a lower bound of `log(.Machine$double.eps)`, about $-36$, on the log scale. FOCEi handles these bounds, but SAEM does not. By default, SAEM rewrites a bounded theta onto an unbounded internal scale, and for a mu-referenced theta this gives wrong estimates from the first iteration ([**nlmixr2est**#1797](https://github.com/nlmixr2/nlmixr2est/issues/1797)). For this model, the residual standard deviation goes to about $10^{98}$ and the OFV to about 60,000. Fit with `saemControl(boundedTransform = FALSE)`, which turns that rewriting off and gives the same estimates as FOCEi (OFV 116.9), or remove the bounds with `my_model |> ini(TV_ka = c(-Inf, log(1.5), Inf))` for each parameter. (A lower bound of `-Inf` in the `<P>` line does not help: `<EST:LT>` writes `log(c(lower, value, upper))`, and the logarithm of a negative bound is not a number.)
-- The residual-error parameters change scale. In **ubiquity**'s own estimation and simulation, `<VP>` parameters are variances: `<OE:Cp> add=add_err; prop=prop_err` gives a variance of `add_err + prop_err*PRED^2`. The **nlmixr2** target passes the same values to `add()` and `prop()`, which take standard deviations. The value 0.7 above is therefore a variance for **ubiquity** (a standard deviation of 0.84) and a standard deviation in the **nlmixr2** model; the estimate of 0.696 has to be squared, to 0.48, before it goes back into the system file.
+- Every typical value keeps the bounds of its `<P>` line, so a parameter bounded below by `eps` gets a lower bound of `log(.Machine$double.eps)`, about $-36$, on the log scale. FOCEi handles these bounds, but SAEM does not. By default, SAEM rewrites a bounded theta onto an unbounded internal scale, and for a mu-referenced theta this gives wrong estimates from the first iteration ([**nlmixr2est**#1797](https://github.com/nlmixr2/nlmixr2est/issues/1797)). For this model, the residual standard deviation goes to about $10^{98}$ and the OFV to about 60,000. Fit with `saemControl(boundedTransform = FALSE)`, which turns that rewriting off and gives the same estimates as FOCEi (OFV about 117), or remove the bounds with `my_model |> ini(TV_ka = c(-Inf, log(1.5), Inf))` for each parameter. (A lower bound of `-Inf` in the `<P>` line does not help: `<EST:LT>` writes `log(c(lower, value, upper))`, and the logarithm of a negative bound is not a number.)
+- The residual-error parameters change scale. In **ubiquity**'s own estimation and simulation, `<VP>` parameters are variances: `<OE:Cp> add=add_err; prop=prop_err` gives a variance of `add_err + prop_err*PRED^2`. The **nlmixr2** target passes the same values to `add()` and `prop()`, which take standard deviations. The value 0.7 above is therefore a variance for **ubiquity** (a standard deviation of 0.84) and a standard deviation in the **nlmixr2** model; the estimate of `r round(unname(fit_ubq$theta["add_err"]), 3)` has to be squared, to 0.48, before it goes back into the system file.
 - Only outputs with an `<OE>` line become endpoints, so every output to be fitted needs `<VP>` and `<OE>` lines.
 - `<EST:P>` lists the parameters to estimate; the others are fixed in the generated model.
 

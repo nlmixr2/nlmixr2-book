@@ -8,26 +8,27 @@ Chapters 5–11 introduced **rxode2**'s model language and core simulation workf
 
 Debugging, model diagnostics, parallelization basics, and memory management are covered alongside the solver itself in @sec-debugging and @sec-rxode2-performance.
 
-## Custom Functions in Models
+## Custom Functions in Models {#sec-custom-functions}
 
-**rxode2** supports user-defined functions (UDFs) inside models, enabling you to encapsulate complex logic, create reusable components, and keep models readable. There are three approaches to using UDFs in **rxode2**, each with different performance characteristics.
+**rxode2** supports user-defined functions (UDFs) inside models, enabling you to encapsulate complex logic, create reusable components, and keep models readable. There are three approaches to using UDFs in **rxode2**, which differ in speed, threading, and how they get derivatives.
 
-| Approach | Performance | Threading | Use Case |
-|------------------|-------------------|------------------|------------------|
-| R-based function | Slower | Single-threaded | Quick prototyping, complex R logic |
-| R-to-C conversion (`rxFun()`) | Fast | Multi-threaded | Production models, estimation |
-| Direct C function (`rxFun()`) | Fastest | Multi-threaded | Maximum performance |
+| Approach | Solving speed | Threading | Derivatives | Use case |
+|---------------|---------------|---------------|---------------|---------------|
+| R-based function | Slow: calls back to R at every evaluation | Single-threaded | Finite differences | Quick prototyping, complex R logic |
+| R-to-C conversion (`rxFun()`) | Fast: compiled C | Multi-threaded | Generated for you | Most models, especially for estimation |
+| Direct C function (`rxFun()`) | Fast: compiled C | Multi-threaded | Finite differences, unless you write them (`rxD()`) | Functions that `rxFun()` can't convert, or existing C code |
 
 : UDF approaches in **rxode2**
 
-All approaches require the function to be defined outside the `rxode2({...})` call, they can't be used inline.
+With `rxode2({...})`, the function has to be defined outside the call. In a model function, you can also define an R function inside the model function itself, so the model carries it along and **rxode2** converts it to C for you (@sec-functions-in-model).
 
 ### R-Based User Functions
 
 The simplest approach is to define a standard R function and reference it inside the model. Each argument receives a single number, and the function must return a single number. It doesn't work particularly well or very efficiently, but you can do it.
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 library(rxode2)
 
 # Define custom function OUTSIDE the model block
@@ -61,14 +62,14 @@ R-based user-defined functions have two important limitations:
 
 1.  **Single-threaded execution.** **rxode2** will fall back to single-threaded mode (you will see: `not thread safe method, using 1 core`) because R's interpreter cannot be called safely from parallel C threads. There is also overhead from shuttling values between C and R at every time step.
 
-2.  **Environment scoping.** The R function must be defined at the top level of your script or in the global environment. If the function is defined inside a scoping construct (such as `tryCatch`, `local`, or a function body), **rxode2** may report: `environment were user functions were defined is no longer present`. This occurs because the enclosing environment is garbage-collected before `rxSolve()` runs. Stale entries in the **rxode2** model cache can also trigger this error; if you encounter it unexpectedly, run `rxClean()` to clear the cache.
+2.  **Environment scoping.** With `rxode2({...})`, it is safest to define the R function at the top level of your script. If it is defined inside `tryCatch`, `local`, or another function, its environment may be gone by the time `rxSolve()` runs, and **rxode2** then reports: `environment were user functions were defined is no longer present`. A function defined inside a model function doesn't have this problem, because the model keeps it (@sec-functions-in-model). Stale entries in the **rxode2** model cache can also trigger this error; if you encounter it unexpectedly, run `rxClean()` to clear the cache.
 
-For serious use, it's best to convert functions to C with `rxFun()` as described in the next section, thus eliminating both issues...
+For serious use, it's best to convert functions to C, which eliminates both issues. **rxode2** does this for you when the function is inside a model function; otherwise, use `rxFun()` as described in the next section.
 :::
 
 ### Converting R Functions to C with `rxFun()`
 
-We've showed you the pure-R method, but to be frank, it's not very useful under most scenarios. The `rxFun()` function automatically translates an R function into equivalent C code and registers it with **rxode2**. This eliminates the R-to-C overhead and supports multi-threaded execution.
+We've showed you the pure-R method, but to be frank, it's not very useful under most scenarios. The `rxFun()` function automatically translates an R function into equivalent C code and registers it with **rxode2**. The solver then no longer has to call back to R at every evaluation, and it can use multiple threads.
 
 ```{r}
 #| eval: false
@@ -92,6 +93,8 @@ Added derivative table for 'sigmoid'
 ```
 
 Notice that `rxFun()` automatically generates analytical derivative functions for each argument. These derivatives are used by **nlmixr2** during estimation (e.g., for sensitivity equations), which can significantly improve fitting performance. We'll cover that in detail when we get to **nlmixr2**.
+
+The conversion is the only step that takes extra time, and it happens once, when you call `rxFun()`. For `sigmoid()` it took about 0.4 seconds, including the derivatives. After that, the model runs compiled C code, just as if you had written the C yourself.
 
 The function can then be used in the model exactly as before.
 
@@ -129,7 +132,9 @@ If the function contains explicit `return()` statements, `rxFun()` will still co
 
 ### Direct C Functions
 
-For maximum performance, you can write C code directly and register it with `rxFun()`. This is useful when the function logic is complex or when you want full control over the implementation (and you're comfortable writing C, of course).
+You can also write C code directly and register it with `rxFun()`. This is useful when `rxFun()` can't convert the function, for example because it needs a loop, or when you already have the C code (and you're comfortable writing C, of course).
+
+Expect about the same speed as a converted R function, because both end up as compiled C. In tests with `sigmoid()` and 3,000 subjects on one thread, the two were within about 20% of each other, and which one was faster depended on the exponent. Writing the C yourself is also more work for estimation: `rxFun()` creates the derivatives when it converts an R function, but not when you supply C code.
 
 ```{r}
 #| eval: false
@@ -144,7 +149,7 @@ double hill_equation(double conc, double emax, double ec50, double n) {
 rxFun("hill_equation", c("conc", "emax", "ec50", "n"), hill_equation)
 ```
 
-If you're really feeling adventurous, you can supply analytical derivatives using `rxD()`. Each element in the list is a function that returns a string containing the C expression for the derivative with respect to that argument:
+Without derivatives, **rxode2** uses finite differences when it needs them. If you're really feeling adventurous, you can supply analytical derivatives using `rxD()`. Each element in the list is a function that returns a string containing the C expression for the derivative with respect to that argument:
 
 ```{r}
 #| eval: false
@@ -297,14 +302,26 @@ sim <- rxSolve(mod, ev)
 Place your reusable functions in a separate R script (e.g., `pd_functions.R`) and load them with `source("pd_functions.R")` before defining your model. Call `rxFun()` on each function in the sourced script so they are compiled once and available for all subsequent models. This keeps your modeling code clean and promotes reuse across projects. It's just the right thing to do.
 :::
 
-## Delay Differential Equations
+#### Sharing Functions in an R Package {#sec-share-functions}
 
-Some systems respond to the value a state had some time ago rather than its current value: delayed feedback in hormone or cell-population models, for example. `delay(state, tau)` returns the value of an ODE state at time `t - tau`, which turns the model into a delay differential equation (DDE); the semantics match the `delay()` function of Monolix. The delay can be a constant, a parameter, a covariate, or any model expression. Before integration starts, the state's initial condition is used as its history.
+A script works well for your own projects. To make your functions available to everyone, you can go a step further and put them in an R package. This is a more advanced use, because the package holds the C code for each function and its derivatives, and registers them with **rxode2**. In return:
+
+- Users only need to install the package and call `library()`. The functions then work in any **rxode2** or **nlmixr2** model, like built-in functions, with nothing to convert in each session.
+- **nlmixr2** can use the exact derivatives you supply during estimation.
+- The functions can have documentation, tests, and version numbers, like any other R package.
+
+@sec-package-functions shows how the registration works. The **rxode2** article [C/C++ functions from a package](https://nlmixr2.github.io/rxode2/articles/rxode2-pkg-exported-funs.html) builds a complete example package with a Michaelis-Menten function, and the package itself is on GitHub as [nlmixr2/mm](https://github.com/nlmixr2/mm).
+
+## Delay Differential Equations {#sec-rxode2-delay}
+
+Some systems respond to the value a state had some time ago rather than its current value: delayed feedback in hormone or cell-population models, for example. `delay(state, tau)` returns the value of an ODE state at time `t - tau`, which turns the model into a delay differential equation (DDE); the semantics match the `delay()` function of Monolix. The delay can be a constant, a parameter, a covariate, or any model expression. Before integration starts, the state's initial condition is used as its history, unless you supply another one with `past()` (see below).
 
 A classic example is the delayed logistic (Hutchinson) equation, in which a population grows towards its carrying capacity `K` but crowding acts with a lag `tau`:
 
 ```{r}
-#| eval: false
+#| results: hide
+#| fig-width: 6
+#| fig-height: 3.5
 library(ggplot2)
 
 hutch <- rxode2({
@@ -315,7 +332,8 @@ hutch <- rxode2({
 ev <- et(seq(0, 60, by = 0.5))
 
 sims <- lapply(c(0.5, 2.5, 3.5), function(tau) {
-  s <- as.data.frame(rxSolve(hutch, ev, params = c(r = 0.5, K = 10, tau = tau)))
+  s <- rxSolve(hutch, ev, params = c(r = 0.5, K = 10, tau = tau),
+               returnType = "data.frame")
   s$delay <- paste("tau =", tau)
   s
 })
@@ -329,6 +347,21 @@ ggplot(do.call(rbind, sims), aes(time, N)) +
 The lag changes the behaviour qualitatively. With $r\tau$ = 0.25 the population rises smoothly to `K`; with 1.25 it overshoots and settles in damped oscillations; above π/2 (here 1.75) the oscillations no longer die out.
 
 Delayed states are interpolated from the solver's dense output, so **rxode2** solves delay models along a dense path: by default it uses the dense composite method `"dop853+ros4"` and caps the step size at the smallest delay. Leave `method` at its default for these models.
+
+If the state was already changing before time zero, describe its history with `past(state, tau) <- expression`, where the expression can depend on `t`. The delay must be the same as in the matching `delay()`, and the history should equal the initial condition at the start:
+
+``` r
+G(0) <- a
+past(G, tau) <- a * exp(b * t)      # values of G before time zero
+d/dt(G) <- kin - kout * G
+d/dt(I) <- k4 * G - k4 * delay(G, tau)
+```
+
+Delay models written as functions with `ini()` and `model()` blocks can also be fitted with **nlmixr2**. For the FOCEi family of methods, **rxode2** generates sensitivity equations that include the delayed terms, and the gradient for a parameter in the delay itself is calculated by finite differences. Parameters in the delay and in the `past()` history can therefore be estimated along with the others. @sec-modelled-characteristics gives an example of such a model.
+
+SAEM can fit delay models too, but give the estimated delay a random effect, for example `tau <- exp(ttau + eta.tau)`. Without one, SAEM can wander toward a delay of almost zero. Because the solver's steps can be no longer than the delay, the fit then becomes so slow that it appears to hang.
+
+The **rxode2** article on [delay differential equations](https://nlmixr2.github.io/rxode2/articles/rxode2-delay-differential-equations.html) has more examples.
 
 ## Random Numbers Inside Models
 
@@ -396,6 +429,8 @@ In the current CRAN release, rejection sampling with `simeta()` works as shown o
 ## Modifying Models with Pipes {#sec-rxode2-piping}
 
 Models written as a function with `ini({...})` and `model({...})` blocks (the form **nlmixr2** uses for fitting) can be changed with the native R pipe `|>` instead of being rewritten. Each step returns a new model, so a base model can be kept intact while variants are built from it for sensitivity analyses, covariate searches, or a PK model extended with a PD component.
+
+You can also pipe a model written as `rxode2({...})`, but the result is not the same sort of model. Piping converts the compiled model (class `rxode2`) to the kind you get from a model function (class `rxUi`). Such a model has no `ini({})` block, so its parameters are treated as covariates until you give them values with `ini()`. It is simpler to start from a model function.
 
 The examples below start from this one-compartment model:
 
@@ -660,36 +695,42 @@ Event tables can go beyond fixed dosing schedules. The two patterns below are co
 
 ### Dosing from Inside the Model
 
-Adaptive dosing (titration, rescue doses, holding a dose) can be written directly in the model. When the model code runs at a record time, `bolus()`, `infuse()` (fixed rate), `infuseDur()` (fixed duration), `reset()`, `replace()`, `multiply()` and the general `evid_()` insert a new event into the subject's event history, and the solver continues with it. Because the decision is made during the solve, it applies to every subject of a population simulation at once and can depend on any model quantity, including random effects and covariates.
+Adaptive dosing (titration, rescue doses, holding a dose) can be written directly in the model. When the model code runs at a record time, `bolus()`, `infuse()` (fixed rate), `infuseDur()` (fixed duration), `reset()`, `replace()`, `multiply()` and the general `evid_()` insert a new event into the subject's event history, and the solver continues with it. Because the decision is made during the solve, it applies to every subject of a population simulation at once and can depend on any model quantity, including random effects and covariates. Write these models as functions, so that you can leave out arguments you don't need or give them by name:
 
 ```{r}
 #| eval: false
-titrate <- rxode2({
-  ka = 0.5; CL = 1.2; V = 20
-  d/dt(depot)   = -ka * depot
-  d/dt(central) =  ka * depot - CL / V * central
-  cp = central / V
+titrate <- function() {
+  ini({
+    ka <- 0.5
+    cl <- 1.2
+    v  <- 20
+  })
+  model({
+    d/dt(depot)   <- -ka * depot
+    d/dt(central) <-  ka * depot - cl / v * central
+    cp <- central / v
 
-  # Once a day, if the concentration is below 1 mg/L, give 50 mg now
-  if (t %% 24 == 0 && t > 0 && cp < 1) {
-    bolus(50, depot, 0, 0, 0)   # amt, cmt, ii, addl, ss
-  }
-})
+    # Once a day, if the concentration is below 1 mg/L, give 50 mg now
+    if (t %% 24 == 0 && t > 0 && cp < 1) {
+      bolus(50, depot)
+    }
+  })
+}
 
 ev  <- et(amt = 100, cmt = "depot") |> et(seq(0, 120, by = 1))
-sim <- rxSolve(titrate, ev, addDosing = TRUE)
+sim <- rxSolve(titrate, ev, addDosing = TRUE, returnType = "data.frame")
 
 # Doses added by the model appear as dosing records
-subset(as.data.frame(sim), evid == 1, c(time, amt))
+subset(sim, evid == 1, c(time, amt))
 ```
 
-Here the subject receives the initial 100 mg, no dose at 24 h (the concentration is still above 1 mg/L), and 50 mg at 48, 72 and 96 h. Infusions work the same way; for example, `infuse(200, 100, central, 0, 0, 0)` starts a 200 mg infusion at 100 mg/h.
+Here the subject receives the initial 100 mg, no dose at 24 h (the concentration is still above 1 mg/L), and 50 mg at 48, 72 and 96 h. Infusions work the same way; for example, `infuse(amt = 200, rate = 100, cmt = central)` starts a 200 mg infusion at 100 mg/h.
 
 ::: callout-important
 ## Things to know about in-model dosing
 
-- The model only makes decisions at times that are records in the event data (observations or doses), or that are added with `mtime()`. If the event table above had no records at 48–120 h, no extra doses would be given.
-- In the current CRAN release (**rxode2** 5.1.8), write out every argument, as in `bolus(50, depot, 0, 0, 0)`; the parser rejects calls that rely on the defaults.
+- The model only makes decisions at times that are records in the event data (observations or doses), or that are added with `mtime()`. If the event table above had no records after 24 h, no extra doses would be given. The last record never adds a dose, which is why there is none at 120 h even though the concentration is below 1 mg/L.
+- Use the function form for these models. In a model function, **rxode2** fills in the defaults and matches named arguments, so `bolus(50, depot)` and `bolus(amt = 50, cmt = depot)` both work. A model written as `rxode2({...})` or as text needs every argument in order, as in `bolus(50, depot, 0, 0, 0)` (`amt`, `cmt`, `ii`, `addl`, `ss`), and gives a syntax error otherwise.
 - Doses requested for a time in the past are ignored, with a warning after solving. The number of events the model can add per subject is limited by the `maxExtra` argument of `rxSolve()`.
 :::
 
@@ -704,10 +745,9 @@ Rather than specifying observation times upfront, sampling times can be generate
 # Add observation times when concentration crosses threshold
 add_threshold_sampling <- function(base_events, model, threshold, params) {
   # Initial simulation
-  sim <- rxSolve(model, base_events, params = params)
+  df <- rxSolve(model, base_events, params = params, returnType = "data.frame")
 
   # Find threshold crossings
-  df <- as.data.frame(sim)
   crosses_up   <- which(diff(df$cp > threshold) == 1)
   crosses_down <- which(diff(df$cp > threshold) == -1)
 
@@ -859,7 +899,9 @@ The gain depends on how fine the output grid is compared with the steps the solv
 - `geom_cens()` shades censored observations, using the `cens` (and optionally `limit`) columns described in @sec-et-censoring, or `lower`/`upper` bounds.
 
 ```{r}
-#| eval: false
+#| warning: false
+#| fig-width: 6
+#| fig-height: 3.5
 mod_pkpd <- rxode2({
   ka = 1; CL = 5; V = 50; Emax = 100; EC50 = 1
   d/dt(depot)   = -ka * depot
@@ -900,7 +942,6 @@ When a workflow is unexpectedly slow or memory-hungry, measure before optimising
 ### Timing Different Components
 
 ```{r}
-#| eval: false
 # Compare model variations
 mod_simple <- rxode2({
   d/dt(central) = -0.1 * central
@@ -918,7 +959,10 @@ mod_complex <- rxode2({
 
 ev    <- et(amt = 1000) |> et(seq(0, 48, by = 1))
 omega <- lotri({eta.CL ~ 0.04; eta.V ~ 0.0225})
+```
 
+```{r}
+#| eval: false
 benchmark_results <- microbenchmark::microbenchmark(
   simple  = rxSolve(mod_simple, ev, nSub = 100),
   complex = rxSolve(mod_complex, ev, omega = omega, nSub = 100,
@@ -939,7 +983,53 @@ ev_df <- as.data.frame(et(amt = 100, ii = 24, addl = 6) |> et(seq(0, 168, by = 1
 rxMemoryEstimate(ev_df, model = mod_complex, nsim = 100000)
 ```
 
-The printout breaks the total down by component. For a one-compartment model with hourly output for a week, it grows from about 11 MB for 1,000 subjects to about 1.1 GB for 100,000 subjects, which tells you in advance when to simulate in chunks (see @sec-rxode2-performance).
+The printout breaks the total down by component. For a one-compartment model with hourly output for a week, it grows from about 11 MB for 1,000 subjects to about 1.1 GB for 100,000 subjects, which tells you in advance when the simulation won't fit in memory.
+
+#### Solving Out of Memory with Arrow and DuckDB
+
+**rxode2** uses this estimate itself when you solve in chunks. Give `rxSolve()` a `file`, and it uses `rxMemoryEstimate()` and the free RAM to choose how many subjects to solve at a time. It then writes each chunk to disk, so the full result never has to fit in memory. This example shows the syntax:
+
+```{r}
+#| eval: false
+# Chunks are cut by subject, so the event table needs the subject IDs
+ev_big <- et(amt = 100, ii = 24, addl = 6) |>
+  et(seq(0, 168, by = 1)) |>
+  et(id = 1:100000)
+
+rxSetSeed(42)
+big <- rxSolve(mod_complex, ev_big, omega = omega,
+               params = c(tCL = 10, tV = 80),
+               file = "results/big")   # start of the chunk file names
+```
+
+::: callout-warning
+## The event table still has to fit in memory
+
+Only the results are kept out of memory. **rxode2** currently expands the whole event table in memory, and does so again for every chunk ([rxode2 issue #1982](https://github.com/nlmixr2/rxode2/issues/1982)). Chunking therefore helps when the results are much larger than the event table, such as a model with many output variables. For a small model like this one, it can use *more* memory than a normal solve and take longer.
+
+In a test with 6,000 subjects, a normal solve of this model needed about 90 MB and the chunked solve about 700 MB. With 60 more output variables, the normal solve needed about 550 MB. The chunked solve needed about 350 to 450 MB when the events were a plain data frame with only the needed columns, but about 800 MB with the `et()` table.
+:::
+
+With the **arrow** package installed, the chunks are Parquet files. You can then summarize them with **dplyr** through **arrow** or **DuckDB** (the **duckdb** and **dbplyr** packages). The work is done on the files, and `collect()` reads only the result into R:
+
+```{r}
+#| eval: false
+library(dplyr)
+
+as.arrow(big) |>
+  arrow::to_duckdb() |>       # leave this line out to use arrow itself
+  filter(time == 168) |>
+  summarise(p05 = quantile(auc, 0.05, na.rm = TRUE),
+            p50 = median(auc, na.rm = TRUE),
+            p95 = quantile(auc, 0.95, na.rm = TRUE)) |>
+  collect()
+```
+
+DuckDB calculates exact medians and quantiles, while **arrow** approximates them. **rxode2** also uses DuckDB, if it is installed, for quick looks at the results such as `head(big)` and `big$cp`. To choose the engine yourself, set `options(rxode2.oom.backend = )` to `"duckdb"` or `"arrow"`. Setting it to `"rds"` before solving writes `.rds` files instead, which `as.arrow()` can't read.
+
+@sec-solve-on-disk works through an example, including how to solve several chunks in parallel and reopen the results later.
+
+#### Measuring What R Allocates
 
 To see what R itself allocates, use the **profmem** package, which needs to be installed before this code will work.
 
@@ -964,14 +1054,18 @@ print(head(mem_profile))
 The solved object is already a data frame (with extra classes that print a summary and support `plot()` and `$` updates), so it can be passed straight to **dplyr** verbs; `as.data.frame()` drops the extra classes. To get a plain object directly, set `returnType` in `rxSolve()`: `"data.frame"`, `"tibble"`, `"data.table"` or `"matrix"` (the default, `"rxSolve"`, returns the full solved object). This skips a conversion step, which matters for large simulations.
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
+#| message: false
 library(dplyr)
 
+set.seed(42)
+rxSetSeed(42)
 sim <- rxSolve(mod_complex, ev, omega = omega, nSub = 100,
-               params = c(tCL = 10, tV = 80))
+               params = c(tCL = 10, tV = 80), returnType = "data.frame")
 
 # nSub simulations label subjects with sim.id, not id
-results <- as.data.frame(sim) |>
+results <- sim |>
   filter(time > 0) |>
   group_by(sim.id) |>
   summarise(
@@ -1060,9 +1154,27 @@ sim_mid  <- targets::tar_read(sim_mid)
 sim_high <- targets::tar_read(sim_high)
 ```
 
-### future for Parallel Execution
+### future and mirai for Parallel Execution {#sec-future-mirai}
 
-The **future** package parallelizes at a different level from **rxode2**'s built-in `cores` argument: instead of parallelizing subjects within a single `rxSolve()` call, it runs multiple independent simulation calls — different dose levels, schedules, or covariate populations — simultaneously on separate workers.
+The **future** package parallelizes at a different level from **rxode2**'s built-in `cores` argument: instead of parallelizing subjects within a single `rxSolve()` call, it runs multiple independent simulation calls — different dose levels, schedules, or covariate populations — simultaneously on separate workers. The **mirai** package does the same job, and **rxode2** has support for it built in.
+
+::: callout-important
+## Try threads first
+
+For simulations, **rxode2**'s own threads are usually faster than **future** or **mirai**. Threads share memory, but workers are separate R processes: they take time to start, and each one has to copy its output back to the main session. That copying can take as long as the solving.
+
+In a test with six doses, one `rxSolve()` call with all the subjects took 0.21 seconds for 1,000 subjects per dose and 1.9 seconds for 10,000. Four **mirai** workers that returned the full output took 0.29 and 2.2 seconds, plus about 5 seconds to start.
+
+Workers are worth trying when each job is long and returns only a small summary, as in the examples below, or when the jobs are model fits (@sec-parallel-computing).
+:::
+
+::: callout-warning
+## Workers and threads compete for the same cores
+
+Each **future** or **mirai** worker is a new R session that starts its own **rxode2** threads, by default half of the logical CPUs. On a 22-CPU computer, four workers with 11 threads each ask for 44 threads, so they compete with each other. Set `cores` in `rxSolve()` so that the number of workers times `cores` is no more than the number of physical cores. Check that number in your processor's specification, because R can report the logical CPUs instead (`parallelly::availableCores(logical = FALSE)` gives 22 on this computer, which has 16 physical cores).
+:::
+
+#### future
 
 ```{r}
 #| eval: false
@@ -1084,8 +1196,9 @@ omega_w <- lotri(eta.CL ~ 0.04, eta.V ~ 0.0225)
 # if its compiled library is not already loaded
 results <- future.apply::future_lapply(doses, function(dose) {
   ev  <- et(amt = dose, ii = 24, addl = 6) |> et(seq(0, 168, by = 2))
-  sim <- as.data.frame(rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
-                               params = c(tCL = 10, tV = 80)))
+  sim <- rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
+                 params = c(tCL = 10, tV = 80), returnType = "data.frame",
+                 cores = 2)   # 4 workers x 2 threads = 8 cores
   cmax_per_subj <- tapply(sim$cp, sim$sim.id, max)
   data.frame(
     dose        = dose,
@@ -1099,61 +1212,170 @@ results_df <- do.call(rbind, results)
 future::plan(future::sequential)   # release workers when done
 ```
 
+#### mirai
+
+For one large simulation, `rxSolve()` can use **mirai** for you. With `file`, it solves the subjects in chunks and writes them to disk, and `parallel` sets how many chunks are solved at once. It starts the workers (**mirai** calls them daemons) and stops them when it is done. Because the results stay on disk, they are not copied back to the main session:
+
+```{r}
+#| eval: false
+ev_id <- et(amt = 100, ii = 24, addl = 6) |>
+  et(seq(0, 168, by = 2)) |>
+  et(id = 1:20000)
+
+rxSetSeed(42)
+big <- rxSolve(mod_w, ev_id, omega = omega_w,
+               params = c(tCL = 10, tV = 80),
+               file = "results/pop",   # start of the chunk file names
+               chunkSize = 5000,       # 4 chunks, one for each worker
+               parallel = 4,           # mirai workers
+               cores = 2)              # threads in each worker
+```
+
+Set `chunkSize` when you use `parallel`. By default a chunk holds as many subjects as fit in the free RAM, which may be all of them, and then only one worker has anything to do. Don't expect a small model like this one to solve faster this way: in a quick test, four workers took about 13 seconds, and solving the chunks one after another took about 9.
+
+@sec-solve-on-disk shows how to work with the result.
+
+For separate scenarios, use **mirai** directly. This is the **future** example again:
+
+```{r}
+#| eval: false
+sim_dose <- function(dose) {
+  rxSetSeed(1000 + dose)   # a different, repeatable seed for each job
+  ev  <- et(amt = dose, ii = 24, addl = 6) |> et(seq(0, 168, by = 2))
+  sim <- rxSolve(mod_w, ev, omega = omega_w, nSub = 200,
+                 params = c(tCL = 10, tV = 80), returnType = "data.frame",
+                 cores = 2)
+  cmax_per_subj <- tapply(sim$cp, sim$sim.id, max)
+  data.frame(
+    dose        = dose,
+    median_cmax = median(cmax_per_subj),
+    q95_cmax    = as.numeric(quantile(cmax_per_subj, 0.95))
+  )
+}
+
+mirai::daemons(4)
+mirai::everywhere(library(rxode2))
+
+# Extra arguments, such as mod_w, are sent to the workers;
+# [] waits for the results
+results <- mirai::mirai_map(doses, sim_dose,
+                            mod_w = mod_w, omega_w = omega_w)[]
+results_df <- do.call(rbind, results)
+
+mirai::daemons(0)   # stop the workers
+```
+
+`rxSolve()` with `parallel` starts and stops its own workers, so it also stops any you started with `mirai::daemons()`. The **rxode2** article on [parallel solving with mirai](https://nlmixr2.github.io/rxode2/articles/rxode2-mirai-parallel.html) has more examples.
+
 ## Best Practices for Advanced Features
 
 As models grow in complexity, software engineering discipline — modular design, automated testing, and clear documentation — becomes as important as pharmacometric expertise. The patterns below apply equally to models used for simulation and to models shared with **nlmixr2** for estimation.
 
-### 1. Code Organization
+### Code Organization {#sec-code-organization}
 
-Wrapping models in constructor functions keeps them self-contained and makes it easy to build hierarchies of related models:
+A model function is already a self-contained unit: it holds the equations, the parameter values, and the random effects together. There is no need to wrap `rxode2({})` in another function. It is also the better design, because a model function can be piped directly. You can change an equation, a parameter value, or a random effect in one step, and the original model stays as it was. A function that only returns an `rxode2({})` model has to be called first, and its parameter values and random effects are kept somewhere else.
+
+Write each base model once as a model function:
 
 ```{r}
 #| eval: false
-# Good: Modular design with constructor functions
-create_pk_model <- function() {
-  rxode2({
-    CL = tCL * exp(eta.CL)
-    V  = tV  * exp(eta.V)
-    ke = CL / V
-    d/dt(central) = -ke * central
-    cp = central / V
+pk_1cmt <- function() {
+  ini({
+    tcl <- log(10); label("Clearance (L/h)")
+    tv  <- log(80); label("Central volume (L)")
+    eta.cl ~ 0.04
+    eta.v  ~ 0.0225
   })
-}
-
-create_pkpd_model <- function() {
-  rxode2({
-    CL = tCL * exp(eta.CL)
-    V  = tV  * exp(eta.V)
-    ke = CL / V
-    d/dt(central) = -ke * central
-    cp = central / V
-
-    Emax   = 100
-    EC50   = 10
-    effect = Emax * cp / (EC50 + cp)
+  model({
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
   })
 }
 ```
 
-### Shipping Models in a Package
-
-Once a set of models is used across projects, put them in an R package. `rxPkg()` creates a package containing compiled **rxode2** models: each model becomes a package data object available under its own name once the package is loaded, and the package is set up to recompile the models against the user's installed **rxode2** version. It uses the **usethis** package, which must be installed.
+Then build related models from it with pipes (@sec-rxode2-piping), instead of copying the equations. If you correct `pk_1cmt` and rerun the script, every model built from it is corrected too:
 
 ```{r}
 #| eval: false
-pk_1cmt <- rxode2({
+pkpd_1cmt <- pk_1cmt |>
+  model({
+    effect <- emax * cp / (ec50 + cp)
+  }, append = TRUE) |>
+  ini(emax = 100, ec50 = 10)
+
+ev  <- et(amt = 1000) |> et(0:24)
+sim <- rxSolve(pkpd_1cmt, ev, nSub = 100)
+```
+
+The same functions can be fitted with **nlmixr2** once you add a residual error line, such as `cp ~ prop(prop.sd)`.
+
+#### Keeping Custom Functions Inside the Model {#sec-functions-in-model}
+
+If a model needs a custom function, define it in the model function, next to `ini({})` and `model({})`. Everything the model needs is then in one place. This needs **rxode2** 5.1.8 or later:
+
+```{r}
+#| eval: false
+pkpd_emax <- function() {
+  # Used only by this model
+  emax_effect <- function(conc, emax, ec50) {
+    emax * conc / (ec50 + conc)
+  }
+  ini({
+    tcl  <- log(10);  label("Clearance (L/h)")
+    tv   <- log(80);  label("Central volume (L)")
+    emax <- 100;      label("Maximum effect")
+    ec50 <- 10;       label("Concentration at half the maximum effect (mg/L)")
+    eta.cl ~ 0.04
+    add.sd <- 1
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv)
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
+    effect <- emax_effect(cp, emax, ec50)
+    effect ~ add(add.sd)
+  })
+}
+
+sim <- rxSolve(pkpd_emax, ev, nSub = 100)
+```
+
+- **No `rxFun()` call is needed.** **rxode2** converts the function to C, with its derivatives, when it builds the model. If it can't convert the function, or the function uses a variable that it doesn't define, the model calls it from R instead, which is slower.
+- **The function belongs to this model only.** Other models don't see it, and a function with the same name in your workspace doesn't replace it.
+- **It stays with the model.** It is still there after you pipe the model, print its code with `$fun`, or save the built model and load it in a new R session.
+
+To share one function between several models, register it with `rxFun()` (@sec-custom-functions) or put it in a package instead (@sec-share-functions).
+
+### Shipping Models in a Package
+
+Once a set of models is used across projects, put them in an R package. Model functions need nothing special: they are ordinary R functions, so save them in the package's `R/` folder and export them.
+
+If you want the models compiled in advance, `rxPkg()` creates a package containing compiled **rxode2** models: each model becomes a package data object available under its own name once the package is loaded, and the package is set up to recompile the models against the user's installed **rxode2** version. It uses the **usethis** package, which must be installed.
+
+```{r}
+#| eval: false
+pk_compiled <- rxode2({
   ke = CL / V
   d/dt(central) = -ke * central
   cp = central / V
 })
 
 # Create (and by default install) a package called myPkModels
-rxPkg(pk_1cmt, package = "myPkModels")
+rxPkg(pk_compiled, package = "myPkModels")
 ```
 
-Packaged models are classic `rxode2({})` models. The package also gets skeleton documentation for each model and the `DESCRIPTION` entries it needs; edit these as for any package. To add another model to an existing package, compile it in the package directory and call `rxUse(model)`.
+Models packaged this way are classic `rxode2({})` models. The package also gets skeleton documentation for each model and the `DESCRIPTION` entries it needs; edit these as for any package. To add another model to an existing package, compile it in the package directory and call `rxUse(model)`.
 
-### 2. Testing
+### Shipping Functions for Models in a Package
+
+You can also ship the functions that models call, rather than whole models. Once the package is loaded with `library()`, its functions work in every **rxode2** and **nlmixr2** model, for simulation and for estimation, without calling `rxFun()` in each session.
+
+The **rxode2** article [C/C++ functions from a package](https://nlmixr2.github.io/rxode2/articles/rxode2-pkg-exported-funs.html) describes how to do this, step by step. @sec-share-functions covers the benefits, and @sec-package-functions shows how the registration works.
+
+### Testing
 
 Automated tests catch regressions when models are updated and provide confidence before large simulation runs:
 
@@ -1168,14 +1390,11 @@ test_model <- function(mod) {
     },
 
     test_params = function() {
-      ev          <- et(amt = 100) |> et(0:24)
-      params_list <- list(
-        c(CL = 5,  V = 40),
-        c(CL = 10, V = 80),
-        c(CL = 20, V = 160)
-      )
-      results <- lapply(params_list, function(p) rxSolve(mod, ev, params = p))
-      stopifnot(all(sapply(results, function(r) all(is.finite(r$cp)))))
+      ev     <- et(amt = 100) |> et(0:24)
+      params <- data.frame(tcl = log(c(5, 10, 20)), tv = log(c(40, 80, 160)),
+                           eta.cl = 0, eta.v = 0)
+      sim    <- rxSolve(mod, ev, params = params)   # all sets in one call
+      stopifnot(all(is.finite(sim$cp)))
     }
   )
 
@@ -1187,51 +1406,52 @@ test_model <- function(mod) {
     }, error = function(e) cat("FAILED:", e$message, "\n"))
   }
 }
+
+test_model(pk_1cmt)
+test_model(pkpd_1cmt)   # the same tests work for models built from it
 ```
 
-### 3. Documentation
+### Documentation
 
-Documenting model functions with roxygen-style comments makes them usable as package components and helps collaborators understand parameter meanings:
+A model function documents much of itself: `label()` gives the meaning and units of each parameter, and stays with the model when it is printed or fitted. If the model goes in a package, add roxygen comments for the help page:
 
 ```{r}
 #| eval: false
-#' Two-Compartment PK Model
+#' Two-compartment PK model
 #'
-#' @description Two-compartment model with first-order elimination.
+#' Two-compartment model with first-order elimination and between-subject
+#' variability on clearance and central volume. Doses go to `central`.
 #'
-#' @details Model parameters (supplied to `rxSolve()`):
-#' \describe{
-#'   \item{CL}{Clearance (L/h)}
-#'   \item{V1}{Central volume (L)}
-#'   \item{Q}{Intercompartmental clearance (L/h)}
-#'   \item{V2}{Peripheral volume (L)}
-#' }
-#'
-#' @return An rxode2 model object
-#'
+#' @return An rxode2/nlmixr2 model function, for `rxSolve()` or `nlmixr2()`
 #' @examples
-#' mod <- create_2cmt_model()
-#' sim <- rxSolve(mod, et(amt = 1000) |> et(0:48),
-#'               params = c(CL = 10, V1 = 40, Q = 5, V2 = 60))
-create_2cmt_model <- function() {
-  rxode2({
-    k10 = CL / V1
-    k12 = Q  / V1
-    k21 = Q  / V2
-
-    d/dt(central)    = -k10 * central - k12 * central + k21 * peripheral
-    d/dt(peripheral) =  k12 * central - k21 * peripheral
-
-    cp = central / V1
+#' rxSolve(pk_2cmt, et(amt = 1000) |> et(0:48))
+#' @export
+pk_2cmt <- function() {
+  ini({
+    tcl <- log(10); label("Clearance (L/h)")
+    tv1 <- log(40); label("Central volume (L)")
+    tq  <- log(5);  label("Intercompartmental clearance (L/h)")
+    tv2 <- log(60); label("Peripheral volume (L)")
+    eta.cl ~ 0.04
+    eta.v1 ~ 0.0225
+  })
+  model({
+    cl <- exp(tcl + eta.cl)
+    v1 <- exp(tv1 + eta.v1)
+    q  <- exp(tq)
+    v2 <- exp(tv2)
+    d/dt(central)    <- -(cl + q) / v1 * central + q / v2 * peripheral
+    d/dt(peripheral) <-  q / v1 * central - q / v2 * peripheral
+    cp <- central / v1
   })
 }
 ```
 
 ## Summary
 
-This chapter covered three groups of advanced **rxode2** capabilities. **Extending the model language**: user-defined functions (R-based, `rxFun()` R-to-C, and direct C) encapsulate reusable logic and unlock multi-threaded execution; `delay()` turns a model into a delay differential equation; random number generators, sticky variables, and `simeta()` simulate stochastic events inside the model; and `ini()`, `model()`, `rxRename()`, `rxAppendModel()`, `zeroRe()`, `rxFixPop()` and `modelExtract()` edit models without rewriting them. **Advanced simulation control**: `bolus()`, `infuse()` and related functions make dosing decisions during the solve; `splitBolus()` divides a dose between absorption pathways; threshold-triggered sampling densifies observations; inline output variables, `keep`, dense output, and `returnType` control what is computed and returned; `rxStack()`, `geom_amt()`, `geom_cens()` and `rxShiny()` help with plotting and interactive exploration; and **microbenchmark**, `rxMemoryEstimate()`, and **profmem** identify bottlenecks before they become problems. **Ecosystem integration**: the **tidyverse**, **data.table**, targets, and future connect **rxode2** to the broader R workflow ecosystem, and `rxPkg()` ships compiled models in an R package.
+This chapter covered three groups of advanced **rxode2** capabilities. **Extending the model language**: user-defined functions (R-based, `rxFun()` R-to-C, and direct C) encapsulate reusable logic and unlock multi-threaded execution; `delay()` turns a model into a delay differential equation; random number generators, sticky variables, and `simeta()` simulate stochastic events inside the model; and `ini()`, `model()`, `rxRename()`, `rxAppendModel()`, `zeroRe()`, `rxFixPop()` and `modelExtract()` edit models without rewriting them. **Advanced simulation control**: `bolus()`, `infuse()` and related functions make dosing decisions during the solve; `splitBolus()` divides a dose between absorption pathways; threshold-triggered sampling densifies observations; inline output variables, `keep`, dense output, and `returnType` control what is computed and returned; `rxStack()`, `geom_amt()`, `geom_cens()` and `rxShiny()` help with plotting and interactive exploration; and **microbenchmark**, `rxMemoryEstimate()`, and **profmem** identify bottlenecks before they become problems. **Ecosystem integration**: the **tidyverse**, **data.table**, **targets**, **future**, and **mirai** connect **rxode2** to the broader R workflow ecosystem, and both models and the functions they call can be shared in an R package.
 
-The engineering practices in the final section — modular constructor functions, automated test suites, and roxygen documentation — apply equally when models move from simulation into **nlmixr2** estimation, which is the subject of Part III.
+The engineering practices in the final section — model functions extended by piping, automated test suites, and labels and roxygen documentation — apply equally when models move from simulation into **nlmixr2** estimation, which is the subject of Part III.
 
 ## Next Steps
 

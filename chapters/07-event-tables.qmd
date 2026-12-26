@@ -176,6 +176,14 @@ ev <- et(amt = 10000, ii = 24, ss = 1) |>           # morning dose → SS
       et(seq(0, 64, length.out = 200))
 ```
 
+### Steady State from the Current Amounts (`ss=3`)
+
+NONMEM also has `SS=3`. Like `ss=1`, it replaces the current amounts with the steady state of a uniform regimen. The difference is where the search for steady state starts: in NONMEM, `SS=1` starts from the initial conditions, and `SS=3` starts from the amounts currently in the compartments. This matters only for nonlinear models whose steady state depends on the starting point.
+
+In **rxode2**, `ss=1` already starts from the current amounts, so `ss=1` and `ss=3` give the same result by default. To make `ss=1` start from the initial conditions, as NONMEM does, use `rxSolve(..., ssReset = TRUE)`.
+
+Support for `ss=3` is new in **rxode2** 5.1.8.9000, the development version used for this book. Version 5.1.8 treats an `ss=3` record as an ordinary dose, without a warning, so use `ss=1` there instead.
+
 ## Compartments
 
 Doses and observations can be targeted on any available model compartment. Compartments can be identified by number or by name (we recommend using names, so it's clearer). Compartment numbers follow the order in which compartments first appear in the model (or the order of `cmt()` statements at the top of the model), so `cmt = 1` is not necessarily the depot.
@@ -362,7 +370,12 @@ r1 <- solve(mod2, ev, covsInterpolation="linear")
 print(r1)
 ```
 
-Notice the argument `covsInterpolation`, here set to `linear`. When solving ODE equations, the solver may encounter sample times outside of the data. When this happens, this ODE solver can "fill in" the missing covariate values using linear interpolation, equivalent to R's `approxfun` with `method="linear"`. Other options include `locf` (last observation carried forward), `nocb` (next observation carried backward), and `midpoint` (last observation carried forward to midpoint; next observation carried backward to midpoint).
+Notice the argument `covsInterpolation`, here set to `linear`. When solving ODE equations, the solver may encounter sample times outside of the data. When this happens, this ODE solver can "fill in" the missing covariate values using linear interpolation, equivalent to R's `approxfun` with `method="linear"`. Other options include `locf` (last observation carried forward), `nocb` (next observation carried backward), `midpoint` (the mean of the two neighboring records, held over the whole interval between them), and two smooth curves:
+
+- `spline` is a natural cubic spline. It is the smoothest, but it can overshoot, giving values above or below the neighboring observations.
+- `pchip` is a monotone piecewise cubic Hermite interpolant. It is also smooth, but it does not overshoot.
+
+Use these two for covariates that change gradually, such as body weight or a biomarker, and prefer `pchip` when a value outside the observed range would make no sense. They do not suit `ctime`, which drops from 24 back to 0 each day. Outside the observed times, both hold the first or last value. Like `linear`, neither can be used for a time-varying covariate that feeds the parameters of a `linCmt()` model; write such a model as ODEs instead. `spline` and `pchip` are new in **rxode2** 5.1.8.9000, the development version used for this book.
 
 ```{r time-varying-linear-central}
 plot(r1, C2, ylab="Concentration")
@@ -413,7 +426,7 @@ Let's recap the variable names that can be included in an event table. The table
 | `dur` | infusion duration | When specified, the infusion rate will be `rate = amt/dur`. |
 | `evid` | event ID | 0=Observation; 1=Dose; 2=Other; 3=Reset; 4=Reset and dose; 5=Replace; 6=Multiply; 7=Transit. |
 | `cmt` | Compartment | Represents compartment number or name for the current dose or observation. |
-| `ss` | Steady state flag | 0=non-steady-state; 1=steady-state; 2=steady-state + prior states. |
+| `ss` | Steady state flag | 0=non-steady-state; 1=steady-state; 2=steady-state + prior states; 3=steady-state, starting from the current amounts (as in NONMEM). |
 | `ii` | Interdose interval | Interval between doses (used in combination with `addl`). |
 | `addl` | Number of additional doses | Used in combination with `ii`. |
 | `cens` | Censoring indicator | 0=not censored; 1=left-censored (BLQ); -1=right-censored. On censored rows, `dv` holds the quantification limit. |
@@ -457,9 +470,9 @@ ev <- et(amt = 100, ii = 24, addl = 6) |>
       et(time = 12, cmt =  "eff", evid = 2)       # re-enable
 ```
 
-### Replacing and Multiplying Compartment Values
+### Replacing and Multiplying Compartment Values {#sec-event-replace}
 
-`evid=5` replaces the current amount in a compartment with the value in `amt`. `evid=6` multiplies the current amount by `amt`. They correspond to the **deSolve** `replace` and `multiply` event types and are useful for mechanistic interventions such as dialysis or a sudden loss of drug. Both are **rxode2** extensions with no NONMEM equivalent, as are `evid=7` events, so other tools will not understand them if you export the dataset.
+`evid=5` replaces the current amount in a compartment with the value in `amt`. `evid=6` multiplies the current amount by `amt`. They correspond to the **deSolve** `replace` and `multiply` event types and are useful for mechanistic interventions such as dialysis or a sudden loss of drug. Replacing the amount with 0 is also the way to reset an AUC compartment at the end of each dosing interval (@sec-interval-auc). Both are **rxode2** extensions with no NONMEM equivalent, as are `evid=7` events, so other tools will not understand them if you export the dataset.
 
 ```{r}
 #| eval: false
@@ -666,60 +679,161 @@ ev <- et(dosing_schedule) |>
 
 ## Complex Real-World Examples
 
-### Example 1: Loading Dose + Maintenance
+The examples below build an event table for a realistic regimen and then simulate it, to show what the regimen does to the concentrations. They use two simple one-compartment models, one for intravenous and one for oral dosing, with typical parameter values and no variability:
 
 ```{r}
-#| eval: false
+#| label: regimen-models
+iv_model <- rxode2({
+  CL = 4.5; V = 50                 # L/h, L
+  d/dt(central) = -CL / V * central
+  cp = central / V                 # mg/L
+})
+
+oral_model <- rxode2({
+  ka = 1; CL = 3; V = 40           # 1/h, L/h, L
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - CL / V * central
+  cp = central / V                 # mg/L
+})
+```
+
+### Example 1: Loading Dose + Maintenance
+
+The line shows the whole profile, and the points show the sampling times in the event table:
+
+```{r}
+#| label: fig-regimen-loading
+#| fig-cap: "Two loading doses of 1000 mg followed by 750 mg every 12 hours. Points are the planned samples."
+#| fig-width: 6
+#| fig-height: 3
 # Vancomycin: 1000 mg q12h x2, then 750 mg q12h
 ev <- et(amt = 1000, rate = 500, ii = 12, addl = 1) |>  # Loading
       et(amt = 750, time = 24, rate = 375, ii = 12, addl = 13) |>  # Maintenance
       et(c(0, 1, 2, 11.5, 12, 13, 14, 23.5, 24, 25, 26, 35.5,
            48, 72, 96, 120, 144, 168))  # Trough and peak samples
+
+samples <- rxSolve(iv_model, ev, returnType = "data.frame")
+profile <- rxSolve(iv_model, ev |> et(seq(0, 192, by = 0.25)),
+                   returnType = "data.frame")
+
+ggplot(profile, aes(time, cp)) +
+  geom_line() +
+  geom_point(data = samples, color = "firebrick") +
+  scale_x_continuous(breaks = seq(0, 192, by = 24)) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
-### Example 2: Circadian Dosing
+### Example 2: Dosing at a Fixed Clock Time
+
+When time 0 is midnight on the first day, a dose at 8 AM is at hour 8 of each day:
 
 ```{r}
-#| eval: false
+#| label: fig-regimen-clock
+#| fig-cap: "100 mg given at 8 AM every day, with time 0 at midnight. Dashed lines mark the doses."
+#| fig-width: 6
+#| fig-height: 3
 # Drug dosed at 8 AM daily
 dosing_times <- seq(8, 168, by = 24)  # 8, 32, 56, 80, 104, 128, 152
 
 ev <- et(time = dosing_times, amt = 100, evid = 1, cmt = "depot") |>
       et(seq(0, 168, by = 1))  # Hourly observations
+
+sim <- rxSolve(oral_model, ev, returnType = "data.frame")
+
+ggplot(sim, aes(time, cp)) +
+  geom_vline(xintercept = dosing_times, linetype = "dashed", color = "grey70") +
+  geom_line() +
+  scale_x_continuous(breaks = seq(0, 168, by = 24)) +
+  labs(x = "Time since midnight on day 1 (h)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
 ### Example 3: Dose Titration
 
+Samples taken just before each dose show the troughs rising with each dose step:
+
 ```{r}
-#| eval: false
+#| label: fig-regimen-titration
+#| fig-cap: "Daily troughs (points) and full profile (line) during titration from 10 to 60 mg once daily. Dashed lines mark the dose changes."
+#| fig-width: 6
+#| fig-height: 3
 # Dose escalation study
 ev <- et(amt = 10, ii = 24, addl = 6, time = 0) |>      # Week 1: 10 mg
       et(amt = 20, ii = 24, addl = 6, time = 7*24) |>    # Week 2: 20 mg
       et(amt = 40, ii = 24, addl = 6, time = 14*24) |>   # Week 3: 40 mg
       et(amt = 60, ii = 24, addl = 13, time = 21*24) |>  # Weeks 4-5: 60 mg
       et(seq(0, 35*24, by = 24))  # Daily troughs
+
+troughs <- rxSolve(oral_model, ev, returnType = "data.frame")
+profile <- rxSolve(oral_model, ev |> et(seq(0, 35*24, by = 1)),
+                   returnType = "data.frame")
+
+ggplot(profile, aes(time / 24, cp)) +
+  geom_vline(xintercept = c(7, 14, 21), linetype = "dashed", color = "grey70") +
+  geom_line(color = "grey50") +
+  geom_point(data = troughs, color = "firebrick", size = 1) +
+  scale_x_continuous(breaks = seq(0, 35, by = 7)) +
+  labs(x = "Time (days)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
 ### Example 4: Drug Holiday
 
 ```{r}
-#| eval: false
+#| label: fig-regimen-holiday
+#| fig-cap: "100 mg once daily for 5 days, 2 days off, then 5 more days. Shaded areas are the days without a dose."
+#| fig-width: 6
+#| fig-height: 3
 # 5 days on, 2 days off
-week1_on <- et(amt = 100, ii = 24, addl = 4)      # Days 1-5
-week1_off <- et(seq(0, 7*24, by = 12))            # Observations all week
+week1_on <- et(amt = 100, ii = 24, addl = 4)               # Days 1-5
 week2_on <- et(amt = 100, time = 7*24, ii = 24, addl = 4)  # Days 8-12
+sampling <- et(seq(0, 14*24, by = 1))                      # Observations, both weeks
 
-ev <- rbind(week1_on,week1_off,week2_on)
+ev <- rbind(week1_on, week2_on, sampling)
+
+sim <- rxSolve(oral_model, ev, returnType = "data.frame")
+
+ggplot(sim, aes(time / 24, cp)) +
+  annotate("rect", xmin = c(5, 12), xmax = c(7, 14), ymin = -Inf, ymax = Inf,
+           fill = "grey85") +
+  geom_line() +
+  scale_x_continuous(breaks = 0:14) +
+  labs(x = "Time (days)", y = "Concentration (mg/L)") +
+  theme_bw()
 ```
 
 ### Example 5: Combination Therapy
 
+Each drug has its own depot and central compartment, so `cmt` sends each dose to the right drug:
+
 ```{r}
-#| eval: false
+#| label: fig-regimen-combination
+#| fig-cap: "Drug A, 100 mg every 12 hours, and drug B, 200 mg every 24 hours, given together for a week."
+#| fig-width: 6
+#| fig-height: 3
+combo_model <- rxode2({
+  d/dt(depot_A)   = -1 * depot_A
+  d/dt(central_A) =  1 * depot_A - 3 / 40 * central_A      # CL = 3, V = 40
+  d/dt(depot_B)   = -0.5 * depot_B
+  d/dt(central_B) =  0.5 * depot_B - 8 / 60 * central_B    # CL = 8, V = 60
+  A = central_A / 40
+  B = central_B / 60
+})
+
 # Drug A + Drug B with different schedules
 ev <- et(amt = 100, cmt = "depot_A", ii = 12, addl = 13) |>  # Drug A: q12h
       et(amt = 200, cmt = "depot_B", ii = 24, addl = 6) |>   # Drug B: q24h
-      et(seq(0, 168, by = 2))
+      et(seq(0, 168, by = 1))
+
+sim <- rxSolve(combo_model, ev, returnType = "data.frame")
+
+ggplot(sim, aes(time)) +
+  geom_line(aes(y = A, color = "Drug A")) +
+  geom_line(aes(y = B, color = "Drug B")) +
+  scale_x_continuous(breaks = seq(0, 168, by = 24)) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = NULL) +
+  theme_bw()
 ```
 
 ## Validation and Debugging
@@ -785,40 +899,136 @@ When the rate should be an estimated or covariate-dependent parameter rather tha
 
 ## Performance Considerations
 
-### Optimizing Large Event Tables
+The timings in this section were measured when this book was built, so yours will differ. The comparisons between the approaches matter more than the exact times. The examples use an oral one-compartment model with between-subject variability on clearance, and a small function that reports the median time of three runs:
 
 ```{r}
-#| eval: false
-# Inefficient: Many, many observations
-ev_slow <- et(amt = 100, ii = 24, addl = 29) |>
-           et(seq(0, 720, by = 0.1))  # 7,201 observations!
+#| label: performance-setup
+perf_model <- rxode2({
+  ka = 1; CL = 3 * exp(eta.CL); V = 40
+  d/dt(depot)   = -ka * depot
+  d/dt(central) =  ka * depot - CL / V * central
+  cp = central / V
+})
+perf_omega <- lotri(eta.CL ~ 0.09)
 
-# Better: Reasonable resolution
-ev_fast <- et(amt = 100, ii = 24, addl = 29) |>
-           et(seq(0, 720, by = 1))    # 721 observations
-
-# Still a smooth curve for plotting
-sim <- rxSolve(model, ev_fast)
-plot(sim)
+seconds <- function(run) {
+  median(replicate(3, system.time(run())[["elapsed"]]))
+}
 ```
 
-### Efficient Population Simulations
+### Choose a Sensible Number of Output Times
+
+Every output time adds work and memory for every subject. Compare a month of daily dosing with output every 0.1 hours and every hour:
 
 ```{r}
-#| eval: false
-# Efficient: Single event table, multiple subjects
+#| label: performance-grid
+dosing  <- et(amt = 100, ii = 24, addl = 29)
+ev_fine <- dosing |> et(seq(0, 720, by = 0.1))  # 7201 output times
+ev_hour <- dosing |> et(seq(0, 720, by = 1))    # 721 output times
+
+rxSetSeed(1)
+# Solve each once first, so that the timings do not include one-time setup
+invisible(rxSolve(perf_model, ev_hour, omega = perf_omega, nSub = 10))
+
+time_solve <- function(ev, n) {
+  seconds(function() {
+    rxSolve(perf_model, ev, omega = perf_omega, nSub = n,
+            returnType = "data.frame")
+  })
+}
+
+grid_times <- expand.grid(subjects = c(10, 200, 500, 1000),
+                          output = c("Every 0.1 h", "Every 1 h"))
+grid_times$seconds <- mapply(
+  function(n, output) time_solve(if (output == "Every 1 h") ev_hour else ev_fine, n),
+  grid_times$subjects, as.character(grid_times$output)
+)
+```
+
+```{r}
+#| label: fig-performance-grid
+#| fig-cap: "Time to simulate a month of daily dosing, by number of subjects and spacing of the output times."
+#| fig-width: 6
+#| fig-height: 3
+ggplot(grid_times, aes(subjects, seconds, color = output)) +
+  geom_line() +
+  geom_point() +
+  labs(x = "Number of subjects", y = "Time (s)", color = "Output") +
+  theme_bw()
+```
+
+```{r}
+#| label: performance-grid-summary
+#| include: false
+slow_1000 <- with(grid_times, seconds[subjects == 1000 & output == "Every 0.1 h"])
+fast_1000 <- with(grid_times, seconds[subjects == 1000 & output == "Every 1 h"])
+```
+
+For 1000 subjects, the fine grid took `r signif(slow_1000, 2)` s and the hourly grid `r signif(fast_1000, 2)` s, and the result of the fine grid has ten times as many rows. For a handful of subjects, both are too fast for the difference to matter.
+
+The hourly grid loses little. On the last day of dosing, the two profiles are hard to tell apart except around the peak:
+
+```{r}
+#| label: fig-performance-profile
+#| fig-cap: "The last day of dosing for a typical subject, with output every 0.1 hours (line) and every hour (points)."
+#| fig-width: 6
+#| fig-height: 3
+fine <- rxSolve(perf_model, ev_fine, params = c(eta.CL = 0), returnType = "data.frame")
+hour <- rxSolve(perf_model, ev_hour, params = c(eta.CL = 0), returnType = "data.frame")
+
+ggplot(subset(fine, time >= 696), aes(time, cp)) +
+  geom_line() +
+  geom_point(data = subset(hour, time >= 696), color = "firebrick") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
+```
+
+The highest concentration is `r round(max(fine$cp), 3)` mg/L on the fine grid and `r round(max(hour$cp), 3)` mg/L on the hourly grid. The spacing of the output times does not change the accuracy of the solution itself, only where you see it. If you need an accurate C~max~ or T~max~, add extra output times around the peak rather than everywhere.
+
+### Solve All Subjects in One Call
+
+**rxode2** solves the subjects of one `rxSolve()` call in compiled code, and in parallel. Calling `rxSolve()` once per subject repeats the setup every time. The three approaches below all simulate the same regimen in 500 subjects:
+
+```{r}
+#| label: performance-subjects
+n  <- 500
 ev <- et(amt = 100, ii = 24, addl = 6) |>
       et(seq(0, 168, by = 4))
 
-sim <- rxSolve(model, ev, nSub = 1000)  # Fast
+# 1. One event table, used for every subject
+one_table <- function() {
+  rxSolve(perf_model, ev, omega = perf_omega, nSub = n,
+          returnType = "data.frame")
+}
 
-# Inefficient: Separate event table per subject
-# (Only needed for different dosing per subject)
+# 2. One event table with a set of records for each ID
+ev_id <- ev |> et(id = 1:n)
+table_per_id <- function() {
+  rxSolve(perf_model, ev_id, omega = perf_omega, returnType = "data.frame")
+}
+
+# 3. A separate rxSolve() call for each subject
+eta <- rxRmvn(n, sigma = perf_omega)[, 1]
+loop <- function() {
+  do.call(rbind, lapply(eta, function(x) {
+    rxSolve(perf_model, ev, params = c(eta.CL = x), returnType = "data.frame")
+  }))
+}
+
+subject_times <- data.frame(
+  Approach = c("One event table and `nSub`",
+               "One call, with records for each ID",
+               "One `rxSolve()` call per subject"),
+  Seconds = c(seconds(one_table), seconds(table_per_id), seconds(loop))
+)
+knitr::kable(subject_times, digits = 3)
 ```
+
+Giving each subject their own records costs little extra time, so do this whenever the doses or sampling times differ between subjects. What to avoid is the loop, which took about `r signif(subject_times$Seconds[3] / subject_times$Seconds[1], 1)` times as long as the first approach. @sec-performance-optimization covers performance in more detail.
 
 ## Best Practices
 
-### 1. Be Explicit
+### Be Explicit
 
 In the example below, we're adding 7 doses of 100 mg to the depot compartment, once daily for 7 days. We have specified the units of both dose and time, which will help with any unit interconversion that needs to happen. Nice and clean and easy to for a reviewer (or yourself in 6 months) to understand.
 
@@ -837,7 +1047,7 @@ This, on the other hand, is opaque and effectively useless. (It's interpreted as
 ev <- et(100)  # What compartment? What time?
 ```
 
-### 2. Document Complex Schedules
+### Document Complex Schedules
 
 Comments are your friend. (And more importantly, your reviewer's friend.) Also, consistent tab spacing and judicious use of whitespace help with readability.
 
@@ -849,7 +1059,7 @@ ev <- et(amt = 1000, rate = 500, ii = 12, addl = 1) |>             # Loading: 10
       et(c(0, 2, 11.5, 12, 14, 23.5, 24, 26, 35.5))                 # Trough + peak samples
 ```
 
-### 3. Use Named Compartments
+### Use Named Compartments
 
 Naming compartments is almost always better than using numbers, no matter what NONMEM purists may claim. It takes a moment or two longer, but it's worth it.
 
@@ -864,25 +1074,26 @@ ev <- et(amt = 100, cmt = 1) |>
       et(amt = 50, cmt = 2, time = 12)
 ```
 
-### 4. Validate Before Large Simulations
+### Validate Before Large Simulations
 
 **rxode2** is fast, but for big simulations it's always worthwhile to check your design first. Test it on a small population first.
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Test with one subject first
 ev <- et(amt = 100, ii = 24, addl = 6) |>
       et(seq(0, 168, by = 4))
 
 # Quick check
-test_sim <- rxSolve(model, ev, nSub = 1)
-plot(test_sim)
+test_sim <- rxSolve(perf_model, ev, omega = perf_omega, nSub = 1)
+plot(test_sim, cp)
 
 # If looks good, scale up
-full_sim <- rxSolve(model, ev, nSub = 1000)
+full_sim <- rxSolve(perf_model, ev, omega = perf_omega, nSub = 1000)
 ```
 
-### 5. Save Complex Event Tables
+### Save Complex Event Tables
 
 For large and complex event tables that take time to generate, consider saving them for later re-use. (The below is a relatively small event table, but you get the idea.)
 
@@ -929,7 +1140,9 @@ Column names are not case-sensitive (`ID` and `id` both work), and `MDV` is opti
 ### Basic Example: Single Subject
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
+#| message: false
 library(rxode2)
 library(dplyr)
 
@@ -960,6 +1173,8 @@ omega <- lotri({
 sim <- rxSolve(mod, events = data_nm, omega = omega)
 
 head(sim)
+
+plot(sim, cp)
 ```
 
 `rxSolve()` also recognizes a data frame of events passed positionally (`rxSolve(mod, data_nm, omega = omega)`), but naming the `events` argument makes the intent clear.
@@ -969,7 +1184,8 @@ head(sim)
 NONMEM datasets typically include covariates as columns:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Multi-subject dataset with covariates
 data_multi <- data.frame(
   ID = c(rep(1, 8), rep(2, 8), rep(3, 8)),
@@ -1000,6 +1216,8 @@ sim_multi <- rxSolve(mod_cov, events = data_multi, omega = omega)
 
 # Covariates are automatically available from the dataset
 head(sim_multi)
+
+plot(sim_multi, cp)
 ```
 
 ::: callout-note
@@ -1064,7 +1282,8 @@ NONMEM datasets can represent multiple doses two ways:
 #### Method 1: Explicit Dose Records
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Each dose as a separate row
 data_explicit <- data.frame(
   ID = 1,
@@ -1082,7 +1301,9 @@ data_explicit <- data.frame(
           1, 2, 2)
 )
 
-sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega)
+rxSetSeed(1)
+sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega,
+                        returnType = "data.frame")
 ```
 
 #### Method 2: `ADDL`/`II` Notation
@@ -1090,19 +1311,30 @@ sim_explicit <- rxSolve(mod, events = data_explicit, omega = omega)
 NONMEM's `ADDL` (additional doses) and `II` (interdose interval) can also be used:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Using ADDL and II for repeated dosing
 data_addl <- data.frame(
   ID = 1,
-  TIME = c(0, 1, 2, 4, 8, 12, 24, 48),
-  AMT = c(100, 0, 0, 0, 0, 0, 0, 0),
-  EVID = c(1, 0, 0, 0, 0, 0, 0, 0),
-  CMT = c(1, 2, 2, 2, 2, 2, 2, 2),
-  II = c(24, 0, 0, 0, 0, 0, 0, 0),    # Dosing interval
-  ADDL = c(2, 0, 0, 0, 0, 0, 0, 0)    # 2 additional doses (3 total)
+  TIME = c(0, 1, 2, 4, 8, 12, 25, 28, 49, 52),
+  AMT = c(100, rep(0, 9)),
+  EVID = c(1, rep(0, 9)),
+  CMT = c(1, rep(2, 9)),
+  II = c(24, rep(0, 9)),    # Dosing interval
+  ADDL = c(2, rep(0, 9))    # 2 additional doses (3 total)
 )
 
-sim_addl <- rxSolve(mod, events = data_addl, omega = omega)
+rxSetSeed(1)
+sim_addl <- rxSolve(mod, events = data_addl, omega = omega,
+                    returnType = "data.frame")
+
+# Both ways of writing the regimen give the same concentrations
+ggplot(sim_explicit, aes(time, cp)) +
+  geom_point(aes(shape = "Explicit dose records"), size = 3) +
+  geom_point(data = sim_addl, aes(shape = "ADDL and II"), size = 3) +
+  scale_shape_manual(values = c("Explicit dose records" = 1, "ADDL and II" = 4)) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", shape = NULL) +
+  theme_bw()
 ```
 
 ### Infusions in Datasets
@@ -1110,18 +1342,20 @@ sim_addl <- rxSolve(mod, events = data_addl, omega = omega)
 Infusions use the `RATE` column:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # Infusion specified by rate
 data_infusion <- data.frame(
   ID = 1,
-  TIME = c(0, 1, 2, 4, 8, 12, 24),
-  AMT = c(1000, 0, 0, 0, 0, 0, 0),   # 1000 mg dose
-  RATE = c(100, 0, 0, 0, 0, 0, 0),   # 100 mg/h → 10 hour infusion
-  EVID = c(1, 0, 0, 0, 0, 0, 0),
-  CMT = c(1, 2, 2, 2, 2, 2, 2)
+  TIME = 0:24,
+  AMT = c(1000, rep(0, 24)),   # 1000 mg dose
+  RATE = c(100, rep(0, 24)),   # 100 mg/h → 10 hour infusion
+  EVID = c(1, rep(0, 24)),
+  CMT = c(1, rep(2, 24))
 )
 
 sim_inf <- rxSolve(mod, events = data_infusion, omega = omega)
+plot(sim_inf, cp)
 ```
 
 ### Time-Varying Covariates in Datasets
@@ -1129,13 +1363,14 @@ sim_inf <- rxSolve(mod, events = data_infusion, omega = omega)
 One advantage of NONMEM datasets is natural handling of time-varying covariates:
 
 ```{r}
-#| eval: false
-# Weight changes over time (e.g., oncology study)
+#| fig-width: 6
+#| fig-height: 3.5
+# Weight falls over three weekly doses (times in hours)
 data_tv_cov <- data.frame(
   ID   = rep(1, 12),
-  TIME = c(0, 1, 4, 8, 12,          # Week 1
-           168, 169, 172,            # Week 24 (day 168)
-           336, 337, 340, 344),      # Week 48
+  TIME = c(0, 1, 4, 8, 12,          # Dose 1 (day 1)
+           168, 169, 172,            # Dose 2 (day 8)
+           336, 337, 340, 344),      # Dose 3 (day 15)
   AMT = c(100, 0, 0, 0, 0,
           100, 0, 0,
           100, 0, 0, 0),
@@ -1145,22 +1380,21 @@ data_tv_cov <- data.frame(
   CMT = c(1, 2, 2, 2, 2,
           1, 2, 2,
           1, 2, 2, 2),
-  WT  = c(rep(80, 5),    # Baseline: 80 kg
-         rep(75, 3),    # Week 24: lost 5 kg
-         rep(70, 4)),   # Week 48: lost 10 kg total
+  WT  = c(rep(80, 5),    # First dose: 80 kg
+         rep(75, 3),    # Second dose: 75 kg
+         rep(70, 4)),   # Third dose: 70 kg
   SEX = rep(1, 12)
 )
 
 # Model automatically uses changing weight
-sim_tv <- rxSolve(mod_cov, events = data_tv_cov, omega = omega)
+df_tv <- rxSolve(mod_cov, events = data_tv_cov, omega = omega,
+                 returnType = "data.frame")
 
 # Plot weight effect over time
-df_tv <- as.data.frame(sim_tv)
-
-ggplot(df_tv, aes(x = time / 24, y = cp)) +
+ggplot(df_tv, aes(x = time %% 168, y = cp, color = factor(WT))) +
   geom_line() +
-  geom_point(aes(color = factor(WT)), size = 3) +
-  scale_x_continuous("Time (days)") +
+  geom_point(size = 3) +
+  scale_x_continuous("Time after dose (h)") +
   scale_y_continuous("Concentration (mg/L)") +
   labs(color = "Weight (kg)",
        title = "PK with Time-Varying Weight") +
@@ -1172,7 +1406,6 @@ ggplot(df_tv, aes(x = time / 24, y = cp)) +
 You can convert `et()` event tables to NONMEM-style data frames:
 
 ```{r}
-#| eval: false
 # Create event table
 ev <- et(id = 1:3) |>
       et(amt = 100) |>
@@ -1197,7 +1430,8 @@ sim <- rxSolve(mod_cov, events = df_modified, omega = omega)
 For complex simulations, you might combine datasets:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 library(tidyr)  # for fill()
 
 # Population 1: Standard dosing
@@ -1244,7 +1478,13 @@ combined_data <- bind_rows(pop1, pop2, obs_times) |>
   ungroup()
 
 # Simulate
-sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
+sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega,
+                        keep = "DOSE_GROUP", returnType = "data.frame")
+
+ggplot(sim_combined, aes(time, cp, group = id, color = DOSE_GROUP)) +
+  geom_line(alpha = 0.4) +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", color = "Dose group") +
+  theme_bw()
 ```
 
 ### Practical Tips for NONMEM Datasets
@@ -1252,7 +1492,7 @@ sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
 ::: callout-tip
 ## Best Practices
 
-1.  **Sort by ID and TIME**. **rxode2** sorts the records within each subject itself, but NONMEM and many other tools require sorted data, and sorted data are easier to check.
+1.  **Sort by ID and TIME**. **rxode2** sorts the records within each subject itself, but NONMEM and many other tools require sorted data, and sorted data are easier to check. If time restarts within a subject, sort by period before `TIME`.
 
     ``` r
     data <- data |> arrange(ID, TIME)
@@ -1267,12 +1507,24 @@ sim_combined <- rxSolve(mod_cov, events = combined_data, omega = omega)
       filter(n() > 1)
     ```
 
-3.  **Handle missing covariates with LOCF**
+3.  **Fill missing covariates explicitly**. **rxode2** and **nlmixr2** fill gaps automatically according to `covsInterpolation` (LOCF by default), so this is not required for them. Filling the gaps in the dataset makes the assumption visible and gives other tools the same values. Use the same rule as the interpolation method you solve with:
 
     ``` r
+    # LOCF; use .direction = "up" to match covsInterpolation = "nocb"
     data <- data |>
       group_by(ID) |>
-      fill(WT, AGE, SEX, .direction = "down")
+      fill(WT, AGE, SEX, .direction = "down") |>
+      ungroup()
+    ```
+
+    A subject with no value at all cannot be filled this way, so check for those:
+
+    ``` r
+    # Subjects without any weight
+    data |>
+      group_by(ID) |>
+      filter(all(is.na(WT))) |>
+      distinct(ID)
     ```
 
 4.  **Validate EVID and AMT consistency**
@@ -1323,7 +1575,7 @@ data_good <- data.frame(ID = 1, TIME = 0, AMT = 100, EVID = 1)
 
 #### Unsorted Data
 
-**rxode2** sorts each subject's records by time before solving, so unsorted data give the same simulation as sorted data. Sorting is still worthwhile: it is required by NONMEM and other tools, and an out-of-order time is often a sign of a data error worth investigating.
+**rxode2** sorts each subject's records by time before solving, so unsorted data give the same simulation as sorted data. Sorting is still worthwhile: it is required by NONMEM and other tools, and an out-of-order time is often a sign of a data error worth investigating. The exception is a time that restarts at a reset record, described below.
 
 ```{r}
 #| eval: false
@@ -1338,9 +1590,43 @@ data_unsorted <- data.frame(
 data_sorted <- data_unsorted |> arrange(ID, TIME)
 ```
 
+#### Time That Restarts Within a Subject
+
+Time may go back within a subject when the record where it restarts is a reset, `EVID = 3` (reset) or `EVID = 4` (reset and dose), as in NONMEM. Both the time and the compartments then start again. This is a convenient way to code the periods of a crossover study, with time measured from the start of each period:
+
+```{r}
+#| fig-width: 6
+#| fig-height: 3
+data_periods <- data.frame(
+  ID   = 1,
+  TIME = c(0, 2, 6, 12,  0, 2, 6, 12),   # time restarts in period 2
+  AMT  = c(100, 0, 0, 0,  50, 0, 0, 0),
+  EVID = c(1, 0, 0, 0,  4, 0, 0, 0)      # EVID = 4: reset and dose
+)
+
+mod_periods <- rxode2({
+  d/dt(central) = -0.125 * central
+  cp = central / 80
+})
+
+sim_periods <- rxSolve(mod_periods, data_periods, addDosing = TRUE,
+                       returnType = "data.frame")
+sim_periods[, c("resetno", "evid", "amt", "time", "cp")]
+```
+
+With `addDosing = TRUE`, the `resetno` column numbers the periods, and the `EVID = 4` record appears as a reset (`evid = 3`) followed by a dose (`evid = 1`). The second period starts with only its own 50 mg dose in the body.
+
+Do not sort such a dataset by `ID` and `TIME`: that mixes the records of the periods. Add a period column and sort by `ID`, period and `TIME` instead. Without the reset record, **rxode2** has no sign that a new period started. It sorts all the records onto one time scale, and the doses of both periods are given at time 0.
+
 #### Covariate NAs
 
-When a covariate is missing on some rows, **rxode2** fills the gap from the nearest non-missing value, looking backward in time first. So in the example below the observation rows use `WT = 70`, the same result as filling the values yourself. Filling them explicitly is still better practice: it makes the assumption visible, and other tools may treat missing values differently.
+When a covariate is missing on some rows, **rxode2** and **nlmixr2** fill it automatically, within each subject, according to `covsInterpolation`:
+
+- `"locf"` (the default), `"linear"` and `"midpoint"` use the last value before the gap;
+- `"nocb"` uses the next value after the gap;
+- `"spline"` and `"pchip"` interpolate across the gap.
+
+If there is no value on the side the method looks at, the value from the other side is used. In the example below the observation rows therefore use `WT = 70`. Filling the values explicitly is still better practice: it makes the assumption visible, and other tools may treat missing values differently.
 
 ```{r}
 #| eval: false
@@ -1353,7 +1639,7 @@ data_sparse_cov <- data.frame(
   WT = c(70, NA, NA)  # Missing on obs rows
 )
 
-# Make the fill explicit (LOCF)
+# Make the fill explicit (here LOCF, the same as the default)
 library(tidyr)
 data_filled <- data_sparse_cov |>
   fill(WT, .direction = "down")

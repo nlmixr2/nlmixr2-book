@@ -26,8 +26,6 @@ suppressPackageStartupMessages({
   library(nlmixr2lib)
   library(rxode2)
 })
-
-set.seed(20260812)
 ```
 
 ## Regulatory Context {#sec-regulatory-context}
@@ -98,6 +96,9 @@ The renal impairment study is there because the phase 3 population contains few 
 ```{r}
 #| label: reg-subjects
 
+set.seed(20260812)
+rxSetSeed(20260812)
+
 n_hv <- 40
 n_ri <- 32
 n_pt <- 600
@@ -154,6 +155,9 @@ Dosing and sampling records are built for each study, and `rxSolve()` simulates 
 
 ```{r}
 #| label: reg-simulate
+
+set.seed(20260813)
+rxSetSeed(20260813)
 
 sample_times <- c(0.5, 1, 2, 3, 4, 6, 8, 12, 24, 36, 48, 72)
 last_dose <- 9.5 * 24
@@ -313,9 +317,8 @@ apx_final <- function() {
 
 ```{r}
 #| label: reg-fit-final
-#| cache: true
 
-fit_final <- nlmixr(
+fit_final := nlmixr(
   apx_final, apx_data, est = "focei",
   control = foceiControl(print = 0),
   table = tableControl(keep = "STUDY")
@@ -328,7 +331,6 @@ The base model has the same structure without covariates: a single typical clear
 
 ```{r}
 #| label: reg-fit-base
-#| cache: true
 
 apx_base <- apx_final |>
   model(-cl_renal) |>
@@ -338,7 +340,7 @@ apx_base <- apx_final |>
   ini(lcl = log(3)) |>
   ini(lcl = label("Apparent clearance CL/F (L/h)"))
 
-fit_base <- nlmixr(
+fit_base := nlmixr(
   apx_base, apx_data, est = "focei",
   control = foceiControl(print = 0),
   table = tableControl(keep = "STUDY")
@@ -482,7 +484,7 @@ as.data.frame(fit_final) |>
 
 ```{r}
 #| label: reg-vpc
-#| cache: true
+#| results: hide
 #| fig-cap: "Visual predictive check by study (1, healthy volunteers; 2, renal impairment; 3, NVAF patients), against time after dose."
 #| fig-width: 9
 #| fig-height: 4
@@ -492,7 +494,7 @@ vpcPlot(fit_final, n = 200, stratify = "STUDY", idv = "tad",
         xlab = "Time after dose (h)", ylab = "Apixaban (ng/mL)")
 ```
 
-The observed percentiles lie within the simulated intervals in all three studies. The red line is the limit of quantification. Late after a single dose in the healthy volunteers, the observed 5th percentile runs along the limit, because the censored samples are recorded at 1 ng/mL, while the simulated concentrations continue below it. A censored VPC (`cens = TRUE`, @sec-model-diagnostics) handles this properly when more of the data are below the limit.
+Apart from the late 5th percentile in the healthy volunteers, the observed percentiles lie within the simulated intervals in all three studies. The red line is the limit of quantification. Late after a single dose in the healthy volunteers, the observed 5th percentile runs along the limit, because the censored samples are recorded at 1 ng/mL, while the simulated concentrations continue below it. A censored VPC (`cens = TRUE`, @sec-model-diagnostics) handles this properly when more of the data are below the limit.
 
 ### Parameter Uncertainty
 
@@ -507,13 +509,12 @@ fit_boot <- bootstrapFit(fit_final, nboot = 500, stratVar = "STUDY")
 
 ### Sensitivity Analysis: the Renal Impairment Study
 
-The renal clearance is informed mainly by the renal impairment study. Refitting the final model without it shows how much the conclusions for patients with impaired renal function depend on that study:
+The renal impairment study supplies `r sum(subjects$CRCL < 30 & subjects$STUDY == 2)` of the `r sum(subjects$CRCL < 30)` subjects with severe renal impairment. Refitting the final model without it shows how much the conclusions for patients with impaired renal function depend on that study:
 
 ```{r}
 #| label: reg-sensitivity
-#| cache: true
 
-fit_no_ri <- nlmixr(
+fit_no_ri := nlmixr(
   apx_final, filter(apx_data, STUDY != 2), est = "focei",
   control = foceiControl(print = 0)
 )
@@ -528,7 +529,7 @@ bind_rows(
   kable(digits = 2, row.names = FALSE)
 ```
 
-Without the renal impairment study, renal and nonrenal clearance are estimated from the phase 1 and phase 3 data alone, which contain `r sum(subjects$CRCL < 30 & subjects$STUDY != 2)` subjects with severe renal impairment. The two parts of clearance trade off against each other, and the confidence intervals widen. Statements about severe renal impairment rest on the dedicated study.
+Without the renal impairment study, renal and nonrenal clearance are estimated from the phase 1 and phase 3 data alone, which contain `r sum(subjects$CRCL < 30 & subjects$STUDY != 2)` subjects with severe renal impairment. The two parts of clearance trade off against each other, and their confidence intervals are wider than with all studies. The dedicated study adds precision, and it supplies the direct observations that statements about severe renal impairment need.
 
 ## Covariate Effects on Exposure {#sec-label-simulations}
 
@@ -561,14 +562,13 @@ scenarios <- bind_rows(
   mutate(id = row_number(), DOSE = 5, STUDY_P3 = 1)
 ```
 
-Steady state at 5 mg twice daily is simulated directly with `ss = 1`, sampling every quarter hour over one dosing interval. `rxSolve()` on the fit with `nStud` and `thetaMat` draws a set of fixed effects for each simulated study (@sec-simulating-from-fits). `omega = NA` and `sigma = NA` remove the between-subject variability and the residual error, so every study simulates the same typical patients with different parameter values:
+Steady state at 5 mg twice daily is simulated directly with `ss = 1`, sampling every quarter hour over one dosing interval. `rxSolve()` on the fit with `nStud` draws a set of fixed effects for each simulated study, using the covariance matrix from the fit (@sec-param-uncertainty). `omega = NA` removes the between-subject variability, so every study simulates the same typical patients with different parameter values. The exposures are calculated from `Cc`, the predicted concentration, which has no residual error:
 
 ```{r}
 #| label: reg-forest-sim
-#| cache: true
 
-theta_names <- intersect(names(fit_final$theta), rownames(fit_final$cov))
-theta_cov <- fit_final$cov[theta_names, theta_names]
+set.seed(20260814)
+rxSetSeed(20260814)
 
 ss_events <- et(amt = 5, ii = 12, ss = 1) |>
   et(seq(0, 12, by = 0.25)) |>
@@ -576,8 +576,8 @@ ss_events <- et(amt = 5, ii = 12, ss = 1) |>
   as.data.frame() |>
   left_join(scenarios, by = "id")
 
-forest_sim <- rxSolve(fit_final, ss_events, nStud = 500, thetaMat = theta_cov,
-                      omega = NA, sigma = NA, returnType = "data.frame")
+forest_sim <- rxSolve(fit_final, ss_events, nStud = 500,
+                      omega = NA, returnType = "data.frame")
 ```
 
 AUC over the dosing interval comes from the trapezoidal rule. Each scenario is divided by the reference patient of the same simulated study, so the ratios carry the correlation between the parameters:
@@ -654,11 +654,11 @@ auc_ratio <- function(x) {
 true_auc <- function(x) round(dplyr::filter(true_ratios, scenario == x, metric == "AUC")$true, 2)
 ```
 
-The forest plot is read against the no-effect boundaries. Body weight changes Cmax, through the central volume, but not AUC, because it has no effect on clearance in this model. Age, sex and Asian race change AUC by less than 25%, with intervals inside the boundaries.
+The forest plot is read against the no-effect boundaries. Body weight changes Cmax, through the central volume, but not AUC, because it has no effect on clearance in this model. Age and sex change AUC by less than 25%, with intervals inside the boundaries. The AUC ratio for Asian race is `r auc_ratio("Asian")`, so the upper limit of its interval lies just outside them.
 
-Renal function has the largest effect. At a creatinine clearance of 25 mL/min the AUC is `r auc_ratio("CrCL 25 mL/min")` times the reference, against a true ratio of `r true_auc("CrCL 25 mL/min")`; at 40 mL/min it is `r auc_ratio("CrCL 40 mL/min")`. High creatinine clearance lowers exposure: at 120 mL/min the ratio is `r auc_ratio("CrCL 120 mL/min")`. The inhibitor ratio is `r auc_ratio("CYP3A4/P-gp inhibitor")`, against a true ratio of `r true_auc("CYP3A4/P-gp inhibitor")`. This estimate comes from the `r sum(pt$CONMED_CYP3A4_PGP_INH)` phase 3 patients who took an inhibitor, and it is the least certain of the clinically relevant effects.
+Renal function has the largest effect. At a creatinine clearance of 25 mL/min the AUC is `r auc_ratio("CrCL 25 mL/min")` times the reference, against a true ratio of `r true_auc("CrCL 25 mL/min")`; at 40 mL/min it is `r auc_ratio("CrCL 40 mL/min")`. High creatinine clearance lowers exposure: at 120 mL/min the ratio is `r auc_ratio("CrCL 120 mL/min")`. The inhibitor ratio is `r auc_ratio("CYP3A4/P-gp inhibitor")`, against a true ratio of `r true_auc("CYP3A4/P-gp inhibitor")`. This estimate comes from the `r sum(pt$CONMED_CYP3A4_PGP_INH)` phase 3 patients who took an inhibitor, so its interval is wide.
 
-The crosses show how far a single trial can be from the truth. The 90% intervals reflect the uncertainty of the estimates, and a true value can lie outside one of them: here the female effect, the one parameter whose confidence interval missed the true value, is underestimated. @Cirincione2018 found with the real data that individual covariates generally changed exposure by less than 25%, the exception being severe renal impairment, with 55% higher exposure.
+The crosses show how far a single trial can be from the truth. The 90% intervals reflect the uncertainty of the estimates, and a true value can lie outside one of them: here the inhibitor effect is underestimated, and its true value is near the upper limit of the interval. @Cirincione2018 found with the real data that individual covariates generally changed exposure by less than 25%, the exception being severe renal impairment, with 55% higher exposure.
 
 The ratios also go into the label. A table of AUC ratios with their intervals is the numerical form of the forest plot, for the clinical pharmacology section:
 
@@ -691,7 +691,9 @@ Phase 3 patients with at least two of the three criteria received 2.5 mg twice d
 
 ```{r}
 #| label: reg-dose-rule
-#| cache: true
+
+set.seed(20260815)
+rxSetSeed(20260815)
 
 virtual <- pt |>
   slice_sample(n = 3000, replace = TRUE) |>
@@ -802,7 +804,7 @@ The guidance asks that every result be traceable from the source data to the tab
 This chapter took a population PK analysis from a written plan to a submission package:
 
 1. The plan fixed the objectives, the covariate model, the BLQ handling, the evaluation and the decision criteria before the analysis. A full covariate model gives every labelling covariate an estimate with a confidence interval.
-2. The integrated dataset combined phase 1, a renal impairment study and phase 3. The renal impairment study is what supports conclusions in severe renal impairment, as the sensitivity analysis showed.
+2. The integrated dataset combined phase 1, a renal impairment study and phase 3. The renal impairment study supports the conclusions in severe renal impairment; without it, the sensitivity analysis gave less precise renal and nonrenal clearances.
 3. The final model reproduced the published structure, recovered the true parameters within their confidence intervals, and described every study in the stratified diagnostics.
 4. Simulations with parameter uncertainty turned the covariate effects into exposure ratios for the forest plot and the label. Renal function had the largest effect on AUC, and the inhibitor effect was the least certain; body weight affected Cmax only.
 5. A population simulation showed that the dose-reduction rule lowers exposure by much less than the dose, with substantial overlap with the 5 mg group.

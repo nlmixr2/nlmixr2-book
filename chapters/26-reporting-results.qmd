@@ -206,8 +206,8 @@ pk.turnover <- function() {
     tec50 <- log(0.5)
     tkout <- log(0.05)
     te0 <- log(100)
-    prop.err <- 0.1
-    pdadd.err <- 10
+    prop.sd <- 0.1
+    pdadd.sd <- 10
   })
   model({
     ka <- exp(tka)
@@ -224,8 +224,8 @@ pk.turnover <- function() {
     alag(depot) <- exp(tlag)
     d/dt(center) <- ka * depot - cl / v * center
     d/dt(effect) <- kin * (1 - emax * cp / (ec50 + cp)) - kout * effect
-    cp ~ prop(prop.err)
-    effect ~ add(pdadd.err)
+    cp ~ prop(prop.sd)
+    effect ~ add(pdadd.sd)
   })
 }
 
@@ -236,17 +236,51 @@ Models written with `linCmt()` are converted to their differential-equation form
 
 #### Diagrams of Fitted Models
 
-For the report, draw the diagram from the final fit. The dosing compartments are then taken from the dosing records of the data the model was fitted to, so a dataset with both oral and intravenous doses marks both `depot` and `central` as dosing compartments:
+For the report, draw the diagram from the final fit. The dosing compartments are then taken from the dosing records of the data the model was fitted to, so a dataset with both oral and intravenous doses marks both `depot` and `central` as dosing compartments. The rest of this chapter uses a one-compartment model of the theophylline data as its example `fit`:
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+#| results: hide
+library(nlmixr2)
+library(ggplot2)
+
+theo_1cmt <- function() {
+  ini({
+    tka <- log(1.57)
+    tcl <- log(2.72)
+    tv  <- log(31.5)
+    eta.ka ~ 0.6
+    eta.cl ~ 0.3
+    eta.v  ~ 0.1
+    add.sd <- 0.7
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    d/dt(depot)   <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    cp <- central / v
+    cp ~ add(add.sd)
+  })
+}
+
+fit := nlmixr2(theo_1cmt, theo_sd, est = "focei",
+               control = foceiControl(print = 0))
+```
+
+```{r}
+#| fig-width: 6
+#| fig-height: 4.5
 modelDiagram(fit, engine = "ggplot2")
 ```
 
 For a model function without data, the first compartment is assumed to be the dosing compartment. Supply `data` or name the compartments with `dosing` to change that:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 modelDiagram(two.cmt, dosing = c("depot", "central"), engine = "ggplot2")
 ```
 
@@ -351,7 +385,10 @@ The EMA and FDA documents require all parameter estimates in the base model and 
 For fixed effects, estimates are usually reported on the natural scale even when estimated on the log scale. An estimate of `tcl = log(5)` with a standard error of 0.09 becomes CL = 5.0 L/h with an RSE of about 9%: for a log-transformed parameter the RSE on the natural scale is $\sqrt{\exp(\text{SE}^2) - 1}$, which is close to the SE of the log-scale estimate. The `%RSE` column of `fit$parFixedDf` is different: it is the SE divided by the estimate on the estimation scale, which for a log-scale parameter depends on the units and is not a useful measure of precision. `fit$parFixedDf` already contains the back-transformed estimates and their 95% confidence intervals, so only the natural-scale RSE needs to be computed:
 
 ```{r parameter-table}
-#| eval: false
+#| message: false
+#| warning: false
+library(dplyr)
+
 par_fixed <- fit$parFixedDf
 par_fixed$Parameter <- rownames(par_fixed)
 
@@ -381,7 +418,6 @@ Between-subject variability is reported as variance (ω²) and as CV% (100 × �
 Shrinkage must appear alongside the random effect estimates. The EMA guideline asks for an assessment of shrinkage of the individual estimates, and the FDA guidance gives a threshold of approximately 20–30% (standard-deviation-based) above which EBE-based diagnostics become unreliable. The FDA also notes that model selection based on shrinkage is not necessary, and that a model with high shrinkage can still support a covariate analysis if the covariate modelling method is insensitive to shrinkage. When eta shrinkage in a parameter exceeds this threshold, individual estimates of that parameter are dominated by the prior distribution rather than the individual data, and plots of ETAs versus covariates may no longer reveal true relationships. This must be reported explicitly so the reader can judge whether EBE-based covariate screening was informative. In the ICH M15 framework, high shrinkage is a direct input to the applicability assessment: it may limit the model's applicability for individual exposure-response analysis even when validation diagnostics are otherwise acceptable.
 
 ```{r bsv-table}
-#| eval: false
 omega_var <- diag(fit$omega)
 
 bsv_df <- data.frame(
@@ -402,7 +438,6 @@ The same CV% and shrinkage values appear in the `BSV(CV%)` and `Shrink(SD)%` col
 A numerical metric that the FDA guidance mentions but that is often omitted in practice is the condition number—the ratio of the largest to the smallest eigenvalue. The guidance describes values above about 1000 as indicating that the data cannot support the estimation of one or more parameters, and notes that over-parameterised models can be simplified and updated as more data become available. It does not say which matrix to use. **nlmixr2** computes the condition number of both the covariance matrix of the estimates and the corresponding correlation matrix whenever a covariance matrix is available, and reports them in the `Condition#(Cov)` and `Condition#(Cor)` columns of `fit$objDf`:
 
 ```{r condition-number}
-#| eval: false
 fit$conditionNumberCov  # covariance matrix of the estimates
 fit$conditionNumberCor  # correlation matrix of the estimates
 ```
@@ -418,7 +453,10 @@ The FDA list adds plots not explicit in the EMA guideline or ICH M15: distributi
 The following code generates the four fundamental diagnostic panels:
 
 ```{r gof-four-panel}
-#| eval: false
+#| message: false
+#| warning: false
+#| fig-width: 7
+#| fig-height: 6
 fit_df <- as.data.frame(fit)
 
 p_dv_ipred <- ggplot(fit_df, aes(x = IPRED, y = DV)) +

@@ -26,8 +26,6 @@ suppressPackageStartupMessages({
   library(nlmixr2lib)
   library(rxode2)
 })
-
-set.seed(20260708)
 ```
 
 ## Project Overview {#sec-dose-project-overview}
@@ -76,6 +74,9 @@ The simulated studies draw body weight and albumin for each subject, with health
 
 ```{r}
 #| label: dose-simulate-phase1
+
+set.seed(20260708)
+rxSetSeed(20260708)
 
 hv <- data.frame(
   ID = 1:40, DOSE = rep(c(20, 40, 80, 160), each = 10), DIS_HEALTHY = 1L,
@@ -204,7 +205,7 @@ pk_base <- function() {
   })
 }
 
-fit_base <- nlmixr(pk_base, phase1, est = "focei",
+fit_base := nlmixr(pk_base, phase1, est = "focei",
                    control = foceiControl(print = 0))
 ```
 
@@ -238,7 +239,7 @@ pk_hv <- pk_base |>
   model(cl <- exp(lcl + etalcl) * (WT / 62)^e_wt_cl * (1 + e_healthy_cl * DIS_HEALTHY)) |>
   ini(e_healthy_cl = 0.1)
 
-fit_hv <- nlmixr(pk_hv, phase1, est = "focei",
+fit_hv := nlmixr(pk_hv, phase1, est = "focei",
                  control = foceiControl(print = 0))
 
 delta_ofv <- fit_base$objf - fit_hv$objf
@@ -279,7 +280,7 @@ data.frame(
 
 The SE column is on the estimation scale, so for `lka`, `lcl` and `lvc` it is the standard error of the log, roughly the CV of the estimate; the confidence intervals are back-transformed. (The `%RSE` column of `parFixedDf` is left out: for log-scale parameters it divides the SE by the log of the estimate, which is not a relative error of the parameter.)
 
-Clearance for a typical patient and the absorption rate constant are estimated close to their true values. The volume is about `r round(100 * (est["lvc", "Back-transformed"] / 986 - 1))`% high, which is about `r round((est["lvc", "Estimate"] - log(986)) / est["lvc", "SE"], 1)` standard errors on the log scale and well within what one simulated data set can give. The healthy-volunteer effect is the least precise parameter: its estimate of `r round(est["e_healthy_cl", "Estimate"], 2)` against a true value of 0.44 is within its wide confidence interval, because only 40 volunteers with single doses inform it. The true residual error (24.4%) also includes the additive part that this model leaves out. Clearance is what drives the steady-state exposure used for dose selection, and it is among the best-determined parameters, with a standard error of about 7% on the log scale.
+Clearance for a typical patient and the absorption rate constant are estimated close to their true values. The volume is about `r round(100 * (est["lvc", "Back-transformed"] / 986 - 1))`% high, which is about `r round((est["lvc", "Estimate"] - log(986)) / est["lvc", "SE"], 1)` standard errors on the log scale, so its 95% confidence interval misses the true value. That happens for about one interval in twenty, even when the model is right. The healthy-volunteer effect is the least precise parameter: its estimate of `r round(est["e_healthy_cl", "Estimate"], 2)` against a true value of 0.44 is within its wide confidence interval, because only 40 volunteers with single doses inform it. The true residual error (24.4%) also includes the additive part that this model leaves out. Clearance is what drives the steady-state exposure used for dose selection, and it is among the best-determined parameters, with a standard error of about `r round(100 * est["lcl", "SE"])`% on the log scale.
 
 ### Model Evaluation
 
@@ -287,13 +288,14 @@ A visual predictive check stratified by population shows whether the model descr
 
 ```{r}
 #| label: dose-vpc
+#| results: hide
 #| fig-cap: "Visual predictive check by population, against time after dose."
 
 vpcPlot(fit_hv, n = 200, stratify = "DIS_HEALTHY", idv = "tad", log_y = TRUE,
         xlab = "Time after dose (h)", ylab = "Osimertinib (ng/mL)")
 ```
 
-The observed percentiles fall inside the simulated intervals in both populations. In the healthy-volunteer panel the interval for the 5th percentile widens sharply after about 48 hours. Concentrations below 1 ng/mL were removed from the data, but the simulated concentrations are not censored, so in the late bins the simulated 5th percentile can fall far below anything that could be observed. With more samples below the limit, a censored VPC (`cens = TRUE` with an `lloq`, @sec-model-diagnostics) would be the better check.
+The observed percentiles fall inside the simulated intervals in both populations, apart from the late 5th percentile in the healthy volunteers. In the healthy-volunteer panel the interval for the 5th percentile widens sharply after about 48 hours. Concentrations below 1 ng/mL were removed from the data, but the simulated concentrations are not censored, so in the late bins the simulated 5th percentile can fall far below anything that could be observed. With more samples below the limit, a censored VPC (`cens = TRUE` with an `lloq`, @sec-model-diagnostics) would be the better check.
 
 In a real analysis, the uncertainty of the final estimates would also be checked with a nonparametric bootstrap, using `bootstrapFit()` from **nlmixr2extra** or `runBootstrap()` from **nlmixr2boot** (@sec-model-evaluation). It is not run here because it refits the model hundreds of times:
 
@@ -312,6 +314,9 @@ The Phase 2 population is NSCLC patients, so the simulations use the patient cle
 
 ```{r}
 #| label: dose-steady-state
+
+set.seed(20260709)
+rxSetSeed(20260709)
 
 n_virtual <- 1000
 virtual_patients <- data.frame(
@@ -443,20 +448,21 @@ The acceptable doses are `r paste(acceptable_doses, collapse = ", ")` mg, and `r
 
 The probabilities above use the final estimates as if they were exact. With 100 subjects they are not, and a dose that just passes a criterion may fail it if clearance is a little lower than estimated. Simulating many trials, each with parameters drawn from their estimated uncertainty, shows how robust the decision is.
 
-`rxSolve()` does this with `nStud`, the number of simulated studies, and `thetaMat`, the covariance matrix of the fixed effects. `fit_hv$cov` also contains the variances of the omega estimates (`om.*` rows); `thetaMat` takes only the fixed effects. In the output, `sim.id` numbers the simulated studies and `id` the patients within each study. For each study, **rxode2** also draws a new `omega` from an inverse Wishart distribution with degrees of freedom set by the number of subjects in the fit, so the between-subject variability is uncertain too.
+`rxSolve()` does this with `nStud`, the number of simulated studies. Because `fit_hv` has a covariance step, `rxSolve()` takes the covariance matrix of the fixed effects from the fit, so there is no need to supply `thetaMat` (@sec-param-uncertainty). In the output, `sim.id` numbers the simulated studies and `id` the patients within each study. For each study, **rxode2** also draws a new `omega` from an inverse Wishart distribution with degrees of freedom set by the number of subjects in the fit, so the between-subject variability is uncertain too.
 
 ```{r}
+#| results: hide
 #| label: dose-uncertainty
 
-theta_cov <- fit_hv$cov[!grepl("^om\\.", rownames(fit_hv$cov)),
-                        !grepl("^om\\.", colnames(fit_hv$cov))]
+set.seed(20260710)
+rxSetSeed(20260710)
 
 n_trials <- 100
 trial_patients <- virtual_patients[1:200, ]
 
 pta_trials <- bind_rows(lapply(c(40, 80, 160), function(dose) {
   rxSolve(fit_hv, steady_state_events(dose, trial_patients),
-          nStud = n_trials, thetaMat = theta_cov,
+          nStud = n_trials,
           returnType = "data.frame") |>
     group_by(study = sim.id, id) |>
     summarise(
@@ -472,7 +478,10 @@ pta_trials <- bind_rows(lapply(c(40, 80, 160), function(dose) {
     ) |>
     mutate(dose = dose)
 }))
+```
 
+```{r}
+#| label: dose-pta-uncertainty-table
 pta_trials |>
   group_by(Dose = dose) |>
   summarise(
@@ -499,24 +508,22 @@ The model can also predict exposure in patients outside the Phase 1 population, 
 ```{r}
 #| label: dose-special-populations
 
-scenario_patients <- function(wt) {
-  virtual_patients[1:500, ] |> mutate(WT = wt)
+# The same seed for every scenario, so that the same random effects are used in each
+simulate_scenario <- function(scenario, wt, ...) {
+  rxSetSeed(20260711)
+  patients <- virtual_patients[1:500, ] |> mutate(WT = wt)
+  rxSolve(fit_hv, steady_state_events(best_dose, patients), ...,
+          returnType = "data.frame") |>
+    exposure_metrics() |>
+    mutate(Scenario = scenario)
 }
 
 special <- bind_rows(
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(45)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Weight 45 kg"),
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(62)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Weight 62 kg (reference)"),
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(90)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Weight 90 kg"),
-  rxSolve(fit_hv, steady_state_events(best_dose, scenario_patients(62)),
-          params = c(lcl = unname(fit_hv$theta["lcl"]) + log(0.5)),
-          returnType = "data.frame") |>
-    exposure_metrics() |> mutate(Scenario = "Clearance halved")
+  simulate_scenario("Weight 45 kg", 45),
+  simulate_scenario("Weight 62 kg (reference)", 62),
+  simulate_scenario("Weight 90 kg", 90),
+  simulate_scenario("Clearance halved", 62,
+                    params = c(lcl = unname(fit_hv$theta["lcl"]) + log(0.5)))
 )
 
 special |>
@@ -530,7 +537,7 @@ special |>
   kable(digits = c(0, 0, 2, 2))
 ```
 
-The weight effect on clearance (exponent 0.56) is modest, so exposure changes less than in proportion to weight. Halving clearance roughly doubles AUC and pushes many patients over the safety limit, which would argue for a lower dose with an interacting drug of that strength.
+The weight effect on clearance (exponent 0.56) is modest, so exposure changes less than in proportion to weight. Halving clearance nearly doubles AUC on day 28 (it would double at full steady state, which takes longer to reach when clearance is low) and pushes many patients over the safety limit, which would argue for a lower dose with an interacting drug of that strength.
 
 ## Phase 2 Design Considerations {#sec-phase2-design}
 

@@ -162,7 +162,7 @@ base_warf <- function() {
   })
 }
 
-fit_warf_base <- nlmixr(base_warf, warf, est = "focei",
+fit_warf_base := nlmixr(base_warf, warf, est = "focei",
                         control = foceiControl(print = 0))
 print(fit_warf_base)
 ```
@@ -173,7 +173,13 @@ Three approaches are available for plotting EBEs against covariates: assembling 
 
 **Base ggplot2 approach.** The `$eta` slot of an **nlmixr2** fit contains the per-subject EBEs. Merging these with the per-subject covariate data from the original dataset gives a data frame suitable for any **ggplot2** call:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 7
+#| fig-height: 5
+library(patchwork)
+
 # Merge EBEs with per-subject covariates
 eta_df  <- fit_warf_base$eta
 cov_sub <- unique(warf[, c("id", "wt", "age", "sex")])
@@ -251,7 +257,13 @@ When shrinkage exceeds roughly 30%, EBEs are pulled toward the population mean a
 
 Collinear covariates — body weight and body surface area, or age and creatinine clearance in elderly populations — can confound interpretation and cause numerical problems when both are included in the same model. A correlation heatmap of the continuous covariates and EBEs provides an overview; **ggcorrplot** produces a **ggplot2**-based visualisation with optional significance masking:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 5
+#| fig-height: 4
+library(ggcorrplot)
+
 vars    <- c("eta.cl", "eta.v", "eta.ka", "wt", "age")
 cor_mat <- cor(eta_cov[, vars], use = "complete.obs")
 p_mat   <- cor_pmat(eta_cov[, vars])   # p-values for each pair
@@ -454,7 +466,9 @@ For the warfarin search over weight and sex on CL and V shown above, the forward
 
 The following illustrates one manual forward-selection step, continuing from the warfarin base model fitted in @sec-exploratory-covariates. This shows the mechanics underlying each `runSCM()` iteration. Model piping adds the new parameter and updates the CL equation without rewriting the full model function:
 
-``` r
+```{r}
+#| message: false
+#| warning: false
 # Base model OFV (fitted in the exploratory section)
 ofv_base <- fit_warf_base$objf
 
@@ -465,8 +479,8 @@ warf_wt_cl <- base_warf |>
   ini(dCLdWT = 0.75) 
 
 # Fit the updated model
-fit_warf_wt <- nlmixr(warf_wt_cl, warf, est = "focei",
-                      control = foceiControl(print = 0))
+fit_warf_wt := nlmixr2(warf_wt_cl, warf, est = "focei",
+                       control = foceiControl(print = 0))
 
 # Likelihood ratio test (1 df: one new parameter dCLdWT)
 delta_ofv_wt_cl <- ofv_base - fit_warf_wt$objf
@@ -583,7 +597,7 @@ ci_hi    <- estimate + 1.96 * se
 cat(sprintf("dCLdWT: %.3f  [%.3f, %.3f]\n", estimate, ci_lo, ci_hi))
 ```
 
-A 95% CI that excludes zero is consistent with a significant covariate effect (approximately equivalent to $p < 0.05$ for a two-sided Wald test). For the warfarin weight effect, $\hat\theta = 0.62$ with SE 0.22, giving a 95% CI of 0.18 to 1.06. A power exponent is best interpreted through the ratio it implies: doubling the weight from the reference multiplies CL by $2^{0.62} = 1.53$ (95% CI $2^{0.18} = 1.13$ to $2^{1.06} = 2.08$). For an indicator covariate the coefficient is a log-ratio, so $\exp(\hat\theta)$ gives the ratio of the parameter in the indicated group to the reference group.
+A 95% CI that excludes zero is consistent with a significant covariate effect (approximately equivalent to $p < 0.05$ for a two-sided Wald test). For the warfarin weight effect, $\hat\theta = 0.63$ with SE 0.23, giving a 95% CI of 0.18 to 1.08. (@sec-model-evaluation refits this model with the parameters in a different order, which changes the standard error slightly.) A power exponent is best interpreted through the ratio it implies: doubling the weight from the reference multiplies CL by $2^{0.63} = 1.55$ (95% CI $2^{0.18} = 1.13$ to $2^{1.08} = 2.11$). For an indicator covariate the coefficient is a log-ratio, so $\exp(\hat\theta)$ gives the ratio of the parameter in the indicated group to the reference group.
 
 Profile likelihood confidence intervals, which are more reliable than Wald intervals when the likelihood surface is asymmetric, can be obtained by fitting a sequence of models with the covariate parameter fixed at a grid of values and identifying the values at which $\Delta\text{OFV} = 3.84$.
 
@@ -640,7 +654,7 @@ cl_ratio  <- (wt_range / 70)^theta_wt                  # CL relative to 70 kg
 omega_cl  <- fit_warf_wt$omega["eta.cl", "eta.cl"]
 cat(sprintf("CL from %.2f to %.2f of reference; remaining BSV CV %.0f%%\n",
             cl_ratio[1], cl_ratio[2], sqrt(exp(omega_cl) - 1) * 100))
-#> CL from 0.81 to 1.14 of reference; remaining BSV CV 25%
+#> CL from 0.81 to 1.14 of reference; remaining BSV CV 26%
 ```
 
 The variance of the covariate term, `var(theta_wt * log(wt_subj / 70))`, divided by that variance plus $\omega^2_{CL}$, gives the fraction of the total log-scale variability in CL explained by weight: about 18% here.
@@ -662,7 +676,7 @@ model({
 })
 ```
 
-Between records, **rxode2** holds each covariate at its last value (`rxControl(covsInterpolation = "locf")`, the default); `"linear"`, `"nocb"` and `"midpoint"` interpolation are also available; `"nocb"` (next observation carried backward) is NONMEM's convention, so use it when comparing with NONMEM results. A covariate value that is missing on some of a subject's rows, dosing rows included, is filled from that subject's neighbouring records (@sec-data-structures), so it is enough to record the covariate whenever it is measured.
+Between records, **rxode2** holds each covariate at its last value (`rxControl(covsInterpolation = "locf")`, the default); `"linear"`, `"nocb"`, `"midpoint"`, `"spline"` and `"pchip"` interpolation are also available; `"nocb"` (next observation carried backward) is NONMEM's convention, so use it when comparing with NONMEM results. A covariate value that is missing on some of a subject's rows, dosing rows included, is filled from that subject's neighbouring records (@sec-data-structures), so it is enough to record the covariate whenever it is measured.
 
 ### Covariate Interactions
 
@@ -684,7 +698,7 @@ Missing covariate data require a decision before fitting. The two most common st
 
 Simple mean or median imputation replaces missing values with the population value, effectively assigning the reference covariate effect to subjects with missing data. This is reasonable when the fraction of missing values is small (below roughly 5%) and the covariate is approximately normally distributed. Multiple imputation via the **mice** package generates several complete datasets, each yielding a separate fit; the results are then combined using Rubin's rules. Multiple imputation is more defensible for regulatory submissions when missingness is substantial.
 
-An indicator approach gives subjects with a missing value the reference covariate effect. It has to be set up in the dataset, not with `is.na()` in the model. **nlmixr2** fills a value missing on some of a subject's records from that subject's other records, but a covariate missing for every record of a subject reaches the model as 0, not `NA`, and without a warning: `is.na(WT)` is then `FALSE`, and `log(WT / 70)` drives clearance towards zero for that subject. Code the missing values explicitly instead, for example with a missing-value flag:
+An indicator approach gives subjects with a missing value the reference covariate effect. It has to be set up in the dataset, not with `is.na()` in the model. **nlmixr2** fills a value missing on some of a subject's records from that subject's other records, but a covariate missing for every record of a subject reaches the model as 0, not `NA`, with only a warning in `fit$warnings`: `is.na(WT)` is then `FALSE`, and `log(WT / 70)` drives clearance towards zero for that subject. Code the missing values explicitly instead, for example with a missing-value flag:
 
 ``` r
 # In the dataset: flag subjects with missing weight and give them a placeholder
@@ -707,7 +721,7 @@ This section assembles the full forward-selection workflow for the warfarin data
 
 The ETA(CL) vs weight scatter plot from the exploratory step shows a positive trend: lighter subjects tend to have negative EBEs, meaning that the base model over-predicts their clearance, and heavier subjects the reverse. This motivates testing an allometric weight effect on CL. The covariate model is already defined in @sec-scm; the results are:
 
-``` r
+```{r}
 # LRT: wt on CL vs base model
 delta_ofv <- fit_warf_base$objf - fit_warf_wt$objf
 p_val     <- pchisq(delta_ofv, df = 1, lower.tail = FALSE)
@@ -718,11 +732,9 @@ omega_base <- fit_warf_base$omega["eta.cl", "eta.cl"]
 omega_wt   <- fit_warf_wt$omega["eta.cl", "eta.cl"]
 cat(sprintf("BSV(CL) reduced by %.1f%%\n",
             (1 - omega_wt / omega_base) * 100))
-#> wt on CL:  ΔOFV = 5.87,  p = 0.0154
-#> BSV(CL) reduced by 20.7%
 ```
 
-The OFV falls by 5.87 (p = 0.015) and the estimated exponent is 0.62 (SE 0.22), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
+The OFV falls by `r sprintf("%.2f", delta_ofv)` (p = `r sprintf("%.3f", p_val)`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["dCLdWT", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["dCLdWT", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
 
 ## Reporting Covariate Results {#sec-covariate-reporting}
 
@@ -743,7 +755,9 @@ print(pf[, c("Estimate", "SE", "%RSE", "Back-transformed", "CI Lower", "CI Upper
 
 A plot of relative change in CL across the observed weight range, with a reference line at 1.0, communicates the magnitude of the covariate effect efficiently:
 
-``` r
+```{r}
+#| fig-width: 6
+#| fig-height: 3.5
 theta_wt <- fit_warf_wt$parFixedDf["dCLdWT", "Estimate"]
 se_wt    <- fit_warf_wt$parFixedDf["dCLdWT", "SE"]
 ci_lo    <- theta_wt - 1.96 * se_wt
@@ -792,7 +806,9 @@ Several analytic and presentation choices shape what a forest plot communicates,
 
 For the warfarin weight example, the 10th and 90th percentiles of the subjects' weights (57 and 82 kg) are used as the test values. Wald 95% CIs are propagated from the SE of $\hat{\theta}_{WT}$: the bounds $\hat{\theta} \pm 1.96 \cdot \text{SE}$ are substituted into each ratio formula, and `min`/`max` selects the correct interval direction regardless of whether the test weight is above or below the 70 kg reference.
 
-``` r
+```{r}
+#| fig-width: 8
+#| fig-height: 3
 # Parameters from the fitted covariate model
 pf       <- fit_warf_wt$parFixedDf
 theta_wt <- as.numeric(pf["dCLdWT", "Estimate"])
