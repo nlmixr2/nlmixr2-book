@@ -500,9 +500,9 @@ This needs care with SAEM, which does not calculate an OFV while it estimates. W
 
 The two values differ even though the estimates are the same, so check `fit$ofvType` before you compare fits. `setOfv(fit, "focei")` switches a SAEM fit to the FOCEi objective function (@sec-ofv).
 
-### Standard Errors
+### Standard Errors {#sec-intro-standard-errors}
 
-Uncertainty in parameter estimates is reported via `fit$parFixedDf`:
+For the fixed effects and the residual error, `fit$parFixedDf` reports the uncertainty of the estimates:
 
 ```{r}
 #| eval: true
@@ -510,7 +510,39 @@ Uncertainty in parameter estimates is reported via `fit$parFixedDf`:
 fit$parFixedDf
 ```
 
-The %RSE (Relative Standard Error) summarises precision: below 30% indicates a well-estimated parameter, 30–50% is acceptable but uncertain, and above 50% suggests the parameter is poorly determined by the data. This table gives no uncertainty for the random effects; recent versions report their standard errors in `tidy(fit)` when they are available (@sec-fitting-output).
+The %RSE (Relative Standard Error) summarizes precision: below 30% indicates a well-estimated parameter, 30–50% is acceptable but uncertain, and above 50% suggests the parameter is poorly determined by the data.
+
+#### Standard errors of the between-subject variability
+
+The table above has no standard errors for the omegas (the variances of the random effects), but the fit does calculate them. They are in the covariance matrix `fit$cov`, where each variance is named `om.` followed by the name of its ETA. The standard errors are the square roots of the diagonal:
+
+```{r}
+#| eval: true
+omega_var <- diag(fit$omega)
+omega_se  <- sqrt(diag(fit$cov))[paste0("om.", names(omega_var))]
+
+data.frame(
+  variance = omega_var,
+  SE       = omega_se,
+  RSE_pct  = 100 * omega_se / omega_var,
+  row.names = names(omega_var)
+)
+```
+
+`tidy()` from the **broom** package gives the same information as standard deviations instead of variances:
+
+```{r}
+#| eval: true
+broom::tidy(fit, effects = "ran_pars")
+```
+
+Keep these points in mind:
+
+- **Check which scale you are using.** The first table is for the variance $\omega^2$ and the second is for the standard deviation $\omega$. The %RSE of the variance is twice the %RSE of the standard deviation, so say which one you report.
+- **Omegas are often less precise than fixed effects**, especially with few subjects. This data set has only 12.
+- **Confidence intervals from these standard errors are rough.** A variance can't be negative, and its uncertainty is often not symmetric. A bootstrap (@sec-bootstrap) doesn't assume symmetry.
+- **They are not always available.** The default covariance methods of SAEM and FOCEi include the omegas, but some other choices of `covMethod` don't, and there are none if the covariance step was skipped. Check `rownames(fit$cov)`.
+- **Off-diagonal elements are included too.** If the model estimates a correlation between two ETAs, `fit$cov` has a row for their covariance, with a name such as `cov.eta.v.eta.cl`.
 
 ### Residuals
 
