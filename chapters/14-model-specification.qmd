@@ -597,7 +597,7 @@ The mu5, mu6, and mu7 types can be combined, and they also work when a parameter
 Don't rely on the conversion for new models. It is there to help with models that were written in another form, and it has limits:
 
 - Some forms are not converted. With SAEM, `(tcl + eta.cl) * (WT / 70)^b` and `exp(tcl + eta.cl) * (1 + b * (WT - 70) / 70)` leave `b` to be estimated numerically, and so does `exp(tcl) * exp(eta.cl)` for `tcl`.
-- Not every method converts the model. `saem`, `imp`, `impmap`, `qrpem`, `its`, `vae`, `nlme`, the nonparametric methods, the `m` and `i` variants of FOCEi, and the NONMEM and Monolix methods of **babelmixr2** do. Plain `focei` and `emvi` don't, and mu5, mu6, and mu7 are not used with `fast = TRUE`.
+- Not every method converts the model. `saem`, `imp`, `impmap`, `qrpem`, `its`, `vae`, `nlme`, the nonparametric methods, the `m` and `i` variants of FOCEi, and the NONMEM and Monolix methods of **babelmixr2** do. Plain `focei` and `emvi` don't, and in the version used for this book, mu5, mu6, and mu7 are not used with `fast = TRUE`. This may change in later releases.
 - An older version of **nlmixr2est** may not convert the same forms.
 - `muRefTable` only shows what you wrote, so you can't check a mu5, mu6, or mu7 conversion before the fit.
 
@@ -685,19 +685,63 @@ model({
 })
 ```
 
-#### Cumulative Exposure
+#### Cumulative and Interval Exposure {#sec-interval-auc}
 
-A running AUC variable is defined as a state variable with its own differential equation, as in the simulation context:
+To calculate the AUC, add a compartment that integrates the concentration:
 
-``` r
-model({
-  d/dt(central) = -CL / V * central
-  d/dt(AUC)     = central / V    # Integrates concentration over time
+```{r}
+#| message: false
+auc_model <- function() {
+  ini({
+    tka <- log(1)
+    tcl <- log(3)
+    tv <- log(30)
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl)
+    v <- exp(tv)
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    cp <- central / v
+    d/dt(AUC) <- cp          # integrates the concentration over time
+  })
+}
 
-  Cp = central / V
-  Cp ~ prop(prop.sd)
-})
+# 100 mg once a day for 7 days
+ev <- et(amt = 100, ii = 24, addl = 6, cmt = "depot") |>
+  et(seq(24, 168, by = 24))
 ```
+
+This compartment is never emptied, so it gives the *running* AUC, from the first dose until now. It keeps growing for as long as the drug is given. The AUC of each dosing interval is often more useful, for example to compare exposure between days, or as the exposure in an exposure-response model. There are two ways to get it.
+
+**Subtract, after the simulation or fit.** The AUC of an interval is the running AUC at its end minus the running AUC at its start. This doesn't change the model or the data:
+
+```{r}
+#| message: false
+sim <- rxSolve(auc_model, ev, returnType = "data.frame")
+data.frame(time = sim$time, running = sim$AUC,
+           interval = diff(c(0, sim$AUC)))
+```
+
+The running AUC goes on rising, while the interval AUC levels off at steady state, where it equals dose/CL (100/3 = 33.3). With more than one subject, calculate the differences for each subject separately.
+
+**Reset the compartment.** If the model itself needs the interval AUC, for example to drive a response, set the compartment back to 0 at the end of each interval. Use a record with `evid = 5`, which replaces the amount in a compartment (@sec-event-replace):
+
+```{r}
+#| message: false
+ev_reset <- ev |>
+  et(time = seq(24, 144, by = 24) + 0.001,    # just after each observation
+     amt = 0, evid = 5, cmt = "AUC")
+
+rxSolve(auc_model, ev_reset, returnType = "data.frame")[, c("time", "AUC")]
+```
+
+::: callout-important
+Put the reset slightly *after* the observation. If both have the same time, the reset happens first and the observation gives an AUC of 0, whatever the order of the rows in the data.
+:::
+
+The same records work when you fit a model. Add rows to the data with `EVID = 5`, `AMT = 0`, and `CMT = "AUC"`, at a time just after the end of each interval. Remember that between resets, `AUC` is the exposure since the last reset, so it is only the AUC of a full interval at the end of that interval.
 
 ### Observation Models {#sec-observation-models}
 
