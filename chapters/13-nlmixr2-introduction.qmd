@@ -636,6 +636,31 @@ The simulation already includes the between-subject variability and the residual
 | **Simulate with `rxSolve()`** | Yes | Yes |
 | **Fit with `nlmixr2()`** | No | Yes, with an observation model |
 
+### Simulating with `est = "rxSolve"` {#sec-est-rxsolve}
+
+You can also simulate by calling `nlmixr2()` with `"rxSolve"` as the estimation method. Nothing is estimated: **nlmixr2** prepares the model and data, and then calls `rxSolve()`. Solving options go in `rxControl()`. With the same seed, the two give the same result here:
+
+```{r}
+#| eval: true
+#| message: false
+ev <- et(amt = 320) |> et(c(1, 4, 12)) |> et(id = 1:3)
+
+rxSetSeed(1307)
+sim_direct <- rxSolve(theo_model, ev)
+
+rxSetSeed(1307)
+sim_est <- nlmixr2(theo_model, ev, est = "rxSolve", control = rxControl())
+
+all.equal(sim_direct$sim, sim_est$sim)
+```
+
+The difference is in the preparation. Before every method, including `"rxSolve"`, **nlmixr2** runs a set of *hooks*: functions that check or adjust the model, the data and the options. Calling `rxSolve()` directly skips them. For most models this changes nothing, but for some features `est = "rxSolve"` handles the model more like a fit does:
+
+- **Time-to-event models.** In the development version used for this book, simulating from a fit with a `tte()` endpoint works with `nlmixr2(fit, data, est = "rxSolve")`, but `rxSolve(fit, data)` returns no events (@sec-tte-simulation).
+- **Features added by other packages.** A package can add its own hooks, which `est = "rxSolve"` also runs.
+
+Use `rxSolve()` for everyday simulation. Try `est = "rxSolve"` if a simulation doesn't match how **nlmixr2** treats the same model in a fit. The related method `est = "predict"` gives predictions without the random variability.
+
 ### What Fitting Requires
 
 To be fitted, a model function needs one thing that simulation doesn't: an **observation model**. This is the line with `~`, such as `cp ~ add(add.sd)`, that links the model's predictions to the observed data. Without it, **nlmixr2** has nothing to compare with the data, and the fit stops with an error.
@@ -670,7 +695,7 @@ To fit this model, add the observation line and a starting value for its residua
 
 The block is handy for a quick simulation. For most other work, use the function form, even if you only plan to simulate. You can then change the model by piping (@sec-rxode2-piping) and fit it later without rewriting it.
 
-What **nlmixr2** adds is estimation. It uses the values in `ini({})` as starting points and finds the values that best fit your data.
+What **nlmixr2** mainly adds is estimation. It uses the values in `ini({})` as starting points and finds the values that best fit your data.
 
 ## Initial Estimates
 
