@@ -814,7 +814,7 @@ window.Quarto = {
   <ul class="collapse">
   <li><a href="#minimum-requirements" id="toc-minimum-requirements" class="nav-link" data-scroll-target="#minimum-requirements"><span class="header-section-number">13.9.1</span> Minimum Requirements</a></li>
   <li><a href="#study-design-considerations" id="toc-study-design-considerations" class="nav-link" data-scroll-target="#study-design-considerations"><span class="header-section-number">13.9.2</span> Study Design Considerations</a></li>
-  <li><a href="#data-quality" id="toc-data-quality" class="nav-link" data-scroll-target="#data-quality"><span class="header-section-number">13.9.3</span> Data Quality</a></li>
+  <li><a href="#sec-intro-data-quality" id="toc-sec-intro-data-quality" class="nav-link" data-scroll-target="#sec-intro-data-quality"><span class="header-section-number">13.9.3</span> Data Quality</a></li>
   </ul></li>
   <li><a href="#common-issues-for-beginners" id="toc-common-issues-for-beginners" class="nav-link" data-scroll-target="#common-issues-for-beginners"><span class="header-section-number">13.10</span> Common Issues for Beginners</a>
   <ul class="collapse">
@@ -2069,9 +2069,11 @@ Figure&nbsp;13.5: NPD against time. The dashed lines at ±1.96 should contain ab
 <h3 data-number="13.9.2" class="anchored" data-anchor-id="study-design-considerations"><span class="header-section-number">13.9.2</span> Study Design Considerations</h3>
 <p>Rich sampling designs, typical of early clinical studies, collect many samples per subject (8-12) from fewer individuals (12-24). This provides information on all parameters and is ideal for characterising the full PK profile. Sparse sampling designs, common in late-stage trials, collect only 2-4 samples from many subjects (100+). This supports estimation of typical values but makes between-subject variability harder to characterise precisely.</p>
 </section>
-<section id="data-quality" class="level3" data-number="13.9.3">
-<h3 data-number="13.9.3" class="anchored" data-anchor-id="data-quality"><span class="header-section-number">13.9.3</span> Data Quality</h3>
-<p>Before fitting, it is worth checking the data for common problems. The following uses base R:</p>
+<section id="sec-intro-data-quality" class="level3" data-number="13.9.3">
+<h3 data-number="13.9.3" class="anchored" data-anchor-id="sec-intro-data-quality"><span class="header-section-number">13.9.3</span> Data Quality</h3>
+<p>Explore your data before you fit a model. This step, called <strong>exploratory data analysis</strong> (EDA), is one of the best ways to find data errors, such as wrong units, swapped samples, missing doses, and impossible times. A model can still converge on data with these errors, and give misleading estimates. EDA also shows the shape of the profiles, which helps you to choose a model and its starting values.</p>
+<p><strong>Plot the data first.</strong> A plot of every subject, like the one in <a href="#fig-theo-profiles" class="quarto-xref">Figure&nbsp;<span>13.1</span></a>, often shows problems that a summary table hides. Look for subjects or single points that don’t follow the others, and check covariates for impossible values.</p>
+<p><strong>Then check the numbers.</strong> The following uses base R:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb66"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb66-1"><a href="#cb66-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Check data before fitting</span></span>
 <span id="cb66-2"><a href="#cb66-2" aria-hidden="true" tabindex="-1"></a>obs <span class="ot">&lt;-</span> theo_sd[theo_sd<span class="sc">$</span>EVID <span class="sc">==</span> <span class="dv">0</span>, ]</span>
@@ -2118,13 +2120,85 @@ Figure&nbsp;13.5: NPD against time. The dashed lines at ±1.96 should contain ab
 <pre><code>[1] FALSE</code></pre>
 </div>
 </div>
+<p>Some of the DVs are zero. They are all samples taken at time 0, before the drug was absorbed, so they are not errors here. A check only tells you where to look; you still have to decide whether each finding is a real problem.</p>
+<section id="packages-that-help" class="level4">
+<h4 class="anchored" data-anchor-id="packages-that-help">Packages that help</h4>
+<p>Several packages make this work easier:</p>
+<ul>
+<li><a href="https://opensource.nibr.com/xgx/"><strong>xgxr</strong></a> <span class="citation" data-cites="xgxr">(<a href="../references.html#ref-xgxr" role="doc-biblioref">Stein et al. 2026</a>)</span> is made for PK/PD data. It has plotting functions for concentrations and responses, and <code>xgx_check_data()</code>, which checks a NONMEM-style data set.</li>
+<li><a href="https://smouksassi.github.io/ggquickeda/"><strong>ggquickeda</strong></a> is a point-and-click <strong>shiny</strong> app, so you can explore the data without writing plotting code. <code>run_ggquickeda(theo_sd)</code> opens it with your data. It makes <strong>ggplot2</strong> plots, including Kaplan-Meier curves, and <strong>table1</strong> summary tables.</li>
+<li><a href="https://github.com/soutomas/edar/"><strong>edar</strong></a> builds on <strong>xgxr</strong>. It has short functions for summary tables of continuous and categorical variables (<code>summ_by()</code>, <code>summ_cat()</code>) and for common plots.</li>
+<li>General packages such as <strong>skimr</strong>, <strong>visdat</strong>, and <strong>DataExplorer</strong> summarize any data set and show missing values. They don’t know about doses or <code>EVID</code>, so use them together with PK/PD checks.</li>
+</ul>
+<p>For example, <code>xgx_check_data()</code> does most of the checks above in one call:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb74"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb74-1"><a href="#cb74-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(xgxr)</span>
+<span id="cb74-2"><a href="#cb74-2" aria-hidden="true" tabindex="-1"></a>checks <span class="ot">&lt;-</span> <span class="fu">xgx_check_data</span>(theo_sd, <span class="at">covariates =</span> <span class="st">"WT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb75"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb75-1"><a href="#cb75-1" aria-hidden="true" tabindex="-1"></a><span class="fu">as.data.frame</span>(checks<span class="sc">$</span>summary[, <span class="fu">c</span>(<span class="st">"Category"</span>, <span class="st">"Description"</span>, <span class="st">"YTYPE"</span>, <span class="st">"Statistic"</span>)])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>      Category                                        Description YTYPE
+1     Patients                                 Number of Patients     -
+2          MDV Number of patients with zero PK or PD observations   all
+3          MDV Number of Missing Data Points (MDV==1 and EVID==0)   all
+4         Dose                           Number of non-zero doses     -
+5         Dose                      Number of zero doses (AMT==0)     -
+6         Dose        Number of patients that never received drug     -
+7           DV                              Number of Data Points     1
+8           DV                              Number of Data Points     2
+9           DV               Number of Data Points per Individual     1
+10          DV               Number of Data Points per Individual     2
+11          DV      Number of Data Points with zero value (DV==0)     1
+12          DV      Number of Data Points with zero value (DV==0)     2
+13          DV          Number of Data Points with NA (is.na(DV))     1
+14          DV          Number of Data Points with NA (is.na(DV))     2
+15     DV+TIME                 Multiple measurements at same time     1
+16     DV+TIME                 Multiple measurements at same time     2
+17        CENS                     Number of Censored Data Points     1
+18        CENS                     Number of Censored Data Points     2
+19 All Columns                           Negative Values (number)     -
+20 All Columns                            Missing Values (number)     -
+                          Statistic
+1                                12
+2                                0 
+3                                 0
+4                                12
+5                                 0
+6                                 0
+7                                12
+8                               132
+9     min = 1,  median = 1, max = 1
+10 min = 11,  median = 11, max = 11
+11                                0
+12                                9
+13                                0
+14                                0
+15                                0
+16                                0
+17                           0 (0%)
+18                           0 (0%)
+19                                :
+20                                :</code></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb77"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb77-1"><a href="#cb77-1" aria-hidden="true" tabindex="-1"></a>checks<span class="sc">$</span>cts_covariates    <span class="co"># continuous covariates</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 1 × 7
+  Covariate Nmissing   min `25th` median `75th`   max
+  &lt;chr&gt;        &lt;int&gt; &lt;dbl&gt;  &lt;dbl&gt;  &lt;dbl&gt;  &lt;dbl&gt; &lt;dbl&gt;
+1 WT               0  54.6   63.6   70.5   74.4  86.4</code></pre>
+</div>
+</div>
+<p><code>YTYPE</code> is the type of measurement. This data set has no such column, so <strong>xgxr</strong> uses the compartment (<code>CMT</code>) instead: 1 is the doses and 2 is the concentrations. <code>checks$data_subset</code> lists the records that may need attention.</p>
+<p><a href="17-exploratory-analysis.html" class="quarto-xref"><span>Chapter 17</span></a> shows a full exploratory analysis with <strong>xgxr</strong>, and <a href="15-data-structures.html#sec-data-checking" class="quarto-xref"><span>Section 15.9</span></a> and <a href="48-datasets-formats.html#sec-data-validation" class="quarto-xref"><span>Section 48.8</span></a> describe more checks of the data structure.</p>
+</section>
 </section>
 </section>
 <section id="common-issues-for-beginners" class="level2" data-number="13.10">
 <h2 data-number="13.10" class="anchored" data-anchor-id="common-issues-for-beginners"><span class="header-section-number">13.10</span> Common Issues for Beginners</h2>
 <section id="convergence-failure" class="level3" data-number="13.10.1">
 <h3 data-number="13.10.1" class="anchored" data-anchor-id="convergence-failure"><span class="header-section-number">13.10.1</span> Convergence failure</h3>
-<p>If the fit reports that it did not converge, the most common causes are poor initial estimates, a model that is too complex for the available data, or genuine data quality problems. Start by reviewing the initial estimates - values that are orders of magnitude from the truth will send the optimiser in the wrong direction from the first iteration. NCA-derived estimates (which we’ll talk about in detail later) or literature values are almost always better starting points than arbitrary guesses. If initial estimates look reasonable, try removing between-subject variability terms one at a time: a model with five ETAs requires substantially more information than one with two, and overparameterisation is a frequent cause of non-convergence in early development datasets. Switching from FOCEi to SAEM often resolves convergence problems, because SAEM is a stochastic algorithm that is far less sensitive to starting values.</p>
+<p>If the fit reports that it did not converge, the most common causes are poor initial estimates, a model that is too complex for the available data, or genuine data quality problems. Start by reviewing the initial estimates - values that are orders of magnitude from the truth will send the optimiser in the wrong direction from the first iteration. NCA-derived estimates (which we’ll talk about in detail later) or literature values are almost always better starting points than arbitrary guesses. If initial estimates look reasonable, try removing between-subject variability terms one at a time: a model with five ETAs requires substantially more information than one with two, and overparameterisation is a frequent cause of non-convergence in early development datasets. Trying the other main method, SAEM instead of FOCEi or the reverse, can also help, but neither one always copes with poor starting values (<a href="16-estimation-methods.html#sec-choosing-method" class="quarto-xref"><span>Section 16.12</span></a>).</p>
 </section>
 <section id="parameter-at-boundary" class="level3" data-number="13.10.2">
 <h3 data-number="13.10.2" class="anchored" data-anchor-id="parameter-at-boundary"><span class="header-section-number">13.10.2</span> Parameter at boundary</h3>
@@ -2166,55 +2240,55 @@ Figure&nbsp;13.5: NPD against time. The dashed lines at ±1.96 should contain ab
 <h2 data-number="13.12" class="anchored" data-anchor-id="complete-example-step-by-step"><span class="header-section-number">13.12</span> Complete Example: Step by Step</h2>
 <p>Here’s a complete workflow:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb74"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb74-1"><a href="#cb74-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb74-2"><a href="#cb74-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 1: LOAD AND EXPLORE DATA</span></span>
-<span id="cb74-3"><a href="#cb74-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb74-4"><a href="#cb74-4" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2)</span>
-<span id="cb74-5"><a href="#cb74-5" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
-<span id="cb74-6"><a href="#cb74-6" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(patchwork)</span>
-<span id="cb74-7"><a href="#cb74-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb74-8"><a href="#cb74-8" aria-hidden="true" tabindex="-1"></a><span class="fu">data</span>(theo_sd)</span>
-<span id="cb74-9"><a href="#cb74-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb74-10"><a href="#cb74-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Plot (observations only; dose rows have DV = 0)</span></span>
-<span id="cb74-11"><a href="#cb74-11" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(theo_sd[theo_sd<span class="sc">$</span>EVID <span class="sc">==</span> <span class="dv">0</span>, ], <span class="fu">aes</span>(TIME, DV, <span class="at">group =</span> ID, <span class="at">colour =</span> <span class="fu">factor</span>(ID))) <span class="sc">+</span></span>
-<span id="cb74-12"><a href="#cb74-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_line</span>() <span class="sc">+</span> <span class="fu">geom_point</span>() <span class="sc">+</span></span>
-<span id="cb74-13"><a href="#cb74-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_y_log10</span>() <span class="sc">+</span> <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb79"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb79-2"><a href="#cb79-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 1: LOAD AND EXPLORE DATA</span></span>
+<span id="cb79-3"><a href="#cb79-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb79-4"><a href="#cb79-4" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2)</span>
+<span id="cb79-5"><a href="#cb79-5" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(ggplot2)</span>
+<span id="cb79-6"><a href="#cb79-6" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(patchwork)</span>
+<span id="cb79-7"><a href="#cb79-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb79-8"><a href="#cb79-8" aria-hidden="true" tabindex="-1"></a><span class="fu">data</span>(theo_sd)</span>
+<span id="cb79-9"><a href="#cb79-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb79-10"><a href="#cb79-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Plot (observations only; dose rows have DV = 0)</span></span>
+<span id="cb79-11"><a href="#cb79-11" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(theo_sd[theo_sd<span class="sc">$</span>EVID <span class="sc">==</span> <span class="dv">0</span>, ], <span class="fu">aes</span>(TIME, DV, <span class="at">group =</span> ID, <span class="at">colour =</span> <span class="fu">factor</span>(ID))) <span class="sc">+</span></span>
+<span id="cb79-12"><a href="#cb79-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_line</span>() <span class="sc">+</span> <span class="fu">geom_point</span>() <span class="sc">+</span></span>
+<span id="cb79-13"><a href="#cb79-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_y_log10</span>() <span class="sc">+</span> <span class="fu">theme_bw</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
-<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-29-1.png" class="img-fluid figure-img" width="576"></p>
+<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-31-1.png" class="img-fluid figure-img" width="576"></p>
 </figure>
 </div>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb75"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb75-1"><a href="#cb75-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb75-2"><a href="#cb75-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 2: DEFINE MODEL</span></span>
-<span id="cb75-3"><a href="#cb75-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb75-4"><a href="#cb75-4" aria-hidden="true" tabindex="-1"></a>model <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
-<span id="cb75-5"><a href="#cb75-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
-<span id="cb75-6"><a href="#cb75-6" aria-hidden="true" tabindex="-1"></a>    tka <span class="ot">&lt;-</span> <span class="fl">0.5</span>; tcl <span class="ot">&lt;-</span> <span class="dv">1</span>; tv <span class="ot">&lt;-</span> <span class="fl">3.5</span></span>
-<span id="cb75-7"><a href="#cb75-7" aria-hidden="true" tabindex="-1"></a>    eta.ka <span class="sc">~</span> <span class="fl">0.6</span>; eta.cl <span class="sc">~</span> <span class="fl">0.3</span>; eta.v <span class="sc">~</span> <span class="fl">0.1</span></span>
-<span id="cb75-8"><a href="#cb75-8" aria-hidden="true" tabindex="-1"></a>    add.sd <span class="ot">&lt;-</span> <span class="fl">0.7</span></span>
-<span id="cb75-9"><a href="#cb75-9" aria-hidden="true" tabindex="-1"></a>  })</span>
-<span id="cb75-10"><a href="#cb75-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
-<span id="cb75-11"><a href="#cb75-11" aria-hidden="true" tabindex="-1"></a>    ka <span class="ot">&lt;-</span> <span class="fu">exp</span>(tka <span class="sc">+</span> eta.ka)</span>
-<span id="cb75-12"><a href="#cb75-12" aria-hidden="true" tabindex="-1"></a>    cl <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> eta.cl)</span>
-<span id="cb75-13"><a href="#cb75-13" aria-hidden="true" tabindex="-1"></a>    v <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv <span class="sc">+</span> eta.v)</span>
-<span id="cb75-14"><a href="#cb75-14" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(depot) <span class="ot">=</span> <span class="sc">-</span>ka <span class="sc">*</span> depot</span>
-<span id="cb75-15"><a href="#cb75-15" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(center) <span class="ot">=</span> ka <span class="sc">*</span> depot <span class="sc">-</span> cl <span class="sc">/</span> v <span class="sc">*</span> center</span>
-<span id="cb75-16"><a href="#cb75-16" aria-hidden="true" tabindex="-1"></a>    cp <span class="ot">=</span> center <span class="sc">/</span> v</span>
-<span id="cb75-17"><a href="#cb75-17" aria-hidden="true" tabindex="-1"></a>    cp <span class="sc">~</span> <span class="fu">add</span>(add.sd)</span>
-<span id="cb75-18"><a href="#cb75-18" aria-hidden="true" tabindex="-1"></a>  })</span>
-<span id="cb75-19"><a href="#cb75-19" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb80"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb80-1"><a href="#cb80-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb80-2"><a href="#cb80-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 2: DEFINE MODEL</span></span>
+<span id="cb80-3"><a href="#cb80-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb80-4"><a href="#cb80-4" aria-hidden="true" tabindex="-1"></a>model <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
+<span id="cb80-5"><a href="#cb80-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
+<span id="cb80-6"><a href="#cb80-6" aria-hidden="true" tabindex="-1"></a>    tka <span class="ot">&lt;-</span> <span class="fl">0.5</span>; tcl <span class="ot">&lt;-</span> <span class="dv">1</span>; tv <span class="ot">&lt;-</span> <span class="fl">3.5</span></span>
+<span id="cb80-7"><a href="#cb80-7" aria-hidden="true" tabindex="-1"></a>    eta.ka <span class="sc">~</span> <span class="fl">0.6</span>; eta.cl <span class="sc">~</span> <span class="fl">0.3</span>; eta.v <span class="sc">~</span> <span class="fl">0.1</span></span>
+<span id="cb80-8"><a href="#cb80-8" aria-hidden="true" tabindex="-1"></a>    add.sd <span class="ot">&lt;-</span> <span class="fl">0.7</span></span>
+<span id="cb80-9"><a href="#cb80-9" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb80-10"><a href="#cb80-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
+<span id="cb80-11"><a href="#cb80-11" aria-hidden="true" tabindex="-1"></a>    ka <span class="ot">&lt;-</span> <span class="fu">exp</span>(tka <span class="sc">+</span> eta.ka)</span>
+<span id="cb80-12"><a href="#cb80-12" aria-hidden="true" tabindex="-1"></a>    cl <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> eta.cl)</span>
+<span id="cb80-13"><a href="#cb80-13" aria-hidden="true" tabindex="-1"></a>    v <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv <span class="sc">+</span> eta.v)</span>
+<span id="cb80-14"><a href="#cb80-14" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(depot) <span class="ot">=</span> <span class="sc">-</span>ka <span class="sc">*</span> depot</span>
+<span id="cb80-15"><a href="#cb80-15" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(center) <span class="ot">=</span> ka <span class="sc">*</span> depot <span class="sc">-</span> cl <span class="sc">/</span> v <span class="sc">*</span> center</span>
+<span id="cb80-16"><a href="#cb80-16" aria-hidden="true" tabindex="-1"></a>    cp <span class="ot">=</span> center <span class="sc">/</span> v</span>
+<span id="cb80-17"><a href="#cb80-17" aria-hidden="true" tabindex="-1"></a>    cp <span class="sc">~</span> <span class="fu">add</span>(add.sd)</span>
+<span id="cb80-18"><a href="#cb80-18" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb80-19"><a href="#cb80-19" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb76"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb76-1"><a href="#cb76-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb76-2"><a href="#cb76-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 3: FIT WITH SAEM</span></span>
-<span id="cb76-3"><a href="#cb76-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb76-4"><a href="#cb76-4" aria-hidden="true" tabindex="-1"></a>fit_saem <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(model, theo_sd, <span class="at">est =</span> <span class="st">"saem"</span>,</span>
-<span id="cb76-5"><a href="#cb76-5" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb81"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb81-1"><a href="#cb81-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb81-2"><a href="#cb81-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 3: FIT WITH SAEM</span></span>
+<span id="cb81-3"><a href="#cb81-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb81-4"><a href="#cb81-4" aria-hidden="true" tabindex="-1"></a>fit_saem <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(model, theo_sd, <span class="at">est =</span> <span class="st">"saem"</span>,</span>
+<span id="cb81-5"><a href="#cb81-5" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb77"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb77-1"><a href="#cb77-1" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(fit_saem)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb82"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb82-1"><a href="#cb82-1" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(fit_saem)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>ℹ parameter labels from comments are typically ignored in non-interactive mode
 ℹ Need to run with the source intact to parse comments
@@ -2258,14 +2332,14 @@ add.sd 0.694 0.0481 6.93    0.694 (0.600, 0.788)
 </div>
 </div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb79"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb79-2"><a href="#cb79-2" aria-hidden="true" tabindex="-1"></a><span class="co"># or STEP 4: FIT WITH FOCEi</span></span>
-<span id="cb79-3"><a href="#cb79-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb79-4"><a href="#cb79-4" aria-hidden="true" tabindex="-1"></a>fit_focei <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(model, theo_sd, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
-<span id="cb79-5"><a href="#cb79-5" aria-hidden="true" tabindex="-1"></a>                     <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb84"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb84-1"><a href="#cb84-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb84-2"><a href="#cb84-2" aria-hidden="true" tabindex="-1"></a><span class="co"># or STEP 4: FIT WITH FOCEi</span></span>
+<span id="cb84-3"><a href="#cb84-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb84-4"><a href="#cb84-4" aria-hidden="true" tabindex="-1"></a>fit_focei <span class="sc">:</span><span class="er">=</span> <span class="fu">nlmixr2</span>(model, theo_sd, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb84-5"><a href="#cb84-5" aria-hidden="true" tabindex="-1"></a>                     <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb80"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb80-1"><a href="#cb80-1" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(fit_focei)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb85"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb85-1"><a href="#cb85-1" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(fit_focei)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>ℹ parameter labels from comments are typically ignored in non-interactive mode
 ℹ Need to run with the source intact to parse comments
@@ -2331,11 +2405,11 @@ cor:om.eta.cl,om.eta.ka  cor:om.eta.v,om.eta.ka  cor:om.eta.v,om.eta.cl
 </div>
 </div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb82"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb82-1"><a href="#cb82-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb82-2"><a href="#cb82-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 5: EXAMINE RESULTS</span></span>
-<span id="cb82-3"><a href="#cb82-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb82-4"><a href="#cb82-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Parameters</span></span>
-<span id="cb82-5"><a href="#cb82-5" aria-hidden="true" tabindex="-1"></a><span class="fu">coef</span>(fit_focei)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb87"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb87-1"><a href="#cb87-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb87-2"><a href="#cb87-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 5: EXAMINE RESULTS</span></span>
+<span id="cb87-3"><a href="#cb87-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb87-4"><a href="#cb87-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Parameters</span></span>
+<span id="cb87-5"><a href="#cb87-5" aria-hidden="true" tabindex="-1"></a><span class="fu">coef</span>(fit_focei)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>$fixed
       tka       tcl        tv    add.sd 
@@ -2356,8 +2430,8 @@ $random
 11 11  0.75585478  0.28529798  0.1383728489
 12 12 -0.52559919 -0.12422809 -0.2036785974</code></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb84"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb84-1"><a href="#cb84-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Parameter table with SEs, %RSE and shrinkage</span></span>
-<span id="cb84-2"><a href="#cb84-2" aria-hidden="true" tabindex="-1"></a>fit_focei<span class="sc">$</span>parFixed</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb89"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb89-1"><a href="#cb89-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Parameter table with SEs, %RSE and shrinkage</span></span>
+<span id="cb89-2"><a href="#cb89-2" aria-hidden="true" tabindex="-1"></a>fit_focei<span class="sc">$</span>parFixed</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>        Est.     SE %RSE Back-transformed(95%CI) BSV(CV%) Shrink(SD)%
 tka    0.467  0.197 42.3       1.59 (1.08, 2.35)     71.4       2.64&lt;
@@ -2365,8 +2439,8 @@ tcl     1.01 0.0736 7.27       2.75 (2.38, 3.18)     26.5       3.58&lt;
 tv      3.46 0.0430 1.24       31.8 (29.2, 34.6)     14.2       11.0&lt;
 add.sd 0.695 0.0946 13.6    0.695 (0.509, 0.880)                     </code></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb86"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb86-1"><a href="#cb86-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Individual etas</span></span>
-<span id="cb86-2"><a href="#cb86-2" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(<span class="fu">ranef</span>(fit_focei))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb91"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb91-1"><a href="#cb91-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Individual etas</span></span>
+<span id="cb91-2"><a href="#cb91-2" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(<span class="fu">ranef</span>(fit_focei))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>  ID      eta.ka      eta.cl        eta.v
 1  1  0.08231414 -0.47290385 -0.091785228
@@ -2376,53 +2450,53 @@ add.sd 0.695 0.0946 13.6    0.695 (0.509, 0.880)                     </code></pr
 5  5 -0.04693851 -0.14962201 -0.144288581
 6  6 -0.38352834  0.36775091  0.197342492</code></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb88"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb88-1"><a href="#cb88-1" aria-hidden="true" tabindex="-1"></a><span class="co"># OFVs (not directly comparable: SAEM's is computed by</span></span>
-<span id="cb88-2"><a href="#cb88-2" aria-hidden="true" tabindex="-1"></a><span class="co"># Gaussian quadrature, FOCEi's by the FOCEi approximation)</span></span>
-<span id="cb88-3"><a href="#cb88-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">"SAEM OFV:"</span>, fit_saem<span class="sc">$</span>objf, <span class="st">"</span><span class="sc">\n</span><span class="st">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb93"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb93-1"><a href="#cb93-1" aria-hidden="true" tabindex="-1"></a><span class="co"># OFVs (not directly comparable: SAEM's is computed by</span></span>
+<span id="cb93-2"><a href="#cb93-2" aria-hidden="true" tabindex="-1"></a><span class="co"># Gaussian quadrature, FOCEi's by the FOCEi approximation)</span></span>
+<span id="cb93-3"><a href="#cb93-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">"SAEM OFV:"</span>, fit_saem<span class="sc">$</span>objf, <span class="st">"</span><span class="sc">\n</span><span class="st">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>SAEM OFV: 123.2458 </code></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb90"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb90-1"><a href="#cb90-1" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">"FOCEi OFV:"</span>, fit_focei<span class="sc">$</span>objf, <span class="st">"</span><span class="sc">\n</span><span class="st">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb95"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb95-1"><a href="#cb95-1" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">"FOCEi OFV:"</span>, fit_focei<span class="sc">$</span>objf, <span class="st">"</span><span class="sc">\n</span><span class="st">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>FOCEi OFV: 116.8115 </code></pre>
 </div>
 </div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb92"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb92-1"><a href="#cb92-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb92-2"><a href="#cb92-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 6: DIAGNOSTICS</span></span>
-<span id="cb92-3"><a href="#cb92-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb92-4"><a href="#cb92-4" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(ggPMX)</span>
-<span id="cb92-5"><a href="#cb92-5" aria-hidden="true" tabindex="-1"></a>pmx <span class="ot">&lt;-</span> <span class="fu">pmx_nlmixr</span>(fit_focei)</span>
-<span id="cb92-6"><a href="#cb92-6" aria-hidden="true" tabindex="-1"></a><span class="fu">pmx_plot_dv_pred</span>(pmx)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb97"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb97-1"><a href="#cb97-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb97-2"><a href="#cb97-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 6: DIAGNOSTICS</span></span>
+<span id="cb97-3"><a href="#cb97-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb97-4"><a href="#cb97-4" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(ggPMX)</span>
+<span id="cb97-5"><a href="#cb97-5" aria-hidden="true" tabindex="-1"></a>pmx <span class="ot">&lt;-</span> <span class="fu">pmx_nlmixr</span>(fit_focei)</span>
+<span id="cb97-6"><a href="#cb97-6" aria-hidden="true" tabindex="-1"></a><span class="fu">pmx_plot_dv_pred</span>(pmx)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
-<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-36-1.png" class="img-fluid figure-img" width="768"></p>
+<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-38-1.png" class="img-fluid figure-img" width="768"></p>
 </figure>
 </div>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb93"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb93-1"><a href="#cb93-1" aria-hidden="true" tabindex="-1"></a><span class="fu">pmx_plot_eta_box</span>(pmx)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb98"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb98-1"><a href="#cb98-1" aria-hidden="true" tabindex="-1"></a><span class="fu">pmx_plot_eta_box</span>(pmx)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
-<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-36-2.png" class="img-fluid figure-img" width="768"></p>
+<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-38-2.png" class="img-fluid figure-img" width="768"></p>
 </figure>
 </div>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb94"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb94-1"><a href="#cb94-1" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_saem) <span class="sc">+</span> <span class="fu">vpcPlot</span>(fit_focei)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb99"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb99-1"><a href="#cb99-1" aria-hidden="true" tabindex="-1"></a><span class="fu">vpcPlot</span>(fit_saem) <span class="sc">+</span> <span class="fu">vpcPlot</span>(fit_focei)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
-<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-36-3.png" class="img-fluid figure-img" width="768"></p>
+<p><img src="13-nlmixr2-introduction_files/figure-html/unnamed-chunk-38-3.png" class="img-fluid figure-img" width="768"></p>
 </figure>
 </div>
 </div>
 </div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb95"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb95-1"><a href="#cb95-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb95-2"><a href="#cb95-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 7: SAVE RESULTS</span></span>
-<span id="cb95-3"><a href="#cb95-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
-<span id="cb95-4"><a href="#cb95-4" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(fit_focei, <span class="st">"theo_final_model.rds"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb100"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb100-1"><a href="#cb100-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb100-2"><a href="#cb100-2" aria-hidden="true" tabindex="-1"></a><span class="co"># STEP 7: SAVE RESULTS</span></span>
+<span id="cb100-3"><a href="#cb100-3" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================</span></span>
+<span id="cb100-4"><a href="#cb100-4" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(fit_focei, <span class="st">"theo_final_model.rds"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>Rinse, repeat…</p>
 </section>
@@ -2486,6 +2560,9 @@ Sheiner, Lewis B., and Stuart L. Beal. 1981. <span>“Evaluation of Methods for 
 </div>
 <div id="ref-sheiner_estimation_1977" class="csl-entry" role="listitem">
 Sheiner, Lewis B., Barr Rosenberg, and Vinay V. Marathe. 1977. <span>“Estimation of Population Characteristics of Pharmacokinetic Parameters from Routine Clinical Data.”</span> <em>Journal of Pharmacokinetics and Biopharmaceutics</em> 5 (5): 445–79. <a href="https://doi.org/10.1007/BF01061728">https://doi.org/10.1007/BF01061728</a>.
+</div>
+<div id="ref-xgxr" class="csl-entry" role="listitem">
+Stein, Andrew, Alison Margolskee, Fariba Khanshan, and Konstantin Krismer. 2026. <em><span class="nocase">xgxr</span>: Exploratory Graphics for Pharmacometrics</em>. <a href="https://doi.org/10.32614/CRAN.package.xgxr">https://doi.org/10.32614/CRAN.package.xgxr</a>.
 </div>
 <div id="ref-Sukarnjanaset2018" class="csl-entry" role="listitem">
 Sukarnjanaset, W., T. Wattanavijitkul, and S. Jarurattanasirikul. 2018. <span>“Evaluation of <span>FOCEI</span> and <span>SAEM</span> Estimation Methods in Population Pharmacokinetic Analysis Using <span>NONMEM</span> Across Rich, Medium, and Sparse Sampling Data.”</span> <em>European Journal of Drug Metabolism and Pharmacokinetics</em> 43 (6): 729–36. <a href="https://doi.org/10.1007/s13318-018-0484-8">https://doi.org/10.1007/s13318-018-0484-8</a>.
