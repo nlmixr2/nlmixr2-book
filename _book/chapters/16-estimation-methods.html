@@ -1122,7 +1122,7 @@ window.Quarto = {
 </section>
 <section id="log-likelihood-by-gaussian-quadrature" class="level4">
 <h4 class="anchored" data-anchor-id="log-likelihood-by-gaussian-quadrature">Log-likelihood by Gaussian quadrature</h4>
-<p>SAEM does not produce an objective function while it runs. By default the fit is returned without one, and the first time you ask for it (<code>fit$objf</code>, <code>AIC(fit)</code>, <code>logLik(fit)</code>), <strong>nlmixr2</strong> computes −2LL at the SAEM estimates by Gaussian quadrature, using <code>nnodesGq</code> nodes over <code>nsdGq</code> standard deviations, and stores it in the fit. Setting <code>logLik = TRUE</code> does the same calculation at the end of the fit instead. To get a FOCEI objective function at the SAEM estimates, for example to compare with a FOCEI fit, use <code>setOfv(fit, "focei")</code>.</p>
+<p>SAEM does not produce an objective function while it runs. By default the fit is returned without one. If you then ask for it (<code>fit$objf</code>, <code>AIC(fit)</code>, <code>logLik(fit)</code>), <strong>nlmixr2</strong> computes −2LL at the SAEM estimates by Gaussian quadrature, using <code>nnodesGq</code> nodes over <code>nsdGq</code> standard deviations, and stores it in the fit. Setting <code>logLik = TRUE</code> does the same calculation at the end of the fit instead. If you add CWRES, with <code>addCwres(fit)</code> or <code>tableControl(cwres = TRUE)</code>, the fit uses the FOCEI objective function at the SAEM estimates instead. <code>setOfv(fit, "focei")</code> does the same without adding CWRES, for example to compare with a FOCEI fit.</p>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 31%">
@@ -1305,7 +1305,7 @@ window.Quarto = {
 </section>
 <section id="strengths-and-limitations" class="level3" data-number="16.2.5">
 <h3 data-number="16.2.5" class="anchored" data-anchor-id="strengths-and-limitations"><span class="header-section-number">16.2.5</span> Strengths and limitations</h3>
-<p>SAEM does not need the individual conditional modes or the gradient of the likelihood, and it handles full block omega matrices easily. It is often more stable than FOCEI for complex models, but slower for simple ones (<a href="#sec-choosing-method" class="quarto-xref"><span>Section 16.12</span></a>). It can still be affected by poor initial estimates. The stochastic nature means results vary slightly between runs; re-running with different random seeds is a practical check on stability. Its default <code>"sa"</code> covariance covers all population parameters, including the omega variances, which the FOCEI sandwich does not. SAEM works best when every fixed effect has a mu-referenced random effect; parameters without one are less efficient to estimate.</p>
+<p>SAEM does not need the individual conditional modes or the gradient of the likelihood, and it handles full block omega matrices easily. It is often more stable than FOCEI for complex models, but slower for simple ones (<a href="#sec-choosing-method" class="quarto-xref"><span>Section 16.12</span></a>). It can still be affected by poor initial estimates. The stochastic nature means results vary slightly between runs; re-running with different random seeds is a practical check on stability. Its default <code>"sa"</code> covariance covers all population parameters, including the omega variances (<a href="13-nlmixr2-introduction.html#sec-intro-standard-errors" class="quarto-xref"><span>Section 13.6.2</span></a>). SAEM works best when every fixed effect has a mu-referenced random effect; parameters without one are less efficient to estimate.</p>
 </section>
 </section>
 <section id="sec-focei" class="level2" data-number="16.3">
@@ -1422,7 +1422,7 @@ window.Quarto = {
 </tr>
 <tr class="even">
 <td><code>"analytic"</code></td>
-<td>Exact analytic observed-information R matrix, which also gives standard errors for the omega and residual parameters. Covers FOCEI/FOCE fits with additive, proportional or combined error; falls back to the finite-difference Hessian, with a message, for anything out of scope (FO, <code>nAGQ &gt; 1</code>, censoring, transformed DV).</td>
+<td>Exact analytic observed-information R matrix, including the omega and residual parameters. Covers FOCEI/FOCE fits with additive, proportional or combined error; falls back to the finite-difference Hessian, with a message, for anything out of scope (FO, <code>nAGQ &gt; 1</code>, censoring, transformed DV).</td>
 </tr>
 <tr class="odd">
 <td><code>"r"</code></td>
@@ -2746,15 +2746,19 @@ Table&nbsp;16.2: Estimation methods added by <strong>babelmixr2</strong>
 <span id="cb31-4"><a href="#cb31-4" aria-hidden="true" tabindex="-1"></a>                    <span class="at">times =</span> times_b, <span class="at">dose =</span> <span class="dv">200</span>)</span>
 <span id="cb31-5"><a href="#cb31-5" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb31-6"><a href="#cb31-6" aria-hidden="true" tabindex="-1"></a>fit_meta <span class="ot">&lt;-</span> <span class="fu">nlmixr2</span>(pk_1cmt, <span class="fu">admData</span>(), <span class="at">est =</span> <span class="st">"adgh"</span>,</span>
-<span id="cb31-7"><a href="#cb31-7" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">adghControl</span>(<span class="at">studies =</span> <span class="fu">admStudies</span>(trial_a, trial_b)))</span>
-<span id="cb31-8"><a href="#cb31-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb31-9"><a href="#cb31-9" aria-hidden="true" tabindex="-1"></a>fit_meta<span class="sc">$</span>parFixed</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb31-7"><a href="#cb31-7" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">adghControl</span>(<span class="at">studies =</span> <span class="fu">admStudies</span>(trial_a, trial_b)))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb32"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb32-1"><a href="#cb32-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Leave out the shrinkage column, which needs individual data</span></span>
+<span id="cb32-2"><a href="#cb32-2" aria-hidden="true" tabindex="-1"></a><span class="fu">subset</span>(fit_meta<span class="sc">$</span>parFixed, <span class="at">select =</span> <span class="sc">-</span><span class="st">`</span><span class="at">Shrink(SD)%</span><span class="st">`</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
 <pre><code>              Parameter   Est.      SE   %RSE  Back-transformed(95%CI) BSV(CV%)
 tcl     Clearance (L/h)  1.598 0.02330  1.458     4.942 (4.721, 5.173)    27.81
 tv           Volume (L)  3.916 0.01838 0.4694     50.21 (48.43, 52.05)    19.66
-prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></pre>
-<p>The true clearance is 5 L/h and the true volume is 50 L. The true between-subject variability is 25% for clearance and 20% for volume. The fit comes close to all four without seeing any individual data. (This output is from <strong>admixr2</strong> 0.4.2, with the shrinkage column left out. It can’t calculate shrinkage without individual data.)</p>
+prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)         </code></pre>
+</div>
+</div>
+<p>The true clearance is 5 L/h and the true volume is 50 L. The true between-subject variability is 25% for clearance and 20% for volume. The fit comes close to all four without seeing any individual data.</p>
 <p>The result is an <strong>nlmixr2</strong> fit, so you can pass it to <code>rxSolve()</code> to simulate a new trial (<a href="23-model-based-simulations.html" class="quarto-xref"><span>Chapter 23</span></a>).</p>
 <p><strong>admixr2</strong> adds four estimation methods, each with its own control function:</p>
 <table class="caption-top table">
@@ -2921,20 +2925,20 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </ul>
 <p>So the number of random effects did matter for run time here, but only together with poor starting values. FOCEI could still fit eight random effects, and SAEM was not immune to poor starting values. This is one model with few datasets, so it is not a general rule. There is no fixed number of ETAs at which you should switch. If FOCEI becomes slow or unstable as you add random effects, try SAEM.</p>
 <p>SAEM and FOCEI can also be used in sequence. You might run SAEM first, then start a FOCEI fit from the SAEM result. If the two agree, that is reassuring, but it does not prove that you have found the best solution: a FOCEI fit that starts from a SAEM local minimum may stay there. It is very easy to chain model fits using <strong>nlmixr2</strong>, so if run times are acceptable, there really is no reason not to try it.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb33"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb33-1"><a href="#cb33-1" aria-hidden="true" tabindex="-1"></a><span class="co"># SAEM alone</span></span>
-<span id="cb33-2"><a href="#cb33-2" aria-hidden="true" tabindex="-1"></a>fit_saem <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>,</span>
-<span id="cb33-3"><a href="#cb33-3" aria-hidden="true" tabindex="-1"></a>                   <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
-<span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a><span class="co"># FOCEI alone</span></span>
-<span id="cb33-6"><a href="#cb33-6" aria-hidden="true" tabindex="-1"></a>fit_focei <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
-<span id="cb33-7"><a href="#cb33-7" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
-<span id="cb33-8"><a href="#cb33-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb33-9"><a href="#cb33-9" aria-hidden="true" tabindex="-1"></a><span class="co"># Sequential: SAEM then FOCEI warm-start</span></span>
-<span id="cb33-10"><a href="#cb33-10" aria-hidden="true" tabindex="-1"></a>fit_saem  <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>,</span>
-<span id="cb33-11"><a href="#cb33-11" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
-<span id="cb33-12"><a href="#cb33-12" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(fit_saem)  <span class="co"># check convergence traces</span></span>
-<span id="cb33-13"><a href="#cb33-13" aria-hidden="true" tabindex="-1"></a>fit_final <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(fit_saem, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
-<span id="cb33-14"><a href="#cb33-14" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb34-1"><a href="#cb34-1" aria-hidden="true" tabindex="-1"></a><span class="co"># SAEM alone</span></span>
+<span id="cb34-2"><a href="#cb34-2" aria-hidden="true" tabindex="-1"></a>fit_saem <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>,</span>
+<span id="cb34-3"><a href="#cb34-3" aria-hidden="true" tabindex="-1"></a>                   <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
+<span id="cb34-4"><a href="#cb34-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb34-5"><a href="#cb34-5" aria-hidden="true" tabindex="-1"></a><span class="co"># FOCEI alone</span></span>
+<span id="cb34-6"><a href="#cb34-6" aria-hidden="true" tabindex="-1"></a>fit_focei <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb34-7"><a href="#cb34-7" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
+<span id="cb34-8"><a href="#cb34-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb34-9"><a href="#cb34-9" aria-hidden="true" tabindex="-1"></a><span class="co"># Sequential: SAEM then FOCEI warm-start</span></span>
+<span id="cb34-10"><a href="#cb34-10" aria-hidden="true" tabindex="-1"></a>fit_saem  <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>,</span>
+<span id="cb34-11"><a href="#cb34-11" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
+<span id="cb34-12"><a href="#cb34-12" aria-hidden="true" tabindex="-1"></a><span class="fu">plot</span>(fit_saem)  <span class="co"># check convergence traces</span></span>
+<span id="cb34-13"><a href="#cb34-13" aria-hidden="true" tabindex="-1"></a>fit_final <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(fit_saem, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb34-14"><a href="#cb34-14" aria-hidden="true" tabindex="-1"></a>                    <span class="at">control =</span> <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>When using the sequential approach, compare the two fits on the same objective function: <code>setOfv(fit_saem, "focei")</code> evaluates the FOCEI objective at the SAEM estimates, which should be close to <code>fit_final$objf</code>. A large discrepancy suggests that SAEM had not fully converged, or that FOCEI found a different region of parameter space, possibly a local minimum. The mechanics of passing a prior fit as the starting point for a new run — including replacing the model or dataset — are described in <a href="18-fitting-output.html#sec-refitting" class="quarto-xref"><span>Section 18.11</span></a>.</p>
 </section>
 </section>
@@ -2956,10 +2960,10 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 <p><strong>Laplace</strong> uses the same expansion as FOCEI, but (in the development version) with the full conditional Hessian, which generally gives a better approximation, particularly when the posterior of <span class="math inline">\(\eta_i\)</span> is wider or more asymmetric. As with FOCEI, <code>fit$objf</code> reports this approximated −2LL.</p>
 <p><strong>AGQ</strong> numerically evaluates the marginal likelihood using <code>nAGQ</code> quadrature points rather than a single-point curvature approximation. As <code>nAGQ</code> increases, the approximation converges to the exact marginal likelihood. The OFV from AGQ therefore represents the most accurate likelihood estimate of any of the gradient-based methods, at the cost of substantially (!) longer run times.</p>
 <p><strong>FO and FOi</strong> expand the integrand around the population typical values (<span class="math inline">\(\eta_i = 0\)</span>) rather than each individual’s conditional mode. This is a coarser approximation than FOCEI, and the resulting OFV is less accurate and generally not comparable with those from FOCEI or above. These methods should not be used for model selection.</p>
-<p><strong>SAEM</strong> is a different kind of algorithm: the stochastic EM iterations themselves do not directly maximise a tractable log-likelihood and do not produce a running OFV during fitting. When the OFV is first requested, <strong>nlmixr2</strong> computes it at the SAEM estimates by Gaussian quadrature (three nodes by default; see <code>nnodesGq</code> above) and labels it accordingly (<code>fit$ofvType</code> is <code>"gauss3_1.6"</code>). This is a different approximation from FOCEI, so the two OFVs are not directly comparable. To compare SAEM and FOCEI fits of the same model, evaluate the FOCEI objective at the SAEM estimates with <code>setOfv()</code>. If the two are close, it is strong evidence that both methods converged to the same solution. If they differ substantially, one or both methods may not have converged (“substantially”, in practice, means quite a large difference - if there’s any doubt, compare the parameter estimates).</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb34"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb34-1"><a href="#cb34-1" aria-hidden="true" tabindex="-1"></a>fit_saem<span class="sc">$</span>objf                         <span class="co"># Gaussian quadrature OFV at the SAEM estimates</span></span>
-<span id="cb34-2"><a href="#cb34-2" aria-hidden="true" tabindex="-1"></a><span class="fu">setOfv</span>(fit_saem, <span class="st">"focei"</span>)<span class="sc">$</span>objf        <span class="co"># FOCEI OFV at the SAEM estimates</span></span>
-<span id="cb34-3"><a href="#cb34-3" aria-hidden="true" tabindex="-1"></a>fit_focei<span class="sc">$</span>objf                        <span class="co"># FOCEI OFV at the FOCEI estimates</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><strong>SAEM</strong> is a different kind of algorithm: the stochastic EM iterations themselves do not directly maximise a tractable log-likelihood and do not produce a running OFV during fitting. If you request the OFV and the fit has no CWRES, <strong>nlmixr2</strong> computes it at the SAEM estimates by Gaussian quadrature (three nodes by default; see <code>nnodesGq</code> above) and labels it accordingly (<code>fit$ofvType</code> is <code>"gauss3_1.6"</code>). If CWRES were added first, the OFV is the FOCEI one, and <code>fit$ofvType</code> is <code>"FOCEi"</code>. Quadrature is a different approximation from FOCEI, so the two OFVs are not directly comparable. To compare SAEM and FOCEI fits of the same model, evaluate the FOCEI objective at the SAEM estimates with <code>setOfv()</code>. If the two are close, it is strong evidence that both methods converged to the same solution. If they differ substantially, one or both methods may not have converged (“substantially”, in practice, means quite a large difference - if there’s any doubt, compare the parameter estimates).</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb35"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb35-1"><a href="#cb35-1" aria-hidden="true" tabindex="-1"></a>fit_saem<span class="sc">$</span>objf                         <span class="co"># Gaussian quadrature OFV, if CWRES were not added</span></span>
+<span id="cb35-2"><a href="#cb35-2" aria-hidden="true" tabindex="-1"></a><span class="fu">setOfv</span>(fit_saem, <span class="st">"focei"</span>)<span class="sc">$</span>objf        <span class="co"># FOCEI OFV at the SAEM estimates</span></span>
+<span id="cb35-3"><a href="#cb35-3" aria-hidden="true" tabindex="-1"></a>fit_focei<span class="sc">$</span>objf                        <span class="co"># FOCEI OFV at the FOCEI estimates</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="interpreting-ofv-differences" class="level3" data-number="16.13.3">
 <h3 data-number="16.13.3" class="anchored" data-anchor-id="interpreting-ofv-differences"><span class="header-section-number">16.13.3</span> Interpreting OFV Differences</h3>
@@ -2968,8 +2972,8 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 <p><span class="math display">\[\Delta\text{OFV} = \text{OFV}_\text{simple} - \text{OFV}_\text{complex} \sim \chi^2_{df}\]</span></p>
 <p>A decrease of 3.84 OFV units for one additional parameter (or degree of freedom) corresponds to α = 0.05; a decrease of 10.83 corresponds to α = 0.001. These thresholds are commonly used as forward-selection and backward-elimination criteria in covariate model building (covered in <a href="20-covariate-modeling.html" class="quarto-xref"><span>Chapter 20</span></a>).</p>
 <p>For non-nested models (different structural assumptions or error models that cannot be reduced to one another), direct OFV comparison is not valid. Use AIC or BIC instead:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb35"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb35-1"><a href="#cb35-1" aria-hidden="true" tabindex="-1"></a><span class="fu">AIC</span>(fit)   <span class="co"># -2LL + 2 * number_of_parameters</span></span>
-<span id="cb35-2"><a href="#cb35-2" aria-hidden="true" tabindex="-1"></a><span class="fu">BIC</span>(fit)   <span class="co"># -2LL + log(n_observations) * number_of_parameters</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb36-1"><a href="#cb36-1" aria-hidden="true" tabindex="-1"></a><span class="fu">AIC</span>(fit)   <span class="co"># -2LL + 2 * number_of_parameters</span></span>
+<span id="cb36-2"><a href="#cb36-2" aria-hidden="true" tabindex="-1"></a><span class="fu">BIC</span>(fit)   <span class="co"># -2LL + log(n_observations) * number_of_parameters</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>AIC()</code> and <code>BIC()</code> use the full −2LL, which includes the constant <span class="math inline">\(n \log(2\pi)\)</span> that <code>fit$objf</code> leaves out (NONMEM’s convention), so they are not simply <code>fit$objf</code> plus the penalty. Differences in AIC between models fitted to the same data are unaffected.</p>
 <p>AIC penalises model complexity less heavily than BIC; BIC tends to prefer simpler models, particularly in large datasets. Neither AIC nor BIC requires the models to be nested.</p>
 </section>
@@ -2984,73 +2988,73 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 <p>The theophylline single-dose dataset provides a reproducible, low-dimensional test case for comparing estimation methods. The model is a one-compartment oral PK model with three random effects (Ka, Cl, V) and additive residual error — simple enough that all methods should converge, but real enough to produce meaningful differences in run time and likelihood accuracy.</p>
 <p>Each method is run independently from the same starting values so that the elapsed times are directly comparable. For gradient-based methods (FOCEI, Laplace, AGQ), the SAEM estimates would normally be used as starting values in practice, making them faster than shown here; the independent runs below reflect worst-case cold-start behaviour. The same random seed is used wherever the algorithm is stochastic (SAEM) to ensure the results are reproducible.</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb36"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb36-1"><a href="#cb36-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2)</span>
-<span id="cb36-2"><a href="#cb36-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb36-3"><a href="#cb36-3" aria-hidden="true" tabindex="-1"></a>theo_mod <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
-<span id="cb36-4"><a href="#cb36-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
-<span id="cb36-5"><a href="#cb36-5" aria-hidden="true" tabindex="-1"></a>    tka <span class="ot">&lt;-</span> <span class="fl">0.48</span>; <span class="fu">label</span>(<span class="st">"Ka"</span>)</span>
-<span id="cb36-6"><a href="#cb36-6" aria-hidden="true" tabindex="-1"></a>    tcl <span class="ot">&lt;-</span> <span class="fl">1.05</span>; <span class="fu">label</span>(<span class="st">"Cl"</span>)</span>
-<span id="cb36-7"><a href="#cb36-7" aria-hidden="true" tabindex="-1"></a>    tv  <span class="ot">&lt;-</span> <span class="fl">3.50</span>; <span class="fu">label</span>(<span class="st">"V"</span>)</span>
-<span id="cb36-8"><a href="#cb36-8" aria-hidden="true" tabindex="-1"></a>    eta.ka <span class="sc">~</span> <span class="fl">0.25</span></span>
-<span id="cb36-9"><a href="#cb36-9" aria-hidden="true" tabindex="-1"></a>    eta.cl <span class="sc">~</span> <span class="fl">0.09</span></span>
-<span id="cb36-10"><a href="#cb36-10" aria-hidden="true" tabindex="-1"></a>    eta.v  <span class="sc">~</span> <span class="fl">0.09</span></span>
-<span id="cb36-11"><a href="#cb36-11" aria-hidden="true" tabindex="-1"></a>    add.sd <span class="ot">&lt;-</span> <span class="fl">0.8</span></span>
-<span id="cb36-12"><a href="#cb36-12" aria-hidden="true" tabindex="-1"></a>  })</span>
-<span id="cb36-13"><a href="#cb36-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
-<span id="cb36-14"><a href="#cb36-14" aria-hidden="true" tabindex="-1"></a>    ka <span class="ot">&lt;-</span> <span class="fu">exp</span>(tka <span class="sc">+</span> eta.ka)</span>
-<span id="cb36-15"><a href="#cb36-15" aria-hidden="true" tabindex="-1"></a>    cl <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> eta.cl)</span>
-<span id="cb36-16"><a href="#cb36-16" aria-hidden="true" tabindex="-1"></a>    v  <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv  <span class="sc">+</span> eta.v)</span>
-<span id="cb36-17"><a href="#cb36-17" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(depot)  <span class="ot">=</span> <span class="sc">-</span>ka <span class="sc">*</span> depot</span>
-<span id="cb36-18"><a href="#cb36-18" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(center) <span class="ot">=</span>  ka <span class="sc">*</span> depot <span class="sc">-</span> cl <span class="sc">/</span> v <span class="sc">*</span> center</span>
-<span id="cb36-19"><a href="#cb36-19" aria-hidden="true" tabindex="-1"></a>    cp <span class="ot">=</span> center <span class="sc">/</span> v</span>
-<span id="cb36-20"><a href="#cb36-20" aria-hidden="true" tabindex="-1"></a>    cp <span class="sc">~</span> <span class="fu">add</span>(add.sd)</span>
-<span id="cb36-21"><a href="#cb36-21" aria-hidden="true" tabindex="-1"></a>  })</span>
-<span id="cb36-22"><a href="#cb36-22" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb36-23"><a href="#cb36-23" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb36-24"><a href="#cb36-24" aria-hidden="true" tabindex="-1"></a><span class="co"># Extract key parameter estimates from a fit object</span></span>
-<span id="cb36-25"><a href="#cb36-25" aria-hidden="true" tabindex="-1"></a>get_est <span class="ot">&lt;-</span> <span class="cf">function</span>(fit) {</span>
-<span id="cb36-26"><a href="#cb36-26" aria-hidden="true" tabindex="-1"></a>  pf  <span class="ot">&lt;-</span> fit<span class="sc">$</span>parFixedDf          <span class="co"># numeric data frame; parFixed is formatted strings</span></span>
-<span id="cb36-27"><a href="#cb36-27" aria-hidden="true" tabindex="-1"></a>  est <span class="ot">&lt;-</span> <span class="fu">setNames</span>(pf[[<span class="st">"Estimate"</span>]], <span class="fu">rownames</span>(pf))</span>
-<span id="cb36-28"><a href="#cb36-28" aria-hidden="true" tabindex="-1"></a>  om  <span class="ot">&lt;-</span> <span class="fu">diag</span>(fit<span class="sc">$</span>omega)</span>
-<span id="cb36-29"><a href="#cb36-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">data.frame</span>(</span>
-<span id="cb36-30"><a href="#cb36-30" aria-hidden="true" tabindex="-1"></a>    <span class="at">Ka     =</span> <span class="fu">round</span>(<span class="fu">exp</span>(est[[<span class="st">"tka"</span>]]), <span class="dv">2</span>),</span>
-<span id="cb36-31"><a href="#cb36-31" aria-hidden="true" tabindex="-1"></a>    <span class="at">Cl     =</span> <span class="fu">round</span>(<span class="fu">exp</span>(est[[<span class="st">"tcl"</span>]]), <span class="dv">2</span>),</span>
-<span id="cb36-32"><a href="#cb36-32" aria-hidden="true" tabindex="-1"></a>    <span class="at">V      =</span> <span class="fu">round</span>(<span class="fu">exp</span>(est[[<span class="st">"tv"</span>]]),  <span class="dv">1</span>),</span>
-<span id="cb36-33"><a href="#cb36-33" aria-hidden="true" tabindex="-1"></a>    <span class="at">add_sd =</span> <span class="fu">round</span>(est[[<span class="st">"add.sd"</span>]],   <span class="dv">3</span>),</span>
-<span id="cb36-34"><a href="#cb36-34" aria-hidden="true" tabindex="-1"></a>    <span class="at">BSV_Ka =</span> <span class="fu">round</span>(om[[<span class="st">"eta.ka"</span>]],    <span class="dv">3</span>),</span>
-<span id="cb36-35"><a href="#cb36-35" aria-hidden="true" tabindex="-1"></a>    <span class="at">BSV_Cl =</span> <span class="fu">round</span>(om[[<span class="st">"eta.cl"</span>]],    <span class="dv">3</span>),</span>
-<span id="cb36-36"><a href="#cb36-36" aria-hidden="true" tabindex="-1"></a>    <span class="at">BSV_V  =</span> <span class="fu">round</span>(om[[<span class="st">"eta.v"</span>]],     <span class="dv">3</span>),</span>
-<span id="cb36-37"><a href="#cb36-37" aria-hidden="true" tabindex="-1"></a>    <span class="at">OFV    =</span> <span class="fu">round</span>(fit<span class="sc">$</span>objf,          <span class="dv">1</span>)</span>
-<span id="cb36-38"><a href="#cb36-38" aria-hidden="true" tabindex="-1"></a>  )</span>
-<span id="cb36-39"><a href="#cb36-39" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb36-40"><a href="#cb36-40" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb36-41"><a href="#cb36-41" aria-hidden="true" tabindex="-1"></a><span class="co"># Run one method and return a combined timing + estimates row.</span></span>
-<span id="cb36-42"><a href="#cb36-42" aria-hidden="true" tabindex="-1"></a><span class="co"># seed: integer passed to set.seed() before fitting (for stochastic methods);</span></span>
-<span id="cb36-43"><a href="#cb36-43" aria-hidden="true" tabindex="-1"></a><span class="co">#       NULL for deterministic methods.</span></span>
-<span id="cb36-44"><a href="#cb36-44" aria-hidden="true" tabindex="-1"></a>run_method <span class="ot">&lt;-</span> <span class="cf">function</span>(label, est, <span class="at">ctrl =</span> <span class="cn">NULL</span>, <span class="at">seed =</span> <span class="cn">NULL</span>) {</span>
-<span id="cb36-45"><a href="#cb36-45" aria-hidden="true" tabindex="-1"></a>  <span class="cf">if</span> (<span class="sc">!</span><span class="fu">is.null</span>(seed)) <span class="fu">set.seed</span>(seed)</span>
-<span id="cb36-46"><a href="#cb36-46" aria-hidden="true" tabindex="-1"></a>  t <span class="ot">&lt;-</span> <span class="fu">system.time</span>(</span>
-<span id="cb36-47"><a href="#cb36-47" aria-hidden="true" tabindex="-1"></a>    fit <span class="ot">&lt;-</span> <span class="cf">if</span> (<span class="fu">is.null</span>(ctrl)) <span class="fu">nlmixr</span>(theo_mod, theo_sd, <span class="at">est =</span> est)</span>
-<span id="cb36-48"><a href="#cb36-48" aria-hidden="true" tabindex="-1"></a>           <span class="cf">else</span>               <span class="fu">nlmixr</span>(theo_mod, theo_sd, <span class="at">est =</span> est, <span class="at">control =</span> ctrl)</span>
-<span id="cb36-49"><a href="#cb36-49" aria-hidden="true" tabindex="-1"></a>  )</span>
-<span id="cb36-50"><a href="#cb36-50" aria-hidden="true" tabindex="-1"></a>  <span class="fu">cbind</span>(</span>
-<span id="cb36-51"><a href="#cb36-51" aria-hidden="true" tabindex="-1"></a>    <span class="fu">data.frame</span>(<span class="at">Method =</span> label, <span class="at">Time_s =</span> <span class="fu">round</span>(t[<span class="st">"elapsed"</span>], <span class="dv">1</span>),</span>
-<span id="cb36-52"><a href="#cb36-52" aria-hidden="true" tabindex="-1"></a>               <span class="at">stringsAsFactors =</span> <span class="cn">FALSE</span>),</span>
-<span id="cb36-53"><a href="#cb36-53" aria-hidden="true" tabindex="-1"></a>    <span class="fu">get_est</span>(fit)</span>
-<span id="cb36-54"><a href="#cb36-54" aria-hidden="true" tabindex="-1"></a>  )</span>
-<span id="cb36-55"><a href="#cb36-55" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb36-56"><a href="#cb36-56" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb36-57"><a href="#cb36-57" aria-hidden="true" tabindex="-1"></a>cmp <span class="ot">&lt;-</span> <span class="fu">rbind</span>(</span>
-<span id="cb36-58"><a href="#cb36-58" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"SAEM"</span>,           <span class="st">"saem"</span>,     <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>),    <span class="at">seed =</span> <span class="dv">42</span>),</span>
-<span id="cb36-59"><a href="#cb36-59" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FOCEI"</span>,          <span class="st">"focei"</span>,    <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
-<span id="cb36-60"><a href="#cb36-60" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FOCEI (fast)"</span>,   <span class="st">"foceif"</span>,   <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
-<span id="cb36-61"><a href="#cb36-61" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"Laplace"</span>,        <span class="st">"laplace"</span>,  <span class="fu">laplaceControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
-<span id="cb36-62"><a href="#cb36-62" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"Laplace (full)"</span>, <span class="st">"flaplace"</span>, <span class="fu">laplaceControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
-<span id="cb36-63"><a href="#cb36-63" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"AGQ (nAGQ = 2)"</span>, <span class="st">"agq"</span>,      <span class="fu">agqControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
-<span id="cb36-64"><a href="#cb36-64" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"IMP"</span>,            <span class="st">"imp"</span>,      <span class="fu">impControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
-<span id="cb36-65"><a href="#cb36-65" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FO"</span>,             <span class="st">"fo"</span>,       <span class="fu">foControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
-<span id="cb36-66"><a href="#cb36-66" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FOi"</span>,            <span class="st">"foi"</span>,      <span class="fu">foiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
-<span id="cb36-67"><a href="#cb36-67" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb37"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb37-1"><a href="#cb37-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(nlmixr2)</span>
+<span id="cb37-2"><a href="#cb37-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb37-3"><a href="#cb37-3" aria-hidden="true" tabindex="-1"></a>theo_mod <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
+<span id="cb37-4"><a href="#cb37-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
+<span id="cb37-5"><a href="#cb37-5" aria-hidden="true" tabindex="-1"></a>    tka <span class="ot">&lt;-</span> <span class="fl">0.48</span>; <span class="fu">label</span>(<span class="st">"Ka"</span>)</span>
+<span id="cb37-6"><a href="#cb37-6" aria-hidden="true" tabindex="-1"></a>    tcl <span class="ot">&lt;-</span> <span class="fl">1.05</span>; <span class="fu">label</span>(<span class="st">"Cl"</span>)</span>
+<span id="cb37-7"><a href="#cb37-7" aria-hidden="true" tabindex="-1"></a>    tv  <span class="ot">&lt;-</span> <span class="fl">3.50</span>; <span class="fu">label</span>(<span class="st">"V"</span>)</span>
+<span id="cb37-8"><a href="#cb37-8" aria-hidden="true" tabindex="-1"></a>    eta.ka <span class="sc">~</span> <span class="fl">0.25</span></span>
+<span id="cb37-9"><a href="#cb37-9" aria-hidden="true" tabindex="-1"></a>    eta.cl <span class="sc">~</span> <span class="fl">0.09</span></span>
+<span id="cb37-10"><a href="#cb37-10" aria-hidden="true" tabindex="-1"></a>    eta.v  <span class="sc">~</span> <span class="fl">0.09</span></span>
+<span id="cb37-11"><a href="#cb37-11" aria-hidden="true" tabindex="-1"></a>    add.sd <span class="ot">&lt;-</span> <span class="fl">0.8</span></span>
+<span id="cb37-12"><a href="#cb37-12" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb37-13"><a href="#cb37-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
+<span id="cb37-14"><a href="#cb37-14" aria-hidden="true" tabindex="-1"></a>    ka <span class="ot">&lt;-</span> <span class="fu">exp</span>(tka <span class="sc">+</span> eta.ka)</span>
+<span id="cb37-15"><a href="#cb37-15" aria-hidden="true" tabindex="-1"></a>    cl <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> eta.cl)</span>
+<span id="cb37-16"><a href="#cb37-16" aria-hidden="true" tabindex="-1"></a>    v  <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv  <span class="sc">+</span> eta.v)</span>
+<span id="cb37-17"><a href="#cb37-17" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(depot)  <span class="ot">=</span> <span class="sc">-</span>ka <span class="sc">*</span> depot</span>
+<span id="cb37-18"><a href="#cb37-18" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(center) <span class="ot">=</span>  ka <span class="sc">*</span> depot <span class="sc">-</span> cl <span class="sc">/</span> v <span class="sc">*</span> center</span>
+<span id="cb37-19"><a href="#cb37-19" aria-hidden="true" tabindex="-1"></a>    cp <span class="ot">=</span> center <span class="sc">/</span> v</span>
+<span id="cb37-20"><a href="#cb37-20" aria-hidden="true" tabindex="-1"></a>    cp <span class="sc">~</span> <span class="fu">add</span>(add.sd)</span>
+<span id="cb37-21"><a href="#cb37-21" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb37-22"><a href="#cb37-22" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb37-23"><a href="#cb37-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb37-24"><a href="#cb37-24" aria-hidden="true" tabindex="-1"></a><span class="co"># Extract key parameter estimates from a fit object</span></span>
+<span id="cb37-25"><a href="#cb37-25" aria-hidden="true" tabindex="-1"></a>get_est <span class="ot">&lt;-</span> <span class="cf">function</span>(fit) {</span>
+<span id="cb37-26"><a href="#cb37-26" aria-hidden="true" tabindex="-1"></a>  pf  <span class="ot">&lt;-</span> fit<span class="sc">$</span>parFixedDf          <span class="co"># numeric data frame; parFixed is formatted strings</span></span>
+<span id="cb37-27"><a href="#cb37-27" aria-hidden="true" tabindex="-1"></a>  est <span class="ot">&lt;-</span> <span class="fu">setNames</span>(pf[[<span class="st">"Estimate"</span>]], <span class="fu">rownames</span>(pf))</span>
+<span id="cb37-28"><a href="#cb37-28" aria-hidden="true" tabindex="-1"></a>  om  <span class="ot">&lt;-</span> <span class="fu">diag</span>(fit<span class="sc">$</span>omega)</span>
+<span id="cb37-29"><a href="#cb37-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">data.frame</span>(</span>
+<span id="cb37-30"><a href="#cb37-30" aria-hidden="true" tabindex="-1"></a>    <span class="at">Ka     =</span> <span class="fu">round</span>(<span class="fu">exp</span>(est[[<span class="st">"tka"</span>]]), <span class="dv">2</span>),</span>
+<span id="cb37-31"><a href="#cb37-31" aria-hidden="true" tabindex="-1"></a>    <span class="at">Cl     =</span> <span class="fu">round</span>(<span class="fu">exp</span>(est[[<span class="st">"tcl"</span>]]), <span class="dv">2</span>),</span>
+<span id="cb37-32"><a href="#cb37-32" aria-hidden="true" tabindex="-1"></a>    <span class="at">V      =</span> <span class="fu">round</span>(<span class="fu">exp</span>(est[[<span class="st">"tv"</span>]]),  <span class="dv">1</span>),</span>
+<span id="cb37-33"><a href="#cb37-33" aria-hidden="true" tabindex="-1"></a>    <span class="at">add_sd =</span> <span class="fu">round</span>(est[[<span class="st">"add.sd"</span>]],   <span class="dv">3</span>),</span>
+<span id="cb37-34"><a href="#cb37-34" aria-hidden="true" tabindex="-1"></a>    <span class="at">BSV_Ka =</span> <span class="fu">round</span>(om[[<span class="st">"eta.ka"</span>]],    <span class="dv">3</span>),</span>
+<span id="cb37-35"><a href="#cb37-35" aria-hidden="true" tabindex="-1"></a>    <span class="at">BSV_Cl =</span> <span class="fu">round</span>(om[[<span class="st">"eta.cl"</span>]],    <span class="dv">3</span>),</span>
+<span id="cb37-36"><a href="#cb37-36" aria-hidden="true" tabindex="-1"></a>    <span class="at">BSV_V  =</span> <span class="fu">round</span>(om[[<span class="st">"eta.v"</span>]],     <span class="dv">3</span>),</span>
+<span id="cb37-37"><a href="#cb37-37" aria-hidden="true" tabindex="-1"></a>    <span class="at">OFV    =</span> <span class="fu">round</span>(fit<span class="sc">$</span>objf,          <span class="dv">1</span>)</span>
+<span id="cb37-38"><a href="#cb37-38" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb37-39"><a href="#cb37-39" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb37-40"><a href="#cb37-40" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb37-41"><a href="#cb37-41" aria-hidden="true" tabindex="-1"></a><span class="co"># Run one method and return a combined timing + estimates row.</span></span>
+<span id="cb37-42"><a href="#cb37-42" aria-hidden="true" tabindex="-1"></a><span class="co"># seed: integer passed to set.seed() before fitting (for stochastic methods);</span></span>
+<span id="cb37-43"><a href="#cb37-43" aria-hidden="true" tabindex="-1"></a><span class="co">#       NULL for deterministic methods.</span></span>
+<span id="cb37-44"><a href="#cb37-44" aria-hidden="true" tabindex="-1"></a>run_method <span class="ot">&lt;-</span> <span class="cf">function</span>(label, est, <span class="at">ctrl =</span> <span class="cn">NULL</span>, <span class="at">seed =</span> <span class="cn">NULL</span>) {</span>
+<span id="cb37-45"><a href="#cb37-45" aria-hidden="true" tabindex="-1"></a>  <span class="cf">if</span> (<span class="sc">!</span><span class="fu">is.null</span>(seed)) <span class="fu">set.seed</span>(seed)</span>
+<span id="cb37-46"><a href="#cb37-46" aria-hidden="true" tabindex="-1"></a>  t <span class="ot">&lt;-</span> <span class="fu">system.time</span>(</span>
+<span id="cb37-47"><a href="#cb37-47" aria-hidden="true" tabindex="-1"></a>    fit <span class="ot">&lt;-</span> <span class="cf">if</span> (<span class="fu">is.null</span>(ctrl)) <span class="fu">nlmixr</span>(theo_mod, theo_sd, <span class="at">est =</span> est)</span>
+<span id="cb37-48"><a href="#cb37-48" aria-hidden="true" tabindex="-1"></a>           <span class="cf">else</span>               <span class="fu">nlmixr</span>(theo_mod, theo_sd, <span class="at">est =</span> est, <span class="at">control =</span> ctrl)</span>
+<span id="cb37-49"><a href="#cb37-49" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb37-50"><a href="#cb37-50" aria-hidden="true" tabindex="-1"></a>  <span class="fu">cbind</span>(</span>
+<span id="cb37-51"><a href="#cb37-51" aria-hidden="true" tabindex="-1"></a>    <span class="fu">data.frame</span>(<span class="at">Method =</span> label, <span class="at">Time_s =</span> <span class="fu">round</span>(t[<span class="st">"elapsed"</span>], <span class="dv">1</span>),</span>
+<span id="cb37-52"><a href="#cb37-52" aria-hidden="true" tabindex="-1"></a>               <span class="at">stringsAsFactors =</span> <span class="cn">FALSE</span>),</span>
+<span id="cb37-53"><a href="#cb37-53" aria-hidden="true" tabindex="-1"></a>    <span class="fu">get_est</span>(fit)</span>
+<span id="cb37-54"><a href="#cb37-54" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb37-55"><a href="#cb37-55" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb37-56"><a href="#cb37-56" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb37-57"><a href="#cb37-57" aria-hidden="true" tabindex="-1"></a>cmp <span class="ot">&lt;-</span> <span class="fu">rbind</span>(</span>
+<span id="cb37-58"><a href="#cb37-58" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"SAEM"</span>,           <span class="st">"saem"</span>,     <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>),    <span class="at">seed =</span> <span class="dv">42</span>),</span>
+<span id="cb37-59"><a href="#cb37-59" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FOCEI"</span>,          <span class="st">"focei"</span>,    <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
+<span id="cb37-60"><a href="#cb37-60" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FOCEI (fast)"</span>,   <span class="st">"foceif"</span>,   <span class="fu">foceiControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
+<span id="cb37-61"><a href="#cb37-61" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"Laplace"</span>,        <span class="st">"laplace"</span>,  <span class="fu">laplaceControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
+<span id="cb37-62"><a href="#cb37-62" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"Laplace (full)"</span>, <span class="st">"flaplace"</span>, <span class="fu">laplaceControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
+<span id="cb37-63"><a href="#cb37-63" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"AGQ (nAGQ = 2)"</span>, <span class="st">"agq"</span>,      <span class="fu">agqControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
+<span id="cb37-64"><a href="#cb37-64" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"IMP"</span>,            <span class="st">"imp"</span>,      <span class="fu">impControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
+<span id="cb37-65"><a href="#cb37-65" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FO"</span>,             <span class="st">"fo"</span>,       <span class="fu">foControl</span>(<span class="at">print =</span> <span class="dv">0</span>)),</span>
+<span id="cb37-66"><a href="#cb37-66" aria-hidden="true" tabindex="-1"></a>  <span class="fu">run_method</span>(<span class="st">"FOi"</span>,            <span class="st">"foi"</span>,      <span class="fu">foiControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
+<span id="cb37-67"><a href="#cb37-67" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="cell">
 <div class="cell-output-display">
@@ -3085,7 +3089,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">SAEM</td>
-<td style="text-align: right;">8.3</td>
+<td style="text-align: right;">6.8</td>
 <td style="text-align: right;">1.58</td>
 <td style="text-align: right;">2.76</td>
 <td style="text-align: right;">31.6</td>
@@ -3097,7 +3101,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </tr>
 <tr class="even">
 <td style="text-align: left;">FOCEI</td>
-<td style="text-align: right;">2.3</td>
+<td style="text-align: right;">2.6</td>
 <td style="text-align: right;">1.60</td>
 <td style="text-align: right;">2.75</td>
 <td style="text-align: right;">31.8</td>
@@ -3121,7 +3125,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </tr>
 <tr class="even">
 <td style="text-align: left;">Laplace</td>
-<td style="text-align: right;">3.1</td>
+<td style="text-align: right;">3.4</td>
 <td style="text-align: right;">1.58</td>
 <td style="text-align: right;">2.75</td>
 <td style="text-align: right;">31.6</td>
@@ -3133,7 +3137,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </tr>
 <tr class="odd">
 <td style="text-align: left;">Laplace (full)</td>
-<td style="text-align: right;">3.1</td>
+<td style="text-align: right;">3.2</td>
 <td style="text-align: right;">1.58</td>
 <td style="text-align: right;">2.75</td>
 <td style="text-align: right;">31.6</td>
@@ -3145,7 +3149,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </tr>
 <tr class="even">
 <td style="text-align: left;">AGQ (nAGQ = 2)</td>
-<td style="text-align: right;">3.0</td>
+<td style="text-align: right;">2.9</td>
 <td style="text-align: right;">1.58</td>
 <td style="text-align: right;">2.75</td>
 <td style="text-align: right;">31.6</td>
@@ -3157,7 +3161,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </tr>
 <tr class="odd">
 <td style="text-align: left;">IMP</td>
-<td style="text-align: right;">9.2</td>
+<td style="text-align: right;">9.5</td>
 <td style="text-align: right;">1.58</td>
 <td style="text-align: right;">2.75</td>
 <td style="text-align: right;">31.7</td>
@@ -3169,7 +3173,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </tr>
 <tr class="even">
 <td style="text-align: left;">FO</td>
-<td style="text-align: right;">3.4</td>
+<td style="text-align: right;">3.6</td>
 <td style="text-align: right;">2.90</td>
 <td style="text-align: right;">2.77</td>
 <td style="text-align: right;">33.3</td>
@@ -3181,7 +3185,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </tr>
 <tr class="odd">
 <td style="text-align: left;">FOi</td>
-<td style="text-align: right;">4.4</td>
+<td style="text-align: right;">5.4</td>
 <td style="text-align: right;">2.90</td>
 <td style="text-align: right;">2.77</td>
 <td style="text-align: right;">33.3</td>
@@ -3196,7 +3200,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 </div>
 </div>
 <p>SAEM, FOCEI (in both forms), Laplace, AGQ and IMP all recover the same population parameter values to two significant figures. The OFVs fall into groups by approximation rather than by quality of fit. FOCEI and IMP (which reports a FOCEI objective at its estimates) agree to within a few hundredths of a unit. Laplace (in both forms) and AGQ agree with each other, about 1.7 units higher. In both cases the differences are small under normal random effects, consistent with the theophylline-based study described in <a href="#sec-laplace-agq" class="quarto-xref"><span>Section 16.4</span></a>. FO and FOi produce visibly different estimates, particularly for Ka and its BSV, illustrating why they should not be used for final results. Run times will vary by hardware; the relative ordering is more informative than the absolute values.</p>
-<p><strong>Why is the SAEM OFV different from the others?</strong> SAEM and the FOCEI-family methods report −2LL, but they compute the likelihood integral using different approximations. SAEM’s OFV is computed by Gaussian quadrature at the SAEM estimates (<a href="#sec-ofv" class="quarto-xref"><span>Section 16.13</span></a>), while FOCEI and Laplace use a single-point expansion around each subject’s conditional mode. As a result, the SAEM OFV and the FOCEI OFV should not be compared numerically, even for the same model and data. Here the SAEM estimates are essentially the FOCEI ones, and <code>setOfv(fit_saem, "focei")</code> gives almost the same FOCEI OFV; the gap in the table comes from the approximation, not the model. For model selection by OFV, always compare fits on the same objective function.</p>
+<p><strong>Why is the SAEM OFV different from the others?</strong> SAEM and the FOCEI-family methods report −2LL, but they compute the likelihood integral using different approximations. The SAEM fit here has no CWRES, so its OFV is computed by Gaussian quadrature at the SAEM estimates (<a href="#sec-ofv" class="quarto-xref"><span>Section 16.13</span></a>), while FOCEI and Laplace use a single-point expansion around each subject’s conditional mode. As a result, the SAEM OFV and the FOCEI OFV should not be compared numerically, even for the same model and data. Here the SAEM estimates are essentially the FOCEI ones, and <code>setOfv(fit_saem, "focei")</code> gives almost the same FOCEI OFV; the gap in the table comes from the approximation, not the model. For model selection by OFV, always compare fits on the same objective function.</p>
 </section>
 <section id="sec-convergence-diagnostics" class="level2" data-number="16.15">
 <h2 data-number="16.15" class="anchored" data-anchor-id="sec-convergence-diagnostics"><span class="header-section-number">16.15</span> Convergence Diagnostics</h2>
@@ -3213,27 +3217,27 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 <p><strong>Parameters at bounds.</strong> If a parameter estimate lands exactly on a bound, the bound is too tight or the model is over-parameterised. Relax the bound or, better, reparameterise so the bound is not needed. Hitting the lower bound on an omega parameter is a sign that the corresponding random effect may not be supported by the data.</p>
 <p><strong>Covariance step failure.</strong> If standard error calculation fails, try <code>covMethod = "r"</code> (R-matrix only) or <code>covMethod = ""</code> to skip it entirely. A failed covariance step often signals that the model is too complex for the data — the information matrix is near-singular.</p>
 <p><strong>Large discrepancy between SAEM and FOCEI OFVs.</strong> First make sure the two are on the same objective function: compare <code>setOfv(fit_saem, "focei")$objf</code>, not <code>fit_saem$objf</code>, with <code>fit_focei$objf</code>. If they still differ, run SAEM with more iterations and inspect the trace plots carefully. If SAEM is well-converged and the discrepancy persists, try re-running FOCEI from perturbed starting values to check whether FOCEI is finding a local minimum. For SAEM, running with multiple seeds is a practical stability check:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb37"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb37-1"><a href="#cb37-1" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">123</span>)</span>
-<span id="cb37-2"><a href="#cb37-2" aria-hidden="true" tabindex="-1"></a>fit_a <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>, <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
-<span id="cb37-3"><a href="#cb37-3" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">456</span>)</span>
-<span id="cb37-4"><a href="#cb37-4" aria-hidden="true" tabindex="-1"></a>fit_b <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>, <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
-<span id="cb37-5"><a href="#cb37-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb37-6"><a href="#cb37-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Compare — should be close if SAEM is stable</span></span>
-<span id="cb37-7"><a href="#cb37-7" aria-hidden="true" tabindex="-1"></a>fit_a<span class="sc">$</span>objf</span>
-<span id="cb37-8"><a href="#cb37-8" aria-hidden="true" tabindex="-1"></a>fit_b<span class="sc">$</span>objf</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">123</span>)</span>
+<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a>fit_a <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>, <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
+<span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">456</span>)</span>
+<span id="cb38-4"><a href="#cb38-4" aria-hidden="true" tabindex="-1"></a>fit_b <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"saem"</span>, <span class="at">control =</span> <span class="fu">saemControl</span>(<span class="at">print =</span> <span class="dv">0</span>))</span>
+<span id="cb38-5"><a href="#cb38-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb38-6"><a href="#cb38-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Compare — should be close if SAEM is stable</span></span>
+<span id="cb38-7"><a href="#cb38-7" aria-hidden="true" tabindex="-1"></a>fit_a<span class="sc">$</span>objf</span>
+<span id="cb38-8"><a href="#cb38-8" aria-hidden="true" tabindex="-1"></a>fit_b<span class="sc">$</span>objf</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 </section>
 <section id="sec-ode-settings" class="level2" data-number="16.16">
 <h2 data-number="16.16" class="anchored" data-anchor-id="sec-ode-settings"><span class="header-section-number">16.16</span> ODE Solver Settings</h2>
 <p>For models with ODEs, the solver settings passed via <code>rxControl()</code> can affect both speed and accuracy of estimation. The defaults are appropriate for most PK models, but complex or stiff systems may benefit from adjustment. All FOCEI-family and nlme control functions accept an <code>rxControl</code> argument; for SAEM, solver settings are passed via <code>saemControl(rxControl = ...)</code>.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a>fit <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
-<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a>              <span class="at">control =</span> <span class="fu">foceiControl</span>(</span>
-<span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a>                <span class="at">rxControl =</span> <span class="fu">rxControl</span>(</span>
-<span id="cb38-4"><a href="#cb38-4" aria-hidden="true" tabindex="-1"></a>                  <span class="at">atol =</span> <span class="fl">1e-8</span>,</span>
-<span id="cb38-5"><a href="#cb38-5" aria-hidden="true" tabindex="-1"></a>                  <span class="at">rtol =</span> <span class="fl">1e-6</span></span>
-<span id="cb38-6"><a href="#cb38-6" aria-hidden="true" tabindex="-1"></a>                ),</span>
-<span id="cb38-7"><a href="#cb38-7" aria-hidden="true" tabindex="-1"></a>                <span class="at">print =</span> <span class="dv">0</span></span>
-<span id="cb38-8"><a href="#cb38-8" aria-hidden="true" tabindex="-1"></a>              ))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb39"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a>fit <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model, data, <span class="at">est =</span> <span class="st">"focei"</span>,</span>
+<span id="cb39-2"><a href="#cb39-2" aria-hidden="true" tabindex="-1"></a>              <span class="at">control =</span> <span class="fu">foceiControl</span>(</span>
+<span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a>                <span class="at">rxControl =</span> <span class="fu">rxControl</span>(</span>
+<span id="cb39-4"><a href="#cb39-4" aria-hidden="true" tabindex="-1"></a>                  <span class="at">atol =</span> <span class="fl">1e-8</span>,</span>
+<span id="cb39-5"><a href="#cb39-5" aria-hidden="true" tabindex="-1"></a>                  <span class="at">rtol =</span> <span class="fl">1e-6</span></span>
+<span id="cb39-6"><a href="#cb39-6" aria-hidden="true" tabindex="-1"></a>                ),</span>
+<span id="cb39-7"><a href="#cb39-7" aria-hidden="true" tabindex="-1"></a>                <span class="at">print =</span> <span class="dv">0</span></span>
+<span id="cb39-8"><a href="#cb39-8" aria-hidden="true" tabindex="-1"></a>              ))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Loosening tolerances (<code>atol</code> and <code>rtol</code>) speeds up estimation at the cost of numerical accuracy; tightening them improves accuracy but increases the cost of each ODE solve. To confirm which solver settings were actually used during a fit, inspect <code>fit$rxControl</code> (see <a href="18-fitting-output.html" class="quarto-xref"><span>Chapter 18</span></a>). ODE solver options are discussed in more detail in <a href="08-solving-odes.html" class="quarto-xref"><span>Chapter 8</span></a>.</p>
 </section>
 <section id="summary" class="level2" data-number="16.17">
@@ -3241,7 +3245,7 @@ prop.sd                 0.1105 0.04384  39.66 0.1105 (0.02461, 0.1965)</code></p
 <p>SAEM and FOCEI cover the vast majority of pharmacometric analyses. Published comparisons favor FOCEI for simple models, mainly because it is faster, and SAEM or another EM method for complex ones. Neither is always more robust to poor starting values. The two can be used independently or in sequence, and agreement between them is a useful check.</p>
 <p>Laplace (<code>est = "laplace"</code>) is the method for generalized-likelihood endpoints; for normal endpoints it often approximates the likelihood more accurately than FOCEI, which can matter when you compare models by OFV. AGQ (<code>est = "agq"</code>) provides further accuracy by evaluating the marginal likelihood at multiple quadrature points; it is most valuable for non-normal observation models and should be avoided when ETAs are numerous or ODE solving is slow, because the computation scales as nAGQ^n_η per subject. FO and FOi are available for quick exploratory checks only and should never be used for final results.</p>
 <p>Every estimation method exposes a dedicated control function — <code>saemControl()</code>, <code>foceiControl()</code>, <code>laplaceControl()</code>, <code>agqControl()</code>, <code>foControl()</code>, <code>foiControl()</code>, <code>nlmeControl()</code>, and the control functions of the newer methods in <a href="#sec-other-methods" class="quarto-xref"><span>Section 16.9</span></a> — through which convergence criteria, covariance methods, ODE solver options, and output verbosity can all be configured. <code>laplaceControl()</code> and <code>agqControl()</code> inherit the full <code>foceiControl()</code> parameter set; <code>foControl()</code> and <code>foiControl()</code> do the same and add <code>posthoc</code> to control whether individual conditional estimates are computed after the population step.</p>
-<p>The OFV reported by SAEM is not directly comparable to the OFV from FOCEI-family methods: SAEM’s is computed by Gaussian quadrature at the SAEM estimates, while FOCEI and Laplace use a single-point expansion. Use <code>setOfv(fit_saem, "focei")</code> to put a SAEM fit on the FOCEI objective, and always compare fits by OFV on the same objective function.</p>
+<p>The OFV of a SAEM fit without CWRES is not directly comparable to the OFV from FOCEI-family methods: it is computed by Gaussian quadrature, while FOCEI and Laplace use a single-point expansion. Adding CWRES switches the SAEM fit to the FOCEI objective function. Use <code>setOfv(fit_saem, "focei")</code> to put a SAEM fit on the FOCEI objective, and always compare fits by OFV on the same objective function.</p>
 <p>Importance-sampling EM (<code>imp</code>, <code>impmap</code>, <code>qrpem</code>) is covered in <a href="#sec-imp" class="quarto-xref"><span>Section 16.5</span></a>. Beyond these, <strong>nlmixr2</strong> offers nonparametric (<code>npag</code>, <code>npb</code>) and variational (<code>emvi</code>, <code>fbvi</code>, <code>vae</code>) methods, <code>posthoc</code> MAP estimation, and many FOCEI variants, together with population-only optimisers such as <code>bobyqa</code> and <code>nlm</code> for models without random effects. They are surveyed in <a href="#sec-other-methods" class="quarto-xref"><span>Section 16.9</span></a>.</p>
 <p>Always verify convergence before reporting results. For SAEM, inspect the trace plots; for FOCEI, check the convergence message. A comparison of SAEM and FOCEI objective functions — when both are run on the same model — provides a useful cross-check. The default OFVs differ because they are computed by different approximations, and that difference does not indicate a problem. Once the SAEM fit is put on the FOCEI objective with <code>setOfv()</code>, the two should agree closely, and a large difference does suggest a convergence problem.</p>
 <p>Further reading: <span class="citation" data-cites="Kuhn2005">Kuhn and Lavielle (<a href="../references.html#ref-Kuhn2005" role="doc-biblioref">2005</a>)</span> describe the SAEM algorithm and prove its convergence properties; <span class="citation" data-cites="BealSheiner1982">Beal and Sheiner (<a href="../references.html#ref-BealSheiner1982" role="doc-biblioref">1982</a>)</span> derive the FOCE approximation and its statistical foundations. <span class="citation" data-cites="Schoemaker2019">Schoemaker et al. (<a href="../references.html#ref-Schoemaker2019" role="doc-biblioref">2019</a>)</span> compare SAEM and FOCEI in an earlier version of <strong>nlmixr</strong> with the same algorithms in Monolix and NONMEM. <a href="#sec-choosing-method" class="quarto-xref"><span>Section 16.12</span></a> cites studies that compare SAEM with FOCEI.</p>
