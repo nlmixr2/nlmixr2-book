@@ -409,8 +409,8 @@ For most work, start with SAEM or FOCEi, shown in the first two rows:
 
 | Method | `est =` | Type | When to use it |
 |---------------|------------------|---------------|------------------------|
-| **SAEM** | `"saem"` | Stochastic EM | Building models; complex models; poor starting values |
-| **FOCEi** | `"focei"` | Linearization | Final estimates and standard errors; common in regulatory submissions |
+| **SAEM** | `"saem"` | Stochastic EM | Complex models; when FOCEi is slow or unstable |
+| **FOCEi** | `"focei"` | Linearization | Simple to moderately complex models; common in regulatory submissions |
 | FOCE, FOCE+ | `"foce"`, `"focep"` | Linearization | Comparing with NONMEM's FOCE without interaction (@sec-foce) |
 | FO, FOi | `"fo"`, `"foi"` | Linearization | Quick checks only (@sec-fo-methods) |
 | nlme | `"nlme"` | Linearization | Quick fits of simple models, using the **nlme** package (@sec-nlme) |
@@ -457,17 +457,22 @@ graph LR
     style D fill:#e1ffe1
 ```
 
-**SAEM** is the default choice for complex models, datasets with sparse or unbalanced sampling, or whenever convergence with gradient-based methods is unreliable. It is robust to poor initial estimates and scales well to models with many random effects.
+Both **SAEM** and **FOCEi** are reasonable first choices, and published comparisons don't show that one is always better:
 
-**FOCEi** is preferred when the linearisation approximation is adequate and precise standard errors are needed directly from the fit, as is typical for simpler PK models with rich data.
+- **For simple models, FOCEi is usually as accurate and faster.** This was the result for one- and two-compartment models, with rich, medium and sparse data [@Sukarnjanaset2018].
+- **For complex models, SAEM and other EM methods are often more stable.** This was found for physiologically based models [@Liu2016] and for a drug with two metabolites, where FOCE could not reliably estimate the parameter precision [@Bach2021].
+- **For poor starting values, the evidence is mixed.** SAEM was more robust than FOCEi in an early version of **nlmixr** [@mak_assessment_2023], but a comparison of the NONMEM methods on several models found no clear winner [@Johansson2014].
+
+Most of these studies used NONMEM, so their run times may not apply to **nlmixr2**. If a fit is important or looks doubtful, try both methods and more than one set of starting values. @sec-choosing-method looks at the evidence in more detail, including the effect of the number of random effects.
+
 
 ```{r}
 #| eval: false
-# SAEM — robust, suited to complex models
+# SAEM
 fit <- nlmixr2(model, data, est = "saem",
                control = saemControl(print = 0))
 
-# FOCEi — precise SEs, suited to simpler models with rich data
+# FOCEi
 fit <- nlmixr2(model, data, est = "focei",
                control = foceiControl(print = 0))
 ```

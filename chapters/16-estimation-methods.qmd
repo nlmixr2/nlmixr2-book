@@ -8,8 +8,8 @@
 
 | Method | `est =` | Speed | Best for |
 |------------------|------------------|------------------|-------------------|
-| SAEM | `"saem"` | Fast | Initial fitting; complex models; poor starting values |
-| FOCEI | `"focei"` | Moderate | Final estimates and standard errors |
+| SAEM | `"saem"` | Moderate | Complex models; when FOCEI is slow or unstable |
+| FOCEI | `"focei"` | Fast to moderate | Simple to moderately complex models |
 | Laplace | `"laplace"` | Moderate | Higher likelihood accuracy than FOCEI; normal distributions |
 | AGQ | `"agq"` | Slow | Non-normal distributions; few ETAs; fast-to-solve models |
 | FO / FOi | `"fo"` / `"foi"` | Fast | Quick exploratory checks only |
@@ -19,17 +19,17 @@
 | Bayesian (**nlmixr2bayes**) | `"nuts"`, `"advi"`, `"pathfinder"` | Slow (`"nuts"`) | Prior information; full posterior distributions (@sec-nlmixr2bayes) |
 | Other packages (**babelmixr2**) | `"nlmer"`, `"saemix"`, `"nonmem"`, `"monolix"` | Varies | Cross-checking a fit with other software (@sec-babelmixr2-estimators) |
 
-For most workflows, SAEM and FOCEI are the workhorse methods: SAEM for robust initial fitting, then FOCEI for final parameter estimates and standard errors (although it is perfectly fine to use one or the other by themselves if you get a robust fit). The other methods are specialised tools used in specific circumstances; @sec-other-methods surveys the rest. The full list of available methods can be printed with `nlmixr2AllEst()`. With **nlmixr2est** 7.2.1 it lists more than 70 names, and loading packages such as **babelmixr2** adds more.
+For most workflows, SAEM and FOCEI are the workhorse methods: you can use either one by itself, or run one after the other as a check (@sec-choosing-method). The other methods are specialised tools used in specific circumstances; @sec-other-methods surveys the rest. The full list of available methods can be printed with `nlmixr2AllEst()`. With **nlmixr2est** 7.2.1 it lists more than 70 names, and loading packages such as **babelmixr2** adds more.
 
-For NONMEM users: FOCEI in **nlmixr2** is the equivalent of FOCE INTERACTION in NONMEM, and `est = "foce"` matches NONMEM's FOCE without interaction. SAEM is broadly comparable to NONMEM's SAEM, though the implementations differ, and `est = "imp"` follows NONMEM's `METHOD=IMP`. NONMEM's `LAPLACE` uses the full conditional Hessian of each individual's objective; **nlmixr2**'s default `"laplace"` uses the same FOCEI-style curvature as `"focei"`, and `est = "flaplace"` gives the NONMEM-style version. This is discussed further in @sec-laplace-agq.
+For NONMEM users: FOCEI in **nlmixr2** is the equivalent of FOCE INTERACTION in NONMEM, and `est = "foce"` matches NONMEM's FOCE without interaction. SAEM is broadly comparable to NONMEM's SAEM, though the implementations differ, and `est = "imp"` follows NONMEM's `METHOD=IMP`. NONMEM's `LAPLACE` uses the full conditional Hessian of each individual's objective; for a normal endpoint, **nlmixr2**'s `"laplace"` gave the same objective function as the full-Hessian `"flaplace"` when we compared them. This is discussed further in @sec-laplace-agq.
 
 ## SAEM {#sec-saem}
 
-SAEM (Stochastic Approximation Expectation-Maximisation) is generally the best starting point for a new **nlmixr2** analysis.
+SAEM (Stochastic Approximation Expectation-Maximisation) is one of the two main methods in **nlmixr2**, together with FOCEI.
 
 ### How SAEM Works
 
-The SAEM algorithm alternates between simulating individual random effects (η) from the current parameter distribution and updating the parameter estimates using those simulations. Averaging over many such updates drives the estimates toward the maximum likelihood solution. Because it is stochastic, SAEM explores the parameter space rather than following a single gradient path, which makes it more robust to poor initial estimates and less likely to get trapped in local minima than gradient-based methods.
+The SAEM algorithm alternates between simulating individual random effects (η) from the current parameter distribution and updating the parameter estimates using those simulations. Averaging over many such updates drives the estimates toward the maximum likelihood solution. Because it is stochastic, SAEM explores the parameter space rather than following a single gradient path. This can help it move away from a local minimum, but does not guarantee it (@sec-choosing-method).
 
 The algorithm has two main phases. In the **burn-in** phase (default: 200 iterations), the step size is relatively large and the algorithm explores parameter space. In the **accumulation** phase (default: 300 iterations), the step size shrinks and the algorithm averages its updates toward stable final estimates. After estimation, **nlmixr2** computes standard errors and diagnostic quantities.
 
@@ -162,11 +162,11 @@ plot(fit_saem)
 
 ### Strengths and limitations
 
-SAEM is robust to poor initial estimates and handles complex random effects structures — including block omega matrices and many ETAs — reliably. It is fast on large datasets compared to gradient-based methods. The stochastic nature means results vary slightly between runs; re-running with different random seeds is a practical check on stability. Its default `"sa"` covariance covers all population parameters, including the omega variances, which the FOCEI sandwich does not. Importantly, you are not penalized for putting random effects on all fixed effects.
+SAEM does not need the individual conditional modes or the gradient of the likelihood, and it handles full block omega matrices easily. It is often more stable than FOCEI for complex models, but slower for simple ones (@sec-choosing-method). It can still be affected by poor initial estimates. The stochastic nature means results vary slightly between runs; re-running with different random seeds is a practical check on stability. Its default `"sa"` covariance covers all population parameters, including the omega variances, which the FOCEI sandwich does not. SAEM works best when every fixed effect has a mu-referenced random effect; parameters without one are less efficient to estimate.
 
 ## FOCEI: First-Order Conditional Estimation with Interaction {#sec-focei}
 
-FOCEI (First-Order Conditional Estimation with Interaction) is the gold standard method for parameter estimates and inference in population PK/PD modelling. It is a gradient-based algorithm: it approximates the marginal likelihood using a first-order Taylor expansion around each individual's conditional mode of the random effects, then maximises this approximation with respect to the population parameters. The "interaction" refers to allowing the residual variance to depend on the individual random effects, which is the more statistically correct formulation for most pharmacometric models with proportional or combined error.
+FOCEI (First-Order Conditional Estimation with Interaction) is one of the most widely used methods in population PK/PD modeling. It is a gradient-based algorithm: it approximates the marginal likelihood using a first-order Taylor expansion around each individual's conditional mode of the random effects, then maximises this approximation with respect to the population parameters. The "interaction" refers to allowing the residual variance to depend on the individual random effects, which is the more statistically correct formulation for most pharmacometric models with proportional or combined error.
 
 FOCEI in **nlmixr2** is equivalent to FOCE INTERACTION in NONMEM. To fit FOCE without interaction is rarely needed, but occasionally useful for comparison — set `interaction = FALSE` in `foceiControl()`.
 
@@ -273,7 +273,7 @@ FOCEI's outer problem (maximising the population log-likelihood) supports severa
 
 ### Strengths and limitations
 
-FOCEI is deterministic and produces well-calibrated standard errors, making it especially useful for final model evaluation, likelihood ratio tests, and regulatory reporting. It is, however, often unstable in the presence of noisy data and sensitive to initial estimates: poor starting values can cause it to converge slowly, fail altogether, or reach a local maximum. This is why the SAEM-FOCEI two-step workflow can be a useful approach.
+FOCEI is deterministic and calculates its objective function as it runs, which is convenient for likelihood ratio tests. It can, however, be sensitive to initial estimates: poor starting values can cause it to converge slowly, fail altogether, or reach a local minimum of the objective function. This is why the SAEM-FOCEI two-step workflow can be a useful approach.
 
 ### Eta initialisation with `mceta` {#sec-mceta}
 
@@ -321,9 +321,9 @@ Laplace and AGQ (Adaptive Gaussian Quadrature) evaluate the marginal likelihood 
 
 FOCEI approximates the marginal likelihood by expanding the integrand around the conditional mode of the random effects, using a first-order (Gauss–Newton) approximation to its curvature. The Laplace approximation uses the same expansion, and `est = "laplace"` is AGQ with a single quadrature point (`nAGQ = 1`).
 
-What decides the accuracy is the curvature used in the log-determinant term. By default (`detHessian = "focei"`), **nlmixr2**'s Laplace uses the same Gauss–Newton curvature as FOCEI, so for a normal endpoint it gives essentially the FOCEI objective function; on the theophylline benchmark below the two are identical. Its value lies in models with generalized-likelihood endpoints, where there is no Gauss–Newton shortcut and the curvature comes from the likelihood itself.
+What decides the accuracy is the curvature used in the log-determinant term. FOCEI uses the Gauss–Newton curvature. `"laplace"` uses the curvature of the likelihood itself, so its objective function differs slightly from FOCEI's even for a normal endpoint: at the same parameter values, the theophylline example below gives 118.5 with `"laplace"` and 116.8 with `"focei"`. (The documentation of `detHessian` in the version used here describes a FOCEI-style default, which is not what we saw.) Laplace is most useful for models with generalized-likelihood endpoints, where there is no Gauss–Newton shortcut and the curvature comes from the likelihood itself.
 
-`est = "flaplace"` uses the full conditional Hessian instead (`detHessian = "conditional"`), the observed information at the conditional mode, as NONMEM's `LAPLACE` does. Its objective function is closer to the exact marginal likelihood: on the theophylline benchmark it agrees with AGQ to within 0.05 units.
+`est = "flaplace"` asks for the full conditional Hessian explicitly (`detHessian = "conditional"`), as NONMEM's `LAPLACE` does, and uses the fast analytic gradients. On the theophylline example it gives the same objective function as `"laplace"`, and both agree with AGQ to within 0.05 units.
 
 ``` r
 fit_laplace <- nlmixr(fit_saem, est = "laplace",
@@ -353,7 +353,7 @@ AGQ evaluates each individual's likelihood at `nAGQ` quadrature points rather th
 
 For example, with 10 ETAs, `nAGQ = 3`, and 2 subjects, this amounts to roughly 118,000 additional model evaluations. AGQ is therefore only practical when the number of random effects is small and each model evaluation is fast.
 
-For normal random effects distributions, the marginal accuracy gain beyond `nAGQ = 2` is typically small. AGQ uses the same FOCEI-style curvature as Laplace to place its nodes unless you choose the full-Hessian variant, `est = "fagq"`. Higher `nAGQ` is most valuable when non-normal distributions are needed. In a theophylline example with 12 subjects and 3 ETAs, increasing from `nAGQ = 1` to `nAGQ = 7` increased computation time from around 5 to 30 seconds while the OFV changed by less than 1 unit — demonstrating that for normal random effects, even the Laplace approximation is quite accurate.
+For normal random effects distributions, the marginal accuracy gain beyond `nAGQ = 2` is typically small. AGQ uses the same curvature as Laplace to place its nodes. Higher `nAGQ` is most valuable when non-normal distributions are needed. In a theophylline example with 12 subjects and 3 ETAs, increasing from `nAGQ = 1` to `nAGQ = 7` increased computation time from around 5 to 30 seconds while the OFV changed by less than 1 unit — demonstrating that for normal random effects, even the Laplace approximation is quite accurate.
 
 ``` r
 # AGQ with the default nAGQ = 2
@@ -411,7 +411,7 @@ Because Laplace and AGQ are FOCEI-family methods, the `mceta` ETA-initialisation
 
 ### When to use each
 
-Use **Laplace** for **categorical, count, and time-to-event endpoints**: the log-likelihood for these endpoint types is written directly in the model block, and Laplace integrates over the random effects using the curvature of that likelihood. For a normal endpoint, `"laplace"` gives the FOCEI objective function, so use `"flaplace"` when you want the more accurate NONMEM-style Laplace likelihood for comparing competing models. Both are close to FOCEI in run time. See @sec-categorical-count-data for categorical and count data models and @sec-tte for time-to-event models.
+Use **Laplace** for **categorical, count, and time-to-event endpoints**: the log-likelihood for these endpoint types is written directly in the model block, and Laplace integrates over the random effects using the curvature of that likelihood. For a normal endpoint, it can also give a more accurate likelihood than FOCEI for comparing competing models. See @sec-categorical-count-data for categorical and count data models and @sec-tte for time-to-event models.
 
 Use **AGQ** when non-normal random effects or endpoint distributions are required — for example, a beta-distributed PD endpoint or count data with a negative binomial — and the model has few ETAs and no slow ODE solving. In these cases, FOCEI and even Laplace may give inaccurate likelihood values, while AGQ with `nAGQ = 2` can substantially improve accuracy. Categorical and count data models are covered in @sec-categorical-count-data.
 
@@ -420,7 +420,7 @@ Avoid AGQ when the model contains ODE solving with many subjects or many ETAs: e
 | Method | `nAGQ` | Relative accuracy | Relative speed |
 |--------------|--------------|----------------------------|----------------|
 | FOCEI | — | Baseline | Fast |
-| Laplace | 1 | Same as FOCEI for normal endpoints; `"flaplace"` gives a moderate gain | Similar to FOCEI |
+| Laplace | 1 | Moderate gain over FOCEI | Similar to FOCEI, or somewhat slower |
 | AGQ | 2 | Good gain | Slow |
 | AGQ | 3+ | Diminishing returns (normal) | Very slow |
 
@@ -982,9 +982,9 @@ The choice of estimation method depends on the nature of the model and the data.
 
 | Method | Use when |
 |--------------------------------|----------------------------------------|
-| **SAEM** | The model is complex, starting values are uncertain, or FOCEI fails to converge. SAEM is the most robust choice for nonlinear mixed-effects models and handles a wide range of model structures without requiring good initial estimates. |
-| **FOCEI** | The model is well-specified, starting values are reasonable, and you want fast, gradient-based estimation with standard errors. FOCEI is the workhorse for routine analyses. |
-| **Laplace** | The endpoint is categorical, count, or time-to-event (see @sec-categorical-count-data, @sec-tte), or (as `"flaplace"`) FOCEI's approximation may be introducing bias in the OFV. |
+| **SAEM** | The model is complex, most parameters have mu-referenced random effects, or FOCEI is slow or fails to converge. |
+| **FOCEI** | The model is simple to moderately complex, or many parameters have no random effect. |
+| **Laplace** | The endpoint is categorical, count, or time-to-event (see @sec-categorical-count-data, @sec-tte), or FOCEI's approximation may be introducing bias in the OFV. |
 | **AGQ** | The observation model is non-normal (count, binary, beta-distributed endpoints) and the model has few ETAs and fast evaluations. FOCEI and Laplace can give inaccurate likelihoods in these settings. |
 | **FO / FOi** | Quick exploratory checks or model debugging only. Not suitable for final estimates or published results. |
 | **nlme** | Simple models with diagonal omega, fast estimation needed, or interoperability with the **nlme** ecosystem. Not suitable for correlated random effects or complex variance structures, or anything else really. |
@@ -992,24 +992,47 @@ The choice of estimation method depends on the nature of the model and the data.
 | **bobyqa / nlm** | The model has no random effects (a pooled or population-only fit), with any observation model. Start with `nlm`; use `bobyqa` when gradients are unreliable, with a tighter tolerance (@sec-bobyqa). |
 | **admixr2** | You have only published means and SDs, not individual data (@sec-admixr2). |
 
-### A brief foray into random effects
+### What the published comparisons show {#sec-saem-focei-evidence}
 
-One of the most practically important differences between methods is how they scale with the number of random effects (ETAs).
+Several studies have compared SAEM with FOCE or FOCEI on simulated or real data:
 
-SAEM, and stochastic methods generally, handle large numbers of ETAs well. The MCMC step samples from the joint distribution of all ETAs simultaneously, so adding more random effects increases computation roughly linearly. Models with large numbers of ETAs are routine for SAEM.
+| Study | Software | What it found |
+|------------------|--------------|--------------------------------------------|
+| @Bauer2007 | NONMEM, S-ADAPT, Monolix, others | EM methods were more stable for complex PK/PD models. FOCE could be inaccurate with very sparse data. |
+| @Plan2012 | NONMEM, Monolix, R, SAS | For dose-response models, FOCE and Laplace were fastest. From poor starting values, FOCE in NONMEM and SAEM with tuned settings were both among the better methods. |
+| @Johansson2014 | NONMEM 7 | Importance sampling had the lowest bias, closely followed by FOCE/Laplace and SAEM. FOCE/Laplace was the fastest for every model. No method was clearly the most robust to starting values. |
+| @Liu2016 | Several | FOCE was better for simple models. EM methods were much more robust for complex models or sparse data, but SAEM sometimes gave standard errors that were too small or too large. |
+| @Sukarnjanaset2018 | NONMEM | For one- and two-compartment models, accuracy was similar with rich, medium and sparse data. FOCEI was much faster (under 1 minute, against 5 to 12 minutes). |
+| @Bach2021 | NONMEM | FOCE was more efficient for simpler models. For the most complex model, it could not reliably estimate the parameter precision, while SAEM could. |
+| @mak_assessment_2023 | **nlmixr** | For a metformin model, SAEM was less biased, more precise, and less affected by poor starting values than FOCEI. |
 
-FOCEI's inner optimiser, by contrast, must find the conditional mode of every individual's ETA vector at each outer iteration by solving a nonlinear optimisation problem of dimension n_η. The computational cost grows super-linearly with n_η, and the Hessian approximations become less reliable in high-dimensional ETA space. In practice, FOCEI can struggle - slow to converge, or fail to converge at all - when the number of ETAs is relatively large. Laplace and AGQ share this scaling problem, since they also rely on the conditional mode as a starting point.
+The most consistent result is that FOCEI is a good choice for simple models, and that EM methods such as SAEM gain an advantage as the model becomes more complex. The results for sparse data and poor starting values differ between studies. Most of the studies used NONMEM, so take their run times as a guide only.
 
-If your model would benefit from many random effects, SAEM is the natural primary method. FOCEI remains useful for simpler models.
+### Does the number of random effects matter?
 
-SAEM and FOCEI can also be used in sequence. You might apply SAEM first to obtain robust population estimates regardless of starting values, then run a FOCEI fit warm-started from the SAEM result for the final gradient-based solution and covariance. This approach is useful when neither method alone is sufficient - SAEM is typically tolerant of poor starting values but is often slower, while FOCEI is fast but sensitive to them. (Both are parallelised across subjects, so which is faster depends on the model and data.) That being said, it is very easy to chain model fits using **nlmixr2**, so if run times are acceptable, there really is no reason not to try it.
+We did not find a published study that changes only the number of random effects and compares SAEM with FOCEI. The studies above compare simple with complex models, which differ in other ways too. There are still reasons to expect an effect:
+
+- **FOCEI** has to find the best ETA values for every subject at each step, and this problem grows with the number of ETAs. Laplace shares this cost. For AGQ it is much larger, because the number of quadrature points grows exponentially.
+- **SAEM** samples the ETAs instead, so it avoids this optimization. It is less efficient for parameters that have *no* mu-referenced random effect.
+
+@bauer_nonmem_2019 gives similar advice for NONMEM. FOCE suits models with many fixed effects that have no ETA, and EM methods handle full omega blocks more easily. As a rough guide, that tutorial calls a problem complex when it needs ODEs or has more than six model parameters.
+
+We also ran a small check with the version of **nlmixr2** used for this book. The model was a two-compartment PK model with an indirect response, written as ODEs, with 60 subjects and rich sampling. It always had the same eight structural parameters, but between 2 and 8 of them had random effects. With three simulated datasets for each case:
+
+- FOCEI took about 15 seconds with 2 ETAs and 20 seconds with 8. SAEM took about 60 and 40 seconds. FOCEI was faster every time.
+- From starting values close to the truth, both methods gave similar estimates.
+- From poor starting values (each about 2.7 times too high or too low), both methods sometimes stopped at a clearly worse solution: FOCEI in 1 of 6 fits, and SAEM in 2 of 6.
+
+So eight random effects were not a problem for FOCEI here, and SAEM was not immune to poor starting values. This is one model with few datasets, so it is not a general rule. There is no fixed number of ETAs at which you should switch. If FOCEI becomes slow or unstable as you add random effects, try SAEM.
+
+SAEM and FOCEI can also be used in sequence. You might run SAEM first, then start a FOCEI fit from the SAEM result. If the two agree, that is reassuring, but it does not prove that you have found the best solution: a FOCEI fit that starts from a SAEM local minimum may stay there. It is very easy to chain model fits using **nlmixr2**, so if run times are acceptable, there really is no reason not to try it.
 
 ``` r
-# SAEM alone — robust for complex models or uncertain starting values
+# SAEM alone
 fit_saem <- nlmixr(my_model, data, est = "saem",
                    control = saemControl(print = 0))
 
-# FOCEI alone — fast gradient-based estimation with good starting values
+# FOCEI alone
 fit_focei <- nlmixr(my_model, data, est = "focei",
                     control = foceiControl(print = 0))
 
@@ -1045,7 +1068,7 @@ With the mixed-effects methods, the likelihood is for the observations on their 
 
 **FOCEI** approximates the log marginal likelihood using a first-order Taylor expansion of the integrand around each individual's conditional mode of $\eta_i$. The approximation is analytically tractable and gives a smooth objective function for gradient-based optimisation. The approximation error is small when the posterior distribution of $\eta_i$ is close to a normal distribution centred at its mode, which is usually true when random effects are modest in magnitude. `fit$objf` after a FOCEI fit is this approximated −2LL.
 
-**Laplace** uses the same expansion as FOCEI. With the default FOCEI-style curvature it gives the FOCEI objective function for normal endpoints; `"flaplace"` uses the full conditional Hessian, which generally gives a better approximation, particularly when the posterior of $\eta_i$ is wider or more asymmetric. As with FOCEI, `fit$objf` reports this approximated −2LL.
+**Laplace** uses the same expansion as FOCEI, but with the full conditional Hessian, which generally gives a better approximation, particularly when the posterior of $\eta_i$ is wider or more asymmetric. As with FOCEI, `fit$objf` reports this approximated −2LL.
 
 **AGQ** numerically evaluates the marginal likelihood using `nAGQ` quadrature points rather than a single-point curvature approximation. As `nAGQ` increases, the approximation converges to the exact marginal likelihood. The OFV from AGQ therefore represents the most accurate likelihood estimate of any of the gradient-based methods, at the cost of substantially (!) longer run times.
 
@@ -1095,6 +1118,7 @@ Each method is run independently from the same starting values so that the elaps
 ```{r}
 #| label: theo-benchmark
 #| cache: true
+library(nlmixr2)
 
 theo_mod <- function() {
   ini({
@@ -1119,28 +1143,19 @@ theo_mod <- function() {
 
 # Extract key parameter estimates from a fit object
 get_est <- function(fit) {
-  tryCatch({
-    pf  <- fit$parFixedDf          # numeric data frame; parFixed is formatted strings
-    est <- setNames(pf[["Estimate"]], rownames(pf))
-    om  <- tryCatch(
-      diag(fit$omega),
-      error = function(e) c(eta.ka = NA_real_, eta.cl = NA_real_, eta.v = NA_real_)
-    )
-    data.frame(
-      Ka     = round(exp(est[["tka"]]), 2),
-      Cl     = round(exp(est[["tcl"]]), 2),
-      V      = round(exp(est[["tv"]]),  1),
-      add_sd = round(est[["add.sd"]],   3),
-      BSV_Ka = round(om[["eta.ka"]],    3),
-      BSV_Cl = round(om[["eta.cl"]],    3),
-      BSV_V  = round(om[["eta.v"]],     3),
-      OFV    = round(fit$objf,          1)
-    )
-  }, error = function(e) {
-    data.frame(Ka = NA_real_, Cl = NA_real_, V = NA_real_, add_sd = NA_real_,
-               BSV_Ka = NA_real_, BSV_Cl = NA_real_, BSV_V = NA_real_,
-               OFV = NA_real_)
-  })
+  pf  <- fit$parFixedDf          # numeric data frame; parFixed is formatted strings
+  est <- setNames(pf[["Estimate"]], rownames(pf))
+  om  <- diag(fit$omega)
+  data.frame(
+    Ka     = round(exp(est[["tka"]]), 2),
+    Cl     = round(exp(est[["tcl"]]), 2),
+    V      = round(exp(est[["tv"]]),  1),
+    add_sd = round(est[["add.sd"]],   3),
+    BSV_Ka = round(om[["eta.ka"]],    3),
+    BSV_Cl = round(om[["eta.cl"]],    3),
+    BSV_V  = round(om[["eta.v"]],     3),
+    OFV    = round(fit$objf,          1)
+  )
 }
 
 # Run one method and return a combined timing + estimates row.
@@ -1149,11 +1164,8 @@ get_est <- function(fit) {
 run_method <- function(label, est, ctrl = NULL, seed = NULL) {
   if (!is.null(seed)) set.seed(seed)
   t <- system.time(
-    fit <- tryCatch(
-      if (is.null(ctrl)) nlmixr(theo_mod, theo_sd, est = est)
-      else               nlmixr(theo_mod, theo_sd, est = est, control = ctrl),
-      error = function(e) NULL
-    )
+    fit <- if (is.null(ctrl)) nlmixr(theo_mod, theo_sd, est = est)
+           else               nlmixr(theo_mod, theo_sd, est = est, control = ctrl)
   )
   cbind(
     data.frame(Method = label, Time_s = round(t["elapsed"], 1),
@@ -1182,7 +1194,7 @@ knitr::kable(
 )
 ```
 
-SAEM, FOCEI (in both forms), Laplace, AGQ and IMP all recover the same population parameter values to two significant figures, confirming that the likelihood surface is unimodal for this dataset. The OFVs fall into groups by approximation rather than by quality of fit. FOCEI, the default Laplace (which uses the same curvature) and IMP (which reports a FOCEI objective at its estimates) agree to within a few hundredths of a unit. The full-Hessian Laplace and AGQ agree with each other, about 1.7 units higher. In both cases the differences are small under normal random effects, consistent with the theophylline-based study described in @sec-laplace-agq. FO and FOi produce visibly different estimates, particularly for Ka and its BSV, illustrating why they should not be used for final results. Run times will vary by hardware; the relative ordering is more informative than the absolute values.
+SAEM, FOCEI (in both forms), Laplace, AGQ and IMP all recover the same population parameter values to two significant figures, confirming that the likelihood surface is unimodal for this dataset. The OFVs fall into groups by approximation rather than by quality of fit. FOCEI and IMP (which reports a FOCEI objective at its estimates) agree to within a few hundredths of a unit. Laplace (in both forms) and AGQ agree with each other, about 1.7 units higher. In both cases the differences are small under normal random effects, consistent with the theophylline-based study described in @sec-laplace-agq. FO and FOi produce visibly different estimates, particularly for Ka and its BSV, illustrating why they should not be used for final results. Run times will vary by hardware; the relative ordering is more informative than the absolute values.
 
 **Why is the SAEM OFV different from the others?** SAEM and the FOCEI-family methods report −2LL, but they compute the likelihood integral using different approximations. SAEM's OFV is computed by Gaussian quadrature at the SAEM estimates (@sec-ofv), while FOCEI and Laplace use a single-point expansion around each subject's conditional mode. As a result, the SAEM OFV and the FOCEI OFV should not be compared numerically, even for the same model and data. Here the SAEM estimates are essentially the FOCEI ones, and `setOfv(fit_saem, "focei")` gives almost the same FOCEI OFV; the gap in the table comes from the approximation, not the model. For model selection by OFV, always compare fits on the same objective function.
 
@@ -1242,9 +1254,9 @@ Loosening tolerances (`atol` and `rtol`) speeds up estimation at the cost of num
 
 ## Summary
 
-SAEM and FOCEI cover the vast majority of pharmacometric analyses. SAEM is robust to poor starting values, handles large numbers of random effects well, and is the most reliable first choice for complex models. FOCEI is deterministic and produces well-calibrated standard errors, but its inner optimiser scales poorly with the number of ETAs and is sensitive to starting values. The two can be used independently or in sequence: SAEM first for robust estimation, then FOCEI warm-started from SAEM for a final gradient-based solution. The right choice depends on model complexity, the number of random effects, and data characteristics — not on a fixed protocol.
+SAEM and FOCEI cover the vast majority of pharmacometric analyses. Published comparisons favor FOCEI for simple models, mainly because it is faster, and SAEM or another EM method for complex ones. Neither is always more robust to poor starting values. The two can be used independently or in sequence, and agreement between them is a useful check.
 
-Laplace (`est = "laplace"`) is the method for generalized-likelihood endpoints; for normal endpoints it matches FOCEI unless you use the full-Hessian `"flaplace"`, which improves the likelihood approximation at similar computational cost and is worth using when OFV accuracy matters for model comparison. AGQ (`est = "agq"`) provides further accuracy by evaluating the marginal likelihood at multiple quadrature points; it is most valuable for non-normal observation models and should be avoided when ETAs are numerous or ODE solving is slow, because the computation scales as nAGQ\^n_η per subject. FO and FOi are available for quick exploratory checks only and should never be used for final results.
+Laplace (`est = "laplace"`) is the method for generalized-likelihood endpoints; for normal endpoints it approximates the likelihood more accurately than FOCEI, which can matter when you compare models by OFV. AGQ (`est = "agq"`) provides further accuracy by evaluating the marginal likelihood at multiple quadrature points; it is most valuable for non-normal observation models and should be avoided when ETAs are numerous or ODE solving is slow, because the computation scales as nAGQ\^n_η per subject. FO and FOi are available for quick exploratory checks only and should never be used for final results.
 
 Every estimation method exposes a dedicated control function — `saemControl()`, `foceiControl()`, `laplaceControl()`, `agqControl()`, `foControl()`, `foiControl()`, `nlmeControl()`, and the control functions of the newer methods in @sec-other-methods — through which convergence criteria, covariance methods, ODE solver options, and output verbosity can all be configured. `laplaceControl()` and `agqControl()` inherit the full `foceiControl()` parameter set; `foControl()` and `foiControl()` do the same and add `posthoc` to control whether individual conditional estimates are computed after the population step.
 
@@ -1254,6 +1266,6 @@ Importance-sampling EM (`imp`, `impmap`, `qrpem`) is covered in @sec-imp. Beyond
 
 Always verify convergence before reporting results. For SAEM, inspect the trace plots; for FOCEI, check the convergence message. A comparison of SAEM and FOCEI objective functions — when both are run on the same model — provides a useful cross-check. The default OFVs differ because they are computed by different approximations, and that difference does not indicate a problem. Once the SAEM fit is put on the FOCEI objective with `setOfv()`, the two should agree closely, and a large difference does suggest a convergence problem.
 
-Further reading: @Kuhn2005 describe the SAEM algorithm and prove its convergence properties; @BealSheiner1982 derive the FOCE approximation and its statistical foundations. @Schoemaker2019 benchmark SAEM and FOCEI in an earlier version of **nlmixr** against NONMEM and Monolix.
+Further reading: @Kuhn2005 describe the SAEM algorithm and prove its convergence properties; @BealSheiner1982 derive the FOCE approximation and its statistical foundations. @Schoemaker2019 compare SAEM and FOCEI in an earlier version of **nlmixr** with the same algorithms in Monolix and NONMEM. @sec-choosing-method cites studies that compare SAEM with FOCEI.
 
 In the next chapter (@sec-exploratory-analysis), we explore the raw data graphically before fitting — concentration–time profiles, dose linearity, censoring burden, and covariate effects. Model fitting mechanics are covered in @sec-fitting-output, and diagnostic evaluation of the fitted model in @sec-model-diagnostics.
