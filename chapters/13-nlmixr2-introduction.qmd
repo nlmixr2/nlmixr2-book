@@ -827,9 +827,13 @@ For reliable parameter estimation, we need adequate data, which means observatio
 
 Rich sampling designs, typical of early clinical studies, collect many samples per subject (8-12) from fewer individuals (12-24). This provides information on all parameters and is ideal for characterising the full PK profile. Sparse sampling designs, common in late-stage trials, collect only 2-4 samples from many subjects (100+). This supports estimation of typical values but makes between-subject variability harder to characterise precisely.
 
-### Data Quality
+### Data Quality {#sec-intro-data-quality}
 
-Before fitting, it is worth checking the data for common problems. The following uses base R:
+Explore your data before you fit a model. This step, called **exploratory data analysis** (EDA), is one of the best ways to find data errors, such as wrong units, swapped samples, missing doses, and impossible times. A model can still converge on data with these errors, and give misleading estimates. EDA also shows the shape of the profiles, which helps you to choose a model and its starting values.
+
+**Plot the data first.** A plot of every subject, like the one in @fig-theo-profiles, often shows problems that a summary table hides. Look for subjects or single points that don't follow the others, and check covariates for impossible values.
+
+**Then check the numbers.** The following uses base R:
 
 ```{r}
 #| eval: true
@@ -856,11 +860,40 @@ any(obs$DV <= 0, na.rm = TRUE)                  # Negative/zero?
 any(duplicated(obs[, c("ID", "TIME")]))         # Duplicate sample times?
 ```
 
+Some of the DVs are zero. They are all samples taken at time 0, before the drug was absorbed, so they are not errors here. A check only tells you where to look; you still have to decide whether each finding is a real problem.
+
+#### Packages that help
+
+Several packages make this work easier:
+
+- [**xgxr**](https://opensource.nibr.com/xgx/) [@xgxr] is made for PK/PD data. It has plotting functions for concentrations and responses, and `xgx_check_data()`, which checks a NONMEM-style data set.
+- [**edar**](https://github.com/soutomas/edar/) builds on **xgxr**. It has short functions for summary tables of continuous and categorical variables (`summ_by()`, `summ_cat()`) and for common plots.
+- General packages such as **skimr**, **visdat**, and **DataExplorer** summarize any data set and show missing values. They don't know about doses or `EVID`, so use them together with PK/PD checks.
+
+For example, `xgx_check_data()` does most of the checks above in one call:
+
+```{r}
+#| eval: true
+#| output: false
+library(xgxr)
+checks <- xgx_check_data(theo_sd, covariates = "WT")
+```
+
+```{r}
+#| eval: true
+as.data.frame(checks$summary[, c("Category", "Description", "YTYPE", "Statistic")])
+checks$cts_covariates    # continuous covariates
+```
+
+`YTYPE` is the type of measurement. This data set has no such column, so **xgxr** uses the compartment (`CMT`) instead: 1 is the doses and 2 is the concentrations. `checks$data_subset` lists the records that may need attention.
+
+@sec-exploratory-analysis shows a full exploratory analysis with **xgxr**, and @sec-data-checking and @sec-data-validation describe more checks of the data structure.
+
 ## Common Issues for Beginners
 
 ### Convergence failure
 
-If the fit reports that it did not converge, the most common causes are poor initial estimates, a model that is too complex for the available data, or genuine data quality problems. Start by reviewing the initial estimates - values that are orders of magnitude from the truth will send the optimiser in the wrong direction from the first iteration. NCA-derived estimates (which we'll talk about in detail later) or literature values are almost always better starting points than arbitrary guesses. If initial estimates look reasonable, try removing between-subject variability terms one at a time: a model with five ETAs requires substantially more information than one with two, and overparameterisation is a frequent cause of non-convergence in early development datasets. Switching from FOCEi to SAEM often resolves convergence problems, because SAEM is a stochastic algorithm that is far less sensitive to starting values.
+If the fit reports that it did not converge, the most common causes are poor initial estimates, a model that is too complex for the available data, or genuine data quality problems. Start by reviewing the initial estimates - values that are orders of magnitude from the truth will send the optimiser in the wrong direction from the first iteration. NCA-derived estimates (which we'll talk about in detail later) or literature values are almost always better starting points than arbitrary guesses. If initial estimates look reasonable, try removing between-subject variability terms one at a time: a model with five ETAs requires substantially more information than one with two, and overparameterisation is a frequent cause of non-convergence in early development datasets. Trying the other main method, SAEM instead of FOCEi or the reverse, can also help, but neither one always copes with poor starting values (@sec-choosing-method).
 
 ### Parameter at boundary
 
