@@ -120,7 +120,7 @@ ini({
 
 For exponential parameterisations, the approximate conversion from variance (ω²) to CV% is ω ≈ CV/100 for small CV, or more precisely $\text{CV} \approx \sqrt{e^{\omega^2} - 1} \times 100$. As a quick reference: a variance of 0.01 gives roughly 10% CV, 0.04 gives roughly 20%, and 0.09 gives roughly 30%. The **lotri** package (introduced in @sec-rxode2-ecosystem and discussed in the simulation context in @sec-bsv-correlated; syntax reference at @sec-syntax-lotri) provides the lower-triangular syntax for correlated random effects.
 
-### Correlated Random Effects
+### Correlated Random Effects {#sec-correlated-etas}
 
 When between-subject variability on two or more parameters is expected to be correlated, the **lotri** syntax specifies the full variance-covariance block:
 
@@ -139,15 +139,42 @@ ini({
 })
 ```
 
-The pattern extends naturally to three or more correlated parameters:
+You can also write the same block with one line for each random effect. Each line gives the covariances with the random effects above it in the block, and then the variance:
 
 ``` r
+ini({
+  tcl <- 1.0
+  tv <- 20
+  tka <- 0.5
+
+  eta.cl ~ 0.1                # Var(eta.cl)
+  eta.v ~ c(0.01, 0.15)       # Cov(eta.cl, eta.v), Var(eta.v)
+
+  eta.ka ~ 0.2
+})
+```
+
+Both forms define the same model, so use the one you find easier to read. You will see the second form often, because it is the standard form that **rxode2** and **nlmixr2** use when they show a model. Even if you write `eta.cl + eta.v ~ c(...)`, printing `rxode2(model_function)` or `nlmixr2(model_function)` shows one line for each random effect.
+
+Both forms extend to three or more correlated parameters:
+
+``` r
+# One statement for the whole block
 eta.1 + eta.2 + eta.3 ~ c(var1,
                            cov12, var2,
                            cov13, cov23, var3)
+
+# One line for each random effect
+eta.1 ~ var1
+eta.2 ~ c(cov12, var2)
+eta.3 ~ c(cov13, cov23, var3)
 ```
 
-Separate `~` declarations define independent omega blocks. This structure - multiple blocks, each internally correlated - allows the modeller to specify which parameters share variability without imposing a fully correlated omega matrix, which would result in overparameterization for most datasets.
+In the second form, keep the lines of a block together and in order. A line with a single value, such as `eta.ka ~ 0.2`, starts a new block, which is independent of the ones before it.
+
+If you give a block as standard deviations or correlations, with `sd()` or `cor()`, use the first form. For now, the second form reads those values as variances and covariances without a warning ([lotri issue 63](https://github.com/nlmixr2/lotri/issues/63)).
+
+This structure - multiple blocks, each internally correlated - allows the modeller to specify which parameters share variability without imposing a fully correlated omega matrix, which would result in overparameterization for most datasets.
 
 ### Inter-Occasion Variability (IOV)
 
