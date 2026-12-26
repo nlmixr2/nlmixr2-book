@@ -291,32 +291,19 @@ model_fixed <- function() {
 
 ## Caching Fit Objects {#sec-caching}
 
-Long-running fits should be saved to disk immediately on completion. A simple helper avoids re-running if the file already exists:
+Save long-running fits as soon as they finish. The `:=` operator from **nlmixr2save**, which `library(nlmixr2)` attaches, does this for you:
 
 ```{r}
 #| eval: false
-fit_or_load <- function(path, expr) {
-  if (file.exists(path)) {
-    readRDS(path)
-  } else {
-    result <- force(expr)
-    saveRDS(result, path)
-    result
-  }
-}
+options(nlmixr2save.dir = "fits")    # folder for the saved fits
 
-fit_base <- fit_or_load(
-  "fits/fit_base.rds",
-  nlmixr(model_base, data, est = "focei")
-)
-
-fit_cov <- fit_or_load(
-  "fits/fit_cov.rds",
-  nlmixr(start_from(model_cov, fit_base), data, est = "focei")
-)
+fit_base := nlmixr(model_base, data, est = "focei")
+fit_cov  := nlmixr(start_from(model_cov, fit_base), data, est = "focei")
 ```
 
-For project-scale caching with automatic invalidation when inputs change, see @sec-nlmixr2targets, which covers the **targets** package.
+The first run fits each model and saves it, here as `fits/fit_base.zip` and `fits/fit_cov.zip`. Later runs load the saved fit, unless the model, data or options have changed; then the model is fitted again. A home-made cache that only checks whether a file exists would return the old fit after such a change. Avoid caching fits with `saveRDS()`, because the file may not work with another version of the packages (@sec-fit-save).
+
+For projects where data preparation, simulations and reports depend on the fits, see @sec-nlmixr2targets, which covers the **targets** package.
 
 ## Subsetting Data for Development {#sec-data-subset}
 
