@@ -464,11 +464,11 @@ model({
 })
 ```
 
-This step-by-step style is readable, but as discussed in the next section, it prevents the model parser from detecting mu-referencing: `eta.cl` here is not mu-referenced at all. For SAEM-based estimation, the single-expression form is preferable.
+This step-by-step style is readable, but as discussed in the next section, it prevents the model parser from detecting mu-referencing: `eta.cl` here is not mu-referenced at all. For SAEM and other EM methods, the single-expression form is preferable.
 
 ### Mu-Referencing {#sec-mu-referencing}
 
-Mu-referencing describes a structural property of how individual parameters are written that directly governs how efficiently SAEM can update fixed effects. A model is mu-referenced with respect to a given ETA when that ETA appears additively alongside a population mean — its *mu* — that is a deterministic function of fixed effects and covariates only. Understanding this property is one of the most practically important aspects of model specification for stochastic estimation.
+Mu-referencing describes a structural property of how individual parameters are written that affects how efficiently many estimation methods, especially the expectation-maximization (EM) methods, can update the fixed effects. A model is mu-referenced with respect to a given ETA when that ETA appears additively alongside a population mean — its *mu* — that is a deterministic function of fixed effects and covariates only. Understanding this property is one of the most practically important aspects of model specification for stochastic estimation.
 
 #### Concept
 
@@ -487,17 +487,39 @@ model({
 
 The `exp()` is not part of $\mu_i$: it is the transformation back from the log scale, applied to the sum $\mu_i + \eta_i$.
 
-#### Why SAEM Needs It
+#### Which Methods Benefit {#sec-mu-referencing-methods}
 
-SAEM alternates between a simulation step that samples individual parameters from their conditional distribution and a maximisation step that updates the fixed effects. When an ETA is mu-referenced, the M-step update for the linked fixed effects has a closed-form analytical solution: the update is a simple function of the empirical means of the individual conditional expectations, requiring no numerical optimisation per iteration. This is what makes SAEM fast.
+Mu-referencing helps most EM methods, not only SAEM. An EM method repeats two steps. The E-step finds the likely values of each subject's random effects, given the current parameters. The M-step then updates the parameters. For a mu-referenced fixed effect, the M-step is simple: it is a regression on the subjects' individual values, which needs no extra solutions of the model. A fixed effect that is not mu-referenced needs a separate numerical optimization or gradient step, which is slower and can be less stable.
 
-When a fixed effect is not mu-referenced (it has no ETA added to it on the transformed scale), the M-step cannot exploit this closed form: **nlmixr2** estimates it by a separate numerical optimisation at each iteration, which is substantially slower and less stable. In practice, a model with non-mu-referenced etas may converge to a different or inferior solution and take several times longer than an equivalent mu-referenced model.
+| Methods | Benefit from mu-referencing |
+|---|---|
+| SAEM: `saem` | Large: simple updates of the fixed effects and mu-referenced covariate effects |
+| Importance-sampling EM: `imp`, `impmap`, `qrpem` | Large, for the same reason |
+| Iterative two-stage: `its` | Large, for the same reason |
+| Variational methods: `emvi`, `vae` | Yes: other fixed effects need a separate optimization or gradient step |
+| FOCEi variants with an `m` or `i` prefix, such as `mfocei` and `ifocei` | Yes: they use a similar regression, so the outer optimizer has fewer parameters. This matters most with many covariates |
+| `focei`, `foce`, `laplace`, `agq` | Little: they optimize all of the fixed effects numerically in either case |
 
-FOCEI and Laplace maximise the marginal likelihood numerically regardless of parameterisation, so mu-referencing does not affect their correctness. It can, however, improve numerical conditioning and the accuracy of the covariance matrix even for gradient-based methods, so it's a good idea to use mu-referencing wherever you can.
+: Estimation methods that benefit from mu-referencing. {#tbl-mu-methods}
+
+@sec-estimation-methods describes these methods. The EM methods in NONMEM (`ITS`, `IMP`, `IMPMAP`, and `SAEM`) also benefit, so **babelmixr2** writes mu-referenced control streams for them.
+
+The table shows how much this can matter. We simulated 120 subjects from a one-compartment model and fitted them twice: with mu-referencing, and with the same model written as `cl <- exp(tcl) * exp(eta.cl)`, which **nlmixr2** doesn't convert to mu-referenced form. The times leave out compiling the model:
+
+| Method | Time, mu-referenced | Time, not mu-referenced | OFV, mu-referenced | OFV, not mu-referenced |
+|---|---|---|---|---|
+| `imp` | 9.0 s | 32.7 s | 751.8 | 780.9 |
+| `qrpem` | 7.3 s | 20.5 s | 751.8 | 777.9 |
+| `its` | 2.8 s | 4.5 s | 751.9 | 855.8 |
+| `focei` | 1.2 s | 1.0 s | 751.7 | 751.7 |
+
+: Fits of the same model and data with and without mu-referencing. {#tbl-mu-benchmark}
+
+Without mu-referencing, the three EM methods were slower and also stopped before they reached the best fit. FOCEi gave the same result either way. `mfocei` was no faster than `focei` here, because the model has no covariates. SAEM took 4.8 s with mu-referencing and 7.0 s without it, and gave similar estimates for both. These numbers are from a single simulated data set, so the size of the difference will vary.
 
 #### Writing Mu-Referenced Models
 
-The practical rule is to include all fixed-effect and covariate terms that contribute to the population mean of an ETA inside the same transformation expression as that ETA:
+**Write your models in mu-referenced form yourself**, even though **nlmixr2** can now convert many other forms (@sec-mu-automatic). The practical rule is to include all fixed-effect and covariate terms that contribute to the population mean of an ETA inside the same transformation expression as that ETA:
 
 ``` r
 # Mu-referenced — all terms additive on log scale inside exp()
@@ -514,12 +536,12 @@ model({
 })
 ```
 
-A common source of confusion: the expressions `exp(tcl + eta.cl) * (WT / 70)^dCLdWT` and `exp(tcl + eta.cl + dCLdWT * log(WT / 70))` are mathematically identical, and they compute the same value for every individual. However, the parser identifies the mu structure from the form it sees. In the first form it finds `tcl + eta.cl` but does not recognise the weight term as a mu-referenced covariate, so `dCLdWT` is estimated by the slower route. Writing everything inside a single `exp()` guarantees unambiguous detection and is best practice.
+A common source of confusion: the expressions `exp(tcl + eta.cl) * (WT / 70)^dCLdWT` and `exp(tcl + eta.cl + dCLdWT * log(WT / 70))` are mathematically identical, and they compute the same value for every individual. However, the parser identifies the mu structure from the form it sees. In the first form it finds `tcl + eta.cl`, but it does not recognize the weight term as a mu-referenced covariate. Unless the method converts the model first (@sec-mu-automatic), `dCLdWT` is then estimated by the slower route. Writing everything inside a single `exp()` avoids the question and is best practice.
 
 The step-by-step build-up style from the previous section:
 
 ``` r
-# Not detected as mu-referenced: eta.cl is added to no theta in the
+# Not mu-referenced as written: eta.cl is added to no theta in the
 # expression where it appears
 CL_typ <- exp(tcl)
 CL_typ <- CL_typ * (WT / 70)^0.75
@@ -527,7 +549,7 @@ CL_typ <- CL_typ * (CRCL / 100)^dCLdCRCL
 CL <- CL_typ * exp(eta.cl)
 ```
 
-The equivalent single-expression form is preferred for SAEM:
+The equivalent single-expression form is preferred, especially for SAEM and the other EM methods:
 
 ``` r
 # ✓  Unambiguously mu-referenced
@@ -555,6 +577,67 @@ model({
 })
 ```
 
+#### Automatic Mu-Referencing: mu2 to mu7 {#sec-mu-automatic}
+
+Mu-referencing in its original form needs a sum such as `tcl + dCLdWT * lnWT + eta.cl`, where `lnWT` is a column in the data. Most methods that use mu-referencing can also convert other forms to this one before the fit. When the fit is done, they report the model and its parameters as you wrote them. The types are numbered:
+
+| Type | What you write | How it is fitted |
+|---|---|---|
+| mu2: a calculation from data columns | `exp(tcl + eta.cl + b * log(WT / 70))` | `log(WT / 70)` becomes a data column |
+| mu3: a calculation from model variables | `w70 <- WT / 70`, then `exp(tcl + eta.cl + b * log(w70))` | The same, after working out `w70` |
+| mu4: a comparison with a text value that the model assigns | `size <- "large"` in an `if` block, then `exp(tcl + eta.cl + b * (size == "large"))` | The comparison becomes a 0/1 data column |
+| mu5: a multiplier for a 0/1 covariate | `exp(tcl + eta.cl) * (1 + b * SEX)` | `exp(tcl + eta.cl + log(1 + b) * SEX)` |
+| mu6: a power outside `exp()` | `exp(tcl + eta.cl) * (WT / 70)^b` | `exp(tcl + eta.cl + b * log(WT / 70))` |
+| mu7: a typical value that is not on the log scale | `cl <- tvcl * exp(eta.cl)` | `exp(log(tvcl) + eta.cl)` |
+
+: Forms that **nlmixr2** converts to mu-referenced form. {#tbl-mu-types}
+
+The mu5, mu6, and mu7 types can be combined, and they also work when a parameter is built over several lines. They need the development version of **nlmixr2est**, which this book uses.
+
+Don't rely on the conversion for new models. It is there to help with models that were written in another form, and it has limits:
+
+- Some forms are not converted. With SAEM, `(tcl + eta.cl) * (WT / 70)^b` and `exp(tcl + eta.cl) * (1 + b * (WT - 70) / 70)` leave `b` to be estimated numerically, and so does `exp(tcl) * exp(eta.cl)` for `tcl`.
+- Not every method converts the model. `saem`, `imp`, `impmap`, `qrpem`, `its`, `vae`, `nlme`, the nonparametric methods, the `m` and `i` variants of FOCEi, and the NONMEM and Monolix methods of **babelmixr2** do. Plain `focei` and `emvi` don't, and mu5, mu6, and mu7 are not used with `fast = TRUE`.
+- An older version of **nlmixr2est** may not convert the same forms.
+- `muRefTable` only shows what you wrote, so you can't check a mu5, mu6, or mu7 conversion before the fit.
+
+##### Seeing What Was Converted {#sec-mu-converted}
+
+After the fit, `fit$runInfo` lists every expression that was converted, with its type. The same notes appear when you print the fit. For example, this model uses four of the types:
+
+``` r
+model({
+  ka <- exp(tka + eta.ka)
+  cl <- exp(tcl + eta.cl + cl.wt * log(WT / 70)) * (1 + cl.sex * SEX)
+  v  <- tv * exp(eta.v) * (WT / 70)^v.wt
+  cp <- linCmt()
+  cp ~ add(add.sd)
+})
+
+fit$runInfo
+#> [1] "μ₅ item: log(1+cl.sex)"
+#> [2] "μ₇ item: log(tv)"
+#> [3] "μ₆ item: (WT/70)^v.wt"
+#> [4] "μ₂ item: log(0.0142857142857143 * WT)"
+```
+
+The mu5, mu6, and mu7 notes name the converted parameter. The mu2, mu3, and mu4 notes name the covariate expression, and `fit$ui$muRefTable` shows which parameter it belongs to (here, `cl.wt`). `fit$runInfo` can also contain other notes about the fit.
+
+With SAEM in the development version, `fit$saemMstep` shows how each fixed effect was updated. A parameter that was converted, or was mu-referenced from the start, is `closed-form`. One that had to be estimated numerically is `regress`:
+
+``` r
+fit$saemMstep
+#>    theta      update
+#> 1    tka closed-form
+#> 2    tcl closed-form
+#> 3     tv closed-form
+#> 4 cl.sex closed-form
+#> 5  cl.wt closed-form
+#> 6   v.wt closed-form
+```
+
+The conversion is controlled by `muRefCovAlg` in the control function, such as `saemControl(muRefCovAlg = FALSE)` to turn it off.
+
 #### Checking Mu-Referencing in nlmixr2
 
 The parsed model reports what it detected, so you can check before fitting. `muRefTable` lists each mu-referenced ETA with its fixed effect and any mu-referenced covariate terms:
@@ -567,10 +650,10 @@ ui$muRefTable
 #> 2    tv  eta.v    id
 ```
 
-An ETA missing from this table is not mu-referenced, and a covariate effect missing from the `covariates` column is not mu-referenced either. Where the parser expected a mu-reference but could not find one, it warns that "some etas defaulted to non-mu referenced". SAEM still estimates such a model, but less efficiently. When this occurs for a primary PK parameter, revising the model expression to achieve mu-referencing (by rewriting separate multiplicative factors as additive terms inside a single `exp()`) can substantially reduce run time.
+An ETA missing from this table is not mu-referenced, and a covariate effect missing from the `covariates` column is not mu-referenced either, unless the method converts it during the fit (@tbl-mu-types). Where the parser expected a mu-reference but could not find one, it warns that "some etas defaulted to non-mu referenced". SAEM and the other EM methods still estimate such a model, but less efficiently. When this occurs for a primary PK parameter, revising the model expression to achieve mu-referencing (by rewriting separate multiplicative factors as additive terms inside a single `exp()`) can substantially reduce run time.
 
 ::: callout-tip
-The warfarin model in @sec-complete-examples is written with explicit mu-referencing: `cl <- exp(lcl + eta.cl + ALLC * log(wt / 70))`. This style should be used for any model that will be estimated with SAEM. (Ideally, mu-referencing should be used for all estimation methods, though it is not essential for the others.)
+The warfarin model in @sec-complete-examples is written with explicit mu-referencing: `cl <- exp(lcl + eta.cl + ALLC * log(wt / 70))`. Use this style for any model that you will fit with SAEM or another EM method (@tbl-mu-methods). It is a good habit for all methods, because it lets you change the method later without rewriting the model.
 :::
 
 ### Special Model Operators
