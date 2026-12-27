@@ -974,7 +974,7 @@ div.csl-indent {
 </tr>
 </tbody>
 </table>
-<p>Internally <strong>rxode2</strong> combines <code>EVID</code>, <code>CMT</code> and the infusion type into one code. These codes appear in datasets created by <strong>rxode2</strong>—<code>theo_sd</code> uses <code>EVID = 101</code>, a bolus into compartment 1—and are accepted as input, but there is no reason to write them by hand.</p>
+<p>Internally <strong>rxode2</strong> combines <code>EVID</code>, <code>CMT</code> and the infusion type into one code. These classic event codes appear in datasets created by <strong>rxode2</strong>—<code>theo_sd</code> uses <code>EVID = 101</code>, a bolus into compartment 1—and are accepted as input, but there is no reason to write them by hand. For the low-level details, see the vignette on <a href="https://nlmixr2.github.io/rxode2/articles/rxode2-events-classic.html">classic <strong>rxode2</strong> events</a>.</p>
 </section>
 <section id="sec-datasets-doses" class="level2" data-number="48.3">
 <h2 data-number="48.3" class="anchored" data-anchor-id="sec-datasets-doses"><span class="header-section-number">48.3</span> Dose Records</h2>
@@ -1030,6 +1030,7 @@ div.csl-indent {
 </div>
 </div>
 <p>These concentrations agree with those from 20 days of explicit dosing. The combined steady state holds from the <code>SS = 2</code> record onwards: between 0 and 12 hours the evening doses have not been added yet, so observations should not be placed there.</p>
+<p>A constant infusion already at steady state is a special case: <code>AMT = 0</code>, <code>SS = 1</code>, a positive <code>RATE</code>, and no <code>II</code>. The infusion stops at that record, so add an ordinary infusion record if it continued (<a href="15-data-structures.html#sec-steady-state" class="quarto-xref"><span>Section 15.7</span></a>).</p>
 <p><code>SS = 3</code>, from NONMEM, is like <code>SS = 1</code>, but the search for steady state starts from the amounts already in the compartments. By default <strong>rxode2</strong> does this for <code>SS = 1</code> too, so the two give the same result; the <code>ssReset</code> option of <code>rxSolve()</code> makes <code>SS = 1</code> start from the initial conditions, as in NONMEM. <code>SS = 3</code> needs the development version of <strong>rxode2</strong> (5.1.8.9000); version 5.1.8 treats it as an ordinary dose, without a warning.</p>
 </section>
 <section id="turning-compartments-off-and-resetting" class="level3" data-number="48.3.5">
@@ -1091,7 +1092,7 @@ div.csl-indent {
 </section>
 <section id="sec-datasets-censoring" class="level3" data-number="48.4.3">
 <h3 data-number="48.4.3" class="anchored" data-anchor-id="sec-datasets-censoring"><span class="header-section-number">48.4.3</span> Censored Observations</h3>
-<p>Observations below the limit of quantification are coded with <code>CENS</code> and <code>DV</code>, following Monolix, rather than with a flag column. A left-censored record has <code>CENS = 1</code> and <code>DV</code> equal to the limit (the M3 method); a right-censored record has <code>CENS = -1</code> and <code>DV</code> equal to the upper limit. An optional <code>LIMIT</code> column gives the other bound of the interval in which the true value lies—<code>LIMIT = 0</code> for a concentration, which cannot be negative, gives the M4 method. A column named <code>BLQ</code> has no special meaning: it is read as a covariate. <a href="15-data-structures.html#sec-censoring" class="quarto-xref"><span>Section 15.11</span></a> explains the methods and when to use each.</p>
+<p>Observations below the limit of quantification are coded with <code>CENS</code> and <code>DV</code>, following Monolix, rather than with a flag column. A left-censored record has <code>CENS = 1</code> and <code>DV</code> equal to the limit (the M3 method); a right-censored record has <code>CENS = -1</code> and <code>DV</code> equal to the upper limit. An optional <code>LIMIT</code> column gives the other bound of the interval in which the true value lies—<code>LIMIT = 0</code> for a concentration, which cannot be negative, gives the M4 method, the one we recommend for concentrations. A column named <code>BLQ</code> has no special meaning: it is read as a covariate. <a href="15-data-structures.html#sec-censoring" class="quarto-xref"><span>Section 15.11</span></a> explains the methods and when to use each.</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>blq <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">ID    =</span> <span class="dv">1</span>,</span>
@@ -1168,7 +1169,7 @@ div.csl-indent {
 </section>
 <section id="sec-data-validation" class="level2" data-number="48.8">
 <h2 data-number="48.8" class="anchored" data-anchor-id="sec-data-validation"><span class="header-section-number">48.8</span> Checking a Dataset</h2>
-<p>The fastest check of how <strong>rxode2</strong> reads a dataset is to look at it after translation. <code>etTrans()</code> returns the records as the solver will see them, sorted, with doses and observations in their final order and the internal <code>EVID</code> codes:</p>
+<p>The fastest check of how <strong>rxode2</strong> reads a dataset is to solve the model with it. With <code>addDosing = TRUE</code>, <code>rxSolve()</code> returns every record, doses included, in the order in which they were processed. <code>omega = NA</code> leaves out the between-subject variability, and <code>keep = "DV"</code> puts the observed values next to the predictions:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>one_cmt <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
 <span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({ tka <span class="ot">&lt;-</span> <span class="fl">0.45</span>; tcl <span class="ot">&lt;-</span> <span class="dv">1</span>; tv <span class="ot">&lt;-</span> <span class="fl">3.45</span>; eta.cl <span class="sc">~</span> <span class="fl">0.3</span>; add.sd <span class="ot">&lt;-</span> <span class="fl">0.7</span> })</span>
@@ -1187,14 +1188,15 @@ div.csl-indent {
 <span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a>  <span class="at">DV   =</span> <span class="fu">c</span>(<span class="cn">NA</span>, <span class="dv">5</span>, <span class="cn">NA</span>, <span class="dv">1</span>, <span class="cn">NA</span>),</span>
 <span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a>  <span class="at">EVID =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">1</span>)</span>
 <span id="cb19-17"><a href="#cb19-17" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb19-18"><a href="#cb19-18" aria-hidden="true" tabindex="-1"></a><span class="fu">as.data.frame</span>(<span class="fu">etTrans</span>(check, <span class="fu">one_cmt</span>()))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb19-18"><a href="#cb19-18" aria-hidden="true" tabindex="-1"></a><span class="fu">rxSolve</span>(one_cmt, check, <span class="at">addDosing =</span> <span class="cn">TRUE</span>, <span class="at">omega =</span> <span class="cn">NA</span>, <span class="at">keep =</span> <span class="st">"DV"</span>,</span>
+<span id="cb19-19"><a href="#cb19-19" aria-hidden="true" tabindex="-1"></a>        <span class="at">returnType =</span> <span class="st">"data.frame"</span>)[, <span class="fu">c</span>(<span class="st">"time"</span>, <span class="st">"evid"</span>, <span class="st">"amt"</span>, <span class="st">"DV"</span>, <span class="st">"cp"</span>)]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>  ID TIME EVID AMT II DV
-1  1    0  101 100  0 NA
-2  1    1    0  NA  0  5
-3  1    2    2  NA  0 NA
-4  1   24  101 100  0 NA
-5  1   24    0  NA  0  1</code></pre>
+<pre><code>  time evid amt DV        cp
+1    0    1 100 NA 0.0000000
+2    1    0  NA  5 2.3815792
+3    2    2  NA NA 2.6809957
+4   24    1 100 NA 0.4234666
+5   24    0  NA  1 0.4234666</code></pre>
 </div>
 </div>
 <p>The output shows both problems in this small dataset: the observation with a missing <code>DV</code> has become <code>EVID = 2</code>, and the sample at 24 hours now follows the dose.</p>
@@ -1435,7 +1437,7 @@ div.csl-indent {
 <li><strong>Observations with <code>DV = NA</code> or <code>MDV = 1</code></strong> are kept in the output but not fitted. Multiple endpoints are identified by <code>DVID</code> (name or position) or by <code>CMT</code> naming the endpoint; censoring uses <code>CENS</code> and <code>LIMIT</code>, not a BLQ flag.</li>
 <li><strong>Records at the same time are processed as resets, doses, then observations</strong>, so a trough sample at the dose time is read as post-dose. Give pre-dose samples a time just before the dose.</li>
 <li><strong>Covariates</strong> are carried forward between records and filled within each subject when missing; a covariate missing for a whole subject becomes 0. Add <code>EVID = 2</code> rows for covariate changes between other records.</li>
-<li><strong>Build times from actual dates and times</strong>, keep the source identifiers, check the translated data with <code>etTrans()</code> and plots, and use <code>ADPPK</code> where CDISC data are available.</li>
+<li><strong>Build times from actual dates and times</strong>, keep the source identifiers, check how the data are read with <code>rxSolve(..., addDosing = TRUE)</code> and plots, and use <code>ADPPK</code> where CDISC data are available.</li>
 </ul>
 
 
