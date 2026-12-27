@@ -26,14 +26,14 @@ In the **nlmixr2** model block the mu-referenced form places the covariate term 
 
 ``` r
 model({
-  CL <- exp(tcl + dCLdWT * log(WT / 70) + eta.cl)
-  V  <- exp(tv  + dVdWT  * log(WT / 70) + eta.v)
+  CL <- exp(tcl + cov.wt.cl * log(WT / 70) + eta.cl)
+  V  <- exp(tv  + cov.wt.v  * log(WT / 70) + eta.v)
 })
 ```
 
 This is algebraically equivalent to the factored form $\text{CL}_\text{typ} \cdot (\text{WT}/70)^{\theta} \cdot e^{\eta}$ — the identity $x^{\theta} = \exp(\theta \log x)$ makes the two representations identical — but only the single-`exp()` form satisfies the mu-referencing condition. For SAEM, the factored form forces numerical optimisation in the M-step on every iteration; the mu-referenced form allows a closed-form update and is more efficient. For FOCE/FOCEI the distinction is less critical, but the mu-referenced form is preferred for consistency.
 
-The exponent `dCLdWT` is commonly fixed to 0.75 for clearance and 1.0 for volume based on allometric theory, particularly when the study population does not span a wide enough weight range to estimate it precisely [@anderson_mechanism-based_2008]. When the data are informative the exponent can be estimated freely.
+The exponent `cov.wt.cl` is commonly fixed to 0.75 for clearance and 1.0 for volume based on allometric theory, particularly when the study population does not span a wide enough weight range to estimate it precisely [@anderson_mechanism-based_2008]. When the data are informative the exponent can be estimated freely.
 
 **Linear (proportional) model.** For continuous covariates where the relationship is approximately linear over the observed range, a proportional shift centred at a reference value is common:
 
@@ -44,33 +44,33 @@ For creatinine clearance (CRCL) centred at 100 mL/min this is written:
 ``` r
 model({
   # NOT mu-referenced: covariate factor is multiplicative on the linear scale
-  CL <- exp(tcl + eta.cl) * (1 + dCLdCRCL * (CRCL - 100) / 100)
+  CL <- exp(tcl + eta.cl) * (1 + cov.crcl.cl * (CRCL - 100) / 100)
 })
 ```
 
-The parameter `dCLdCRCL` represents the fractional change in CL per 100% change in CRCL from the reference value. This formulation is not mu-referenced: the covariate effect enters as a multiplicative factor outside `exp()` and cannot be rearranged so that `eta.cl` appears additively alongside `tcl` and the covariate term inside a single `exp()`. For SAEM the numerical M-step cost applies; for FOCE/FOCEI it is acceptable.
+The parameter `cov.crcl.cl` represents the fractional change in CL per 100% change in CRCL from the reference value. This formulation is not mu-referenced: the covariate effect enters as a multiplicative factor outside `exp()` and cannot be rearranged so that `eta.cl` appears additively alongside `tcl` and the covariate term inside a single `exp()`. For SAEM the numerical M-step cost applies; for FOCE/FOCEI it is acceptable.
 
 When the covariate's range and the data permit it, a log-linear (exponential) parameterisation is preferred because it is mu-referenceable and keeps CL strictly positive:
 
 ``` r
 model({
   # Mu-referenced: all terms additive inside a single exp()
-  CL <- exp(tcl + dCLdCRCL * log(CRCL / 100) + eta.cl)
+  CL <- exp(tcl + cov.crcl.cl * log(CRCL / 100) + eta.cl)
 })
 ```
 
-Here `dCLdCRCL` is the elasticity of CL with respect to CRCL: a value of 1 means CL is proportional to CRCL, 0.5 means CL scales as the square root. The two parameterisations are not numerically identical but cover similar shapes for typical CRCL ranges, and the log-linear form is preferred for SAEM estimation.
+Here `cov.crcl.cl` is the elasticity of CL with respect to CRCL: a value of 1 means CL is proportional to CRCL, 0.5 means CL scales as the square root. The two parameterisations are not numerically identical but cover similar shapes for typical CRCL ranges, and the log-linear form is preferred for SAEM estimation.
 
 **Piecewise (hockey-stick) model.** Some relationships are flat below a threshold and linear above it, or vice versa. Renal function often has this character: clearance is unaffected until CRCL drops below a threshold where active tubular secretion becomes rate-limiting:
 
 ``` r
 model({
-  renal_eff <- ifelse(CRCL < 60, dCLdCRCL * (CRCL - 60), 0)
+  renal_eff <- ifelse(CRCL < 60, cov.crcl.cl * (CRCL - 60), 0)
   CL <- exp(tcl + renal_eff + eta.cl)
 })
 ```
 
-With `dCLdCRCL` negative, this gives a downward shift in CL for subjects with CRCL below 60 mL/min, and no effect otherwise.
+With `cov.crcl.cl` negative, this gives a downward shift in CL for subjects with CRCL below 60 mL/min, and no effect otherwise.
 
 ### Categorical Covariates
 
@@ -88,8 +88,8 @@ The model then references the pre-built column directly. The indicator multiplie
 
 ``` r
 warf_sex_v <- base_warf |>
-  model(V <- exp(tv + dVdSex * sex_female + eta.v)) |>
-  ini(dVdSex = -0.2)
+  model(V <- exp(tv + cov.sex.v * sex_female + eta.v)) |>
+  ini(cov.sex.v = -0.2)
 
 fit_warf_sex <- nlmixr(warf_sex_v, warf, est = "focei",
                        control = foceiControl(print = 0))
@@ -107,7 +107,7 @@ dat$ethn_asian <- as.integer(dat$ethn == "Asian")
 
 ``` r
 model({
-  CL <- exp(tcl + dCLdBlack * ethn_black + dCLdAsian * ethn_asian + eta.cl)
+  CL <- exp(tcl + cov.black.cl * ethn_black + cov.asian.cl * ethn_asian + eta.cl)
 })
 ```
 
@@ -472,24 +472,24 @@ The following illustrates one manual forward-selection step, continuing from the
 # Base model OFV (fitted in the exploratory section)
 ofv_base <- fit_warf_base$objf
 
-# Candidate: wt on CL — pipe base_warf to add dCLdWT and update CL
+# Candidate: wt on CL — pipe base_warf to add cov.wt.cl and update CL
 # Note that we specify the change to model() first, then ini()
 warf_wt_cl <- base_warf |>
-  model(CL <- exp(tcl + dCLdWT * log(wt / 70) + eta.cl)) |>
-  ini(dCLdWT = 0.75) 
+  model(CL <- exp(tcl + cov.wt.cl * log(wt / 70) + eta.cl)) |>
+  ini(cov.wt.cl = 0.75) 
 
 # Fit the updated model
 fit_warf_wt := nlmixr2(warf_wt_cl, warf, est = "focei",
                        control = foceiControl(print = 0))
 
-# Likelihood ratio test (1 df: one new parameter dCLdWT)
+# Likelihood ratio test (1 df: one new parameter cov.wt.cl)
 delta_ofv_wt_cl <- ofv_base - fit_warf_wt$objf
 p_val_wt_cl     <- pchisq(delta_ofv_wt_cl, df = 1, lower.tail = FALSE)
 cat(sprintf("wt on CL:  ΔOFV = %.2f,  p = %.4f\n",
             delta_ofv_wt_cl, p_val_wt_cl))
 ```
 
-The `|> model(CL <- ...)` step replaces only the CL assignment while leaving all other model lines unchanged; `|> ini(dCLdWT = 0.75)` appends the new covariate parameter to the existing `ini()` block. To start the shared parameters from the base fit's estimates rather than the original initial values, pipe the fit's model instead of the model function: `fit_warf_base$ui |> model(...) |> ini(...)`. Do not pass the base fit as the `data` argument: that uses the fit's output table, which has no dosing records (@sec-nlmixr2-function).
+The `|> model(CL <- ...)` step replaces only the CL assignment while leaving all other model lines unchanged; `|> ini(cov.wt.cl = 0.75)` appends the new covariate parameter to the existing `ini()` block. To start the shared parameters from the base fit's estimates rather than the original initial values, pipe the fit's model instead of the model function: `fit_warf_base$ui |> model(...) |> ini(...)`. Do not pass the base fit as the `data` argument: that uses the fit's output table, which has no dosing records (@sec-nlmixr2-function).
 
 Repeat this pattern for each candidate covariate-parameter combination — `wt` on V, `age` on CL, `sex` on V, and so on. Collect the results in a table:
 
@@ -590,11 +590,11 @@ The parameter estimate and its standard error from `fit$parFixedDf` yield a Wald
 
 ``` r
 pf       <- fit_warf_wt$parFixedDf
-estimate <- pf["dCLdWT", "Estimate"]
-se       <- pf["dCLdWT", "SE"]
+estimate <- pf["cov.wt.cl", "Estimate"]
+se       <- pf["cov.wt.cl", "SE"]
 ci_lo    <- estimate - 1.96 * se
 ci_hi    <- estimate + 1.96 * se
-cat(sprintf("dCLdWT: %.3f  [%.3f, %.3f]\n", estimate, ci_lo, ci_hi))
+cat(sprintf("cov.wt.cl: %.3f  [%.3f, %.3f]\n", estimate, ci_lo, ci_hi))
 ```
 
 A 95% CI that excludes zero is consistent with a significant covariate effect (approximately equivalent to $p < 0.05$ for a two-sided Wald test). For the warfarin weight effect, $\hat\theta = 0.63$ with SE 0.23, giving a 95% CI of 0.18 to 1.08. (@sec-model-evaluation refits this model with the parameters in a different order, which changes the standard error slightly.) A power exponent is best interpreted through the ratio it implies: doubling the weight from the reference multiplies CL by $2^{0.63} = 1.55$ (95% CI $2^{0.18} = 1.13$ to $2^{1.08} = 2.11$). For an indicator covariate the coefficient is a log-ratio, so $\exp(\hat\theta)$ gives the ratio of the parameter in the indicated group to the reference group.
@@ -609,7 +609,7 @@ Statistical significance is a necessary but not sufficient criterion for includi
 # Weight effect on CL across the 5th-95th percentile range
 wt_5th  <- quantile(warf$wt, 0.05, na.rm = TRUE)
 wt_95th <- quantile(warf$wt, 0.95, na.rm = TRUE)
-theta   <- fit_warf_wt$parFixedDf["dCLdWT", "Estimate"]
+theta   <- fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"]
 
 cl_ratio_low  <- (wt_5th  / 70)^theta   # CL relative to 70 kg
 cl_ratio_high <- (wt_95th / 70)^theta
@@ -647,7 +647,7 @@ The explained parameter variability (EPV) is a closely related concept [@sanghav
 
 ``` r
 # Spread of the covariate effect across subjects vs the remaining BSV
-theta_wt  <- fit_warf_wt$parFixedDf["dCLdWT", "Estimate"]
+theta_wt  <- fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"]
 wt_subj   <- unique(warf[, c("id", "wt")])$wt          # one weight per subject
 wt_range  <- quantile(wt_subj, c(0.05, 0.95))
 cl_ratio  <- (wt_range / 70)^theta_wt                  # CL relative to 70 kg
@@ -685,7 +685,7 @@ When the effect of one covariate depends on the level of another, an interaction
 ``` r
 model({
   # CRCL effect on CL is stronger in elderly patients
-  renal_eff <- dCLdCRCL * (CRCL - 100) / 100 * (1 + dINTxAGE * (AGE - 40) / 40)
+  renal_eff <- cov.crcl.cl * (CRCL - 100) / 100 * (1 + cov.crcl.age.cl * (AGE - 40) / 40)
   CL <- exp(tcl + renal_eff + eta.cl)
 })
 ```
@@ -708,12 +708,12 @@ dat$WT[is.na(dat$WT)] <- 70
 
 ``` r
 model({
-  wt_eff <- (1 - WT_MISS) * dCLdWT * log(WT / 70)
+  wt_eff <- (1 - WT_MISS) * cov.wt.cl * log(WT / 70)
   CL <- exp(tcl + wt_eff + eta.cl)
 })
 ```
 
-The cost of this approach is that subjects with missing covariates contribute no information to the covariate parameter estimate and effectively behave as reference individuals, which may bias the effect estimate if missingness is not random. That being said, this is the most common approach. Adding `dCLdMISS * WT_MISS` to the expression lets the missing group have its own typical value.
+The cost of this approach is that subjects with missing covariates contribute no information to the covariate parameter estimate and effectively behave as reference individuals, which may bias the effect estimate if missingness is not random. That being said, this is the most common approach. Adding `cov.miss.cl * WT_MISS` to the expression lets the missing group have its own typical value.
 
 ## Worked Example {#sec-covariate-example}
 
@@ -734,7 +734,7 @@ cat(sprintf("BSV(CL) reduced by %.1f%%\n",
             (1 - omega_wt / omega_base) * 100))
 ```
 
-The OFV falls by `r sprintf("%.2f", delta_ofv)` (p = `r sprintf("%.3f", p_val)`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["dCLdWT", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["dCLdWT", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
+The OFV falls by `r sprintf("%.2f", delta_ofv)` (p = `r sprintf("%.3f", p_val)`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
 
 ## Reporting Covariate Results {#sec-covariate-reporting}
 
@@ -746,7 +746,7 @@ The standard output from `fit$parFixedDf` contains all the quantities needed for
 pf <- fit_warf_wt$parFixedDf
 
 # "Back-transformed" is already exp(Estimate) for log-scale parameters
-# (tka, tcl, tv); dCLdWT, an exponent, is left on its own scale
+# (tka, tcl, tv); cov.wt.cl, an exponent, is left on its own scale
 print(pf[, c("Estimate", "SE", "%RSE", "Back-transformed", "CI Lower", "CI Upper")],
       digits = 3)
 ```
@@ -758,8 +758,8 @@ A plot of relative change in CL across the observed weight range, with a referen
 ```{r}
 #| fig-width: 6
 #| fig-height: 3.5
-theta_wt <- fit_warf_wt$parFixedDf["dCLdWT", "Estimate"]
-se_wt    <- fit_warf_wt$parFixedDf["dCLdWT", "SE"]
+theta_wt <- fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"]
+se_wt    <- fit_warf_wt$parFixedDf["cov.wt.cl", "SE"]
 ci_lo    <- theta_wt - 1.96 * se_wt
 ci_hi    <- theta_wt + 1.96 * se_wt
 
@@ -811,8 +811,8 @@ For the warfarin weight example, the 10th and 90th percentiles of the subjects' 
 #| fig-height: 3
 # Parameters from the fitted covariate model
 pf       <- fit_warf_wt$parFixedDf
-theta_wt <- as.numeric(pf["dCLdWT", "Estimate"])
-se_wt    <- as.numeric(pf["dCLdWT", "SE"])
+theta_wt <- as.numeric(pf["cov.wt.cl", "Estimate"])
+se_wt    <- as.numeric(pf["cov.wt.cl", "SE"])
 ka_hat   <- exp(as.numeric(pf["tka", "Estimate"]))
 CL_ref   <- exp(as.numeric(pf["tcl", "Estimate"]))   # CL at 70 kg reference
 V_hat    <- exp(as.numeric(pf["tv",  "Estimate"]))
@@ -915,7 +915,7 @@ dfCovs   <- createInputForestData(list(wt = covStats$wt))
 paramFun <- function(thetas, df, ...) {
   names(thetas) <- th
   wt <- if (df$wt == -99) 70 else df$wt               # -99: reference weight
-  CL <- exp(thetas[["tcl"]] + thetas[["dCLdWT"]] * log(wt / 70))
+  CL <- exp(thetas[["tcl"]] + thetas[["cov.wt.cl"]] * log(wt / 70))
   list(CL = CL, AUC = 100 / CL)
 }
 
