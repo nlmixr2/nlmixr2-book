@@ -1141,11 +1141,14 @@ The full range of **rxode2** transformations is available in **nlmixr2** model f
 
 ``` r
 model({
-  # Logit (0 to 1) — equivalent to plogis()
-  F1 <- exp(tF1 + eta.f1) / (1 + exp(tF1 + eta.f1))
+  # Logit (between 0 and 1)
+  F1 <- expit(tF1 + eta.f1)
 
-  # Probit (0 to 1)
-  F1 <- pnorm(tF1 + eta.f1)
+  # Logit with other limits (between 0.2 and 0.9)
+  F1 <- expit(tF1 + eta.f1, 0.2, 0.9)
+
+  # Probit (between 0 and 1)
+  F1 <- probitInv(tF1 + eta.f1)
 
   # Log (positive)
   CL <- exp(tcl + eta.cl)
@@ -1154,6 +1157,12 @@ model({
   V <- (tv + eta.v)^2
 })
 ```
+
+With `expit()`, `tF1` and `eta.f1` are on the logit scale, where any value is allowed, and `F1` always stays between 0 and 1. Give the initial estimate on the logit scale too: `tF1 <- logit(0.7)` starts `F1` at 0.7.
+
+R's `plogis()` is the same function as `expit()` with limits of 0 and 1, and **nlmixr2** treats the two alike. Use one of them instead of writing out `exp(x) / (1 + exp(x))`. The model is the same, but **nlmixr2** recognizes `expit()` and `plogis()`, so the `Back-transformed` column of the parameter table shows the fraction and its confidence interval. For the written-out form it sees only the `exp()`. In a test with a true bioavailability of 0.7, both functions reported 0.70, but the written-out form reported 2.28, which can't be a fraction.
+
+The probit works the same way: `pnorm()` gives the same values as `probitInv()`, but **nlmixr2** back-transforms the estimate only for `probitInv()`.
 
 ### Transit Compartment Models
 
@@ -1188,6 +1197,42 @@ transit_explicit <- function() {
   })
 }
 ```
+
+You don't have to write the chain by hand. **nlmixr2lib**, which `library(nlmixr2)` loads, has piping functions that build it from a model with a depot:
+
+```{r}
+#| message: false
+one_cmt <- function() {
+  ini({
+    tka <- log(1)
+    tcl <- log(5)
+    tv  <- log(50)
+    eta.cl ~ 0.1
+    eta.v  ~ 0.1
+    prop.sd <- 0.15
+  })
+  model({
+    ka <- exp(tka)
+    cl <- exp(tcl + eta.cl)
+    v  <- exp(tv + eta.v)
+    d/dt(depot)   <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    cp <- central / v
+    cp ~ prop(prop.sd)
+  })
+}
+
+transit3 <- one_cmt |> addTransit(3)
+transit3$fun
+```
+
+`addTransit()` adds the compartments, connects them, and adds the rate constant `ktr` with its parameter `lktr`. Doses still go into `depot`. Check three things in the new model:
+
+- **The last step uses `ka`.** Drug leaves the last transit compartment at rate `ka`, not `ktr` as in the model above.
+- **The initial estimate is a placeholder.** Set your own, for example `transit3 |> ini(lktr = log(2))`.
+- **`ktr` has no between-subject variability.** Add it with `transit3 |> addEta("ktr")`.
+
+To try another number of compartments, pipe the model to `addTransit()` again: `transit3 |> addTransit(5)` replaces the three compartments with five. `removeTransit(1)` takes one away, and `removeTransit()` takes them all away and restores the original absorption. @sec-nlmixr2lib-absorption covers the other absorption functions.
 
 For Savic-type transit models, **rxode2** provides the `transit(n, mtt, bio)` function, which avoids writing out the full ODE chain and allows the number of transit compartments `n` to be estimated as a continuous parameter. The dose must be given with `evid = 7` in the event table, which places it in the phantom transit depot without adding it to any model compartment (@sec-event-tables covers `evid = 7`; @sec-model-types shows a worked simulation example):
 
