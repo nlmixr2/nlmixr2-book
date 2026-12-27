@@ -807,7 +807,7 @@ Cp ~ add(add.sd) + prop(prop.sd) + combined1()   # combined1
 
 ### Multiple Endpoints {#sec-multiple-endpoints}
 
-Many pharmacometric models describe more than one measured endpoint: a PK/PD model might fit concentration and biomarker response simultaneously, a parent-metabolite model might fit both analytes, or a safety model might fit drug exposure and an adverse-event marker together. In **nlmixr2**, each observed endpoint is linked to the data by its own observation line in the `model()` block, as described in the **nlmixr2** article on [working with multiple endpoints](https://nlmixr2.org/articles/multiple-endpoints.html):
+Many pharmacometric models describe more than one measured endpoint: a PK/PD model might fit concentration and biomarker response simultaneously, a parent-metabolite model might fit both analytes, or a safety model might fit drug exposure and an adverse-event marker together. The same approach also covers one measurement with more than one level of residual error, such as different assays in different studies (@sec-multiple-ruv). In **nlmixr2**, each observed endpoint is linked to the data by its own observation line in the `model()` block, as described in the **nlmixr2** article on [working with multiple endpoints](https://nlmixr2.org/articles/multiple-endpoints.html):
 
 ``` r
 model({
@@ -865,6 +865,48 @@ This means the internal model variable can keep a descriptive mathematical name 
 If you prefer to use only `CMT` for endpoint mapping, set `options(rxode2.combine.dvid = FALSE)` before parsing or fitting the model. The default combined `DVID`/`CMT` behaviour is usually the most convenient for long-format PK/PD data because it separates dose routing from observation-type labels.
 
 Below-limit-of-quantification (BLQ) data need no change to the observation model. Censoring is declared in the data: a `CENS` column flags censored rows (1 for below the limit), and on those rows `DV` holds the LLOQ. **nlmixr2** then uses the M3 method, replacing each censored record's likelihood contribution with the probability that the prediction lies below the LLOQ; adding a `LIMIT` column gives M4. @sec-censoring describes the dataset layout.
+
+#### Different Residual Errors for the Same Endpoint {#sec-multiple-ruv}
+
+You can also write more than one observation line for the *same* prediction. This is useful when you pool studies whose measurements differ in quality. For example, the phase 1 samples may have been measured with a different assay from the phase 2 and phase 3 samples, so the same concentration has a different amount of error. The `|` operator gives each error model its own name:
+
+``` r
+model({
+  ka <- exp(tka)
+  cl <- exp(tcl + eta.cl)
+  v  <- exp(tv + eta.v)
+  d/dt(depot)   <- -ka * depot
+  d/dt(central) <-  ka * depot - cl / v * central
+  cp <- central / v
+
+  cp ~ add(add.phase1.sd) | phase1    # phase 1 assay
+  cp ~ add(add.phase2.3.sd)           # phase 2 and 3 assay
+})
+```
+
+There is still only one structural model and one `cp`. Only the residual error differs. A line without `|` is named after its variable, so here the names are `phase1` and `cp`:
+
+``` r
+ui <- nlmixr(phase_model)
+ui$multipleEndpoint
+#>   variable                   cmt                   dvid*
+#> 1   cp ~ … cmt='phase1' or cmt=3 dvid='phase1' or dvid=1
+#> 2   cp ~ …     cmt='cp' or cmt=4     dvid='cp' or dvid=2
+```
+
+In the data, use these names in `DVID` (or `CMT`) to choose the error model for each observation:
+
+``` r
+#>   ID TIME EVID AMT  DV   DVID
+#> 1  1    0    1 100 0.0 phase1
+#> 2  1    1    0   0 1.7 phase1
+#> 3 21    0    1 100 0.0     cp
+#> 4 21    1    0   0 2.6     cp
+```
+
+To make the data easier to read, name both lines, for example `| phase1` and `| phase23`. The error models can also be of different types, such as `add()` for one assay and `prop()` for the other.
+
+We tested this on simulated data with 20 phase 1 subjects (true SD 0.4) and 40 phase 2/3 subjects (true SD 0.1). FOCEi and SAEM both estimated the SDs as 0.39 and 0.11.
 
 ## Complete Model Examples {#sec-complete-examples}
 
