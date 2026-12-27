@@ -230,6 +230,36 @@ pk_data |>
 -   `CMT` values that do not correspond to any compartment in the model.
 -   Dose records without a `CMT`, in a model where the first compartment is not the dosing compartment.
 
+**Automatic checks with xgxr**
+
+The **xgxr** package [@xgxr] has a function that does many of these checks at once. `xgx_check_data()` counts the subjects, doses, and observations, and looks for missing or zero `DV` values, repeated times, and censored records. To show what it finds, two mistakes are added to the data here: a missing `DV`, and a repeated time.
+
+```{r}
+#| warning: false
+#| results: hide
+pk_mistakes <- pk_data
+obs <- which(pk_mistakes$EVID == 0)
+pk_mistakes$DV[obs[2]] <- NA
+pk_mistakes$TIME[obs[5]] <- pk_mistakes$TIME[obs[4]]
+
+checks <- xgxr::xgx_check_data(pk_mistakes)
+```
+
+```{r}
+checks$summary |>
+  select(Category, Description, YTYPE, Statistic) |>
+  knitr::kable()
+```
+
+`YTYPE` is the type of measurement. These data don't have that column, so **xgxr** uses `CMT` instead: 1 is the doses and 2 is the concentrations. The last row counts every missing `DV`, including those of the two doses, which are expected. `checks$data_subset` has the rows with a problem:
+
+```{r}
+checks$data_subset |>
+  select(Data_Check_Issue, ID, TIME, DV)
+```
+
+Pass the names of the covariate columns in `covariates` to summarize them too. @sec-exploratory-analysis shows how to plot the data with **xgxr**.
+
 ## Covariates {#sec-data-covariates}
 
 Time-varying and time-constant covariates are added as extra columns. **nlmixr2** fills missing (`NA`) covariate values within a subject from the nearest non-missing value, carrying it forward (and backward for rows before the first value). It is still safer to repeat time-constant covariates (sex, baseline weight) on every row: an `NA` that is meant to be filled looks the same as one that is a data error, and **rxode2** warns when a subject has only missing values for a covariate. Time-varying covariates (weight collected at each visit) should appear on the row that corresponds to their measurement time with `EVID = 0` or (when not paired with an observation) `EVID = 2`.
@@ -345,15 +375,16 @@ pk_blq_m2 <- pk_blq |>
 
 If the BLQ records are available, use M3 or M4: they also use when the BLQ observations occurred.
 
-### Choosing Between M3 and M4 {#sec-censoring-choice}
+### Why We Recommend M4 {#sec-censoring-choice}
 
-M3 is often called the standard method. That is because it is the one most used in NONMEM, not because it was shown to be the best. We recommend **M4 with `LIMIT = 0` for concentrations** and other quantities that can't be negative:
+**Use M4 with `LIMIT = 0` for concentrations**, and for any other quantity that can't be negative. M3 is often called the standard method, but only because it is the one most used in NONMEM. That doesn't make it the best one:
 
--   It uses something you know about the data, and costs one more column.
--   The parameter estimates are similar to those of M3, or slightly better, when the data can't be negative. The simulation study below shows this. @Ahn2008 also found that M4 did better than M3 when the data were simulated from a normal distribution truncated at 0. When they were simulated with a proportional error that wasn't truncated, M3 did best overall, and M3 and M4 gave similar estimates without log transformation.
--   The diagnostics are more reasonable. **nlmixr2** imputes the censored observations to calculate residuals and `npde`, and under M4 the imputed concentrations can't be below 0.
+-   **M4 describes the data correctly.** A sample below the LLOQ has a concentration between 0 and the LLOQ. M3 also gives credit to negative concentrations, which don't exist.
+-   **The simulations and diagnostics make sense.** With M4, the simulated concentrations of a VPC or `npde`, and the values imputed for censored observations, are never negative. With M3 they often are, exactly where the censoring is. On a log scale the negative values can't be shown at all.
+-   **The estimates are as good or better.** In the simulation study below, M4 matched M3 with 22% BLQ, and estimated the residual error better with 39% BLQ. @Ahn2008 also found that M4 did better than M3 when the data were simulated from a normal distribution truncated at 0.
+-   **It costs one column.** Where the model predicts concentrations well above 0, the probability of a negative value is tiny and M4 gives the same likelihood as M3, so there is little to lose.
 
-M3 is right when there is no natural lower bound, such as for a change from baseline. With a lognormal error the two are the same, because negative values are already impossible.
+M3 is still the right choice when there is no natural lower bound, such as for a change from baseline. It can also do better when the residual error really does produce negative values: that is how @Ahn2008 simulated the data for which M3 did best overall. With a lognormal error, the two methods are the same, because negative values are already impossible.
 
 #### A Simulation Study {.unnumbered}
 
@@ -454,17 +485,19 @@ blq_study |>
   knitr::kable(digits = 1)
 ```
 
-Discarding the BLQ records (M1) biased clearance by −17% and −28%. LLOQ/2 (M5) did better on clearance, but with 39% BLQ it lost half of its between-subject variability. M3 and M4 were better overall, and close to each other, though with 39% BLQ both still underestimated the between-subject variability of clearance by about 25%. With more censoring, M4 estimated the residual error better: the additive error was 27% too high on average with M3, and 16% with M4. The data here are positive by design, which is the case M4 describes. One small study doesn't rank the methods for every model, so change `model_blq` and `sim_blq()` to match your own case.
+Discarding the BLQ records (M1) biased clearance by −17% and −28%. LLOQ/2 (M5) did better on clearance, but with 39% BLQ it lost half of its between-subject variability. M3 and M4 were better overall, and close to each other, though with 39% BLQ both still underestimated the between-subject variability of clearance by about 25%. With more censoring, M4 estimated the residual error better: the additive error was 27% too high on average with M3, and 16% with M4, and M4 was closer to the true value in 98 of the 100 datasets. The data here are positive by design, which is the case M4 describes. One small study doesn't rank the methods for every model, so change `model_blq` and `sim_blq()` to match your own case.
 
-The larger difference is in the imputed observations. The fit's `DV` column has the imputed values of the censored rows:
+#### Simulations and Diagnostics {.unnumbered}
+
+The advantage of M4 is easiest to see in what the fitted model simulates. Here, one dataset with an LLOQ of 0.5 mg/L is fitted with both methods, and each fit is simulated with `vpcSim()`, as for a VPC:
 
 ```{r}
-#| label: fig-blq-imputed
-#| fig-cap: "Imputed observations of the censored rows of one dataset (LLOQ = 0.5 mg/L)."
+#| label: fig-blq-vpc
+#| fig-cap: "Median and 90% interval of the concentrations simulated from the M3 and M4 fits. The dashed line is 0."
 #| message: false
 #| warning: false
-#| fig-width: 6
-#| fig-height: 3
+#| fig-width: 6.5
+#| fig-height: 3.2
 d_blq <- sim_blq(3, 0.5)
 
 fit_m3 := nlmixr2(model_blq, apply_method(d_blq, "M3", 0.5), est = "focei",
@@ -472,6 +505,39 @@ fit_m3 := nlmixr2(model_blq, apply_method(d_blq, "M3", 0.5), est = "focei",
 fit_m4 := nlmixr2(model_blq, apply_method(d_blq, "M4", 0.5), est = "focei",
                   control = foceiControl(print = 0))
 
+vpc_blq <- bind_rows(M3 = as.data.frame(vpcSim(fit_m3, n = 300)),
+                     M4 = as.data.frame(vpcSim(fit_m4, n = 300)), .id = "method")
+
+vpc_blq |>
+  summarise(p05 = quantile(sim, 0.05), p50 = median(sim), p95 = quantile(sim, 0.95),
+            .by = c(method, time)) |>
+  ggplot(aes(time)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_ribbon(aes(ymin = p05, ymax = p95), fill = "steelblue", alpha = 0.3) +
+  geom_line(aes(y = p50)) +
+  facet_wrap(~method) +
+  labs(x = "Time (h)", y = "Simulated concentration (mg/L)") +
+  theme_bw()
+```
+
+The percentage of the simulated concentrations below 0 at each time:
+
+```{r}
+vpc_blq |>
+  summarise(negative = 100 * mean(sim < 0), .by = c(method, time)) |>
+  tidyr::pivot_wider(names_from = time, values_from = negative) |>
+  knitr::kable(digits = 1)
+```
+
+At 24 h, more than a quarter of the concentrations simulated from the M3 fit are negative, and the lower limit of the interval is below 0 from 16 h on. None of them could have been observed. With M4, `vpcSim()` draws the residual error from a distribution truncated at `LIMIT`, so every simulated concentration is above 0, and the rest of the profile hardly changes.
+
+The same is true of the values that **nlmixr2** imputes for the censored observations, which it uses for the residuals. They are in the `DV` column of the fit:
+
+```{r}
+#| label: fig-blq-imputed
+#| fig-cap: "Imputed observations of the censored rows of the same dataset. The dashed lines are 0 and the LLOQ."
+#| fig-width: 6
+#| fig-height: 3
 imputed <- bind_rows(M3 = as.data.frame(fit_m3), M4 = as.data.frame(fit_m4), .id = "method") |>
   filter(CENS == 1)
 
@@ -482,12 +548,12 @@ ggplot(imputed, aes(DV, method)) +
   theme_bw()
 ```
 
-Some of the concentrations imputed under M3 are negative; under M4 they are all between 0 and the LLOQ.
+Some of the concentrations imputed under M3 are negative, which also makes their residuals too extreme. Under M4 they are all between 0 and the LLOQ.
 
 ::: callout-note
-## VPC simulations
+## Development version
 
-The version of **nlmixr2** used for this book doesn't apply `LIMIT` to the *simulated* observations of a VPC or `npde`, so those can still be below 0 with either method. This is a bug, reported as [nlmixr2est issue #2613](https://github.com/nlmixr2/nlmixr2est/issues/2613). With M3, negative simulated values are expected, since the data don't say that they are impossible.
+At the time of writing, only the development version of **nlmixr2est** applies `LIMIT` to the simulated observations. In the CRAN release (7.2.1), the simulations of an M4 fit can still be negative ([issue #2613](https://github.com/nlmixr2/nlmixr2est/issues/2613)), although the estimates and the imputed values are the same.
 :::
 
 ### Mixing Methods {#sec-censoring-mixed}
@@ -549,6 +615,8 @@ d_mixed |>
   count(STUDY, DV, LIMIT)
 ```
 
+`xgxr::xgx_check_data()` (@sec-data-checking) also counts the censored records, and the `DV` values that are exactly 0. In concentration data, those are often BLQ records that were set to 0 instead of being flagged.
+
 Then plot the data with `geom_cens()`, which shades each censored observation from `DV` to `LIMIT`, or to the edge of the plot when there is no `LIMIT`. To show what a mistake looks like, the LLOQ of subject 2 is entered here as 5 instead of 0.5:
 
 ```{r}
@@ -605,7 +673,7 @@ This dataset is used throughout Part III as the running example for fitting one-
 
 ## Summary
 
-**nlmixr2** expects data in NONMEM-style long format: one row per event, with `ID`, `TIME`, `DV`, `EVID`, and `AMT` as the core columns. EVID codes separate dose records (1, or 101 in **rxode2**'s own coding) from observations (0); resets (3, 4) and steady-state initialisation (`SS = 1`) handle less common but important scenarios. Repeated dosing is expressed compactly with `ADDL` and `II` — **rxode2** expands the rows internally. Missing covariate values are filled from the nearest value within the subject, but it is safer to carry covariates on every row: repeat time-invariant values, and for time-varying covariates provide a row at each change point. Below-the-limit-of-quantification observations should be handled in the likelihood, with M4 (`CENS = 1`, `DV` = LLOQ, `LIMIT = 0`) for concentrations or M3 (no `LIMIT`) when there is no lower bound, rather than by substitution or deletion. The `theo_sd` dataset included with **nlmixr2** is a convenient reference for a correctly-formatted dataset.
+**nlmixr2** expects data in NONMEM-style long format: one row per event, with `ID`, `TIME`, `DV`, `EVID`, and `AMT` as the core columns. EVID codes separate dose records (1, or 101 in **rxode2**'s own coding) from observations (0); resets (3, 4) and steady-state initialisation (`SS = 1`) handle less common but important scenarios. Repeated dosing is expressed compactly with `ADDL` and `II` — **rxode2** expands the rows internally. Missing covariate values are filled from the nearest value within the subject, but it is safer to carry covariates on every row: repeat time-invariant values, and for time-varying covariates provide a row at each change point. Below-the-limit-of-quantification observations should be handled in the likelihood, with M4 (`CENS = 1`, `DV` = LLOQ, `LIMIT = 0`) for concentrations, so that neither the likelihood nor the simulations allow negative values, or with M3 (no `LIMIT`) when there is no lower bound, rather than by substitution or deletion. The `theo_sd` dataset included with **nlmixr2** is a convenient reference for a correctly-formatted dataset.
 
 ## Next Steps
 
