@@ -2195,7 +2195,7 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
         cp ~ prop(prop.sd)
     })
 }
-&lt;environment: 0x56526a51c000&gt;</code></pre>
+&lt;environment: 0x58abbae7b550&gt;</code></pre>
 </div>
 </div>
 <p>There are two other ways to use a function, both with the function defined outside the model:</p>
@@ -2310,7 +2310,7 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
         cp ~ prop(prop.sd)
     })
 }
-&lt;environment: 0x56526eba1378&gt;</code></pre>
+&lt;environment: 0x58abbf411cd8&gt;</code></pre>
 </div>
 </div>
 <p><code>addTransit()</code> adds the compartments, connects them, and adds the rate constant <code>ktr</code> with its parameter <code>lktr</code>. Doses still go into <code>depot</code>. Check three things in the new model:</p>
@@ -2481,12 +2481,12 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
 </section>
 <section id="sec-validate-bounds" class="level3" data-number="14.7.3">
 <h3 data-number="14.7.3" class="anchored" data-anchor-id="sec-validate-bounds"><span class="header-section-number">14.7.3</span> Validate Bounds</h3>
-<p>Check that each initial value lies between its bounds, in the order lower, estimate, upper:</p>
+<p>Give each initial value between its bounds, in the order lower, estimate, upper:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb75"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb75-1"><a href="#cb75-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ini</span>({</span>
 <span id="cb75-2"><a href="#cb75-2" aria-hidden="true" tabindex="-1"></a>  tcl <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">10</span>, <span class="dv">5</span>)    <span class="co"># Mistake: initial value (10) is above the upper bound (5)</span></span>
 <span id="cb75-3"><a href="#cb75-3" aria-hidden="true" tabindex="-1"></a>  tcl <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="dv">1</span>,  <span class="dv">3</span>, <span class="dv">5</span>)    <span class="co"># Correct</span></span>
 <span id="cb75-4"><a href="#cb75-4" aria-hidden="true" tabindex="-1"></a>})</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Don’t count on an error to catch this mistake. There should be one, but the check in <strong>lotri</strong> is currently skipped (<a href="https://github.com/nlmixr2/lotri/issues/73">issue #73</a>). Until that is fixed, a model with the first line builds and simulates, and FOCEi and SAEM can fit it without a warning. If the bounds themselves are reversed, as in <code>c(5, 3, 1)</code>, some methods stop with an error, but SAEM can still run and return a poor fit. This check lists every parameter that starts outside its bounds:</p>
+<p>A model with the first line stops with an error as soon as you use it, in both <code>nlmixr()</code> and <code>rxode2()</code>:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb76"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb76-1"><a href="#cb76-1" aria-hidden="true" tabindex="-1"></a>bad_bounds <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
 <span id="cb76-2"><a href="#cb76-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
@@ -2500,14 +2500,30 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
 <span id="cb76-10"><a href="#cb76-10" aria-hidden="true" tabindex="-1"></a>  })</span>
 <span id="cb76-11"><a href="#cb76-11" aria-hidden="true" tabindex="-1"></a>}</span>
 <span id="cb76-12"><a href="#cb76-12" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb76-13"><a href="#cb76-13" aria-hidden="true" tabindex="-1"></a>ui <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(bad_bounds)</span>
-<span id="cb76-14"><a href="#cb76-14" aria-hidden="true" tabindex="-1"></a><span class="fu">subset</span>(ui<span class="sc">$</span>iniDf, est <span class="sc">&lt;</span> lower <span class="sc">|</span> est <span class="sc">&gt;</span> upper, <span class="fu">c</span>(name, lower, est, upper))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="cell-output cell-output-stdout">
-<pre><code>  name lower est upper
-1  tcl     1  10     5</code></pre>
+<span id="cb76-13"><a href="#cb76-13" aria-hidden="true" tabindex="-1"></a><span class="fu">nlmixr</span>(bad_bounds)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-error">
+<pre><code>Error:
+! lotri syntax errors above</code></pre>
 </div>
 </div>
-<p>Two cases do stop with an error: a residual error parameter that starts below zero, and out-of-order values given with a pipe, such as <code>my_model |&gt; ini(tcl = c(1, 10, 5))</code>.</p>
+<p>The message printed above the error names the parameter: <code>estimate and bounds need to be re-ordered: 'tcl'</code>.</p>
+<p>Bounds in the wrong order, as in <code>c(5, 3, 1)</code>, give the same error. An initial value equal to one of its bounds is accepted. A residual error parameter that starts below zero is also an error.</p>
+<p>With a pipe, out-of-order values such as <code>my_model |&gt; ini(tcl = c(1, 10, 5))</code> stop with an error too. But if you pipe only a new estimate, as in <code>my_model |&gt; ini(tcl = 10)</code>, a bound that the estimate passes is removed instead. The message says so (<code>upper bound of `tcl` reset to `Inf`</code>), so give all three values if you want to keep a bound.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Development version
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>At the time of writing, only the development version of <strong>lotri</strong> checks the bounds in <code>ini({})</code>. With the CRAN release (1.0.5), a model with this mistake builds without a warning (<a href="https://github.com/nlmixr2/lotri/issues/73">issue #73</a>). To check a model there, list the parameters that start outside their bounds; no rows means that all of them are fine:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb78"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb78-1"><a href="#cb78-1" aria-hidden="true" tabindex="-1"></a>ui <span class="ot">&lt;-</span> <span class="fu">nlmixr</span>(my_model)</span>
+<span id="cb78-2"><a href="#cb78-2" aria-hidden="true" tabindex="-1"></a><span class="fu">subset</span>(ui<span class="sc">$</span>iniDf, est <span class="sc">&lt;</span> lower <span class="sc">|</span> est <span class="sc">&gt;</span> upper, <span class="fu">c</span>(name, lower, est, upper))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</div>
 </section>
 </section>
 <section id="sec-style-guide" class="level2" data-number="14.8">
@@ -2564,10 +2580,10 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
 </table>
 <p>Here is how the names help when you add to a model with a pipe:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb78"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb78-1"><a href="#cb78-1" aria-hidden="true" tabindex="-1"></a>one_cmt_wt <span class="ot">&lt;-</span> one_cmt <span class="sc">|&gt;</span></span>
-<span id="cb78-2"><a href="#cb78-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>(v <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv <span class="sc">+</span> eta.v <span class="sc">+</span> cov.wt.v <span class="sc">*</span> <span class="fu">log</span>(WT <span class="sc">/</span> <span class="dv">70</span>))) <span class="sc">|&gt;</span></span>
-<span id="cb78-3"><a href="#cb78-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>(cp <span class="sc">~</span> <span class="fu">add</span>(add.sd) <span class="sc">+</span> <span class="fu">prop</span>(prop.sd)) <span class="sc">|&gt;</span></span>
-<span id="cb78-4"><a href="#cb78-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>(<span class="at">cov.wt.v =</span> <span class="dv">1</span>, <span class="at">add.sd =</span> <span class="fl">0.1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb79"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" aria-hidden="true" tabindex="-1"></a>one_cmt_wt <span class="ot">&lt;-</span> one_cmt <span class="sc">|&gt;</span></span>
+<span id="cb79-2"><a href="#cb79-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>(v <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv <span class="sc">+</span> eta.v <span class="sc">+</span> cov.wt.v <span class="sc">*</span> <span class="fu">log</span>(WT <span class="sc">/</span> <span class="dv">70</span>))) <span class="sc">|&gt;</span></span>
+<span id="cb79-3"><a href="#cb79-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>(cp <span class="sc">~</span> <span class="fu">add</span>(add.sd) <span class="sc">+</span> <span class="fu">prop</span>(prop.sd)) <span class="sc">|&gt;</span></span>
+<span id="cb79-4"><a href="#cb79-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>(<span class="at">cov.wt.v =</span> <span class="dv">1</span>, <span class="at">add.sd =</span> <span class="fl">0.1</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stderr">
 <pre><code>ℹ parameter labels from comments are typically ignored in non-interactive mode</code></pre>
 </div>
@@ -2597,36 +2613,36 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
 <h3 data-number="14.8.2" class="anchored" data-anchor-id="sec-code-organization"><span class="header-section-number">14.8.2</span> Code Organization</h3>
 <p>Structured comments within blocks improve readability, and help people who review your code to no end. Use comments for sectioning and local explanation, and use <code>label()</code> for parameter descriptions that should travel with the model object.</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb86"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb86-1"><a href="#cb86-1" aria-hidden="true" tabindex="-1"></a>my_model <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
-<span id="cb86-2"><a href="#cb86-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
-<span id="cb86-3"><a href="#cb86-3" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Fixed Effects ----</span></span>
-<span id="cb86-4"><a href="#cb86-4" aria-hidden="true" tabindex="-1"></a>    tcl <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">3</span>);  <span class="fu">label</span>(<span class="st">"Typical clearance (L/h)"</span>)</span>
-<span id="cb86-5"><a href="#cb86-5" aria-hidden="true" tabindex="-1"></a>    tv <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">20</span>);  <span class="fu">label</span>(<span class="st">"Typical volume (L)"</span>)</span>
-<span id="cb86-6"><a href="#cb86-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb86-7"><a href="#cb86-7" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Covariate Effects ----</span></span>
-<span id="cb86-8"><a href="#cb86-8" aria-hidden="true" tabindex="-1"></a>    cov.wt.cl <span class="ot">&lt;-</span> <span class="fl">0.75</span>; <span class="fu">label</span>(<span class="st">"Weight effect on clearance"</span>)</span>
-<span id="cb86-9"><a href="#cb86-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb86-10"><a href="#cb86-10" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Between-Subject Variability ----</span></span>
-<span id="cb86-11"><a href="#cb86-11" aria-hidden="true" tabindex="-1"></a>    eta.cl <span class="sc">~</span> <span class="fl">0.09</span></span>
-<span id="cb86-12"><a href="#cb86-12" aria-hidden="true" tabindex="-1"></a>    eta.v <span class="sc">~</span> <span class="fu">c</span>(<span class="fl">0.01</span>, <span class="fl">0.04</span>)    <span class="co"># covariance with eta.cl, then the variance</span></span>
-<span id="cb86-13"><a href="#cb86-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb86-14"><a href="#cb86-14" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Residual Error ----</span></span>
-<span id="cb86-15"><a href="#cb86-15" aria-hidden="true" tabindex="-1"></a>    prop.sd <span class="ot">&lt;-</span> <span class="fl">0.15</span></span>
-<span id="cb86-16"><a href="#cb86-16" aria-hidden="true" tabindex="-1"></a>  })</span>
-<span id="cb86-17"><a href="#cb86-17" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb86-18"><a href="#cb86-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
-<span id="cb86-19"><a href="#cb86-19" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Individual Parameters ----</span></span>
-<span id="cb86-20"><a href="#cb86-20" aria-hidden="true" tabindex="-1"></a>    CL <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> cov.wt.cl <span class="sc">*</span> <span class="fu">log</span>(WT <span class="sc">/</span> <span class="dv">70</span>) <span class="sc">+</span> eta.cl)</span>
-<span id="cb86-21"><a href="#cb86-21" aria-hidden="true" tabindex="-1"></a>    V <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv <span class="sc">+</span> eta.v)</span>
-<span id="cb86-22"><a href="#cb86-22" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb86-23"><a href="#cb86-23" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Structural Model ----</span></span>
-<span id="cb86-24"><a href="#cb86-24" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(central) <span class="ot">=</span> <span class="sc">-</span>(CL <span class="sc">/</span> V) <span class="sc">*</span> central</span>
-<span id="cb86-25"><a href="#cb86-25" aria-hidden="true" tabindex="-1"></a>    Cp <span class="ot">=</span> central <span class="sc">/</span> V</span>
-<span id="cb86-26"><a href="#cb86-26" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb86-27"><a href="#cb86-27" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Observation Model ----</span></span>
-<span id="cb86-28"><a href="#cb86-28" aria-hidden="true" tabindex="-1"></a>    Cp <span class="sc">~</span> <span class="fu">prop</span>(prop.sd)</span>
-<span id="cb86-29"><a href="#cb86-29" aria-hidden="true" tabindex="-1"></a>  })</span>
-<span id="cb86-30"><a href="#cb86-30" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb87"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb87-1"><a href="#cb87-1" aria-hidden="true" tabindex="-1"></a>my_model <span class="ot">&lt;-</span> <span class="cf">function</span>() {</span>
+<span id="cb87-2"><a href="#cb87-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ini</span>({</span>
+<span id="cb87-3"><a href="#cb87-3" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Fixed Effects ----</span></span>
+<span id="cb87-4"><a href="#cb87-4" aria-hidden="true" tabindex="-1"></a>    tcl <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">3</span>);  <span class="fu">label</span>(<span class="st">"Typical clearance (L/h)"</span>)</span>
+<span id="cb87-5"><a href="#cb87-5" aria-hidden="true" tabindex="-1"></a>    tv <span class="ot">&lt;-</span> <span class="fu">log</span>(<span class="dv">20</span>);  <span class="fu">label</span>(<span class="st">"Typical volume (L)"</span>)</span>
+<span id="cb87-6"><a href="#cb87-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb87-7"><a href="#cb87-7" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Covariate Effects ----</span></span>
+<span id="cb87-8"><a href="#cb87-8" aria-hidden="true" tabindex="-1"></a>    cov.wt.cl <span class="ot">&lt;-</span> <span class="fl">0.75</span>; <span class="fu">label</span>(<span class="st">"Weight effect on clearance"</span>)</span>
+<span id="cb87-9"><a href="#cb87-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb87-10"><a href="#cb87-10" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Between-Subject Variability ----</span></span>
+<span id="cb87-11"><a href="#cb87-11" aria-hidden="true" tabindex="-1"></a>    eta.cl <span class="sc">~</span> <span class="fl">0.09</span></span>
+<span id="cb87-12"><a href="#cb87-12" aria-hidden="true" tabindex="-1"></a>    eta.v <span class="sc">~</span> <span class="fu">c</span>(<span class="fl">0.01</span>, <span class="fl">0.04</span>)    <span class="co"># covariance with eta.cl, then the variance</span></span>
+<span id="cb87-13"><a href="#cb87-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb87-14"><a href="#cb87-14" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Residual Error ----</span></span>
+<span id="cb87-15"><a href="#cb87-15" aria-hidden="true" tabindex="-1"></a>    prop.sd <span class="ot">&lt;-</span> <span class="fl">0.15</span></span>
+<span id="cb87-16"><a href="#cb87-16" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb87-17"><a href="#cb87-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb87-18"><a href="#cb87-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">model</span>({</span>
+<span id="cb87-19"><a href="#cb87-19" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Individual Parameters ----</span></span>
+<span id="cb87-20"><a href="#cb87-20" aria-hidden="true" tabindex="-1"></a>    CL <span class="ot">&lt;-</span> <span class="fu">exp</span>(tcl <span class="sc">+</span> cov.wt.cl <span class="sc">*</span> <span class="fu">log</span>(WT <span class="sc">/</span> <span class="dv">70</span>) <span class="sc">+</span> eta.cl)</span>
+<span id="cb87-21"><a href="#cb87-21" aria-hidden="true" tabindex="-1"></a>    V <span class="ot">&lt;-</span> <span class="fu">exp</span>(tv <span class="sc">+</span> eta.v)</span>
+<span id="cb87-22"><a href="#cb87-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb87-23"><a href="#cb87-23" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Structural Model ----</span></span>
+<span id="cb87-24"><a href="#cb87-24" aria-hidden="true" tabindex="-1"></a>    d<span class="sc">/</span><span class="fu">dt</span>(central) <span class="ot">=</span> <span class="sc">-</span>(CL <span class="sc">/</span> V) <span class="sc">*</span> central</span>
+<span id="cb87-25"><a href="#cb87-25" aria-hidden="true" tabindex="-1"></a>    Cp <span class="ot">=</span> central <span class="sc">/</span> V</span>
+<span id="cb87-26"><a href="#cb87-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb87-27"><a href="#cb87-27" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ---- Observation Model ----</span></span>
+<span id="cb87-28"><a href="#cb87-28" aria-hidden="true" tabindex="-1"></a>    Cp <span class="sc">~</span> <span class="fu">prop</span>(prop.sd)</span>
+<span id="cb87-29"><a href="#cb87-29" aria-hidden="true" tabindex="-1"></a>  })</span>
+<span id="cb87-30"><a href="#cb87-30" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>This layout is a recommendation. Neither <strong>nlmixr2</strong> nor <strong>rxode2</strong> enforces it, and the order of the lines in <code>ini()</code> doesn’t change the model. It isn’t kept exactly, either. When you print the parsed model, or get its code with <code>$fun</code>, <code>ini()</code> lists:</p>
 <ol type="1">
@@ -2636,7 +2652,7 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
 </ol>
 <p>So the residual error, which comes last in the example above, moves ahead of the between-subject variability:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb87"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb87-1"><a href="#cb87-1" aria-hidden="true" tabindex="-1"></a><span class="fu">nlmixr</span>(my_model)<span class="sc">$</span>fun</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb88"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb88-1"><a href="#cb88-1" aria-hidden="true" tabindex="-1"></a><span class="fu">nlmixr</span>(my_model)<span class="sc">$</span>fun</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>function () 
 {
@@ -2659,7 +2675,7 @@ prop.sd   0.231 0.0207  8.96    0.231 (0.190, 0.272)
         Cp ~ prop(prop.sd)
     })
 }
-&lt;environment: 0x56526d75b588&gt;</code></pre>
+&lt;environment: 0x58abc45fe258&gt;</code></pre>
 </div>
 </div>
 <p>The section comments are gone too, but the labels stay. Keep your own source file for the comments, and put anything that must stay with the model in <code>label()</code>.</p>
