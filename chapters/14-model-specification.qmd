@@ -759,13 +759,31 @@ Cp ~ lnorm(lnorm.sd)                   # Lognormal error
 |-------------------|--------------------------------|----------------------|
 | `add(sd)` | $Y = F + \varepsilon$, $\varepsilon \sim N(0, \sigma^2)$ | Constant error across concentrations |
 | `prop(sd)` | $Y = F \cdot (1 + \varepsilon)$ | Error proportional to concentration |
-| `add(sd1) + prop(sd2)` | Combined; see below | Most PK data |
+| `add(sd1) + prop(sd2)` | Combined; see below | Concentrations that cover a wide range and include values near the assay limit |
 | `pow(sd, exponent)` | $Y = F + F^\lambda \cdot \varepsilon$, with $\lambda$ the exponent | Heteroscedastic with power relationship |
 | `lnorm(sd)` | $\log(Y) = \log(F) + \varepsilon$, $\varepsilon \sim N(0, \sigma^2)$ | Measurements that are always positive, such as concentrations; error roughly proportional to the prediction |
 
 The lognormal model is very common for concentrations. The error is additive on the log scale, so on the original scale it grows with the prediction, much like proportional error. When `sd` is small, it is close to the CV: 0.2 means about 20%. Unlike the additive and proportional models, it can never simulate a negative concentration.
 
 Keep `DV` on its original scale, because `lnorm()` takes the logs of both `DV` and the prediction for you. All observations must be positive, so remove zeros or treat them as censored. The predictions must be positive too. Before the first dose the prediction is usually 0, so also remove pre-dose samples, even if they have a small positive value. When we fitted `theo_sd` with SAEM, leaving in its three positive pre-dose samples raised the estimate of `lnorm.sd` from 0.29 to 2.65. With the mixed-effects methods, you can compare the OFV and AIC directly with those of the other error models; @sec-ruv-likelihood explains why, and what to change when you translate a NONMEM model fitted to log-transformed data.
+
+**How do these models differ?** At higher concentrations, the proportional, combined, and lognormal models are hard to tell apart: in all three, the error grows roughly in proportion to the prediction. They differ most near zero. In the combined model, the additive part keeps the error from shrinking to nothing, which suits data near the limit of quantification, where assay noise no longer depends on the concentration. In the proportional and lognormal models, the error becomes very small there, so low concentrations can get too much weight in the fit.
+
+**What do published models use?** We surveyed the development version of [**nlmixr2lib**](https://github.com/nlmixr2/nlmixr2lib) (@sec-nlmixr2lib), a large collection of models taken from the literature. In December 2026 (commit `20ce831`), 3,507 of its models, from about 2,800 papers, had a residual error for the drug concentration:
+
+| Residual error | Share of papers |
+|-----------------------------|----------------|
+| Proportional | 41% |
+| Combined additive and proportional | 34% |
+| Lognormal | 19% |
+| Additive | 6% |
+| Other, such as power | less than 1% |
+
+: Residual error models for drug concentrations in **nlmixr2lib**. {#tbl-error-survey}
+
+No single model covers most PK data, but in 94% of the papers the error grows with the concentration. Purely additive error is rare.
+
+We counted a model as lognormal if its notes say that the source fitted log-transformed concentrations with additive error, the usual way to write lognormal error in NONMEM. Many of these are written with `prop()` in **nlmixr2lib** ([issue #567](https://github.com/nlmixr2/nlmixr2lib/issues/567)). We found them with a text search and checked only a sample by hand, so the split between proportional and lognormal is approximate. The survey also shows what authors chose, not which model fits best. Use it as a starting point, then compare the candidates on your own data with AIC or BIC and the residual plots in @sec-model-diagnostics.
 
 When combining additive and proportional components, **nlmixr2** supports two formulations that differ in how the components are combined — @sec-rxode2-syntax describes both in detail. The default (`combined2`) combines the components on the variance scale:
 
