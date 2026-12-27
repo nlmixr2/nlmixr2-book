@@ -1067,7 +1067,7 @@ The four estimated parameters - baseline cell count (CIRC0), mean transit time (
 base_model <- function() {
   ini({
     tcl <- 1.0
-    tv <- 20
+    tv <- log(20)
     eta.cl ~ 0.1
     eta.v ~ 0.1
     prop.sd <- 0.15
@@ -1089,38 +1089,51 @@ cov_model <- base_model |>
 
 The `model()` pipe replaces the `CL` line in the model block. It adds `dCLdWT` as a population parameter with an initial estimate of 1 (the name ends in `T`, which `model()` treats as a parameter name) and `WT` as a covariate; `ini()` then sets the estimate to 0.75. `ini()` can only change parameters the model already uses. The naming rules, and how to override them, are described in @sec-rxode2-piping.
 
-### Using R Functions in Models
+### Using R Functions in Models {#sec-r-functions-in-models}
 
-Helper functions defined in the global environment can be called from within `model()`. Here a Cockcroft–Gault creatinine clearance is calculated from serum creatinine (`SCR`, mg/dL), weight, age and sex, then used as a covariate on clearance:
+A model can call an R function. The best place to define it is inside the model function, next to `ini({})` and `model({})`. Here a Cockcroft–Gault creatinine clearance is calculated from serum creatinine (`SCR`, mg/dL), weight, age, and sex, then used as a covariate on clearance:
 
 ```{r}
-#| results: hide
-#| eval: true
-cockcroft_gault <- function(SCR, WT, AGE, female) {
-  crcl <- (140 - AGE) * WT / (72 * SCR)
-  if (female == 1) crcl <- crcl * 0.85
-  crcl
-}
-
-# Translate to C so estimation stays fast and multi-threaded
-rxFun(cockcroft_gault)
-
+#| message: false
 my_model <- function() {
+  # Creatinine clearance (mL/min)
+  cockcroft_gault <- function(SCR, WT, AGE, female) {
+    crcl <- (140 - AGE) * WT / (72 * SCR)
+    if (female == 1) crcl <- crcl * 0.85
+    crcl
+  }
   ini({
-    tcl <- 1.0
+    tcl <- log(3)
+    tv <- log(30)
     dCLdCRCL <- 0.8
     eta.cl ~ 0.1
-    add.sd <- 1
+    prop.sd <- 0.2
   })
   model({
-    crcl <- cockcroft_gault(SCR, WT, AGE, SEX_F)  # SEX_F = 1 for female, 0 for male (reference)
-    CL <- exp(tcl + dCLdCRCL * log(crcl / 100) + eta.cl)
-    CL ~ add(add.sd)
+    crcl <- cockcroft_gault(SCR, WT, AGE, SEX_F)  # SEX_F = 1 for female, 0 for male
+    cl <- exp(tcl + dCLdCRCL * log(crcl / 100) + eta.cl)
+    v <- exp(tv)
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
+    cp ~ prop(prop.sd)
   })
 }
 ```
 
-A plain R function also works without `rxFun()`, but **rxode2** must call back into R for every evaluation. It drops to a single thread (with the warning `not thread safe method, using 1 core`), and estimation becomes very slow: in a test on the theophylline model, three FOCEi iterations took several minutes, against seconds for the whole fit with the same expression written inline. `rxFun()` translates the function to C and also generates the derivatives FOCEi needs (@sec-rxode2-advanced). For a calculation this simple, writing it directly in `model()` (with `if`/`else`, as in @sec-syntax-conditionals) works just as well.
+**rxode2** translates the function to C when it builds the model, with the derivatives that FOCEi needs, so estimation stays fast and uses several threads. The function also becomes part of the model. It is still there when you print the model, change it with a pipe, fit it (`fit$ui`), or save it and load it in a new R session:
+
+```{r}
+#| message: false
+ui <- nlmixr(my_model)
+ui$fun
+```
+
+There are two other ways to use a function, both with the function defined outside the model:
+
+- **Convert it with `rxFun()`.** Call `rxFun(cockcroft_gault)` once, before you build the model. It is also translated to C, so it is just as fast. This suits a function that several models share.
+- **Use a plain R function.** Define `cockcroft_gault()` in your workspace and call it from the model. This needs no extra step, but **rxode2** has to call R at every evaluation, and it can use only one thread. In a small test with 40 subjects, the same FOCEi fit took 7.4 seconds, compared with 2.9 seconds with `rxFun()` and 3.2 seconds with the function inside the model.
+
+In both cases the model contains only the call, not the function. You have to define the function again, and repeat any `rxFun()` call, in every new R session that uses the model. @sec-functions-in-model and @sec-custom-functions give the details, including what can be translated to C.
 
 ### Parameter Transformations
 
