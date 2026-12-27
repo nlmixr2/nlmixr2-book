@@ -752,6 +752,7 @@ Cp ~ add(add.sd)                       # Additive error
 Cp ~ prop(prop.sd)                     # Proportional error
 Cp ~ add(add.sd) + prop(prop.sd)       # Combined
 Cp ~ pow(pow.sd, pow.exp)              # Power error
+Cp ~ lnorm(lnorm.sd)                   # Lognormal error
 ```
 
 | Syntax | Mathematical model | When to use |
@@ -760,6 +761,11 @@ Cp ~ pow(pow.sd, pow.exp)              # Power error
 | `prop(sd)` | $Y = F \cdot (1 + \varepsilon)$ | Error proportional to concentration |
 | `add(sd1) + prop(sd2)` | Combined; see below | Most PK data |
 | `pow(sd, exponent)` | $Y = F + F^\lambda \cdot \varepsilon$, with $\lambda$ the exponent | Heteroscedastic with power relationship |
+| `lnorm(sd)` | $\log(Y) = \log(F) + \varepsilon$, $\varepsilon \sim N(0, \sigma^2)$ | Measurements that are always positive, such as concentrations; error roughly proportional to the prediction |
+
+The lognormal model is very common for concentrations. The error is additive on the log scale, so on the original scale it grows with the prediction, much like proportional error. When `sd` is small, it is close to the CV: 0.2 means about 20%. Unlike the additive and proportional models, it can never simulate a negative concentration.
+
+Keep `DV` on its original scale, because `lnorm()` takes the logs of both `DV` and the prediction for you. All observations must be positive, so remove zeros or treat them as censored. The predictions must be positive too. Before the first dose the prediction is usually 0, so also remove pre-dose samples, even if they have a small positive value. When we fitted `theo_sd` with SAEM, leaving in its three positive pre-dose samples raised the estimate of `lnorm.sd` from 0.29 to 2.65. With the mixed-effects methods, you can compare the OFV and AIC directly with those of the other error models; @sec-ruv-likelihood explains why, and what to change when you translate a NONMEM model fitted to log-transformed data.
 
 When combining additive and proportional components, **nlmixr2** supports two formulations that differ in how the components are combined — @sec-rxode2-syntax describes both in detail. The default (`combined2`) combines the components on the variance scale:
 
