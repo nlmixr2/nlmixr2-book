@@ -1457,16 +1457,30 @@ Two cases do stop with an error: a residual error parameter that starts below ze
 
 A pharmacometric model typically contains a dozen or more named quantities: typical values, individual parameters, ETAs, covariate effects, compartments, and error terms. Without a consistent naming scheme, a model that seemed clear when you wrote it becomes hard to read a week later and nearly uninterpretable when a colleague or reviewer encounters it for the first time. Consistent names also make errors visible: if `eta.cl` appears in the `model()` block but only `eta.clearance` was declared in `ini()`, the mismatch is immediately obvious rather than buried in an error message.
 
-The conventions below reflect common practice in the **nlmixr2** community and in population PK/PD modelling more broadly. They are not enforced by the software - you can name parameters anything you like - but following them makes your models readable by anyone familiar with the field, simplifies debugging, and eases the inevitable task of explaining your model to a non-specialist reviewer.
+The conventions below reflect common practice in the **nlmixr2** community and in population PK/PD modeling more broadly. They are not enforced by the software - you can name parameters anything you like - but following them makes your models readable by anyone familiar with the field, simplifies debugging, and eases the inevitable task of explaining your model to a non-specialist reviewer. They also make models quicker to develop, because model piping uses the names to decide what a new variable is.
 
 | Type              | Convention            | Examples                     |
 |-------------------|-----------------------|------------------------------|
 | Typical values    | `t` or `tv` prefix    | `tcl`, `tv`, `tka`           |
 | ETAs              | `eta.` prefix         | `eta.cl`, `eta.v`            |
 | Individual params | Uppercase             | `CL`, `V`, `Ka`              |
-| Covariate effects | `dParamdCov`          | `dCLdWT`, `dVdAGE`           |
+| Covariate effects | `dParamdCov` or `cov.` prefix | `dCLdWT`, `dVdAGE`, `cov.wt.v` |
 | Residual error    | `.sd` suffix          | `prop.sd`, `add.sd`          |
 | Compartments      | Lowercase descriptive | `depot`, `central`, `effect` |
+
+Here is how the names help when you add to a model with a pipe:
+
+```{r}
+#| message: true
+one_cmt |>
+  model(v <- exp(tv + eta.v + cov.wt.v * log(WT / 70))) |>
+  model(cp ~ add(add.sd) + prop(prop.sd)) |>
+  ini(cov.wt.v = 1, add.sd = 0.1)
+```
+
+The names tell **rxode2** that `cov.wt.v` is a parameter to estimate and that `WT` is a covariate in the data, so it adds only `cov.wt.v` to `ini()`. In the same way, a new name that starts with `tv` becomes a typical value, and one that starts with `eta.` becomes a random effect. Residual error parameters are recognized by their place in `add()` or `prop()`, whatever their name.
+
+Covariate effects need some care. Piping doesn't recognize the `dParamdCov` pattern: it adds `dCLdWT` as a parameter only because the name ends in `T`, while `dVdAGE` becomes a covariate. If you add covariate effects with pipes, start their names with `cov`, as above, or follow with `ini(dVdAGE = 0.01)`, which turns the name into a parameter. The messages show what each new name became. The note "How `model()` classifies new names" in @sec-rxode2-piping gives the full rules.
 
 ### Code Organisation
 
