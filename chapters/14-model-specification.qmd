@@ -1414,16 +1414,38 @@ fit_init <- nlmixr(my_model, data, est = "focei",
 print(fit_init$objf)    # Should be a finite number
 ```
 
-### Validate Bounds
+### Validate Bounds {#sec-validate-bounds}
 
-Ensure initial values fall strictly within any specified bounds:
+Check that each initial value lies between its bounds, in the order lower, estimate, upper:
 
 ``` r
 ini({
-  tcl <- c(1, 10, 5)    # Bug: initial (10) exceeds upper bound (5)
+  tcl <- c(1, 10, 5)    # Mistake: initial value (10) is above the upper bound (5)
   tcl <- c(1,  3, 5)    # Correct
 })
 ```
+
+Don't count on an error to catch this mistake. A model with the first line builds and simulates, and FOCEi and SAEM can fit it without a warning. If the bounds themselves are reversed, as in `c(5, 3, 1)`, some methods stop with an error, but SAEM can still run and return a poor fit. This check lists every parameter that starts outside its bounds:
+
+```{r}
+#| message: false
+bad_bounds <- function() {
+  ini({
+    tcl <- c(1, 10, 5)
+    prop.sd <- 0.1
+  })
+  model({
+    d/dt(central) <- -tcl / 30 * central
+    cp <- central / 30
+    cp ~ prop(prop.sd)
+  })
+}
+
+ui <- nlmixr(bad_bounds)
+subset(ui$iniDf, est < lower | est > upper, c(name, lower, est, upper))
+```
+
+Two cases do stop with an error: a residual error parameter that starts below zero, and out-of-order values given with a pipe, such as `my_model |> ini(tcl = c(1, 10, 5))`.
 
 ## Style and Best Practices {#sec-style-guide}
 
