@@ -350,7 +350,7 @@ If the BLQ records are available, use M3 or M4: they also use when the BLQ obser
 M3 is often called the standard method. That is because it is the one most used in NONMEM, not because it was shown to be the best. We recommend **M4 with `LIMIT = 0` for concentrations** and other quantities that can't be negative:
 
 -   It uses something you know about the data, and costs one more column.
--   The parameter estimates are similar to those of M3, or slightly better, when the data can't be negative. The simulation study below shows this. @Ahn2008 also found that M4 did better than M3 when the simulated data were all positive, while M3 did best when the simulated residual error could make concentrations negative.
+-   The parameter estimates are similar to those of M3, or slightly better, when the data can't be negative. The simulation study below shows this. @Ahn2008 also found that M4 did better than M3 when the data were simulated from a normal distribution truncated at 0. When they were simulated with a proportional error that wasn't truncated, M3 did best overall, and M3 and M4 gave similar estimates without log transformation.
 -   The diagnostics are more reasonable. **nlmixr2** imputes the censored observations to calculate residuals and `npde`, and under M4 the imputed concentrations can't be below 0.
 
 M3 is right when there is no natural lower bound, such as for a change from baseline. With a lognormal error the two are the same, because negative values are already impossible.
@@ -406,7 +406,7 @@ apply_method <- function(d, method, lloq) {
 }
 ```
 
-We simulated 100 datasets with an LLOQ of 0.5 mg/L (22% BLQ) and 100 with an LLOQ of 1 mg/L (39% BLQ), and fitted each one with four methods. The 800 fits take a while, so the book reads their saved results:
+We simulated 100 datasets, censored each one at an LLOQ of 0.5 mg/L (22% BLQ) and of 1 mg/L (39% BLQ), and fitted both versions with four methods. The 800 fits take a while, so the book reads their saved results:
 
 ```{r}
 #| eval: false
@@ -423,7 +423,7 @@ run_one <- function(seed, lloq, method) {
 
 ```{r}
 #| label: fig-blq-study
-#| fig-cap: "Relative error of the estimates from 100 simulated datasets for each LLOQ and method. The dashed line is no error."
+#| fig-cap: "Relative error of the estimates from 100 simulated datasets, for each LLOQ and method. The dashed line is no error."
 #| fig-width: 7.5
 #| fig-height: 5.5
 truth <- c(CL = 4, V = 30, bsv.cl = 0.3, bsv.v = 0.2, prop.sd = 0.2, add.sd = 0.3)
@@ -454,7 +454,7 @@ blq_study |>
   knitr::kable(digits = 1)
 ```
 
-Discarding the BLQ records (M1) biased clearance by −17% and −28%. LLOQ/2 (M5) did better on clearance, but with 39% BLQ it lost half of its between-subject variability. M3 and M4 were both far better, and close to each other. With more censoring, M4 estimated the residual error better: the additive error was 27% too high on average with M3, and 16% with M4. The data here are positive by design, which is the case M4 describes. One small study doesn't rank the methods for every model, so change `model_blq` and `sim_blq()` to match your own case.
+Discarding the BLQ records (M1) biased clearance by −17% and −28%. LLOQ/2 (M5) did better on clearance, but with 39% BLQ it lost half of its between-subject variability. M3 and M4 were better overall, and close to each other, though with 39% BLQ both still underestimated the between-subject variability of clearance by about 25%. With more censoring, M4 estimated the residual error better: the additive error was 27% too high on average with M3, and 16% with M4. The data here are positive by design, which is the case M4 describes. One small study doesn't rank the methods for every model, so change `model_blq` and `sim_blq()` to match your own case.
 
 The larger difference is in the imputed observations. The fit's `DV` column has the imputed values of the censored rows:
 
