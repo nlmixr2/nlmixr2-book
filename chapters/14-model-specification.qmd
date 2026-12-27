@@ -1424,7 +1424,7 @@ print(fit_init$objf)    # Should be a finite number
 
 ### Validate Bounds {#sec-validate-bounds}
 
-Check that each initial value lies between its bounds, in the order lower, estimate, upper:
+Give each initial value between its bounds, in the order lower, estimate, upper:
 
 ``` r
 ini({
@@ -1433,10 +1433,11 @@ ini({
 })
 ```
 
-Don't count on an error to catch this mistake. There should be one, but the check in **lotri** is currently skipped ([issue #73](https://github.com/nlmixr2/lotri/issues/73)). Until that is fixed, a model with the first line builds and simulates, and FOCEi and SAEM can fit it without a warning. If the bounds themselves are reversed, as in `c(5, 3, 1)`, some methods stop with an error, but SAEM can still run and return a poor fit. This check lists every parameter that starts outside its bounds:
+A model with the first line stops with an error as soon as you use it, in both `nlmixr()` and `rxode2()`:
 
 ```{r}
 #| message: false
+#| error: true
 bad_bounds <- function() {
   ini({
     tcl <- c(1, 10, 5)
@@ -1449,11 +1450,25 @@ bad_bounds <- function() {
   })
 }
 
-ui <- nlmixr(bad_bounds)
-subset(ui$iniDf, est < lower | est > upper, c(name, lower, est, upper))
+nlmixr(bad_bounds)
 ```
 
-Two cases do stop with an error: a residual error parameter that starts below zero, and out-of-order values given with a pipe, such as `my_model |> ini(tcl = c(1, 10, 5))`.
+The message printed above the error names the parameter: `estimate and bounds need to be re-ordered: 'tcl'`.
+
+Bounds in the wrong order, as in `c(5, 3, 1)`, give the same error. An initial value equal to one of its bounds is accepted. A residual error parameter that starts below zero is also an error.
+
+With a pipe, out-of-order values such as `my_model |> ini(tcl = c(1, 10, 5))` stop with an error too. But if you pipe only a new estimate, as in `my_model |> ini(tcl = 10)`, a bound that the estimate passes is removed instead. The message says so (``upper bound of `tcl` reset to `Inf` ``), so give all three values if you want to keep a bound.
+
+::: callout-note
+## Development version
+
+At the time of writing, only the development version of **lotri** checks the bounds in `ini({})`. With the CRAN release (1.0.5), a model with this mistake builds without a warning ([issue #73](https://github.com/nlmixr2/lotri/issues/73)). To check a model there, list the parameters that start outside their bounds; no rows means that all of them are fine:
+
+``` r
+ui <- nlmixr(my_model)
+subset(ui$iniDf, est < lower | est > upper, c(name, lower, est, upper))
+```
+:::
 
 ## Style and Best Practices {#sec-style-guide}
 
