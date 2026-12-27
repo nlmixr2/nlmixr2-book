@@ -237,7 +237,7 @@ The fit output includes the covariates used by the model. Other columns, such as
 
 ## Checking a Dataset {#sec-data-validation}
 
-The fastest check of how **rxode2** reads a dataset is to look at it after translation. `etTrans()` returns the records as the solver will see them, sorted, with doses and observations in their final order and the internal `EVID` codes:
+The fastest check of how **rxode2** reads a dataset is to solve the model with it. With `addDosing = TRUE`, `rxSolve()` returns every record, doses included, in the order in which they were processed. `omega = NA` leaves out the between-subject variability, and `keep = "DV"` puts the observed values next to the predictions:
 
 ```{r}
 #| message: false
@@ -258,7 +258,8 @@ check <- data.frame(
   DV   = c(NA, 5, NA, 1, NA),
   EVID = c(1, 0, 0, 0, 1)
 )
-as.data.frame(etTrans(check, one_cmt()))
+rxSolve(one_cmt, check, addDosing = TRUE, omega = NA, keep = "DV",
+        returnType = "data.frame")[, c("time", "evid", "amt", "DV", "cp")]
 ```
 
 The output shows both problems in this small dataset: the observation with a missing `DV` has become `EVID = 2`, and the sample at 24 hours now follows the dose.
@@ -424,4 +425,4 @@ The **nlmixr2data** package, loaded with **nlmixr2**, contains the datasets used
 - **Observations with `DV = NA` or `MDV = 1`** are kept in the output but not fitted. Multiple endpoints are identified by `DVID` (name or position) or by `CMT` naming the endpoint; censoring uses `CENS` and `LIMIT`, not a BLQ flag.
 - **Records at the same time are processed as resets, doses, then observations**, so a trough sample at the dose time is read as post-dose. Give pre-dose samples a time just before the dose.
 - **Covariates** are carried forward between records and filled within each subject when missing; a covariate missing for a whole subject becomes 0. Add `EVID = 2` rows for covariate changes between other records.
-- **Build times from actual dates and times**, keep the source identifiers, check the translated data with `etTrans()` and plots, and use `ADPPK` where CDISC data are available.
+- **Build times from actual dates and times**, keep the source identifiers, check how the data are read with `rxSolve(..., addDosing = TRUE)` and plots, and use `ADPPK` where CDISC data are available.
