@@ -1610,7 +1610,7 @@ The global default is `combined2`, which can be changed in the estimation contro
 
 ### Error Models Share One Likelihood Scale {#sec-ruv-likelihood}
 
-In **nlmixr2**, the mixed-effects methods (the FOCEI family, Laplace, AGQ, and SAEM) report the log-likelihood of the observations on their *original* scale, whichever residual error model you choose. This includes the log-normal model and the other transformations: `boxCox()`, `yeoJohnson()`, `logitNorm()` and `probitNorm()`. The additive, proportional, combined, power, and log-normal models are therefore all on the same scale. For the same data and estimation method, you can compare them with AIC or BIC, or with a likelihood ratio test when the models are nested.
+In **nlmixr2**, the mixed-effects methods (the FOCEI family, Laplace, AGQ, and SAEM) and the direct optimizers (@sec-direct-optimizers) report the log-likelihood of the observations on their *original* scale, whichever residual error model you choose. This includes the log-normal model and the other transformations: `boxCox()`, `yeoJohnson()`, `logitNorm()` and `probitNorm()`. The additive, proportional, combined, power, and log-normal models are therefore all on the same scale. For the same data and estimation method, you can compare them with AIC or BIC, or with a likelihood ratio test when the models are nested.
 
 This works because **nlmixr2** transforms both sides: it applies the same transformation $h$ to the observation and the prediction, and then adds the log of the Jacobian (the derivative of $h$) to return the likelihood to the original scale. When $h(Y)$ is normal with mean $h(F)$ and standard deviation $\sigma$:
 
@@ -1618,12 +1618,18 @@ $$\log p(Y_{ij}) = \log \phi\!\left(h(Y_{ij});\, h(F_{ij}),\, \sigma^2\right) + 
 
 where $\phi(x;\, \mu,\, \sigma^2)$ is the normal density. For the log-normal model, $h = \log$, so the last term is $-\log(Y_{ij})$.
 
-::: callout-warning
-## When the scales are not comparable
+A censored observation contributes a probability instead of a density. A probability doesn't depend on the scale, so it needs no Jacobian, and models with different transformations can also be compared when some of the data are censored.
 
-- **Direct optimizers:** in the version used for this book, `"nlminb"`, `"bobyqa"`, `"nlm"`, and the other methods in @sec-direct-optimizers leave out the Jacobian. Their OFV for `lnorm()` is the one for log-transformed data, and an estimated `boxCox()` or `yeoJohnson()` $\lambda$ can be badly wrong ([nlmixr2est issue #2576](https://github.com/nlmixr2/nlmixr2est/issues/2576)). Use `est = "focei"` for these models; it also works without random effects.
-- **Censored data:** a censored observation contributes a probability, which needs no Jacobian, but **nlmixr2** currently adds one. With `CENS` in the data, only compare models that use the same transformation, and don't estimate the `boxCox()` or `yeoJohnson()` $\lambda$, because the estimate is biased ([nlmixr2est issue #2577](https://github.com/nlmixr2/nlmixr2est/issues/2577)).
-- **Zeros:** `lnorm()` needs positive `DV` values and positive predictions, but **nlmixr2** may fit zeros without a warning and give badly distorted estimates. This includes a positive pre-dose sample, because the prediction there is usually 0. Remove or censor them, and use the same records for every model you compare.
+::: callout-warning
+## Zeros and `lnorm()`
+
+`lnorm()` needs positive `DV` values and positive predictions, but **nlmixr2** may fit zeros without a warning and give badly distorted estimates. This includes a positive pre-dose sample, because the prediction there is usually 0. Remove or censor them, and use the same records for every model you compare.
+:::
+
+::: callout-note
+## Development version
+
+At the time of writing, two corrections are only in the development version of **nlmixr2est**. In the CRAN release (7.2.1), the direct optimizers leave out the Jacobian ([issue #2576](https://github.com/nlmixr2/nlmixr2est/issues/2576)), and censored observations get one that they should not have ([issue #2577](https://github.com/nlmixr2/nlmixr2est/issues/2577)). With that release, use `est = "focei"` for transformed error models, and don't compare transformations or estimate $\lambda$ when `CENS` is in the data.
 :::
 
 ::: callout-important
@@ -1631,7 +1637,7 @@ where $\phi(x;\, \mu,\, \sigma^2)$ is the normal density. For the log-normal mod
 
 In NONMEM, a log-normal error model is usually fitted by log-transforming `DV` in the dataset and coding `Y = LOG(F) + EPS(1)`. That OFV is for the *log-transformed* data, so it cannot be compared with the OFV of an additive or proportional model fitted to the untransformed data.
 
-In **nlmixr2**, leave `DV` untransformed and write `cp ~ lnorm(lnorm.sd)`. The mixed-effects methods handle the transformation and the Jacobian for you, so the OFV is on the same scale as those of the other error models.
+In **nlmixr2**, leave `DV` untransformed and write `cp ~ lnorm(lnorm.sd)`. **nlmixr2** handles the transformation and the Jacobian for you, so the OFV is on the same scale as those of the other error models.
 
 To put an OFV from log-transformed, uncensored data on the original scale, add twice the sum of the logged observations:
 
@@ -1870,7 +1876,7 @@ $$h(y;\, \lambda) = \begin{cases} \dfrac{(y + 1)^\lambda - 1}{\lambda} & y \geq 
 
 For values of zero or more, this is the Box-Cox transformation of $y + 1$. As with Box-Cox, $\lambda = 1$ is the ordinary additive model. However, $\lambda = 0$ gives $\log(y + 1)$ for positive values, so it is *not* the log-normal model.
 
-With the mixed-effects methods, both transformations keep the likelihood on the original scale, so you can compare them with the other error models. Don't estimate $\lambda$ with the direct optimizers (@sec-ruv-likelihood).
+Both transformations keep the likelihood on the original scale, so you can compare them with the other error models (@sec-ruv-likelihood).
 
 ## Practical Considerations
 
