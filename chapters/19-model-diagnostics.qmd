@@ -179,6 +179,19 @@ $$\text{Var}(y_i)_\text{FO} = \left.\frac{\partial f_i}{\partial\eta}\right|_{\e
 
 WRES = $(y_i - \text{PRED}_i) \cdot \text{Var}(y_i)_\text{FO}^{-1/2}$. Because the FO expansion is centred at $\eta = 0$ rather than the conditional mode, WRES is a coarser approximation than CWRES and may be biased when between-subject variability is large. WRES is kept for backward compatibility and comparison with older NONMEM output; in most analyses it should be replaced by CWRES.
 
+**EWRES** (expected weighted residual) is the simulation-based weighted residual. It scales ERES by the covariance of the simulated observations of each subject:
+
+$$\text{EWRES}_i = \text{Var}(\tilde y_i)^{-1/2} \cdot (y_i - \text{EPRED}_i)$$
+
+where EPRED and $\text{Var}(\tilde y_i)$ are the mean and covariance of the same simulations. No linearization is involved, unlike WRES and CWRES. When the residual error model has a transformation, such as `lnorm()`, EWRES is calculated on the transformed scale. Under a correctly specified model EWRES has mean 0 and variance 1.
+
+EWRES and NPDE come from the same simulations, but they answer slightly different questions:
+
+- EWRES keeps the size of the residual. NPDE is based on ranks, so it cannot go beyond the limit set by the number of simulations (about ±3.3 with 1000). An extreme outlier is therefore easier to see with EWRES.
+- EWRES uses only the mean and covariance of the simulations. If the simulated distribution is skewed, for example with log-normal between-subject variability, EWRES can show a trend even when the model is correct. Confirm such a trend with NPD or NPDE before changing the model.
+
+EWRES is `NA` for every observation of a subject with a censored observation, and for a subject with at least as many observations as there are simulations. It is added by `addNpde()` in the development version of **nlmixr2est** used for this book, and `fit$PWRES` returns the same column. `tableControl(ewresMethod = )` chooses how the residuals of a subject are decorrelated: `"eigen"` (the default) or `"cholesky"`.
+
 ### Conditional Weighted Residuals (CWRES)
 
 **CWRES** (conditional weighted residual) is the primary residual metric for FOCEI-family models and the default for most diagnostic plots. It improves on WRES by centring the Taylor expansion at each individual's conditional mode $\hat\eta_i$ rather than at zero:
@@ -213,7 +226,7 @@ The underlying untransformed percentiles also have names. **PD** (prediction dis
 
 ### Adding Simulation-Based Columns with `addNpde()`
 
-The four simulation-based quantities — EPRED, ERES, NPD, and NPDE (and their untransformed counterparts PD and PDE) — are not computed by default during model fitting because they require simulation. **nlmixr2** provides `addNpde()` to compute and attach them directly to the fit object:
+The simulation-based quantities — EPRED, ERES, EWRES, NPD, and NPDE (and the untransformed counterparts PD and PDE) — are not computed by default during model fitting because they require simulation. **nlmixr2** provides `addNpde()` to compute and attach them directly to the fit object:
 
 ```{r}
 #| label: diag-addnpde
@@ -222,7 +235,7 @@ The four simulation-based quantities — EPRED, ERES, NPD, and NPDE (and their u
 fit <- addNpde(fit)
 ```
 
-After this call, `fit` includes EPRED, ERES, NPD, NPDE, PD, and PDE columns alongside the existing residuals. This is more convenient than the external **npde** package workflow when you simply want to incorporate simulation-based residuals into an **xpose** or **ggPMX** diagnostic session (@sec-diag-npd).
+After this call, `fit` includes EPRED, ERES, EWRES, NPD, NPDE, PD, and PDE columns alongside the existing residuals. This is more convenient than the external **npde** package workflow when you simply want to incorporate simulation-based residuals into an **xpose** or **ggPMX** diagnostic session (@sec-diag-npd).
 
 The number of simulations is set with `tableControl(nsim = )` (default 300; increase to 1000 for publication-quality results), and censored observations are handled according to `tableControl(censMethod = )` (@sec-tablecontrol):
 
@@ -245,6 +258,7 @@ The table below summarises all the quantities, their column names in the **nlmix
 | `IRES` | Individual residual (DV − IPRED) | Analytical | No | Error model checks (unscaled) |
 | `WRES` | Weighted residual | FO ($\eta = 0$) | Yes (FO variance) | Legacy; prefer CWRES |
 | `IWRES` | Individual weighted residual | Analytical | Yes (individual $\sigma$) | Error model checks; epsilon shrinkage |
+| `EWRES` | Expected weighted residual | Simulation mean and covariance | Yes (simulated) | Size of population-level misfit without linearization; via `addNpde()` |
 | `CWRES` | Conditional weighted residual | FOCE ($\hat\eta_i$) | Yes (FOCE variance) | Primary residual diagnostic |
 | `CRES` | Conditional residual (DV − CPRED) | FOCE linearisation | No | Unscaled CWRES numerator |
 | `PD` | Prediction discrepancy | Simulation percentile | — (uniform) | Calibration histogram; via `addNpde()` |
