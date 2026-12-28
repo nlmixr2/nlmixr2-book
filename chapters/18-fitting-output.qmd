@@ -272,7 +272,11 @@ random.effects(fit)      # same result
 
 The EBE data frame has an `ID` column followed by one column per random effect, with one row per subject. These are the empirical Bayes estimates $\hat\eta_i$ that minimise the individual posterior objective function given the population parameters. They are the basis for individual predictions (IPRED) and ETA-covariate diagnostics.
 
-The precision of individual estimates is also available:
+#### Uncertainty of the individual estimates {#sec-ebe-uncertainty}
+
+An EBE is a single value, but each subject's data leave some uncertainty about it. There are two ways to get its size.
+
+**From the curvature.** Any fit with CWRES has these:
 
 ``` r
 fit$phiR      # list of per-subject ETA correlation matrices (diagonals = SD)
@@ -280,7 +284,44 @@ fit$phiSE     # standard errors of ETAs, one row per subject
 fit$phiRSE    # relative standard errors (%RSE) of ETAs, one row per subject
 ```
 
-These come from the curvature of each subject's objective in the FOCEi-family inner problem; for a SAEM fit `fit$phiR` is `NULL`. Because an ETA estimate is often close to zero, its %RSE can be very large or negative and is rarely informative; `phiSE` is the more useful measure.
+These come from the curvature of each subject's objective in the inner problem at the EBE, so they treat the uncertainty as normally distributed. The FOCEi family and most other methods calculate it by default. SAEM and `nlme` fits don't, so there these values are `NULL` until you add CWRES, with `addCwres(fit)` or with `tableControl(cwres = TRUE)` when you fit the model. Adding CWRES runs the FOCEi calculation at the final estimates, which gives `phiR`, `phiSE` and `phiRSE` along with the CWRES column. It also makes the FOCEi objective function the active one (@sec-gof-metrics). Because an ETA estimate is often close to zero, its %RSE can be very large or negative and is rarely informative; `phiSE` is the more useful measure.
+
+**From samples.** `addCondDist()` samples each subject's *conditional distribution*: the ETA values that are plausible given that subject's data and the final population estimates. It then stores the mean and SD:
+
+``` r
+fit <- addCondDist(fit)
+fit$condDist             # ID, ETA, MEAN and SD
+fit$condDistShrinkage    # ETA shrinkage (%) from these SDs
+```
+
+This doesn't assume a normal distribution, so it is the better choice for sparse data or strongly nonlinear models. It needs samples, and where they come from depends on the fit:
+
+- **SAEM** has already sampled the ETAs while it estimated the model. `addCondDist()` looks back at the last iterations, where the parameters have nearly settled, so it takes almost no time. If there are not enough samples, for example with a large `nsamp`, it runs the sampler again with the population parameters held at their estimates.
+- **Other methods**, such as FOCEi, have no samples, so `addCondDist()` simulates them by importance sampling. This took about 10 seconds for theophylline.
+
+For theophylline, where each subject has rich data, both ways agree. These are the values for `eta.ka`:
+
+| Subject | FOCEi, `phiSE` | FOCEi, `condDist` SD | SAEM, `condDist` SD |
+|--------:|------:|------:|------:|
+| 1 | 0.15 | 0.13 | 0.13 |
+| 2 | 0.17 | 0.16 | 0.15 |
+| 3 | 0.18 | 0.18 | 0.21 |
+| 9 | 0.30 | 0.25 | 0.27 |
+
+To use the samples themselves, for example to simulate each subject with their own uncertainty, call `etaSamples()`. It returns one row per subject and draw:
+
+``` r
+draws <- etaSamples(fit, n = 300)
+sim   <- rxSolve(fit, params = draws, nStud = 300, simVariability = FALSE)
+```
+
+Neither way includes the uncertainty of the population estimates. `addCondDist()` and `etaSamples()` don't support mixture models, IOV, or nonparametric fits. The [vignette](https://nlmixr2.github.io/nlmixr2est/articles/conditional-distribution.html) explains the methods in more detail.
+
+::: callout-note
+## Development version
+
+At the time of writing, `addCondDist()` and `etaSamples()` are only in the development version of **nlmixr2est**, not in the CRAN release (7.2.1).
+:::
 
 ## Goodness-of-Fit Metrics {#sec-gof-metrics}
 
@@ -296,7 +337,9 @@ fit$conditionNumberCor  # same, computed from the correlation matrix
 
 `fit$objf` omits the constant $n \log(2\pi)$, as NONMEM does, while `AIC()`, `BIC()` and `logLik()` include it, so for the theophylline FOCEi fit `fit$objf` is 116.8 but `AIC(fit)` is 373.4. Use differences in `fit$objf` for likelihood ratio tests and compare AIC only with AIC (see @sec-ofv).
 
-Two condition number variants are provided. `fit$conditionNumberCov` is computed from the covariance matrix of the estimated parameters; `fit$conditionNumberCor` is computed from the corresponding correlation matrix and is less sensitive to parameter scaling. Values below 1,000 are generally acceptable; values above 10,000 suggest near-collinearity between parameters or overparameterisation. Both are `NULL`, and missing from `fit$objDf`, if the covariance step was skipped (`covMethod = ""`).
+Two condition numbers are provided. `fit$conditionNumberCor` is computed from the correlation matrix of the estimates, and `fit$conditionNumberCov` from their covariance matrix. **If you are used to NONMEM, compare `fit$conditionNumberCor`.** NONMEM reports the eigenvalues of the correlation matrix ("EIGENVALUES OF COR MATRIX OF ESTIMATE"), and the condition number usually quoted in NONMEM analyses is the ratio of the largest to the smallest of these.
+
+The usual rules of thumb apply to the correlation version: values below 1,000 are generally acceptable, and values above 10,000 suggest near-collinearity between parameters or overparameterization. Don't apply them to `fit$conditionNumberCov`, which also depends on the scales of the parameters and can be much larger for a well-determined model. For a theophylline fit it was 416, while the correlation version was 1.6. Both are `NULL`, and missing from `fit$objDf`, if the covariance step was skipped (`covMethod = ""`).
 
 ## Standard Errors and Covariance {#sec-se-cov}
 
@@ -706,6 +749,7 @@ The table below summarises the most frequently used accessors.
 | `fit$omegaR` | Matrix | Ω as SDs (diagonal) and correlations (off-diagonal) |
 | `fit$eta` | Data frame | Individual EBEs, one row per subject |
 | `fit$phiSE` | Data frame | Standard errors of EBEs |
+| `fit$condDist` | Data frame | Mean and SD of each subject's conditional ETA distribution, after `addCondDist()` |
 | `fit$shrink` | Data frame | ETA/EPS shrinkage and ETA distribution stats |
 | `fit$objf` | Numeric | OFV (−2 log-likelihood without the $n\log 2\pi$ constant) |
 | `fit$objDf` | Data frame | OBJF, AIC, BIC, log-likelihood and condition numbers |
