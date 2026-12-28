@@ -309,33 +309,69 @@ ggplot(pk_zoom, aes(x = PROFTIME, y = LIDV)) +
 
 More than 90% of the 3 mg records are BLQ, so its curve is little more than the LLOQ divided by the dose. At 10 and 30 mg, most of the records after 8 hours are BLQ. Only the 100 and 300 mg groups show the terminal phase clearly.
 
-To check whether the data are dose linear, estimate how concentration changes with dose at each time: with linear pharmacokinetics, concentration is proportional to dose, so the exponent of dose is 1. Fit this once with the BLQ records as if they were measured, and once as left-censored values:
+Now draw the dose-normalised plot again without the censored records. Removing them is not enough on its own: when half of the subjects are BLQ, the mean of the others is too high, because only the highest concentrations are left. So the last row also leaves out each combination of dose and time where more than 10% of the subjects are BLQ:
+
+```{r}
+#| eval: true
+#| label: fig-eda-dose-normalised-observed
+#| warning: false
+#| fig-cap: "Dose-normalised concentrations with all records, without the BLQ records, and only where at least 90% of the subjects are above the LLOQ."
+#| fig-width: 8
+#| fig-height: 8
+lin_data <- pk_zoom |>
+  mutate(dose    = as.numeric(as.character(DOSE)),
+         visit   = interaction(day_label, PROFTIME),
+         pct_blq = 100 * mean(CENS), .by = c(DOSE, PROFDAY, PROFTIME))
+
+record_sets <- list(
+  "All records"           = lin_data,
+  "BLQ removed"           = filter(lin_data, CENS == 0),
+  "At least 90% observed" = filter(lin_data, CENS == 0, pct_blq <= 10)
+)
+
+bind_rows(record_sets, .id = "records") |>
+  mutate(records = factor(records, levels = names(record_sets))) |>
+  ggplot(aes(x = PROFTIME, y = LIDV / dose, group = DOSE,
+             colour = TRTACT_high2low)) +
+  xgx_geom_ci(conf_level = 0.95, alpha = 0.5,
+              position = position_dodge(width = 1)) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  coord_cartesian(ylim = c(3e-4, 0.03)) +
+  facet_grid(records ~ day_label) +
+  labs(x      = paste0("Time post dose (", time_units_dataset, ")"),
+       y      = concnorm_label,
+       colour = "Dose") +
+  xgx_annotate_status("DRAFT")
+```
+
+The very long error bars in the middle row come from times with only a few measurable values. Where nearly all of the subjects are observed, the curves lie close together, so the data are dose linear within the range that the assay can measure. The 3 mg group is missing from the last row, because most of its records are BLQ at every time. These data therefore can't show whether 3 mg follows the same line.
+
+You can also put a number on this. With linear pharmacokinetics, concentration is proportional to dose, so the exponent of dose is 1. Here the exponent is estimated for the same three sets of records, and once more with all records, treating BLQ as left-censored:
 
 ```{r}
 #| eval: true
 #| label: ch17-dose-exponent
 library(survival)
 
-lin_data <- pk_zoom |>
-  mutate(dose  = as.numeric(as.character(DOSE)),
-         visit = interaction(day_label, PROFTIME))
-
-dose_exponent <- function(measured) {
+dose_exponent <- function(data, measured = rep(TRUE, nrow(data))) {
+  data$visit <- droplevels(data$visit)
   fit <- survreg(Surv(log(LIDV), measured, type = "left") ~
                    log(dose) + visit + cluster(ID),
-                 data = lin_data, dist = "gaussian")
+                 data = data, dist = "gaussian")
   c(coef(fit)["log(dose)"], confint(fit)["log(dose)", ])
 }
 
 exponent <- rbind(
-  "BLQ treated as measured" = dose_exponent(rep(TRUE, nrow(lin_data))),
-  "BLQ treated as censored" = dose_exponent(lin_data$CENS == 0)
+  do.call(rbind, lapply(record_sets, dose_exponent)),
+  "All records, BLQ as censored" = dose_exponent(lin_data, lin_data$CENS == 0)
 )
 colnames(exponent) <- c("Exponent", "Lower 95%", "Upper 95%")
 knitr::kable(exponent, digits = 2)
 ```
 
-Treated as measured values, the BLQ records suggest strong non-linearity. Once the censoring is taken into account, the exponent is close to 1 and its confidence interval includes 1, so the data agree with dose-linear pharmacokinetics. Without this check, you might add saturable elimination to a model that doesn't need it.
+With all records, or with only the BLQ records removed, the exponent is clearly below 1, which suggests non-linearity that isn't there. With the well-observed points only, or when the censoring is part of the analysis, it is close to 1 and the confidence interval includes 1. Without this check, you might add non-linear kinetics to a model that doesn't need them.
 
 ::: callout-note
 ## `geom_cens()` on a log axis
