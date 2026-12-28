@@ -259,8 +259,21 @@ For complex residual error structures (e.g., combined additive-proportional, Box
 | Argument | Default | Description |
 |-----------------------|---------------------|----------------------------|
 | `adjObf` | `TRUE` | Adjust the objective function to be comparable to NONMEM's default OFV (adds a constant based on the number of observations). Set to `FALSE` if you need the raw log-likelihood. |
-| `sigdig` | `NULL` | Significant digits for convergence and output. When `NULL`, inherited from `rxControl`. |
+| `sigdig` | `NULL` | Significant digits. Sets the tolerances of the fit together, as described below. |
+| `sigdigTable` | `NULL` | Significant digits in the output tables. Follows `sigdig`, or is 3 when that is not set. |
 | `ci` | `0.95` | Confidence level for the parameter uncertainty intervals reported in the fit summary. |
+
+`saemControl(sigdig = )` sets the ODE solver tolerances with the same rule as FOCEI (@sec-focei-sigdig). It also sets the tolerance of the residual error optimizer (`tol`, to `10^-sigdig`) and the looser ODE tolerance used during the burn-in (`burnRtol`, to `10^(-sigdig-1)`; development version only).
+
+``` r
+fit <- nlmixr(my_model, data, est = "saem",
+              control = saemControl(sigdig = 4, print = 0))
+```
+
+There are two differences from FOCEI:
+
+- **It does not decide when SAEM stops.** SAEM still runs all `nBurn` + `nEm` iterations. If the trace plots have not settled, increase those instead.
+- **The default is not the same as `sigdig = 3`.** Without `sigdig`, the ODE tolerances are `rtol = 1e-6` and `atol = 1e-8`, and `tol` is `1e-6`. In the development version, `sigdig = 3` keeps the ODE tolerances but loosens `tol` to `1e-3`.
 
 ### SAEM trace plots
 
@@ -328,11 +341,32 @@ All tuning parameters are passed through `foceiControl()`. The most commonly adj
 
 | Argument | Default | Description |
 |-----------------------|---------------------|----------------------------|
-| `sigdig` | `3` | Significant digits for optimization and ODE tolerances. Controls inner/outer convergence tolerance (`10^-sigdig`), ODE solver tolerance (`0.5 × 10^(-sigdig-2)`), and boundary check tolerance (`5 × 10^(-sigdig+1)`). Increase to 4 or 5 for more precise final estimates. |
+| `sigdig` | `3` | Significant digits. Sets the tolerances of the optimizers and the ODE solver together (@sec-focei-sigdig). Increase to 4 for more precise final estimates. |
 | `maxOuterIterations` | `5000` | Maximum iterations for the outer (population) optimiser. Increase if the fit terminates early with a non-convergence message. |
 | `maxInnerIterations` | `1000` | Maximum iterations for the inner (individual ETA) optimiser per subject per outer step. |
 | `print` | `1` | Print every `print` outer iterations. Use `print = 0` to suppress output. |
 | `nRetries` | `3` | If FOCEI fails from the current starting point, randomly draw new starting values and retry up to this many times. Analogous to PsN resampling. |
+
+#### What `sigdig` sets {#sec-focei-sigdig}
+
+One value of `sigdig` sets several tolerances, so that the ODEs are solved precisely enough for the optimizer:
+
+| Tolerance | Rule | `sigdig = 3` | `sigdig = 4` |
+|------------------------|------------------|-----------|-----------|
+| ODE solver, relative (`rtol`) | `10^(-2*sigdig)` | `1e-6` | `1e-8` |
+| ODE solver, absolute (`atol`) | `10^(-2*sigdig-2)` | `1e-8` | `1e-10` |
+| Outer optimizer (`rhoend` for `bobyqa`) | `10^-sigdig` | `1e-3` | `1e-4` |
+| Boundary check (`boundTol`) | `5 × 10^(-sigdig+1)` | `0.05` | `0.005` |
+
+The steady-state tolerances are 10 times looser than `rtol` and `atol`. Some optimizers use `10^(-sigdig-2)` instead, including the default inner optimizer for normal endpoints. For the tolerances, a `sigdig` below 2 is treated as 2. You can still set any tolerance yourself, and your value is then used.
+
+Each extra digit tightens the ODE tolerances 100 times, so models with ODEs take longer to fit. Most other methods in **nlmixr2est** use the same ODE rule and the same default of 3; `nls` uses 4.
+
+::: {.callout-note}
+## Development version
+
+These ODE rules are for the development version used for this book. **nlmixr2est** 7.2.1 on CRAN uses `rtol = 10^-sigdig` and `atol = 10^(-sigdig-3)`, so its default is much looser: `1e-3` and `1e-6`. The `sigdig` argument of **rxode2**'s `rxSolve()` and `rxControl()` also uses that looser rule.
+:::
 
 #### Covariance estimation
 
@@ -385,7 +419,7 @@ FOCEI's outer problem (maximising the population log-likelihood) supports severa
 | Argument | Default | Description |
 |-----------------------|---------------------|----------------------------|
 | `derivMethod` | `"switch"` | Finite-difference method for the outer gradient (when `fast = FALSE` and the optimiser uses gradients): `"switch"` (starts with forward differences, switches to central near convergence), `"forward"`, or `"central"`. |
-| `derivSwitchTol` | `2 × 10^(-sigdig-1)` | OFV change threshold below which `"switch"` moves from forward to central differences. |
+| `derivSwitchTol` | `2 × 10^-sigdig` | OFV change threshold below which `"switch"` moves from forward to central differences. |
 | `derivEps` | `c(20√ε, 20√ε)` | Step-size tolerances for forward differences: `h = |x| × derivEps[1] + derivEps[2]`. |
 
 #### Omega and ETA parameterisation
@@ -1387,12 +1421,14 @@ For models with ODEs, the solver settings passed via `rxControl()` can affect bo
 fit <- nlmixr(my_model, data, est = "focei",
               control = foceiControl(
                 rxControl = rxControl(
-                  atol = 1e-8,
-                  rtol = 1e-6
+                  atol = 1e-10,
+                  rtol = 1e-8
                 ),
                 print = 0
               ))
 ```
+
+These are the tolerances that `foceiControl(sigdig = 4)` sets. It is usually simpler to change `sigdig`, for both FOCEI and SAEM, because it keeps the solver and optimizer tolerances consistent (@sec-focei-sigdig).
 
 Loosening tolerances (`atol` and `rtol`) speeds up estimation at the cost of numerical accuracy; tightening them improves accuracy but increases the cost of each ODE solve. To confirm which solver settings were actually used during a fit, inspect `fit$rxControl` (see @sec-fitting-output). ODE solver options are discussed in more detail in @sec-solving-odes.
 
