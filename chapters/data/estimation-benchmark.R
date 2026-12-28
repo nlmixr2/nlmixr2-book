@@ -4,8 +4,12 @@
 #
 # Each call fits one method in a new R session with the default options: once to
 # include the time to build the model, and then again (up to three times) with
-# the model already built. estimation-benchmark.csv has the combined results. We
+# the model already built. The exception to the default options is vae: its
+# covariate search is turned off, so that it fits the same model as the other
+# methods. theo_sd has a weight column, which it would otherwise add to the model.
+# estimation-benchmark.csv has the combined results. We
 # ran three methods at a time, and stopped any that took more than 1500 seconds.
+# The vae fit of theo_sd was timed later than the others, on the same laptop.
 suppressMessages(library(nlmixr2est))
 args <- commandArgs(TRUE)
 if (length(args) > 3) args <- tail(args, 3)
@@ -94,6 +98,8 @@ if (method %in% pooled) {
   model <- suppressMessages(nlmixr2est::rmEta(rxode2::rxode2(model), etas))
 }
 
+control <- if (method == "vae") vaeControl(covariateSelection = FALSE) else list()
+
 fit_once <- function() {
   set.seed(42)
   rxode2::rxSetSeed(42)
@@ -102,7 +108,7 @@ fit_once <- function() {
   on.exit(sink())
   time <- system.time(
     fit <- withCallingHandlers(
-      tryCatch(nlmixr2(model, dat, est = method), error = function(e) e),
+      tryCatch(nlmixr2(model, dat, est = method, control = control), error = function(e) e),
       message = function(m) invokeRestart("muffleMessage"),
       warning = function(w) {
         msg <<- c(msg, conditionMessage(w))
