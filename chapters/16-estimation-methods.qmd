@@ -175,7 +175,7 @@ fit_saem <- nlmixr(one_compartment, theo_sd, est = "saem",
                    control = saemControl(
                      nBurn = 400,   # default 200
                      nEm   = 600,   # default 300
-                     nmc   = 5,     # MCMC chains per iteration; default 3
+                     nmc   = 5,     # MCMC chains per iteration
                      print = 5      # print every 5 iterations
                    ))
 ```
@@ -192,9 +192,9 @@ All tuning parameters are passed through `saemControl()`. The defaults are reaso
 |-----------------------|---------------------|----------------------------|
 | `nBurn` | `200` | Burn-in iterations (Phase 1). The algorithm explores parameter space with a relatively large step size. Increase if trace plots have not stabilised by the end of burn-in. |
 | `nEm` | `300` | Accumulation iterations (Phase 2). The step size shrinks and estimates are averaged toward the final values. Increase if traces are still drifting at the end. |
-| `nmc` | `3` | Number of MCMC chains per iteration. More chains give more accurate Monte Carlo integration at the cost of runtime. |
+| `nmc` | `"auto"` | Number of MCMC chains per iteration. More chains give more accurate Monte Carlo integration at the cost of runtime. `"auto"` uses 3 chains for 25 subjects or fewer, for sparse sampling, and for mixture models; 1 for 50 or more richly sampled subjects; and usually 2 otherwise. The CRAN release (7.2.1) always uses 3 by default. |
 | `nu` | `c(2,2,2)` | Number of transitions for each of the three Metropolis-Hastings kernels (each value is multiplied by 20 internally): multivariate Gibbs draws, univariate random-walk draws, and bootstrap/reshuffling draws. |
-| `seed` | `99` | Random seed for the MCMC sampler. Set explicitly for reproducible results. |
+| `seed` | `99` | Random seed for the MCMC sampler. Change it here to get different random numbers: `set.seed()` does not affect the SAEM estimates. |
 | `print` | `1` | Print progress every `print` iterations. Use `print = 0` to suppress all output during fitting. |
 
 #### MCMC exploration behaviour
@@ -1248,7 +1248,7 @@ fit_focei <- nlmixr(my_model, data, est = "focei",
 # Sequential: SAEM then FOCEI warm-start
 fit_saem  <- nlmixr(my_model, data, est = "saem",
                     control = saemControl(print = 0))
-plot(fit_saem)  # check convergence traces
+traceplot(fit_saem)  # check convergence traces
 fit_final <- nlmixr(fit_saem, est = "focei",
                     control = foceiControl(print = 0))
 ```
@@ -1322,7 +1322,7 @@ One practically important exception is the SAEM–FOCEI two-step workflow. `setO
 
 The theophylline single-dose dataset provides a reproducible, low-dimensional test case for comparing estimation methods. The model is a one-compartment oral PK model with three random effects (Ka, Cl, V) and additive residual error — simple enough that all methods should converge, but real enough to produce meaningful differences in run time and likelihood accuracy.
 
-Each method is run independently from the same starting values so that the elapsed times are directly comparable. For gradient-based methods (FOCEI, Laplace, AGQ), the SAEM estimates would normally be used as starting values in practice, making them faster than shown here; the independent runs below reflect worst-case cold-start behaviour. The same random seed is used wherever the algorithm is stochastic (SAEM) to ensure the results are reproducible.
+Each method is run independently from the same starting values so that the elapsed times are directly comparable. For gradient-based methods (FOCEI, Laplace, AGQ), the SAEM estimates would normally be used as starting values in practice, making them faster than shown here; the independent runs below reflect worst-case cold-start behaviour. SAEM and IMP use random numbers; their control functions fix the seed, so the results are reproducible.
 
 ```{r}
 #| label: theo-benchmark
@@ -1368,10 +1368,7 @@ get_est <- function(fit) {
 }
 
 # Run one method and return a combined timing + estimates row.
-# seed: integer passed to set.seed() before fitting (for stochastic methods);
-#       NULL for deterministic methods.
-run_method <- function(label, est, ctrl = NULL, seed = NULL) {
-  if (!is.null(seed)) set.seed(seed)
+run_method <- function(label, est, ctrl = NULL) {
   t <- system.time(
     fit <- if (is.null(ctrl)) nlmixr(theo_mod, theo_sd, est = est)
            else               nlmixr(theo_mod, theo_sd, est = est, control = ctrl)
@@ -1384,7 +1381,7 @@ run_method <- function(label, est, ctrl = NULL, seed = NULL) {
 }
 
 cmp <- rbind(
-  run_method("SAEM",           "saem",     saemControl(print = 0),    seed = 42),
+  run_method("SAEM",           "saem",     saemControl(print = 0, seed = 42)),
   run_method("FOCEI",          "focei",    foceiControl(print = 0)),
   run_method("FOCEI (fast)",   "foceif",   foceiControl(print = 0)),
   run_method("Laplace",        "laplace",  laplaceControl(print = 0)),
@@ -1435,15 +1432,17 @@ For SAEM fits, the trace plots (`traceplot(fit_saem)`) are the primary convergen
 
 **Covariance step failure.** If standard error calculation fails, try `covMethod = "r"` (R-matrix only) or `covMethod = ""` to skip it entirely. A failed covariance step often signals that the model is too complex for the data — the information matrix is near-singular.
 
-**Large discrepancy between SAEM and FOCEI OFVs.** First make sure the two are on the same objective function: compare `setOfv(fit_saem, "focei")$objf`, not `fit_saem$objf`, with `fit_focei$objf`. If they still differ, run SAEM with more iterations and inspect the trace plots carefully. If SAEM is well-converged and the discrepancy persists, try re-running FOCEI from perturbed starting values to check whether FOCEI is finding a local minimum. For SAEM, running with multiple seeds is a practical stability check:
+**Large discrepancy between SAEM and FOCEI OFVs.** First make sure the two are on the same objective function: compare `setOfv(fit_saem, "focei")$objf`, not `fit_saem$objf`, with `fit_focei$objf`. If they still differ, run SAEM with more iterations and inspect the trace plots carefully. If SAEM is well-converged and the discrepancy persists, try re-running FOCEI from perturbed starting values to check whether FOCEI is finding a local minimum. For SAEM, running with multiple seeds is a practical stability check. Set the seed in `saemControl()`, because `set.seed()` does not change the estimates:
 
 ``` r
-set.seed(123)
-fit_a <- nlmixr(my_model, data, est = "saem", control = saemControl(print = 0))
-set.seed(456)
-fit_b <- nlmixr(my_model, data, est = "saem", control = saemControl(print = 0))
+fit_a <- nlmixr(my_model, data, est = "saem",
+                control = saemControl(print = 0, seed = 123))
+fit_b <- nlmixr(my_model, data, est = "saem",
+                control = saemControl(print = 0, seed = 456))
 
 # Compare — should be close if SAEM is stable
+fit_a$parFixed
+fit_b$parFixed
 fit_a$objf
 fit_b$objf
 ```
