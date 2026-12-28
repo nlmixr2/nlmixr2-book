@@ -167,13 +167,16 @@ fit <- nlmixr2(my_model, data, est = "saem",
 
 ## The Fit Object {#sec-fit-object}
 
-The object returned by `nlmixr2()` is a modified data frame. Every row corresponds to one observation (dosing rows are excluded unless `addDosing = TRUE`). Because it is a data frame, all standard subsetting operations work:
+The object returned by `nlmixr2()` is a modified data frame. Every row corresponds to one observation (dosing rows are excluded unless `addDosing = TRUE`). Because it is a data frame, you can subset it, pass it to **ggplot2** as the data, or use **dplyr** verbs on it, without converting it first:
 
 ``` r
 fit[fit$ID == "1", ]        # one subject's rows
 nrow(fit)                   # total observation count
-head(as.data.frame(fit))    # plain data frame without special methods
+ggplot(fit, aes(IPRED, DV)) + geom_point()
+summarise(fit, rmse = sqrt(mean(IRES^2)), .by = ID)
 ```
+
+The one difference is printing: `fit` prints the fit summary, and so does the result of a verb such as `filter()` or `mutate()`. To see the rows themselves, use `head(as.data.frame(fit))`.
 
 The special behaviour is found in the `$` accessor. When you write `fit$omega`, there is no column named `omega`, so the **nlmixr2** accessor method returns the omega matrix from the fit's embedded environment instead. The lookup order for `fit$name` is:
 
@@ -339,7 +342,7 @@ fit$conditionNumberCor  # same, computed from the correlation matrix
 
 Two condition numbers are provided. `fit$conditionNumberCor` is computed from the correlation matrix of the estimates, and `fit$conditionNumberCov` from their covariance matrix. **If you are used to NONMEM, compare `fit$conditionNumberCor`.** NONMEM reports the eigenvalues of the correlation matrix ("EIGENVALUES OF COR MATRIX OF ESTIMATE"), and the condition number usually quoted in NONMEM analyses is the ratio of the largest to the smallest of these.
 
-The usual rules of thumb apply to the correlation version: values below 1,000 are generally acceptable, and values above 10,000 suggest near-collinearity between parameters or overparameterization. Don't apply them to `fit$conditionNumberCov`, which also depends on the scales of the parameters and can be much larger for a well-determined model. For a theophylline fit it was 416, while the correlation version was 1.6. Both are `NULL`, and missing from `fit$objDf`, if the covariance step was skipped (`covMethod = ""`).
+The usual rules of thumb apply to the correlation version: values below 1,000 are generally acceptable, and values above 10,000 suggest near-collinearity between parameters or overparameterization. Don't apply them to `fit$conditionNumberCov`, which also depends on the scales of the parameters and can be much larger for a well-determined model. For a FOCEi fit of the theophylline data it was about 2,800, which would look like a problem, while the correlation version was only 89. Both are `NULL`, and missing from `fit$objDf`, if the covariance step was skipped (`covMethod = ""`).
 
 ## Standard Errors and Covariance {#sec-se-cov}
 
@@ -672,7 +675,7 @@ This produces a tidy data frame ready for `knitr::kable()`, `gt::gt()`, or any o
 |------------------------------------|------------------------------------|
 | Feeding estimates into a multi-model comparison table | `tidy()` / `glance()` |
 | Programmatic access to a single estimate | `fit$parFixedDf["tka", "Estimate"]` |
-| Diagnostic plots using **ggplot2** | `as.data.frame(fit)` |
+| Diagnostic plots using **ggplot2** | `ggplot(fit, ...)`: the fit is already a data frame |
 | Passing to tools that expect standard model output (e.g., **modelsummary**) | `tidy()` / `glance()` |
 | Checking OFV or AIC in an interactive session | `fit$objf`, `AIC(fit)` |
 
