@@ -677,7 +677,7 @@ fit_imp <- nlmixr(my_model, data, est = "impmap",
 
 ## FO and FOi: First-Order Methods {#sec-fo-methods}
 
-FO (First-Order) and FOi (First-Order with interaction) [@BealSheiner1982] use a simpler likelihood approximation than FOCEI: the Taylor expansion is taken around the population typical values rather than each individual's conditional mode. This is faster but materially less accurate when between-subject variability is substantial. These methods should not be used for final estimates or published results. They are occasionally useful for a very quick exploratory check or when debugging a model specification, where speed matters more than accuracy.
+FO (First-Order) and FOi (First-Order with interaction) [@BealSheiner1982] use a simpler likelihood approximation than FOCEI: the Taylor expansion is taken around the population typical values rather than each individual's conditional mode. In simulation studies, FO gave biased estimates and standard errors [@Dartois2007], and too often found covariate effects that were not there, unlike FOCE with interaction [@Wahlby2001]. One comparison found it accurate when both the between-subject and the residual variability were small [@Bauer2007]. We therefore don't recommend these methods for final estimates. They can be useful for a quick check or for debugging a model, although they were not much faster than FOCEI on the larger problem in @sec-methods-speed. On the theophylline data there, FO estimated log Ka as 1.06, against 0.47 with FOCEI.
 
 ``` r
 fit_fo  <- nlmixr(my_model, data, est = "fo")
@@ -711,7 +711,7 @@ fit_foi <- nlmixr(my_model, data, est = "foi",
 
 ## nlme {#sec-nlme}
 
-`est = "nlme"` interfaces with the **nlme** package's penalised nonlinear least squares algorithm [@Lindstrom1990; @Pinheiro2000]. It is fast and works (somewhat) well for models with diagonal omega (no correlated random effects), but cannot handle block omega structures or complex variance specifications. It is a reasonable choice for simple exploratory models but is not useful for anything intended for publication or regulatory use.
+`est = "nlme"` interfaces with the **nlme** package's penalised nonlinear least squares algorithm [@Lindstrom1990; @Pinheiro2000]. It needs a single endpoint with normal residual error. For a PK/PD model, NONMEM's FOCE was more accurate than **nlme** [@Tornoe2004], and in @sec-methods-speed `nlme` stopped with an error on both problems. Check its results with FOCEI or SAEM before you rely on them.
 
 ``` r
 fit_nlme <- nlmixr(my_model, data, est = "nlme")
@@ -1182,35 +1182,40 @@ When you use published data, keep these points in mind:
 
 ## Choosing the Right Method {#sec-choosing-method}
 
-The choice of estimation method depends on the nature of the model and the data. The table below summarises when each method is appropriate.
+The choice depends on the model and the data. @tbl-choosing-method gives the evidence for each recommendation. Most of the studies tested NONMEM, Monolix or other software, whose methods are not the same as those in **nlmixr2** (@sec-methods-other-tools), so use them as a guide and check important fits with a second method.
 
-| Method | Use when |
-|--------------------------------|----------------------------------------|
-| **SAEM** | The model is complex, most parameters have mu-referenced random effects, or FOCEI is slow or fails to converge. |
-| **FOCEI** | The model is simple to moderately complex, or many parameters have no random effect. |
-| **Laplace** | The endpoint is categorical, count, or time-to-event, and each subject gives enough information (@sec-laplace-agq-when). |
-| **AGQ** | The endpoint is categorical, count, or time-to-event, but Laplace may be biased, for example because events are rare (@sec-laplace-agq-when). The model needs few ETAs and must be fast to solve. |
-| **FO / FOi** | Quick exploratory checks or model debugging only. Not suitable for final estimates or published results. |
-| **nlme** | Simple models with diagonal omega, fast estimation needed, or interoperability with the **nlme** ecosystem. Not suitable for correlated random effects or complex variance structures, or anything else really. |
-| **IMP / QRPEM** | You want an importance-sampling EM, or the FOCEI linearisation is in doubt for sparse data and a strongly nonlinear model. |
-| **bobyqa / nlm** | The model has no random effects (a pooled or population-only fit), with any observation model. Start with `nlm`; use `bobyqa` when gradients are unreliable, with a tighter tolerance (@sec-bobyqa). |
-| **admixr2** | You have only published means and SDs, not individual data (@sec-admixr2). |
+| Method | Consider it when | Evidence |
+|------------|----------------------------|------------------------------------|
+| **FOCEI** | The model is simple to moderately complex, or many parameters have no random effect. | As accurate as EM methods for simple models, and faster [@Sukarnjanaset2018; @Bach2021; @Liu2016]. It can become unstable for complex models, or inaccurate with very sparse data [@Bauer2007]. The advice for parameters without random effects is from @bauer_nonmem_2019. |
+| **SAEM** | The model is complex, or FOCEI is slow or does not converge. | EM methods were more stable for complex models [@Bauer2007; @Liu2016; @Bach2021]. In one study, SAEM always converged while FOCE failed in half of the cases, but SAEM tended to underestimate the standard errors of the random effects [@Dartois2007]. |
+| **IMP, IMPMAP, QRPEM** | You want an EM method that also evaluates the likelihood, or want to check SAEM or FOCEI. | Importance sampling had the lowest bias and highest precision in a comparison of NONMEM's methods [@Johansson2014]. It was much faster than FOCEI for a target-mediated drug disposition model [@Gibiansky2012a], but more sensitive to a misspecified model than SAEM [@Bach2021]. |
+| **Laplace** | The endpoint is categorical, count, or time-to-event, and each subject gives enough information. | See the studies in @sec-laplace-agq-when. |
+| **AGQ** | The same endpoints, but Laplace may be biased, for example because events are rare. The model needs few random effects. | Quadrature had less bias than Laplace [@Jonsson2004; @Plan2009]. AGQ had the lowest errors from poor starting values for dose-response models, but was the slowest method [@Plan2012]. |
+| **FO, FOi** | Quick exploratory checks only. | FO gave biased estimates and standard errors [@Dartois2007], and found covariate effects that were not there too often [@Wahlby2001]. It was accurate only when the variability was small [@Bauer2007]. |
+| **nlme** | You need the **nlme** package itself. | NONMEM's FOCE was more accurate than **nlme** for a PK/PD model [@Tornoe2004]. For dose-response models, FOCE in R performed worse than the other methods [@Plan2012]. In @sec-methods-speed, `nlme` failed on both problems. |
+| **npag, npb** | The random effects may not be normally distributed, for example with subpopulations. | In a simulated example, NPAG found two subpopulations and an outlier that a parametric method missed [@Neely2012]. |
+| **nlm, trust** | The model has no random effects. | Our own tests only (@sec-direct-optimizers). |
+| **admixr2** | You have only published means and SDs, not individual data. | The method is described by @vandeBeek2025aggregate (@sec-admixr2). |
+
+: When to consider each method, and the evidence for it {#tbl-choosing-method tbl-colwidths="[16,30,54]"}
 
 ### What the published comparisons show {#sec-saem-focei-evidence}
 
-Several studies have compared SAEM with FOCE or FOCEI on simulated or real data:
+These studies compared SAEM or other EM methods with FOCE or FOCEI, on simulated or real data:
 
 | Study | Software | What it found |
 |------------------|--------------|--------------------------------------------|
 | @Bauer2007 | NONMEM, S-ADAPT, Monolix, others | EM methods were more stable for complex PK/PD models. FOCE could be inaccurate with very sparse data. |
-| @Plan2012 | NONMEM, Monolix, R, SAS | For dose-response models, FOCE and Laplace were fastest. From poor starting values, FOCE in NONMEM and SAEM with tuned settings were both among the better methods. |
+| @Dartois2007 | NONMEM, S-PLUS, Monolix, WinBUGS | For a one-compartment model, SAEM always converged, but FOCE failed in half of the cases. Both gave unbiased estimates. SAEM tended to underestimate the standard errors of the random effects. |
+| @Gibiansky2012a | NONMEM 7.2 | For target-mediated drug disposition with rich sampling, the EM methods and FOCEI gave similar estimates. Importance sampling was about ten times as fast as FOCEI. With looser tolerances, FOCEI was as fast as SAEM or faster. |
+| @Plan2012 | NONMEM, Monolix, R, SAS | For dose-response models, FOCE and Laplace were fastest. From poor starting values, AGQ had the lowest errors, followed by FOCE in NONMEM, Laplace in SAS, and SAEM with tuned settings. |
 | @Johansson2014 | NONMEM 7 | Importance sampling had the lowest bias, closely followed by FOCE/Laplace and SAEM. FOCE/Laplace was the fastest for every model. No method was clearly the most robust to starting values. |
 | @Liu2016 | Several | FOCE was better for simple models. EM methods were much more robust for complex models or sparse data, but SAEM sometimes gave standard errors that were too small or too large. |
 | @Sukarnjanaset2018 | NONMEM | For one- and two-compartment models, accuracy was similar with rich, medium and sparse data. FOCEI was much faster (under 1 minute, against 5 to 12 minutes). |
 | @Bach2021 | NONMEM | FOCE was more efficient for simpler models. For the most complex model, it could not reliably estimate the parameter precision, while SAEM could. |
 | @mak_assessment_2023 | **nlmixr** | For a metformin model, SAEM was less biased, more precise, and less affected by poor starting values than FOCEI. |
 
-The most consistent result is that FOCEI is a good choice for simple models, and that EM methods such as SAEM gain an advantage as the model becomes more complex. The results for sparse data and poor starting values differ between studies. Most of the studies used NONMEM, whose methods are not the same as those in **nlmixr2** (@sec-methods-other-tools), so take their results and run times as a guide only.
+The most consistent result is that FOCEI is a good choice for simple models, and that EM methods such as SAEM gain an advantage as the model becomes more complex. The results for sparse data, poor starting values and convergence differ between studies. Most of the studies used NONMEM, whose methods are not the same as those in **nlmixr2** (@sec-methods-other-tools), so take their results and run times as a guide only.
 
 ### Does the number of random effects matter?
 
@@ -1466,7 +1471,7 @@ Loosening tolerances (`atol` and `rtol`) speeds up estimation at the cost of num
 
 SAEM and FOCEI cover the vast majority of pharmacometric analyses. Published comparisons favor FOCEI for simple models, mainly because it is faster, and SAEM or another EM method for complex ones. Neither is always more robust to poor starting values. The two can be used independently or in sequence, and agreement between them is a useful check.
 
-Laplace (`est = "laplace"`) is the method for generalized-likelihood endpoints; for normal endpoints it often approximates the likelihood more accurately than FOCEI, which can matter when you compare models by OFV. AGQ (`est = "agq"`) provides further accuracy by evaluating the marginal likelihood at multiple quadrature points; it is most valuable for non-normal observation models and should be avoided when ETAs are numerous or ODE solving is slow, because the computation scales as nAGQ\^n_η per subject. FO and FOi are available for quick exploratory checks only and should never be used for final results.
+Laplace (`est = "laplace"`) is a reasonable start for categorical, count, and time-to-event endpoints, but it can be biased when events or categories are rare. Check it with AGQ (`est = "agq"`), which evaluates the marginal likelihood at multiple quadrature points (@sec-laplace-agq-when). AGQ becomes slow when ETAs are numerous or ODE solving is slow, because the computation scales as nAGQ\^n_η per subject. FO and FOi are for quick exploratory checks only, because FO can give biased estimates [@Dartois2007].
 
 Every estimation method exposes a dedicated control function — `saemControl()`, `foceiControl()`, `laplaceControl()`, `agqControl()`, `foControl()`, `foiControl()`, `nlmeControl()`, and the control functions of the newer methods in @sec-other-methods — through which convergence criteria, covariance methods, ODE solver options, and output verbosity can all be configured. `laplaceControl()` and `agqControl()` inherit the full `foceiControl()` parameter set; `foControl()` and `foiControl()` do the same and add `posthoc` to control whether individual conditional estimates are computed after the population step.
 
