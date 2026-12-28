@@ -272,7 +272,7 @@ ggplot(pk_zoom,
   xgx_annotate_status("DRAFT")
 ```
 
-Wide spread of individual dose-normalised lines within a dose group indicates high between-subject variability in exposure per unit dose, which will need to be captured by the omega structure of the model. Systematic separation between dose groups — visible in both the mean and individual spaghetti lines — is strong evidence against dose proportionality.
+Wide spread of individual dose-normalised lines within a dose group indicates high between-subject variability in exposure per unit dose, which will need to be captured by the omega structure of the model. Systematic separation between dose groups — visible in both the mean and individual spaghetti lines — can be evidence against dose proportionality, but first check whether censoring causes it (@sec-eda-geom-cens).
 
 ### Censoring can look like non-linearity {#sec-eda-geom-cens}
 
@@ -291,7 +291,7 @@ pct_blq <- pk_zoom |>
             .by = c(day_label, TRTACT_low2high))
 
 ggplot(pk_zoom, aes(x = PROFTIME, y = LIDV)) +
-  rxode2::geom_cens(aes(cens = CENS), width = 0.02,
+  rxode2::geom_cens(aes(cens = CENS), width = 0.008,
                     fill = "tomato", alpha = 0.04) +
   geom_line(aes(group = ID), colour = "grey60", linewidth = 0.4, alpha = 0.5) +
   geom_point(data = filter(pk_zoom, CENS == 0), size = 0.5, colour = "grey40") +
@@ -309,13 +309,13 @@ ggplot(pk_zoom, aes(x = PROFTIME, y = LIDV)) +
 
 More than 90% of the 3 mg records are BLQ, so its curve is little more than the LLOQ divided by the dose. At 10 and 30 mg, most of the records after 8 hours are BLQ. Only the 100 and 300 mg groups show the terminal phase clearly.
 
-Now draw the dose-normalised plot again without the censored records. Removing them is not enough on its own: when half of the subjects are BLQ, the mean of the others is too high, because only the highest concentrations are left. So the last row also leaves out each combination of dose and time where more than 10% of the subjects are BLQ:
+Now draw the dose-normalized plot again without the censored records. Removing them is not enough on its own: when half of the subjects are BLQ, the mean of the others is too high, because only the highest concentrations are left. So the last row also leaves out each combination of dose and time where more than 10% of the subjects are BLQ:
 
 ```{r}
 #| eval: true
 #| label: fig-eda-dose-normalised-observed
 #| warning: false
-#| fig-cap: "Dose-normalised concentrations with all records, without the BLQ records, and only where at least 90% of the subjects are above the LLOQ."
+#| fig-cap: "Dose-normalized concentrations with all records, without the BLQ records, and only where at least 90% of the subjects are above the LLOQ."
 #| fig-width: 8
 #| fig-height: 8
 lin_data <- pk_zoom |>
@@ -346,7 +346,7 @@ bind_rows(record_sets, .id = "records") |>
   xgx_annotate_status("DRAFT")
 ```
 
-The very long error bars in the middle row come from times with only a few measurable values. Where nearly all of the subjects are observed, the curves lie close together, so the data are dose linear within the range that the assay can measure. The 3 mg group is missing from the last row, because most of its records are BLQ at every time. These data therefore can't show whether 3 mg follows the same line.
+The very long error bars in the middle row come from times with only a few measurable values. Where nearly all of the subjects are observed, the curves lie close together up to about 2 hours. Later, the 100 mg curve is above the 300 mg curve (1.8 times as high at 12 hours on day 85). This isn't a trend across all doses, and the exponent of dose below is close to 1, so overall the data are consistent with dose linearity within the range that the assay can measure. The 3 mg group is missing from the last row, because most of its records are BLQ at every time. These data therefore can't show whether 3 mg follows the same line.
 
 You can also put a number on this. With linear pharmacokinetics, concentration is proportional to dose, so the exponent of dose is 1. Here the exponent is estimated for the same three sets of records, and once more with all records, treating BLQ as left-censored:
 
@@ -371,7 +371,7 @@ colnames(exponent) <- c("Exponent", "Lower 95%", "Upper 95%")
 knitr::kable(exponent, digits = 2)
 ```
 
-With all records, or with only the BLQ records removed, the exponent is clearly below 1, which suggests non-linearity that isn't there. With the well-observed points only, or when the censoring is part of the analysis, it is close to 1 and the confidence interval includes 1. Without this check, you might add non-linear kinetics to a model that doesn't need them.
+With all records, or with only the BLQ records removed, the exponent is clearly below 1, which suggests much more non-linearity than the data support. With the well-observed points only, or when the censoring is part of the analysis, it is close to 1 and the confidence interval includes 1. Without this check, you might add non-linear kinetics to a model that doesn't need them.
 
 ::: callout-note
 ## `geom_cens()` on a log axis
