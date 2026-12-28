@@ -4,24 +4,134 @@
 
 ## Overview of Estimation Methods {#sec-methods-overview}
 
-**nlmixr2** supports several estimation algorithms drawn from different statistical families. The right choice depends on the complexity of the model, the size of the dataset, the required accuracy, and whether the observation distribution is normal.
+**nlmixr2** supports several estimation algorithms drawn from different statistical families. For most work, SAEM and FOCEI are the main methods: you can use either one by itself, or run one after the other as a check (@sec-choosing-method). The others are tools for particular situations.
 
-| Method | `est =` | Speed | Best for |
-|------------------|------------------|------------------|-------------------|
-| SAEM | `"saem"` | Moderate | Complex models; when FOCEI is slow or unstable |
-| FOCEI | `"focei"` | Fast to moderate | Simple to moderately complex models |
-| Laplace | `"laplace"` | Moderate | Higher likelihood accuracy than FOCEI; normal distributions |
-| AGQ | `"agq"` | Slow | Non-normal distributions; few ETAs; fast-to-solve models |
-| FO / FOi | `"fo"` / `"foi"` | Fast | Quick exploratory checks only |
-| nlme | `"nlme"` | Fast | Simple models with diagonal omega |
-| IMP / QRPEM | `"imp"`, `"impmap"`, `"qrpem"` | Slow | NONMEM-style importance-sampling EM (@sec-imp) |
-| Population-only optimizers | `"nlm"`, `"trust"`, `"bobyqa"`, … | Fast | Models with no random effects |
-| Bayesian (**nlmixr2bayes**) | `"nuts"`, `"advi"`, `"pathfinder"` | Slow (`"nuts"`) | Prior information; full posterior distributions (@sec-nlmixr2bayes) |
-| Other packages (**babelmixr2**) | `"nlmer"`, `"saemix"`, `"nonmem"`, `"monolix"` | Varies | Cross-checking a fit with other software (@sec-babelmixr2-estimators) |
+`nlmixr2AllEst()` prints the names you can give to `est =`. The development version of **nlmixr2est** used for this book has 73, shown in @tbl-est-builtin. Many are variants of the same method: the prefixes and suffixes are explained in @sec-focei-variants.
 
-For most workflows, SAEM and FOCEI are the workhorse methods: you can use either one by itself, or run one after the other as a check (@sec-choosing-method). The other methods are specialized tools used in specific circumstances; @sec-other-methods surveys the rest. The full list of available methods can be printed with `nlmixr2AllEst()`. With **nlmixr2est** 7.2.1 it lists more than 70 names, and loading packages such as **babelmixr2** adds more.
+| Family | `est =` | How it works | Reference |
+|-----------|---------------------|-----------------------|-----------|
+| SAEM | `saem` | Samples the random effects, and averages over many iterations (@sec-saem) | @Delyon1999; @Kuhn2005 |
+| FO | `fo`, `foi` | Linearizes the model around random effects of zero (@sec-fo-methods) | @BealSheiner1982 |
+| FOCE | `foce`, `focef`, `ifoce`, `ifocef`, `mfoce`, `mfocef` | Linearizes around each subject's most likely random effects, without interaction (@sec-foce) | @Lindstrom1990; @WangY2007 |
+| FOCE+ | `focep`, `focepf`, `ifocep`, `ifocepf`, `mfocep`, `mfocepf` | FOCE, with the residual variance at the current random effects (@sec-foce) | |
+| FOCEI | `focei`, `foceif`, `afoceif`, `ifocei`, `ifoceif`, `mfocei`, `mfoceif` | FOCE with interaction (@sec-focei) | @WangY2007; @Almquist2015 for the `f` variants |
+| Laplace | `laplace`, `flaplace`, `ilaplace`, `iflaplace`, `mlaplace`, `mflaplace` | Uses the full curvature of each subject's likelihood (@sec-laplace-agq) | @WangY2007 |
+| Quadrature | `agq`, `agqf`, `fagq`, `iagq`, `iagqf`, `ifagq`, `magq`, `magqf`, `mfagq` | Integrates over the random effects on a grid (@sec-laplace-agq) | @Pinheiro1995 |
+| Two-stage quadrature | `stieltjes` | Quadrature on a grid that stays fixed after a first stage (@sec-agq-stieltjes) | |
+| Iterative two-stage | `its` | Finds each subject's most likely random effects, then updates the population parameters (@sec-its-stieltjes) | @Steimer1984 |
+| Importance sampling | `imp`, `impmap`, `qrpem` | EM, with weighted samples of the random effects (@sec-imp) | @bauer_nonmem_2019; @Leary2012 for `qrpem` |
+| nlme | `nlme` | Penalized nonlinear least squares, from the **nlme** package (@sec-nlme) | @Lindstrom1990; @Pinheiro2000 |
+| Nonparametric | `npag`, `inpag`, `mnpag`, `npb`, `inpb`, `mnpb` | Does not assume normal random effects (@sec-nonparametric) | @Yamada2020; @Tatarinova2013 for `npb` |
+| Variational | `emvi`, `fbvi`, `vae` | Approximates each subject's distribution of random effects (@sec-variational) | @Kucukelbir2017 describes the general approach; @Rohleff2025 for `vae` |
+| Individual estimates only | `posthoc` | Finds the random effects with the population parameters fixed (@sec-posthoc) | |
+| Direct optimizers, no gradient | `bobyqa`, `newuoa`, `uobyqa`, `neldermead`, `optim`, `sann`, `brent` | For models without random effects (@sec-direct-optimizers) | @Powell2006 for `newuoa`; @Powell2002 for `uobyqa`; @NelderMead1965 for `neldermead` and `optim`; @Belisle1992 for `sann` |
+| Direct optimizers, with gradient | `nlm`, `nlminb`, `trust`, `n1qn1`, `lbfgsb3c`, `lbfgsb`, `bfgs`, `cg`, `nls` | For models without random effects (@sec-direct-optimizers) | @Schnabel1985 for `nlm`; @Byrd1995 and @MoralesNocedal2011 for `lbfgsb` and `lbfgsb3c`; @Fletcher1970 for `bfgs`; @FletcherReeves1964 for `cg` |
+| Simulation | `rxSolve`, `simulate`, `simulation`, `predict` | Runs the model without estimating anything (@sec-sim-entries) | |
+
+: The built-in methods of **nlmixr2est**. The references describe the algorithms, not the **nlmixr2** code. For the direct optimizers without a reference, see the help page of the control function, such as `?trustControl`. {#tbl-est-builtin tbl-colwidths="[15,29,33,23]"}
+
+Other packages add more methods when you load them:
+
+| Package | `est =` | Use |
+|------------------|------------------|-------------------|
+| **nlmixr2bayes** | `nuts`, `advi`, `pathfinder` | Bayesian estimation with Stan (@sec-nlmixr2bayes) |
+| **babelmixr2** | `nonmem`, `monolix`, `saemix`, `nlmer`, `fmeMcmc`, `pseudoOptim`, and others | Fitting the same model with other software (@sec-babelmixr2-estimators) |
+| **admixr2** | `adfo`, `adgh`, `admc`, `adirmc` | Fitting published summary data (@sec-admixr2) |
 
 For NONMEM users: FOCEI in **nlmixr2** is the equivalent of FOCE INTERACTION in NONMEM, and `est = "foce"` matches NONMEM's FOCE without interaction. SAEM is broadly comparable to NONMEM's SAEM, though the implementations differ, and `est = "imp"` follows NONMEM's `METHOD=IMP`. NONMEM's `LAPLACE` uses the full conditional Hessian of each individual's objective; so does **nlmixr2**'s `"laplace"` in the development version used for this book. In the 7.2.1 release, `"laplace"` uses FOCEI's curvature for normal endpoints, and `est = "flaplace"` gives the NONMEM-style version. This is discussed further in @sec-laplace-agq.
+
+### How fast are they? {#sec-methods-speed}
+
+We timed every method that estimates or finds individual values, with its default options, on two problems:
+
+- **Theophylline**: 12 subjects, one compartment, three random effects, and additive error.
+- **Saturable elimination**: 120 simulated subjects with 8 samples each, two compartments with Michaelis–Menten elimination, four random effects, and proportional error. $K_m$ has no random effect.
+
+Both models are written as differential equations. The direct optimizers fitted the same models without the random effects.
+
+```{r}
+#| label: fig-est-speed
+#| echo: false
+#| warning: false
+#| fig-cap: "Time for one fit with each method, once the model is built. Note the logarithmic scale. A triangle means the fit was stopped after 1500 seconds. Methods that took more than 400 seconds were run only once, so their times include building the model."
+#| fig-width: 8
+#| fig-height: 11
+library(ggplot2)
+
+bench <- read.csv("data/estimation-benchmark.csv")
+family <- function(m) {
+  ifelse(m %in% c("bobyqa", "newuoa", "uobyqa", "neldermead", "optim", "sann",
+                  "brent", "nlm", "nlminb", "trust", "n1qn1", "lbfgsb3c",
+                  "lbfgsb", "bfgs", "cg", "nls"), "Direct\noptimizers",
+  ifelse(m %in% c("saem", "imp", "impmap", "qrpem", "its"), "EM",
+  ifelse(grepl("np(ag|b)$", m), "Non-\nparametric",
+  ifelse(m %in% c("emvi", "fbvi", "vae"), "Variational",
+  ifelse(grepl("laplace|agq|stieltjes", m), "Laplace and\nquadrature",
+  "FO, FOCE\nand FOCEI")))))
+}
+bench$stopped <- grepl("stopped", bench$error)
+bench$seconds <- ifelse(bench$stopped, 1500,
+                        ifelse(is.na(bench$repeated), bench$first, bench$repeated))
+bench <- bench[!is.na(bench$ofv) | bench$stopped, ]
+bench$family <- factor(family(bench$method),
+  c("EM", "FO, FOCE\nand FOCEI", "Laplace and\nquadrature", "Variational",
+    "Non-\nparametric", "Direct\noptimizers"))
+bench$problem <- factor(bench$problem, c("theo", "nonlinear"),
+                        c("Theophylline", "Saturable elimination"))
+focei <- bench[bench$method == "focei", c("problem", "seconds")]
+
+ggplot(bench, aes(seconds, reorder(method, -seconds), shape = stopped)) +
+  geom_vline(data = focei, aes(xintercept = seconds), linetype = 2,
+             color = "grey50") +
+  geom_point(size = 1.8, color = "#2a6f97") +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 17), guide = "none") +
+  scale_x_log10(labels = function(x) format(x, drop0trailing = TRUE,
+                                            scientific = FALSE, trim = TRUE)) +
+  facet_grid(family ~ problem, scales = "free_y", space = "free_y") +
+  labs(x = "Seconds (dashed line: focei)", y = NULL) +
+  theme_bw() +
+  theme(strip.text.y = element_text(angle = 0))
+```
+
+Speed only matters if the answer is right. For the second problem we know the true values, so @tbl-est-accuracy also shows how far the estimates were from them, for one method from each group.
+
+```{r}
+#| label: tbl-est-accuracy
+#| echo: false
+#| tbl-cap: "Time and error for the saturable elimination problem. The error is the difference between the estimate and the true value."
+show <- c("focei", "foceif", "afoceif", "fo", "laplace", "agq", "saem", "imp",
+          "qrpem", "its", "emvi", "fbvi", "vae", "stieltjes")
+tab <- bench[bench$problem == "Saturable elimination", ]
+tab <- tab[match(show, tab$method), ]
+estimates <- lapply(strsplit(tab$estimates, ";"), function(x) {
+  x <- do.call(rbind, strsplit(x, "="))
+  setNames(as.numeric(x[, 2]), x[, 1])
+})
+error <- function(name, true) {
+  value <- exp(vapply(estimates, `[[`, numeric(1), name))
+  percent <- round(100 * (value / true - 1))
+  ifelse(percent == 0, "0%", sprintf("%+.0f%%", percent))
+}
+knitr::kable(data.frame(
+  paste0("`", tab$method, "`"), signif(tab$seconds, 2),
+  error("tvm", 10), error("tkm", 2), error("tvc", 20), error("tvp", 40)
+), col.names = c("Method", "Seconds", "$V_{max}$", "$K_m$", "$V_c$", "$V_p$"),
+align = "lrrrrr", row.names = FALSE)
+```
+
+What this shows:
+
+- **Model size changes the ranking.** On theophylline every method except the nonparametric ones finishes within about 15 seconds. On the larger problem, the times range from a few seconds to more than 25 minutes.
+- **Exact gradients help most on differential equations.** `foceif` was more than three times as fast as `focei`, and `afoceif` about five times, with very similar estimates.
+- **SAEM took about twice as long as FOCEI** on the larger problem. A single problem cannot say which one is faster in general (@sec-saem-focei-evidence).
+- **$V_{max}$ and $K_m$ are the hard part.** They are strongly correlated here, so different values fit almost equally well. FOCEI, Laplace and AGQ came close to the true values. SAEM, `imp` and `qrpem` were 15 to 45% too high, and `its` was far off.
+- **`vae` failed on this problem.** It finished without an error, but its estimates were nowhere near the true values.
+- **The nonparametric methods are slow.** All of them were stopped after 25 minutes on the larger problem.
+- **Direct optimizers are fast because they solve an easier problem.** Without random effects, the estimates of the larger problem were wrong by 5 to 70%. They are not a quick substitute for a mixed-effects fit.
+
+`nlme` stopped with an error on both problems, and `brent` only works for a model with a single parameter, so neither is in the figure.
+
+These are single data sets on one laptop (Intel Core Ultra 7 155H, 4 threads for each fit, three fits at a time), so use them as a rough guide. Your own model, data and starting values matter more. The [script](https://github.com/nlmixr2/nlmixr2-book/blob/main/chapters/data/estimation-benchmark.R) and [results](https://github.com/nlmixr2/nlmixr2-book/blob/main/chapters/data/estimation-benchmark.csv), which include the estimates and the time to build each model, are in the book's repository.
 
 ## SAEM {#sec-saem}
 
@@ -682,19 +792,25 @@ The key `nlmControl()` argument is `solveType`, which controls how derivatives a
 
 **nlmixr2est** exports several additional direct optimizers — `est = "nlminb"`, `"optim"`, `"newuoa"`, `"n1qn1"`, `"lbfgsb3c"`, `"uobyqa"`, `"trust"`, `"nls"` — each with a matching `*Control()` function. `"neldermead"`, `"bfgs"`, `"cg"`, `"lbfgsb"`, `"sann"` and `"brent"` are shortcuts for `est = "optim"` with that `optim()` method. They share the same direct-optimization role and are used in the same circumstances. `bobyqa` and `nlm` are the two most commonly used; the others are available when a specific optimizer characteristic is needed (e.g. `lbfgsb3c` for box-constrained problems, `trust` for a trust-region Newton method run entirely in compiled code, `nls` for nonlinear least-squares).
 
+Two things to know about this group:
+
+- **The `optim()` shortcuts usually all run L-BFGS-B.** Residual error parameters such as `add.sd` have a lower bound of 0, and R's `optim()` changes to `"L-BFGS-B"` whenever a parameter has a bound. So `"neldermead"`, `"sann"`, `"bfgs"` and `"cg"` are not independent checks of each other. Compare with `nlm` or `trust` instead.
+- **Don't compare the objective function of `nls` for proportional error.** `nls` minimizes weighted residuals, so for `prop()` models its objective function is on a different scale from the other methods, and its estimates can differ too. For additive error it agrees with them.
+
 `trust` is a good second method to compare with `nlm`. In 12 fits of the dose-response model in @sec-no-random-effects, with different data and starting values, `nlm` found the best fit every time. With default settings, `trust` matched it in nine fits and stopped slightly early in the other three, by 0.1 to 0.5 objective function units. With `trustControl(sigdig = 6)`, it matched `nlm` in all 12.
 
 ## Other Estimation Methods {#sec-other-methods}
 
 `nlmixr2AllEst()` lists many more methods than the ones above. Most are variants of the FOCEI family that change one aspect of the algorithm; the rest are alternative estimation engines, wrappers around other software, or entries that run a simulation rather than an estimation. They are newer and less widely used than SAEM and FOCEI, so treat them as tools for specific problems rather than defaults. Each has its own control function (`impControl()`, `npagControl()` and so on), and `?nlmixr2Est` lists them all.
 
-### Variants of the FOCEI family
+### Variants of the FOCEI family {#sec-focei-variants}
 
 The FOCEI-family names are built from a base method (`foce`, `focei`, `focep`, `laplace`, `agq`) with prefixes and suffixes that switch on particular options of `foceiControl()`:
 
 | Pattern | Examples | What changes |
 |-------------------|-------------------|-----------------------------------|
 | `f` suffix | `"foceif"`, `"focef"`, `"focepf"`, `"agqf"` | `fast = TRUE`: analytic outer gradient from sensitivity equations, with a gradient-based outer optimiser (`lbfgsb3c`) by default. Often faster on ODE models that are within its scope. |
+| `a` prefix | `"afoceif"` | `adjointGrad = TRUE`: `"foceif"`, with the outer gradient from adjoint equations. This was the fastest FOCEI variant on the larger problem in @fig-est-speed. Development version only. |
 | `f` prefix | `"flaplace"`, `"fagq"` | `fast = TRUE` plus the full conditional Hessian in the inner problem and the objective (NONMEM-style Laplace; see @sec-laplace-agq). |
 | `m` prefix | `"mfocei"`, `"mfoce"`, `"mlaplace"`, `"magq"` | `muModel = "lin"`: mu-referenced population parameters and covariate coefficients are taken out of the outer optimiser and estimated by closed-form regression of the subjects' individual values, much as SAEM does. Fewer parameters for the outer optimiser on covariate-rich, mu-referenced models. |
 | `i` prefix | `"ifocei"`, `"ifoce"`, `"ilaplace"`, `"iagq"` | `muModel = "irls"`: the same regression, reweighted by each subject's inner-optimisation curvature. |
@@ -702,30 +818,30 @@ The FOCEI-family names are built from a base method (`foce`, `focei`, `focep`, `
 
 The prefixes and suffixes combine (for example `"mfoceif"` or `"ifagq"`). On the theophylline benchmark below, `"foceif"`, `"mfocei"` and `"ifocei"` reach the same estimates and objective function as `"focei"` to within 0.05 units.
 
-### Two-stage methods: `its` and `stieltjes`
+### Two-stage methods: `its` and `stieltjes` {#sec-its-stieltjes}
 
 Both methods need the development version of **nlmixr2est**, which this book is built with. They are not in the 7.2.1 release on CRAN.
 
 - `est = "its"` is the iterative two-stage method. Each step finds every subject's most likely ETAs, then updates the population parameters and Ω from them. It is often used as a starting point for another method.
 - `est = "stieltjes"` follows NONMEM's `$ESTIMATION STIELTJES`. A FOCEi-type first stage gives tentative estimates. The second stage then estimates the parameters again by quadrature, on a grid that stays fixed around each subject's first-stage estimates. @sec-agq-stieltjes compares it with AGQ.
 
-### Nonparametric methods: `npag` and `npb`
+### Nonparametric methods: `npag` and `npb` {#sec-nonparametric}
 
 The nonparametric methods drop the assumption that the random effects are normally distributed and estimate their distribution as a set of support points, each with a probability.
 
-- `est = "npag"` is a nonparametric adaptive grid in the style of Pmetrics' NPAG [@Neely2012; @Tatarinova2013].
+- `est = "npag"` is a nonparametric adaptive grid in the style of Pmetrics' NPAG [@Neely2012; @Yamada2020].
 - `est = "npb"` is a nonparametric Bayesian method using a stick-breaking (Dirichlet process) prior [@Tatarinova2013].
 - The `m` and `i` prefixes (`"mnpag"`, `"inpag"`, `"mnpb"`, `"inpb"`) apply the regression variants described above.
 
-They are useful when the parameter distribution may be multimodal, for example a polymorphic metabolic pathway. Their −2LL uses a different constant from FOCEI and SAEM, so compare it only between nonparametric fits. A flexible support distribution can also absorb variability that a parametric model would attribute to residual error, so the additive part of a combined error model may come out smaller. `npb` is slow: it took nearly seven minutes on theophylline.
+They are useful when the parameter distribution may be multimodal, for example a polymorphic metabolic pathway. Their −2LL uses a different constant from FOCEI and SAEM, so compare it only between nonparametric fits. A flexible support distribution can also absorb variability that a parametric model would attribute to residual error, so the additive part of a combined error model may come out smaller. `npb` is slow: it took 9 to 11 minutes on theophylline, with only 12 subjects. `npag` took about 30 seconds.
 
-### Variational methods: `emvi`, `fbvi` and `vae`
+### Variational methods: `emvi`, `fbvi` and `vae` {#sec-variational}
 
 - `est = "emvi"` fits the model by variational inference: each subject's ETA distribution is approximated by a Gaussian, and the evidence lower bound (ELBO) is maximised by stochastic gradient ascent, with the population parameters updated by an M-step.
 - `est = "fbvi"` ("full-Bayes VI") extends the variational distribution to the population parameters as well, under flat priors.
 - `est = "vae"` is a variational autoencoder following @Rohleff2025. A neural-network encoder learns each subject's posterior ETA distribution while the **rxode2** model reconstructs the observations, and the method can select covariates at the same time.
 
-These are fast, but on theophylline they underestimated the variability in Ka (ω² of 0.23–0.27 against 0.39 for FOCEI). Treat them as experimental, and confirm important results with SAEM or FOCEI.
+On theophylline, `emvi` and `fbvi` gave estimates close to FOCEI, but `vae` underestimated the variability in Ka (ω² of 0.27 against 0.40). On the saturable elimination model in @tbl-est-accuracy, `vae` failed and `fbvi` overestimated $K_m$ by about 30%. Treat these methods as experimental, and confirm important results with SAEM or FOCEI.
 
 ### Bayesian estimation with Stan: `nlmixr2bayes` {#sec-nlmixr2bayes}
 
@@ -767,7 +883,7 @@ The result is an ordinary fit object, whose estimates and intervals summarize th
 
 `est = "nuts"` uses Stan's No-U-Turn sampler. `est = "advi"` and `est = "pathfinder"` are faster approximations of the posterior, useful while developing a model; use `"nuts"` for final results. The package can also use **rxode2** as the ODE solver inside a Stan program that you write yourself.
 
-### Individual estimates only: `posthoc`
+### Individual estimates only: `posthoc` {#sec-posthoc}
 
 `est = "posthoc"` does not estimate population parameters at all. It takes the `ini()` values as fixed and finds each subject's maximum a posteriori (MAP) ETAs, which is the NONMEM `MAXEVAL=0` run. Use it for Bayesian forecasting of individual parameters from a published model, or to check a model and dataset before a full fit.
 
@@ -775,7 +891,7 @@ The result is an ordinary fit object, whose estimates and intervals summarize th
 fit_map <- nlmixr(published_model, new_patients, est = "posthoc")
 ```
 
-### Simulation entries and external software
+### Simulation entries and external software {#sec-sim-entries}
 
 `"rxSolve"`, `"simulate"`, `"simulation"` and `"predict"` also appear in `nlmixr2AllEst()`. They run the model with the `ini()` values rather than estimating anything, and exist so that a simulation can go through the same `nlmixr2()` call and data handling as a fit.
 
