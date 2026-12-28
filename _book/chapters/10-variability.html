@@ -2528,25 +2528,35 @@ window.Quarto = {
 </section>
 <section id="sec-ruv-likelihood" class="level3" data-number="10.5.2">
 <h3 data-number="10.5.2" class="anchored" data-anchor-id="sec-ruv-likelihood"><span class="header-section-number">10.5.2</span> Error Models Share One Likelihood Scale</h3>
-<p>In <strong>nlmixr2</strong>, the mixed-effects methods (the FOCEI family, Laplace, AGQ, and SAEM) report the log-likelihood of the observations on their <em>original</em> scale, whichever residual error model you choose. This includes the log-normal model and the other transformations: <code>boxCox()</code>, <code>yeoJohnson()</code>, <code>logitNorm()</code> and <code>probitNorm()</code>. The additive, proportional, combined, power, and log-normal models are therefore all on the same scale. For the same data and estimation method, you can compare them with AIC or BIC, or with a likelihood ratio test when the models are nested.</p>
+<p>In <strong>nlmixr2</strong>, the mixed-effects methods (the FOCEI family, Laplace, AGQ, and SAEM) and the direct optimizers (<a href="16-estimation-methods.html#sec-direct-optimizers" class="quarto-xref"><span>Section 16.8</span></a>) report the log-likelihood of the observations on their <em>original</em> scale, whichever residual error model you choose. This includes the log-normal model and the other transformations: <code>boxCox()</code>, <code>yeoJohnson()</code>, <code>logitNorm()</code> and <code>probitNorm()</code>. The additive, proportional, combined, power, and log-normal models are therefore all on the same scale. The one exception is <code>est = "nls"</code> with proportional error (<a href="16-estimation-methods.html#sec-direct-optimizers" class="quarto-xref"><span>Section 16.8</span></a>). For the same data and estimation method, you can compare them with AIC or BIC, or with a likelihood ratio test when the models are nested.</p>
 <p>This works because <strong>nlmixr2</strong> transforms both sides: it applies the same transformation <span class="math inline">\(h\)</span> to the observation and the prediction, and then adds the log of the Jacobian (the derivative of <span class="math inline">\(h\)</span>) to return the likelihood to the original scale. When <span class="math inline">\(h(Y)\)</span> is normal with mean <span class="math inline">\(h(F)\)</span> and standard deviation <span class="math inline">\(\sigma\)</span>:</p>
 <p><span class="math display">\[\log p(Y_{ij}) = \log \phi\!\left(h(Y_{ij});\, h(F_{ij}),\, \sigma^2\right) + \log\left|h'(Y_{ij})\right|\]</span></p>
 <p>where <span class="math inline">\(\phi(x;\, \mu,\, \sigma^2)\)</span> is the normal density. For the log-normal model, <span class="math inline">\(h = \log\)</span>, so the last term is <span class="math inline">\(-\log(Y_{ij})\)</span>.</p>
+<p>A censored observation contributes a probability instead of a density. A probability doesn’t depend on the scale, so it needs no Jacobian, and models with different transformations can also be compared when some of the data are censored.</p>
 <div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Warning</span>When the scales are not comparable
+<span class="screen-reader-only">Warning</span>Zeros and <code>lnorm()</code>
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<ul>
-<li><strong>Direct optimizers:</strong> in the version used for this book, <code>"nlminb"</code>, <code>"bobyqa"</code>, <code>"nlm"</code>, and the other methods in <a href="16-estimation-methods.html#sec-direct-optimizers" class="quarto-xref"><span>Section 16.8</span></a> leave out the Jacobian. Their OFV for <code>lnorm()</code> is the one for log-transformed data, and an estimated <code>boxCox()</code> or <code>yeoJohnson()</code> <span class="math inline">\(\lambda\)</span> can be badly wrong (<a href="https://github.com/nlmixr2/nlmixr2est/issues/2576">nlmixr2est issue #2576</a>). Use <code>est = "focei"</code> for these models; it also works without random effects.</li>
-<li><strong>Censored data:</strong> a censored observation contributes a probability, which needs no Jacobian, but <strong>nlmixr2</strong> currently adds one. With <code>CENS</code> in the data, only compare models that use the same transformation, and don’t estimate the <code>boxCox()</code> or <code>yeoJohnson()</code> <span class="math inline">\(\lambda\)</span>, because the estimate is biased (<a href="https://github.com/nlmixr2/nlmixr2est/issues/2577">nlmixr2est issue #2577</a>).</li>
-<li><strong>Zeros:</strong> <code>lnorm()</code> needs positive <code>DV</code> values and positive predictions, but <strong>nlmixr2</strong> may fit zeros without a warning and give badly distorted estimates. This includes a positive pre-dose sample, because the prediction there is usually 0. Remove or censor them, and use the same records for every model you compare.</li>
-</ul>
+<p><code>lnorm()</code> needs positive <code>DV</code> values and positive predictions, but <strong>nlmixr2</strong> may fit zeros without a warning and give badly distorted estimates. This includes a positive pre-dose sample, because the prediction there is usually 0. Remove or censor them, and use the same records for every model you compare.</p>
+</div>
+</div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Development version
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>At the time of writing, three corrections are only in the development version of <strong>nlmixr2est</strong>. In the CRAN release (7.2.1), the direct optimizers leave out the Jacobian (<a href="https://github.com/nlmixr2/nlmixr2est/issues/2576">issue #2576</a>), censored observations get one that they should not have, and the OFV of a SAEM fit treats a censored observation as one measured at the limit (both <a href="https://github.com/nlmixr2/nlmixr2est/issues/2577">issue #2577</a>). With that release, use <code>est = "focei"</code> for transformed error models, and don’t compare transformations or estimate <span class="math inline">\(\lambda\)</span> when <code>CENS</code> is in the data.</p>
 </div>
 </div>
 <div class="callout callout-style-default callout-important callout-titled">
@@ -2560,7 +2570,7 @@ window.Quarto = {
 </div>
 <div class="callout-body-container callout-body">
 <p>In NONMEM, a log-normal error model is usually fitted by log-transforming <code>DV</code> in the dataset and coding <code>Y = LOG(F) + EPS(1)</code>. That OFV is for the <em>log-transformed</em> data, so it cannot be compared with the OFV of an additive or proportional model fitted to the untransformed data.</p>
-<p>In <strong>nlmixr2</strong>, leave <code>DV</code> untransformed and write <code>cp ~ lnorm(lnorm.sd)</code>. The mixed-effects methods handle the transformation and the Jacobian for you, so the OFV is on the same scale as those of the other error models.</p>
+<p>In <strong>nlmixr2</strong>, leave <code>DV</code> untransformed and write <code>cp ~ lnorm(lnorm.sd)</code>. <strong>nlmixr2</strong> handles the transformation and the Jacobian for you, so the OFV is on the same scale as those of the other error models.</p>
 <p>To put an OFV from log-transformed, uncensored data on the original scale, add twice the sum of the logged observations:</p>
 <p><span class="math display">\[\text{OFV}_\text{original} = \text{OFV}_\text{log} + 2\sum_{i,j} \log(Y_{ij})\]</span></p>
 <p>For example, we fitted the same one-compartment model with FOCEi to the 120 positive post-dose concentrations in <code>theo_sd</code>. Logging <code>DV</code> and using <code>add()</code> gave an OFV of −225.3, while <code>lnorm()</code> with the original <code>DV</code> gave 143.6. Adding <span class="math inline">\(2\sum\log(Y_{ij})\)</span> to the first gives 143.6 as well.</p>
@@ -2760,7 +2770,7 @@ window.Quarto = {
 <p><span class="math display">\[h(y;\, \lambda) = \begin{cases} \dfrac{(y + 1)^\lambda - 1}{\lambda} &amp; y \geq 0,\ \lambda \neq 0 \\[1ex] \log(y + 1) &amp; y \geq 0,\ \lambda = 0 \\[1ex] -\dfrac{(1 - y)^{2 - \lambda} - 1}{2 - \lambda} &amp; y &lt; 0,\ \lambda \neq 2 \\[1ex] -\log(1 - y) &amp; y &lt; 0,\ \lambda = 2 \end{cases}\]</span></p>
 <p><strong>nlmixr2</strong> syntax: <code>effect ~ add(add.sd) + yeoJohnson(lambda)</code></p>
 <p>For values of zero or more, this is the Box-Cox transformation of <span class="math inline">\(y + 1\)</span>. As with Box-Cox, <span class="math inline">\(\lambda = 1\)</span> is the ordinary additive model. However, <span class="math inline">\(\lambda = 0\)</span> gives <span class="math inline">\(\log(y + 1)\)</span> for positive values, so it is <em>not</em> the log-normal model.</p>
-<p>With the mixed-effects methods, both transformations keep the likelihood on the original scale, so you can compare them with the other error models. Don’t estimate <span class="math inline">\(\lambda\)</span> with the direct optimizers (<a href="#sec-ruv-likelihood" class="quarto-xref"><span>Section 10.5.2</span></a>).</p>
+<p>Both transformations keep the likelihood on the original scale, so you can compare them with the other error models (<a href="#sec-ruv-likelihood" class="quarto-xref"><span>Section 10.5.2</span></a>).</p>
 </section>
 </section>
 <section id="practical-considerations" class="level2" data-number="10.6">
