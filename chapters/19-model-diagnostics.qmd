@@ -563,7 +563,36 @@ pmx_plot_eta_hist(ctr, shrink = list(fun = "sd"))   # Histograms of EBE distribu
 pmx_plot_eta_matrix(ctr, shrink = list(fun = "sd"))   # Pairwise ETA scatter/correlation matrix
 ```
 
-All three plots show the shrinkage of each eta, by default on the variance scale. `shrink = list(fun = "sd")` switches to SD-scale shrinkage, the scale of the usual thresholds (@sec-shrinkage), and `is.shrink = FALSE` removes it. The box plot and histograms draw the labels inside the panels, where they can overlap the data in a short plot. `pmx_plot_eta_matrix()` shows pairwise scatter plots in the lower triangle and Pearson correlation coefficients in the upper triangle, and is the most efficient way to screen for unexpected off-diagonal correlations between random effects. Correlations in this plot should be interpreted with care when shrinkage is high, as EBE correlations are biased toward the omega off-diagonal values under shrinkage.
+All three plots show the shrinkage of each eta, by default on the variance scale. `shrink = list(fun = "sd")` switches to SD-scale shrinkage, the scale of the usual thresholds (@sec-shrinkage), and `is.shrink = FALSE` removes it. The box plot and histograms draw the labels inside the panels, where they can overlap the data in a short plot. `pmx_plot_eta_matrix()` shows pairwise scatter plots in the lower triangle and Pearson correlation coefficients in the upper triangle, so it screens for unexpected off-diagonal correlations between random effects in one plot. Correlations in this plot should be interpreted with care when shrinkage is high, as EBE correlations are biased toward the omega off-diagonal values under shrinkage.
+
+**xpose.xtras** (@sec-xpose-xtras) has the same kind of plot, `eta_grid()`:
+
+```{r}
+#| label: fig-xtras-etagrid
+#| fig-cap: "Pairs plot of the etas from `eta_grid()`, for comparison with `pmx_plot_eta_matrix()`."
+#| fig-alt: "Three-by-three pairs plot of eta.cl, eta.ka and eta.v1, with histograms on the diagonal, scatter plots with smoothers below it, and Pearson correlations above it: 0.251 for eta.cl and eta.ka, 0.073 for eta.cl and eta.v1, and -0.302 for eta.ka and eta.v1."
+#| fig-width: 7
+#| fig-height: 6
+
+library(xpose.xtras)
+
+xp_x <- nlmixr2_as_xtra(fit)
+eta_grid(xp_x, quiet = TRUE) +
+  labs(caption = NULL)
+```
+
+The correlations are the same in both. The plots differ in the details:
+
+| | `pmx_plot_eta_matrix()` | `eta_grid()` |
+|---|---|---|
+| Input | ggPMX controller | xpose database (`xp_xtras`) |
+| Diagonal | Density | Histogram with a rug |
+| Shrinkage | Above each column; variance or SD scale | In the subtitle, on the SD scale, numbered in the order of the etas in the model |
+| Significance marks | Yes (`*` is p < 0.05) | No |
+| Choose the etas | `filter = EFFECT != "ka"` | `etavar = c(eta.cl, eta.v1)` |
+| Etas with covariates | Separate plots (@sec-diag-etacov) | One pairs plot, `eta_vs_cov_grid()` (@sec-diag-etacov) |
+
+The scatter plots of `pmx_plot_eta_matrix()` need care in **ggPMX** 1.3.3. They leave out etas that are further below zero than the largest eta is above it, and the two axes are swapped compared with the labels ([ggPMX #425](https://github.com/ggPMXdevelopment/ggPMX/issues/425)). Here one to three of the 60 subjects are missing from each panel that is affected. The correlations use all the subjects. Until this is fixed, use `eta_grid()` to look at the scatter plots.
 
 ### Q-Q Plots
 
@@ -640,7 +669,7 @@ The weight effects are already in the model, and age has no effect in the true m
 
 These plots require `cats` and `conts` to have been declared in `pmx_nlmixr()`. A systematic difference in ETA distributions across covariate groups (`eta_cats`) or a linear trend in the scatter plot (`eta_conts`) indicates that the covariate explains part of the between-subject variability in that parameter. Both plots are only reliable when ETA shrinkage is below 30%.
 
-**xpose.xtras** (@sec-xpose-xtras) adds `eta_vs_contcov()` and `eta_vs_catcov()`, which plot the etas against covariates using the labels, units and levels stored in the database, and `eta_vs_cov_grid()`, which puts the etas and covariates in a single pairs plot, with the shrinkage of each eta in the subtitle:
+**xpose.xtras** (@sec-xpose-xtras) adds `eta_vs_contcov()` and `eta_vs_catcov()`, which plot the etas against covariates using the labels, units and levels stored in the database, and `eta_vs_cov_grid()`, which puts the etas and covariates in a single pairs plot, with the shrinkage of each eta in the subtitle. In **ggPMX** the same correlations are spread over two plots: `pmx_plot_eta_conts()` prints the correlation of each eta with each continuous covariate, and `pmx_plot_eta_matrix()` those between the etas. **ggPMX** has no plot of the correlations between the covariates themselves, which `eta_vs_cov_grid()` includes:
 
 ```{r}
 #| label: fig-xtras-covgrid
@@ -649,9 +678,6 @@ These plots require `cats` and `conts` to have been declared in `pmx_nlmixr()`. 
 #| fig-width: 7
 #| fig-height: 6
 
-library(xpose.xtras)
-
-xp_x <- nlmixr2_as_xtra(fit)
 eta_vs_cov_grid(xp_x, etavar = c(eta.cl, eta.v1), quiet = TRUE) +
   labs(caption = NULL)
 ```
@@ -1268,6 +1294,7 @@ The **dplyr** verbs `select()`, `filter()`, `rename()` and `pull()` work on sets
 
 ### Other Features
 
+- Correlation plots of the etas (`eta_grid()`) and of the etas with the covariates (`eta_vs_cov_grid()`). **ggPMX** has its own versions; @sec-diag-distributions and @sec-diag-etacov compare them.
 - `derive_prm()` and `backfill_derived()` calculate the full set of derived parameters for mammillary models (micro-constants, half-lives, steady-state volume) for each individual with `rxode2::rxDerived()`, and `diagnose_constants()` checks them for flip-flop kinetics (absorption slower than elimination), negative micro-constants or volumes, and inconsistent units.
 - Categorical outcomes: variables of type `catdv` with their levels, and plots of the observed category against predicted probabilities (`catdv_vs_dvprobs()`) and ROC curves (`roc_plot()`).
 - Model averaging across a set (`modavg_xpdb()` and the `*_modavg` plots).
