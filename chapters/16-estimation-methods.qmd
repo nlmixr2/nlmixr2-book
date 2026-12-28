@@ -154,15 +154,41 @@ For complex residual error structures (e.g., combined additive-proportional, Box
 
 ### SAEM trace plots
 
-Calling `plot()` on a SAEM fit returns trace plots of each parameter across iterations, split by burn-in and accumulation phases. Well-converged traces will plateau during accumulation without sustained upward or downward drift. If the traces are still moving at the end of accumulation, you have not arrived at a final estimate: increase `nBurn` or `nEm`.
+`traceplot()` from **nlmixr2plot** plots each parameter against the iteration number, one panel per parameter. The burn-in phase ends at iteration `nBurn` (200 by default). Well-converged traces will plateau during accumulation without sustained upward or downward drift. If the traces are still moving at the end of accumulation, you have not arrived at a final estimate: increase `nBurn` or `nEm`.
 
 ``` r
-plot(fit_saem)
+traceplot(fit_saem)
+
+# Mark the end of the burn-in
+traceplot(fit_saem) + ggplot2::geom_vline(xintercept = 200, color = "blue")
 ```
+
+The plot should mark the end of the burn-in itself, but that line is currently missing ([nlmixr2est #525](https://github.com/nlmixr2/nlmixr2est/issues/525)), so the second call adds it. If you load **coda** after **nlmixr2**, its own `traceplot()` is found first; call `nlmixr2plot::traceplot()` instead. `plot(fit_saem)` includes the same trace plot, but together with all the goodness-of-fit and individual plots. @sec-diag-convergence shows a worked example.
 
 ### Strengths and limitations
 
-SAEM does not need the individual conditional modes or the gradient of the likelihood, and it handles full block omega matrices easily. It is often more stable than FOCEI for complex models, but slower for simple ones (@sec-choosing-method). It can still be affected by poor initial estimates. The stochastic nature means results vary slightly between runs; re-running with different random seeds is a practical check on stability. Its default `"sa"` covariance covers all population parameters, including the omega variances (@sec-intro-standard-errors). SAEM works best when every fixed effect has a mu-referenced random effect; parameters without one are less efficient to estimate.
+While it estimates, SAEM samples the random effects, so it does not search for each individual's conditional mode, and it handles full block omega matrices easily. If every fixed effect is mu-referenced, it does not need the gradient of the likelihood either: the fixed effects are updated in closed form. It is often more stable than FOCEI for complex models, but slower for simple ones (@sec-choosing-method). It can still be affected by poor initial estimates. The stochastic nature means results vary slightly between runs; re-running with different random seeds is a practical check on stability. Its default `"sa"` covariance covers all population parameters, including the omega variances (@sec-intro-standard-errors).
+
+#### Fixed effects that are not mu-referenced {#sec-saem-regressors}
+
+A fixed effect without a mu-referenced random effect has no closed-form update. Monolix calls such parameters *regressors*. By default, SAEM updates them with one Newton step per iteration, using the exact gradient from the model's sensitivity equations. For these parameters only, SAEM is therefore a gradient-based method.
+
+| Argument | Default | Description |
+|-----------------------|---------------------|----------------------------|
+| `nonMuTheta` | `"regress"` | Estimate these parameters directly from the likelihood of the observations. `"eta"` uses the older stochastic update. |
+| `nonMuThetaOpt` | `"newton"` | How to do so: `"newton"` (exact gradient), or one of the derivative-free searches `"nelderMead"`, `"newuoa"` and `"optimize"`. |
+
+Models that cannot be differentiated, such as those with `delay()`, use a derivative-free search instead. `fit$runInfo` reports what was used. For example, in a theophylline model with no random effect on volume, it says `closed form: tka, tcl; numerical (newton): tv`.
+
+This usually takes fewer derivatives than FOCEI. SAEM needs first derivatives only, and only for the fixed effects that are not mu-referenced. FOCEI needs derivatives for every random effect, and with `fast = TRUE` also for the fixed effects, plus second derivatives. In that theophylline model, which has two compartments, SAEM adds 2 sensitivity equations, FOCEI adds 4, and FOCEI with `fast = TRUE` adds 10. The advantage shrinks when many fixed effects have no random effect.
+
+The extra equations still make each solution of the model slower, so SAEM works best when every fixed effect is mu-referenced (@sec-choosing-method).
+
+::: {.callout-note}
+## Development version
+
+The Newton step is in the development version used for this book. **nlmixr2est** 7.2.1 on CRAN uses the derivative-free `"newuoa"` search for these parameters, so there SAEM never uses the gradient.
+:::
 
 ## FOCEI: First-Order Conditional Estimation with Interaction {#sec-focei}
 
@@ -604,7 +630,7 @@ fit_nlme_reml <- nlmixr(my_model, data, est = "nlme",
 
 SAEM, FOCEI, Laplace, AGQ, and nlme all integrate over the between-subject random effects as part of the estimation. There is a second family of methods — **direct optimizers** — for models with **no random effects**. They maximise the likelihood of the population parameters directly, with no integration step; a model that declares ETAs is refused with the message "can only have population estimates for the estimation routine … try 'focei'".
 
-They accept any observation model, but currently report the likelihood of transformed error models such as `lnorm()` and `boxCox()` without the Jacobian, so use FOCEI for those (@sec-ruv-likelihood). They also accept a custom log-likelihood for a discrete or non-standard endpoint, which makes them convenient for pooled analyses and for checking a likelihood before adding random effects, as in some of the categorical, count and time-to-event examples in @sec-categorical-count-data and @sec-tte. Once the model has random effects, the same `ll()` endpoints are fitted with Laplace, AGQ or FOCEI, which accept generalized likelihoods.
+They accept any observation model, including transformed ones such as `lnorm()` and `boxCox()` (@sec-ruv-likelihood). They also accept a custom log-likelihood for a discrete or non-standard endpoint, which makes them convenient for pooled analyses and for checking a likelihood before adding random effects, as in some of the categorical, count and time-to-event examples in @sec-categorical-count-data and @sec-tte. Once the model has random effects, the same `ll()` endpoints are fitted with Laplace, AGQ or FOCEI, which accept generalized likelihoods.
 
 The two direct optimizers used most commonly in practice are `est = "bobyqa"` and `est = "nlm"`.
 
@@ -1060,7 +1086,7 @@ $$L(\theta; y) = \int \prod_i p(y_i \mid \eta_i, \theta) \cdot p(\eta_i \mid \th
 
 This integral is generally intractable in closed form, which is why every estimation method uses a different approximation to evaluate it.
 
-With the mixed-effects methods, the likelihood is for the observations on their original scale, even with `lnorm()` and other transformed error models. OFVs from different residual error models are therefore on the same scale, unlike the usual NONMEM practice of log-transforming `DV`. The exceptions are the direct optimizers and censored data (@sec-ruv-likelihood).
+The likelihood is for the observations on their original scale, even with `lnorm()` and other transformed error models. OFVs from different residual error models are therefore on the same scale, unlike the usual NONMEM practice of log-transforming `DV`. This also holds for the direct optimizers and for censored data (@sec-ruv-likelihood).
 
 ### How Each Method Computes the OFV
 
@@ -1212,7 +1238,7 @@ A fit that completes without an error is not necessarily a good fit. Before usin
 
 **Optimiser exit.** For the FOCEI family, the message names the outer optimiser and how it stopped (for example, "Normal exit from bobyqa"). A message about reaching the maximum number of iterations or function evaluations means the optimiser stopped before reaching a solution.
 
-For SAEM fits, the trace plots (`plot(fit_saem)`) are the primary convergence tool. Check that all parameters have stabilised during the accumulation phase and are not still drifting at the end.
+For SAEM fits, the trace plots (`traceplot(fit_saem)`) are the primary convergence tool. Check that all parameters have stabilized during the accumulation phase and are not still drifting at the end.
 
 ### Common problems and solutions
 
