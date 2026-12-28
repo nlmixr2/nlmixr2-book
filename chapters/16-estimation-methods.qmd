@@ -579,20 +579,33 @@ Prefer the first one, unless you want to follow NONMEM's method. On the theophyl
 
 Because Laplace and AGQ are FOCEI-family methods, the `mceta` ETA-initialisation strategies described in @sec-mceta are also available and can be particularly useful for AGQ fits where accurate individual likelihoods matter most.
 
-### When to use each
+### When to use each {#sec-laplace-agq-when}
 
-Use **Laplace** for **categorical, count, and time-to-event endpoints**: the log-likelihood for these endpoint types is written directly in the model block, and Laplace integrates over the random effects using the curvature of that likelihood. For a normal endpoint, it can also give a more accurate likelihood than FOCEI for comparing competing models. See @sec-categorical-count-data for categorical and count data models and @sec-tte for time-to-event models.
+For **categorical, count, and time-to-event endpoints**, **Laplace** is a reasonable method to start with, but it is not always accurate enough. Several simulation studies have tested it:
 
-Use **AGQ** when non-normal random effects or endpoint distributions are required — for example, a beta-distributed PD endpoint or count data with a negative binomial — and the model has few ETAs and no slow ODE solving. In these cases, FOCEI and even Laplace may give inaccurate likelihood values, while AGQ with `nAGQ = 2` can substantially improve accuracy. Categorical and count data models are covered in @sec-categorical-count-data.
+| Study | Data | Software | What it found |
+|----------------|---------------|-----------|--------------------------------|
+| @Jonsson2004 | Repeated ordered categories | NONMEM, SAS | Laplace was markedly biased when most responses fell in a few categories and the variability between subjects was moderate to large. NONMEM's centering option reduced the bias. Gaussian quadrature had no appreciable bias. |
+| @Plan2009 | Counts, six models | NONMEM, SAS | With Laplace, the fixed effects had about 1% bias. The variability of the overdispersion parameter was underestimated by 16 to 26%. Quadrature with 9 points reduced this, but was much slower. |
+| @SavicLavielle2009 | Counts, same scenarios | Monolix's SAEM | Bias below 1% for fixed effects and about 4% for random effects. |
+| @Savic2011 | Ordered categories, published scenarios | Monolix's SAEM | Low bias for both fixed effects and variances. |
+| @Karlsson2011 | Repeated time-to-event | NONMEM 7 | With events in fewer than 43% of subjects, SAEM and importance sampling generally did better than Laplace. With more, all three were equal. With very few events, all three were biased. |
 
-Avoid AGQ when the model contains ODE solving with many subjects or many ETAs: each quadrature point requires a full solve per subject and the runtime quickly becomes prohibitive.
+From these studies:
 
-| Method | `nAGQ` | Relative accuracy | Relative speed |
-|--------------|--------------|----------------------------|----------------|
-| FOCEI | — | Baseline | Fast |
-| Laplace | 1 | Often a moderate gain over FOCEI | Similar to FOCEI, or somewhat slower |
-| AGQ | 2 | Good gain | Slow |
-| AGQ | 3+ | Diminishing returns (normal) | Very slow |
+- **Laplace is adequate when each subject gives enough information**, such as counts that are not strongly overdispersed, or events in about half of the subjects or more.
+- **Check Laplace with AGQ** when events or categories are rare, when the variability between subjects is large, or when an overdispersion parameter has its own random effect. Start from the Laplace fit, and increase `nAGQ` until the estimates and objective function stop changing.
+- **SAEM and importance sampling also did well**, but in Monolix and NONMEM. None of these studies used **nlmixr2**, so check them on your own model. For time-to-event models, don't use **nlmixr2**'s `saem` yet (@sec-tte).
+
+Our own comparison in @tbl-agq-stieltjes agrees: for simulated yes/no data, the error of Laplace's −2LL grew with the number of random effects, and `nAGQ = 3` kept it small.
+
+For a **normal endpoint**, Laplace makes one approximation fewer than FOCEI, because it uses the full curvature of each subject's likelihood [@WangY2007]. This did not matter much in @sec-methods-speed: on both problems, FOCEI, Laplace and AGQ gave similar estimates.
+
+AGQ becomes slow when the model has many random effects, because the number of points grows exponentially, and each point needs a full solution of the model. Like Laplace and FOCEI, it assumes that the random effects are normally distributed. For other distributions, see the nonparametric methods (@sec-nonparametric).
+
+In @sec-methods-speed, with four random effects and 120 subjects, FOCEI took 29 seconds, and Laplace and AGQ with `nAGQ = 2` took 94 and 83 seconds.
+
+See @sec-categorical-count-data for categorical and count data models, and @sec-tte for time-to-event models.
 
 ### `laplaceControl()` and `agqControl()` options
 
@@ -1158,8 +1171,8 @@ The choice of estimation method depends on the nature of the model and the data.
 |--------------------------------|----------------------------------------|
 | **SAEM** | The model is complex, most parameters have mu-referenced random effects, or FOCEI is slow or fails to converge. |
 | **FOCEI** | The model is simple to moderately complex, or many parameters have no random effect. |
-| **Laplace** | The endpoint is categorical, count, or time-to-event (see @sec-categorical-count-data, @sec-tte), or FOCEI's approximation may be introducing bias in the OFV. |
-| **AGQ** | The observation model is non-normal (count, binary, beta-distributed endpoints) and the model has few ETAs and fast evaluations. FOCEI and Laplace can give inaccurate likelihoods in these settings. |
+| **Laplace** | The endpoint is categorical, count, or time-to-event, and each subject gives enough information (@sec-laplace-agq-when). |
+| **AGQ** | The endpoint is categorical, count, or time-to-event, but Laplace may be biased, for example because events are rare (@sec-laplace-agq-when). The model needs few ETAs and must be fast to solve. |
 | **FO / FOi** | Quick exploratory checks or model debugging only. Not suitable for final estimates or published results. |
 | **nlme** | Simple models with diagonal omega, fast estimation needed, or interoperability with the **nlme** ecosystem. Not suitable for correlated random effects or complex variance structures, or anything else really. |
 | **IMP / QRPEM** | You want a NONMEM-style importance-sampling EM, or the FOCEI linearisation is in doubt for sparse data and a strongly nonlinear model. |
