@@ -181,7 +181,7 @@ The one difference is printing: `fit` prints the fit summary, and so does the re
 The special behaviour is found in the `$` accessor. When you write `fit$omega`, there is no column named `omega`, so the **nlmixr2** accessor method returns the omega matrix from the fit's embedded environment instead. The lookup order for `fit$name` is:
 
 1.  A column of the fit data frame (`DV`, `PRED`, `IPRED`, `CWRES`, ETAs, state variables, …).
-2.  Items derived from the data, such as `fit$dataMergeFull`.
+2.  Items derived from the data, such as the merged datasets `fit$dataMergeLeft` and `fit$dataMergeInner` (@sec-data-merge).
 3.  An item computed or stored with the fit (`omega`, `parFixed`, `eta`, `parHist`, `time`, …). Some older names are translated first: `fit$ofv` and `fit$OBJF` give `fit$objf`, and `fit$par.fixed` gives `fit$parFixed`.
 4.  A property of the model, looked up through `fit$ui` (for example `fit$muRefTable`).
 
@@ -461,22 +461,6 @@ fit$censInformation
 
 A short description of the censoring found in the dataset, such as `"No censoring"` or the type of censoring present (see @sec-censoring). The same text appears at the end of the printed fit.
 
-<!-- ### Dataset Merges -->
-
-<!-- ``` r -->
-
-<!-- fit$dataMergeInner   # inner join: only rows present in both fit output and input -->
-
-<!-- fit$dataMergeLeft    # left join: all fit output rows -->
-
-<!-- fit$dataMergeRight   # right join: all input data rows including dosing -->
-
-<!-- fit$dataMergeFull    # full join: union of fit output and input data rows -->
-
-<!-- ``` -->
-
-<!-- Each merge variant includes all columns from the standard fit data frame plus all columns from the original dataset, aligned by `ID` and `TIME`. All four also include a `nlmixrLlikObs` column giving each observation's individual contribution to the log-likelihood, which can be used for influential-observation analysis. -->
-
 ### SAEM-Specific: Parameter History
 
 ``` r
@@ -494,6 +478,55 @@ abline(v = fit$control$mcmc$niter[1], lty = 2)   # burn-in / accumulation bounda
 ```
 
 `fit$control$seed` records the random seed set with `saemControl(seed = )` (default 99), making it possible to exactly reproduce the stochastic SAEM iterations. `fit$control$mcmc$niter` holds the burn-in and EM iteration counts (`nBurn` and `nEm`).
+
+## Linking the Fit to the Original Data {#sec-data-merge}
+
+The fit has one row per observation, with the predictions, residuals and model variables. The original dataset (`fit$origData`) also has the dosing records and every other column, such as study, treatment arm, or covariates that you haven't tested. **nlmixr2** keeps track of which row of the original data each row of the fit came from, so it can merge the two for you:
+
+``` r
+# Color a diagnostic plot by a column that is not in the model
+ggplot(fit$dataMergeInner, aes(TIME, CWRES, color = STUDY)) + geom_point()
+
+# Predictions next to the dosing records
+fit$dataMergeLeft
+```
+
+There are eight merges. The name has two parts: which source wins when both have the same column, and which rows are kept.
+
+### Which column is kept: `dataMerge` or `fitMerge`
+
+A dataset can have a column with the same name as something the model calculates. Suppose the data have a column `v`, with volumes from an earlier analysis, and the model also calculates `v`. The merged data can only have one `v`:
+
+| Merge | `v` in the result |
+|---------------------------|---------------------------------------------|
+| `fit$dataMerge...` | The value in the original data |
+| `fit$fitMerge...` | The value the model calculated |
+
+If no column names clash in this way, both give the same values for the observations. If they do clash, choose on purpose, because there is no message. To keep both values, rename the column in the data before you fit the model.
+
+### Which rows are kept: `Left`, `Right`, `Inner` or `Full`
+
+**Left is always the original data, and right is the fit:**
+
+| Ending | Rows kept | Dosing records |
+|----------|------------------------------------------------|----------------------------|
+| `Left` | All rows of the original data | Yes, with `NA` predictions |
+| `Right` | All rows of the fit | No |
+| `Inner` | Rows in both | No |
+| `Full` | Rows in either | Yes, with `NA` predictions |
+
+For theophylline, `Left` and `Full` have 144 rows, and `Right` and `Inner` have the 132 observations. If you fit with `tableControl(addDosing = TRUE)`, the dosing records are in the fit too.
+
+For most work, use `dataMergeInner` for the observations, and `dataMergeLeft` when you also need the doses. Two of the `fitMerge` versions need care:
+
+- `fitMergeFull` has `NA` for `TIME`, `DV` and `EVID` on the dosing records. These columns are in both, so they are taken from the fit, which has no dosing records.
+- `fitMergeLeft` should keep the model's `v`, but in the version used for this book it keeps the one in the data, like `dataMergeLeft`. Use `fitMergeRight` or `fitMergeInner` instead.
+
+### The likelihood of each observation
+
+The merged data also have a `nlmixrLlikObs` column when the fit has CWRES; for SAEM, add them first with `addCwres(fit)`. It is the log-likelihood of each observation given that subject's EBEs, without the $2\pi$ constant. It can help you find observations that the model describes poorly. The values don't add up to `logLik(fit)`, which also accounts for the random effects.
+
+If you only need a few columns, you can also carry them into the fit itself with `tableControl(keep = c("STUDY", "ARM"))` (@sec-tablecontrol).
 
 ## Post-hoc Column Additions {#sec-posthoc-additions}
 
@@ -771,7 +804,8 @@ The table below summarises the most frequently used accessors.
 | `fit$parHist` | Data frame | SAEM parameter trace (one row per iteration) |
 | `fit$control$seed` | Integer | SAEM random seed |
 | `fit$censInformation` | Character | Description of the censoring in the data |
-| `fit$dataMergeFull` | Data frame | Full join of output and input data (+ `nlmixrLlikObs`) |
+| `fit$dataMergeLeft`, `...Right`, `...Inner`, `...Full` | Data frame | Fit merged with the original data; the data's columns win (@sec-data-merge) |
+| `fit$fitMergeLeft`, `...Right`, `...Inner`, `...Full` | Data frame | The same merges; the fit's columns win |
 | `fit$scaleInfo` | Data frame | FOCEI parameter scaling and gradient step sizes |
 | `fit$origData` | Data frame | The original dataset, including dosing records |
 | `tidy(fit)` | Tibble | Fixed effects and/or ran_pars / ran_vals / ran_coef in tidy format |
