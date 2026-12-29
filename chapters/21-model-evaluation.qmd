@@ -8,7 +8,7 @@ All three uncertainty methods run natively on **nlmixr2** fits, without NONMEM o
 
 | Method | Function | Package | Availability |
 |------------------------|------------------------|------------------------|------------------------|
-| Bootstrap (resumable, parallel) | `bootstrapFit()` | **nlmixr2extra** | CRAN |
+| Bootstrap (resumable, parallel) | `bootstrapFit()` | **nlmixr2extra** | CRAN (parallel: development version) |
 | Bootstrap (resumable, parallel) | `runBootstrap()` | **nlmixr2boot** | GitHub (`kestrel99/nlmixr2boot`) |
 | SIR | `runSIR()` | **nlmixr2sir** | GitHub (`nlmixr2/nlmixr2sir`) |
 | Likelihood profiling (@sec-profile-extra) | `profile()` | **nlmixr2extra** | CRAN |
@@ -95,7 +95,7 @@ The bootstrap constructs confidence intervals by repeatedly resampling the datas
 
 Bootstrap CIs have two advantages over Wald intervals from the variance–covariance matrix. First, they make no assumption about the shape of the likelihood surface — the Wald CI assumes a symmetric quadratic likelihood around the estimate, which can be inaccurate when a parameter is near a boundary or when the model is strongly nonlinear. Second, they automatically propagate uncertainty through any transformation: the bootstrap CI for $\exp(\hat\theta_\text{WT})$ is the exponentiated 2.5th and 97.5th percentiles of the bootstrap distribution of $\hat\theta_\text{WT}$, with no delta-method approximation.
 
-The cost is computation: each resample requires a full model fit. For the warfarin example, a single FOCEI fit takes a few seconds, so 200 resamples complete in a few minutes on a modern laptop. For complex PKPD models with SAEM estimation, even 100 resamples may require overnight computation; in that setting, sampling importance resampling (SIR) offers a less expensive alternative to obtain asymmetric CIs.
+The cost is computation: each resample requires a full model fit. For the warfarin example, 200 FOCEI refits take one to two minutes one after another. For complex PKPD models with SAEM estimation, even 100 resamples may require overnight computation; in that setting, sampling importance resampling (SIR) offers a less expensive alternative to obtain asymmetric CIs.
 
 ### Implementation with `bootstrapFit()` and `runBootstrap()`
 
@@ -140,7 +140,7 @@ knitr::kable(fit_warf_wt$parFixedDf[, c("Estimate", "SE", "%RSE", "Back-transfor
              digits = 3)
 ```
 
-Everything that uses the fit's uncertainty, such as the printed summary or a simulation with parameter uncertainty, then uses the bootstrap without further work. The original results are kept, and `setCov()` switches between the two. The rest of this chapter uses the original covariance again:
+Everything that uses the fit's uncertainty, such as the printed summary or a simulation with uncertain fixed effects, then uses the bootstrap without further work. The bootstrap covariance covers the fixed effects and the residual error, not the omegas. The original results are kept, and `setCov()` switches between the two. The rest of this chapter uses the original covariance again:
 
 ```{r}
 #| label: boot-setcov
@@ -149,6 +149,8 @@ Everything that uses the fit's uncertainty, such as the printed summary or a sim
 nlmixr2est::setCov(fit_warf_wt, cov_orig)      # the original SEs and CIs
 # nlmixr2est::setCov(fit_warf_wt, "boot100")   # the bootstrap again
 ```
+
+The name is `boot` followed by the number of resamples. `runBootstrap()` uses the same names, so with the same number of resamples it would replace this covariance; `updateFit = FALSE` prevents that.
 
 The full bootstrap summary is in `fit_warf_wt$bootSummary`. It includes the omegas and the percentile intervals of the fixed effects (`$parFixedDf$confLower` and `$parFixedDf$confUpper`), which can be asymmetric.
 
@@ -162,7 +164,8 @@ The full bootstrap summary is in `fit_warf_wt$bootSummary`. It includes the omeg
 library(nlmixr2boot)
 
 set.seed(2026)
-boot_result <- runBootstrap(fit_warf_wt, nboot = 100, workers = 4, rxThreads = 1)
+boot_result <- runBootstrap(fit_warf_wt, nboot = 100, workers = 4, rxThreads = 1,
+                            updateFit = FALSE)
 ```
 
 Results are written to a numbered directory — `fit_warf_wt_boot_1/` for the first run — containing `raw_results.csv` (one row per replicate, including the reference fit), `bootstrap_summary.txt`, the RNG seed (`boot_seed.rds`), and caches of the resampled data and fits. With the default `restart = FALSE`, a repeated call reuses the most recent numbered directory: an interrupted run resumes, and a larger `nboot` adds only the missing resamples. `restart = TRUE` starts afresh in the next numbered directory (`outputDir` sets the location explicitly):
@@ -178,7 +181,7 @@ boot_result <- runBootstrap(fit_warf_wt, nboot = 200)
 boot_result <- runBootstrap(fit_warf_wt, nboot = 200, restart = TRUE)
 ```
 
-For the warfarin model, a single FOCEI refit takes about half a second, and these 100 resamples take about 40 seconds on four workers.
+For the warfarin model, these 100 resamples take about 40 seconds on four workers.
 
 `runBootstrap()` returns a list with elements `seed`, `results` (the per-replicate table), `summary`, `model`, `outputDir` and `timestamp`. Its `$summary` element is the original `parFixedDf` augmented with six columns derived from the bootstrap distribution:
 
@@ -201,7 +204,7 @@ boot_result$summary
 fit_warf_wt$bootstrap$summary
 ```
 
-Failed resamples — those where estimation did not converge — are excluded from the summaries and reported in the console output. A success rate below 70–80% is a warning sign that the original model is only marginally identified and that Wald CIs from `parFixedDf` may be optimistic [@jonsson_quantitative_2022].
+Failed resamples — those where the fit stopped with an error — are excluded from the summaries and reported in the console output. In the results of `runBootstrap()`, `minimization_successful` also shows which of the other fits converged. A success rate below 70–80% is a warning sign that the original model is only marginally identified and that Wald CIs from `parFixedDf` may be optimistic [@jonsson_quantitative_2022].
 
 ### Interpreting the Bootstrap Distribution
 
@@ -278,7 +281,9 @@ subset(as.data.frame(ci_boot), method != cov_orig,
   knitr::kable(digits = 3, row.names = FALSE)
 ```
 
-The absolute bias is also stored with the fit: in `fit_warf_wt$bootBiasParfixed` after `bootstrapFit()`, and in `fit_warf_wt$bootstrap$bias` after `runBootstrap()`, which includes the omega matrix.
+For `prop.sd`, `runBootstrap()` gives about −8% and `bootstrapFit()` about −1%, so with 100 resamples the bias itself is uncertain too.
+
+The absolute bias is also stored with the fit: in `fit_warf_wt$bootBiasParfixed` after `bootstrapFit()`, and in `fit_warf_wt$bootstrap$bias` after `runBootstrap()`, which includes the omega matrix (only with `updateFit = TRUE`, the default).
 
 If a specific parameter shows large bias, investigating which subjects are most influential — by examining the tails of its bootstrap distribution — can reveal whether a small number of individuals dominate the estimate.
 
@@ -295,7 +300,7 @@ If a specific parameter shows large bias, investigating which subjects are most 
 bootplot(fit_warf_wt)
 ```
 
-Here the curve is well above the reference: the mean ΔOFV is about 25 instead of 9, and one in ten resamples is above 40. The estimates of the resamples spread considerably further than the likelihood of the original data supports. This agrees with the wide bootstrap interval of `cov.wt.cl` compared with its profile interval (@sec-ci-compare).
+Here the curve is well above the reference: the mean ΔOFV is about 25 instead of 9, and one in ten resamples is above 40. The estimates of the resamples spread considerably further than the likelihood of the original data supports.
 
 For `runBootstrap()`, `bootstrapPlot(fit_warf_wt)` draws the same diagnostic. Both functions save the evaluations with the bootstrap fits, so the plot is redrawn without calculating them again, and only new replicates are evaluated when the run is extended. `bootstrapPlot()` also warns if any bootstrap estimates fit the original data *better* than the original estimates, which indicates that the original fit did not reach the minimum.
 
@@ -337,11 +342,11 @@ where $\Delta\text{OFV}_k$ is the change in objective function value when the mo
 
 ### Convergence Diagnostics
 
-The primary convergence diagnostic is the $\Delta\text{OFV}$ distribution plot: the empirical distribution of objective function differences across the $m$ resampled vectors is overlaid against the theoretical chi-square reference. Adequate convergence requires that the empirical distribution lies at or below the reference at every quantile; a distribution that systematically overshoots the reference indicates that the proposal is too narrow and the resampled vectors are concentrated too close to the mode, underestimating true uncertainty [@dosne_automated_2017].
+The primary convergence diagnostic is the $\Delta\text{OFV}$ distribution plot: the empirical distribution of objective function differences across the $m$ resampled vectors is overlaid against the theoretical chi-square reference. Adequate convergence requires that the empirical distribution lies at or below the reference at every quantile. The proposal of the first iteration, on the other hand, should lie at or above the reference. If it lies below, the proposal is too narrow: its vectors are concentrated too close to the estimate, and resampling can't add the missing uncertainty [@dosne_automated_2017].
 
 Two secondary checks reinforce this assessment. The overlay of successive iteration distributions should show increasing spread and stabilisation: if the distribution continues to shift substantially between iterations, more iterations are needed. The resampling proportion — the fraction of the $M$ candidates that carry meaningful importance weight — should decrease across iterations as the proposal adapts; a persistently high proportion in early iterations confirms the proposal is misaligned with the likelihood surface.
 
-When the proposal distribution is too narrow, the importance ratios become highly unequal: most of the weight concentrates on a small number of candidates and the effective sample size collapses. The automated PsN implementation (and **nlmixr2sir**) addresses this by applying an inflation factor that scales the proposal covariance matrix outward; approximately 45% of models require inflation by a factor of 1.5 to 3.0 [@dosne_automated_2017]. The appropriate factor can be identified from the first iteration's $\Delta\text{OFV}$ plot — if the empirical distribution falls far above the chi-square reference, the proposal needs widening.
+When the proposal distribution is too narrow, the importance ratios become highly unequal: most of the weight concentrates on a small number of candidates and the effective sample size collapses. The automated PsN implementation (and **nlmixr2sir**) addresses this by applying an inflation factor that scales the proposal covariance matrix outward; approximately 45% of models require inflation by a factor of 1.5 to 3.0 [@dosne_automated_2017]. The appropriate factor can be identified from the first iteration's $\Delta\text{OFV}$ plot — if the distribution of the proposal falls below the chi-square reference, the proposal needs widening.
 
 ### Comparison with Bootstrap
 
@@ -390,9 +395,9 @@ plot(sir, type = "convergence")
 
 In the first iteration the proposal (red) is far above the reference, because the covariance of the fit draws many vectors that the data don't support. After resampling, the SIR distribution (blue) is close to the reference. In iterations 2 and 3 the proposal and the SIR distribution agree and stay at or just below the reference, so more iterations would change little.
 
-The initial proposal is a multivariate normal built from `fit$cov`, which for a FOCEI fit covers the thetas, the residual error parameters and the omegas together, so the proposal carries their correlations. When the fit has no usable covariance matrix, `runSIR()` stops rather than invent one, and asks for relative standard errors (`rseTheta`, `rseOmega`, `rseSigma`), a covariance matrix (`covmatInput`) or a set of parameter vectors such as bootstrap results (`rawresInput`) in `runSIRControl()`. The same function sets proposal inflation (`thetaInflation`, `omegaInflation`, `sigmaInflation`), the correlation cap (`capCorrelation`, default 0.8), Box-Cox proposal updates (`boxcox = TRUE`) and recovery of an interrupted run from its output directory. The other plot types are `"parameters"` (histograms of the resampled vectors), `"resampling"`, `"dofv"`, `"intervals"` and `"rsecor"`.
+The initial proposal is a multivariate normal built from `fit$cov`, which for a FOCEI fit covers the thetas, the residual error parameters and the omegas together, so the proposal carries their correlations. When the fit has no usable covariance matrix, `runSIR()` stops rather than invent one, and asks for relative standard errors (`rseTheta`, `rseOmega`, `rseSigma`), a covariance matrix (`covmatInput`) or a set of parameter vectors such as bootstrap results (`rawresInput`) in `runSIRControl()`. The same function sets proposal inflation (`thetaInflation`, `omegaInflation`, `sigmaInflation`), the correlation cap (`capCorrelation`, default 0.8), Box-Cox proposal updates (`boxcox = TRUE`) and recovery of an interrupted run, if you gave `runSIR()` a `directory`. The other plot types are `"parameters"` (histograms of the resampled vectors), `"resampling"`, `"dofv"`, `"intervals"` and `"rsecor"`.
 
-For the warfarin covariate model the default five iterations (7,000 objective function evaluations) take about five minutes on four workers. The 95% interval for the weight exponent `cov.wt.cl` was then 0.23–1.05, close to the Wald interval of 0.21–1.05, and the intervals of the other parameters are similarly close to their Wald counterparts. In the last iteration `runSIR()` warned that the effective sample size was about 70 and the proposal efficiency 3.4%, meaning the importance weights rested on relatively few samples; the warning suggests checking `plot(sir, type = "convergence")` before increasing `nSamples` or widening the proposal. This model also illustrates that SIR is not always the cheaper option: with a refit taking well under a second, 200 bootstrap refits on the same four workers take about a minute. The cost advantage of SIR grows with the cost of a single estimation.
+For the warfarin covariate model the default five iterations (7,000 objective function evaluations) take about five minutes on four workers. The 95% interval for the weight exponent `cov.wt.cl` was then 0.23–1.05, close to the Wald interval of 0.21–1.05, but SIR intervals can also differ from the Wald intervals, as those of the residual error parameters do in @sec-ci-compare. In the last iteration `runSIR()` warned that the effective sample size was about 70 and the proposal efficiency 3.4%, meaning the importance weights rested on relatively few samples; the warning suggests checking `plot(sir, type = "convergence")` before increasing `nSamples` or widening the proposal. This model also illustrates that SIR is not always the cheaper option: 200 bootstrap refits take one to two minutes even one after another. The cost advantage of SIR grows with the cost of a single estimation.
 
 **Using the SIR covariance.** Like the bootstrap functions, `runSIR()` adds its covariance to the fit, under the name `"sir"`. `nlmixr2est::setCov()` then assigns it, which changes the reported standard errors and confidence intervals, and the parameter uncertainty used by `rxSolve(fit_warf_wt, nStud = ...)` (@sec-param-uncertainty). The other covariances stay with the fit, so you can switch between them:
 
@@ -495,7 +500,7 @@ profile(fit_warf_wt, method = "fixed",
 
 ### Algorithm and Search Strategy
 
-PsN's LLP tool implements the boundary search iteratively [@Lindbom2005], and the **nlmixr2** implementations described below follow the same procedure. The search for each bound proceeds as follows:
+PsN's LLP tool implements the boundary search iteratively [@Lindbom2005], and the **nlmixr2** functions described below use the same general approach, but choose their values differently (@tbl-profile-compare). In PsN, the search for each bound proceeds as follows:
 
 1.  **Initial guess.** If the NONMEM output file contains standard errors, the first candidate value is $\hat\theta_j \pm \text{normq} \times \text{SE}$, where `normq` defaults to 1.96. If SEs are not available, the user supplies a relative standard error (`rse_thetas`, `rse_omegas`, or `rse_sigmas`) and the first guess is $\hat\theta_j \pm \text{normq} \times \text{RSE}/100 \times \hat\theta_j$.
 
@@ -542,11 +547,11 @@ Likelihood profiling runs directly on **nlmixr2** fits with two functions: `prof
 | Installation | Comes with **nlmixr2** | From GitHub, with **nlmixr2utils** |
 | Parameters | Fixed effects and residual error | Also the omega variances (diagonal), like `"eta.cl"` |
 | First value tried | Estimate ± 3.84 × `rseTheta`/100 × \|estimate\|, with `rseTheta = 30` | Estimate ± 1.96 × SE; uses `rseTheta` only without an SE |
-| Next values | On a straight line between or beyond the values already tried | On a parabola through the last three values, or a straight line if that fails |
+| Next values | On a straight line between or beyond the values already tried | On a parabola through the three outermost values on that side, or a straight line if that fails |
 | `rseTheta` | One number for all the parameters | One number, or one for each parameter |
 | Several parameters | One after another | One after another, or in parallel with `workers` |
 | Result | Data frame with every fit; the bounds are the rows with a `profileBound` | The same, plus `print()`, `confint()` and `plot()` methods |
-| A bound that isn't found | A message, and no row | `NA` in `confint()`, and a flag in `print()` |
+| A bound that isn't found | A message, and no row | `NA` in `confint()`, and a flag in `print()` if it ran out of fits |
 | Skewed profile | Compare the bounds yourself, or use `ciCompare()` | Gives the interval ratio, with a warning when it is large |
 | Your own values | `method = "fixed"`, also for several parameters at once | `llpProfileFixed()` |
 
@@ -554,18 +559,23 @@ Likelihood profiling runs directly on **nlmixr2** fits with two functions: `prof
 
 Both stop when ΔOFV is within `ofvtol` (0.005) of the target, when the value no longer changes within `paramDigits` (3) digits, or after `itermax` (10) fits for each bound. When both find a bound, it is the same one, apart from the last digits.
 
-**`runLLP()` finds the bounds more reliably.** `profile()` doesn't use the standard error, so it starts 1.15 times the estimate away, however precise the estimate is. That is far too wide for a well-estimated log-scale parameter, and the search can use up its 10 fits on the way back. A profile is close to a parabola, so the next values of `runLLP()` are better too. For the warfarin model with the default settings:
+**`runLLP()` finds more of the bounds.** `profile()` doesn't use the standard error, so it starts 1.15 times the estimate away, however precise the estimate is. That is far too wide for a well-estimated log-scale parameter, and the search can use up its 10 fits on the way back. A profile is close to a parabola, so the next values of `runLLP()` are better too. For the warfarin model with the default settings:
 
 | Parameter | %RSE | `profile()` | `runLLP()` |
 |-----------|------|-------------------|-------------------|
-| `tka` | 42 | Both bounds, 10 fits | Both bounds, 7 fits |
-| `cov.wt.cl` | 34 | Both bounds, 10 fits | Both bounds, 8 fits |
-| `prop.sd` | 22 | Lower bound only | Both bounds, 12 fits |
-| `add.sd` | 21 | No bounds | Both bounds, 9 fits |
+| `tka` | 42 | Both bounds, 9 fits | Both bounds, 9 fits |
+| `cov.wt.cl` | 34 | Both bounds, 11 fits | Both bounds, 8 fits |
+| `prop.sd` | 22 | Lower bound only | Upper bound only |
+| `add.sd` | 21 | No bounds | Both bounds, 10 fits |
 | `tcl` | 2.5 | No bounds | Both bounds, 5 fits |
 | `tv` | 2.2 | Lower bound only | Both bounds, 4 fits |
 
-If `profile()` doesn't find a bound, set `rseTheta` to about half of the `%RSE` of the parameter, which starts the search at the Wald interval. That found both bounds for `tcl`, `tv` and `prop.sd`, but still not the lower one of `add.sd`. For `tv`:
+Two settings find the missing bounds:
+
+- **`ofvtol = 0.02`**, for both functions. The objective function of a refit isn't exact; here it varies by almost 0.01, more than the default tolerance of 0.005. The search can then use up its fits right next to the bound, as `runLLP()` does for `prop.sd`. A tolerance of 0.02 is 0.5% of the target, and changes the bounds only in the fourth digit or so.
+- **`rseTheta`**, for `profile()`. About half of the `%RSE` of the parameter starts the search at the Wald interval.
+
+For `tv`:
 
 ```{r}
 #| label: llp-rse
@@ -573,7 +583,8 @@ If `profile()` doesn't find a bound, set `rseTheta` to about half of the `%RSE` 
 #| warning: false
 #| results: hide
 rse_tv  <- fit_warf_wt$parFixedDf["tv", "%RSE"]
-prof_tv <- profile(fit_warf_wt, which = "tv", control = list(rseTheta = rse_tv / 2))
+prof_tv <- profile(fit_warf_wt, which = "tv",
+                   control = list(rseTheta = rse_tv / 2, ofvtol = 0.02))
 ```
 
 ```{r}
@@ -581,7 +592,7 @@ prof_tv <- profile(fit_warf_wt, which = "tv", control = list(rseTheta = rse_tv /
 subset(prof_tv, !is.na(profileBound), c(Parameter, profileBound, tv))
 ```
 
-So use `profile()` for a quick check of one or two parameters without another package, and check that each parameter has two rows with a `profileBound`. Use `runLLP()` to profile the whole model or the omegas:
+So use `profile()` for a quick check of one or two parameters without another package, and check that each parameter has two rows with a `profileBound`. Use `runLLP()` to profile the whole model or the omegas, and check `confint()` for `NA`:
 
 ```{r}
 #| label: run-llp
@@ -589,7 +600,8 @@ So use `profile()` for a quick check of one or two parameters without another pa
 #| warning: false
 library(nlmixr2llp)
 
-llp <- runLLP(fit_warf_wt, control = runLLPControl(workers = 4, rxThreads = 1))
+llp <- runLLP(fit_warf_wt,
+              control = runLLPControl(workers = 4, rxThreads = 1, ofvtol = 0.02))
 knitr::kable(confint(llp), digits = 3)    # lower and upper bounds
 ```
 
@@ -600,7 +612,7 @@ knitr::kable(confint(llp), digits = 3)    # lower and upper bounds
 plot(llp)       # ΔOFV profile per parameter with the MLE and the bounds
 ```
 
-`print(llp)` adds the interval ratio and the flags. The profile of the weight exponent is nearly symmetric (ratio 1.01) and only slightly wider than the Wald interval, so the Wald approximation is adequate for it. The profile for `tka` is asymmetric — the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio exceeds 1.3. On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹.
+`print(llp)` adds the interval ratio and the flags. The profile of the weight exponent is nearly symmetric (ratio 1.01) but about 20% wider than the Wald interval, and its lower bound is closer to 0 (0.12 instead of 0.21). The profile for `tka` is asymmetric — the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio is above 1.3 or below 1/1.3 (1.6 for residual error). On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹.
 
 Loading **nlmixr2llp** replaces the `profile()` method from **nlmixr2extra**, so `profile()` then does what `runLLP()` does. `profile()` from **nlmixr2extra** takes its settings as `control = list(...)`, with the names of `llpControl()`; `runLLP()` uses `runLLPControl()`. Both have `ofvIncrease` (default `qchisq(0.95, 1)` = 3.84) for the confidence level.
 
@@ -614,7 +626,8 @@ A note on the profile likelihood CI and the likelihood ratio test: the two are a
 
 ```{r}
 #| label: ci-compare
-ci_all <- ciCompare(fit_warf_wt, "bootstrap", SIR = sir, LLP = llp)
+ci_all <- ciCompare(fit_warf_wt, "bootstrap", runBootstrap = boot_result,
+                    SIR = sir, LLP = llp)
 knitr::kable(ci_all, digits = 3)
 ```
 
@@ -627,11 +640,11 @@ plot(ci_all) + theme_bw()
 
 For `tcl` and `tv` all the methods agree, so the Wald interval is fine. They differ most for:
 
-- **`cov.wt.cl`**: the bootstrap reaches below 0, while the lower bounds of the other methods are between about 0.1 and 0.2. The bootstrap changes which subjects are in the data, while the other methods keep the 32 subjects as they are. With the other methods you would report a weight effect; with the bootstrap you couldn't exclude that there is none.
-- **`tka`**: the profile and the bootstrap reach higher than the Wald interval.
+- **`cov.wt.cl`**: the bootstraps reach further down than the other methods, whose lower bounds are between about 0.1 and 0.2. `bootstrapFit()` gives a lower bound just below 0 and `runBootstrap()` one just above. The two draw different resamples, so 100 resamples are too few to say whether the interval includes 0. The bootstrap changes which subjects are in the data, while the other methods keep the 32 subjects as they are.
+- **`tka`**: the profile and `bootstrapFit()` reach higher than the Wald interval.
 - **`prop.sd` and `add.sd`**: SIR and the profile, which use the likelihood, give clearly narrower intervals than the Wald interval.
 
-SIR and the bootstrap have a bias because their estimate is the mean of the samples. It is 0 for a profile, which starts at the estimate of the fit. No method is the correct one here; when the choice changes the conclusion, as for `cov.wt.cl`, report that.
+SIR and the bootstrap have a bias because their estimate is the mean of the samples. It is 0 for a profile, which starts at the estimate of the fit. No method is the correct one here; when the choice can change the conclusion, as for `cov.wt.cl`, report that.
 
 Give the *result* of SIR or a bootstrap to compare its real, possibly asymmetric, interval. The covariances that these methods add to the fit (`"sir"`, `"boot100"`) only hold the spread, so they always give symmetric intervals on the estimation scale:
 
