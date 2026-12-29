@@ -485,8 +485,9 @@ fit_warf_wt := nlmixr2(warf_wt_cl, warf, est = "focei",
                        control = foceiControl(print = 0))
 
 # Likelihood ratio test (1 df: one new parameter cov.wt.cl)
-delta_ofv_wt_cl <- ofv_base - fit_warf_wt$objf
-p_val_wt_cl     <- pchisq(delta_ofv_wt_cl, df = 1, lower.tail = FALSE)
+# As in runSCM(), a negative ΔOFV is an improvement
+delta_ofv_wt_cl <- fit_warf_wt$objf - ofv_base
+p_val_wt_cl     <- pchisq(-delta_ofv_wt_cl, df = 1, lower.tail = FALSE)
 cat(sprintf("wt on CL:  ΔOFV = %.2f,  p = %.4f\n",
             delta_ofv_wt_cl, p_val_wt_cl))
 ```
@@ -503,9 +504,9 @@ results <- data.frame(
   df         = 1,
   stringsAsFactors = FALSE
 )
-results$p_val       <- pchisq(results$dOFV, df = 1, lower.tail = FALSE)
+results$p_val       <- pchisq(-results$dOFV, df = 1, lower.tail = FALSE)
 results$Significant <- results$p_val < 0.05
-results[order(results$dOFV), ]   # rank by OFV drop
+results[order(results$dOFV), ]   # largest OFV drop first
 ```
 
 Add the most significant covariate (largest significant $\Delta\text{OFV}$) to the model, re-fit, and repeat the screening with the remaining candidates from the updated base. Continue until no remaining covariate achieves $\Delta\text{OFV} < -3.84$.
@@ -580,8 +581,8 @@ A related approach is the **full fixed effects model (FFEM)** [@sanghavi_covaria
 The OFV difference between a model with and without a covariate follows a $\chi^2$ distribution under the null hypothesis that the true covariate effect is zero. For a single parameter added:
 
 ``` r
-delta_ofv <- fit_warf_base$objf - fit_warf_wt$objf
-p_val     <- pchisq(delta_ofv, df = 1, lower.tail = FALSE)
+delta_ofv <- fit_warf_wt$objf - fit_warf_base$objf
+p_val     <- pchisq(-delta_ofv, df = 1, lower.tail = FALSE)
 ```
 
 The degrees of freedom equal the number of additional parameters: one for a single continuous covariate parameter, two for a categorical covariate with three levels (two dummy parameters).
@@ -734,8 +735,8 @@ The ETA(CL) vs weight scatter plot from the exploratory step shows a positive tr
 
 ```{r}
 # LRT: wt on CL vs base model
-delta_ofv <- fit_warf_base$objf - fit_warf_wt$objf
-p_val     <- pchisq(delta_ofv, df = 1, lower.tail = FALSE)
+delta_ofv <- fit_warf_wt$objf - fit_warf_base$objf
+p_val     <- pchisq(-delta_ofv, df = 1, lower.tail = FALSE)
 cat(sprintf("wt on CL:  ΔOFV = %.2f,  p = %.4f\n", delta_ofv, p_val))
 
 # BSV reduction in CL
@@ -743,7 +744,7 @@ bsvReduction(fit_warf_base, fit_warf_wt) |>
   filter(eta == "eta.cl")
 ```
 
-The OFV falls by `r sprintf("%.2f", delta_ofv)` (p = `r sprintf("%.3f", p_val)`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
+The OFV falls by `r sprintf("%.2f", -delta_ofv)` (p = `r sprintf("%.3f", p_val)`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
 
 ## Reporting Covariate Results {#sec-covariate-reporting}
 
@@ -751,13 +752,16 @@ The OFV falls by `r sprintf("%.2f", delta_ofv)` (p = `r sprintf("%.3f", p_val)`)
 
 The standard output from `fit$parFixedDf` contains all the quantities needed for a covariate parameter table. For a submission-quality table, back-transformed estimates are more interpretable for power-model exponents and categorical effect sizes:
 
-``` r
+```{r}
+#| label: covariate-parameter-table
 pf <- fit_warf_wt$parFixedDf
 
 # "Back-transformed" is already exp(Estimate) for log-scale parameters
 # (tka, tcl, tv); cov.wt.cl, an exponent, is left on its own scale
-print(pf[, c("Estimate", "SE", "%RSE", "Back-transformed", "CI Lower", "CI Upper")],
-      digits = 3)
+knitr::kable(
+  pf[, c("Estimate", "SE", "%RSE", "Back-transformed", "CI Lower", "CI Upper")],
+  digits = 3
+)
 ```
 
 ### Effect Size Visualisation
@@ -905,7 +909,12 @@ For production-quality forest plots in regulatory submissions, dedicated package
 3.  **A parameter function**: `function(thetas, df, ...)` that returns the typical parameter values (and any secondary parameters) for one parameter vector and one row of covariates. It must reproduce the covariate model in the **nlmixr2** `model()` block, so check it against the model code.
 4.  **The forest data frame and plot**: `getForestDFSCM()` evaluates the function for every row of covariates and every parameter sample, relative to the reference subject, and `forestPlot()` draws the plot with its statistics table.
 
-``` r
+```{r}
+#| label: pmxforest-warfarin
+#| message: false
+#| warning: false
+#| fig-width: 9
+#| fig-height: 4
 library(PMXForest)
 
 # 1. Fixed-effect estimates and 1000 draws from their covariance matrix
@@ -938,7 +947,7 @@ dfres <- getForestDFSCM(dfCovs           = dfCovs,
 forestPlot(dfres)
 ```
 
-For the warfarin fit, the plot shows typical CL at 0.88 \[90% CI 0.82–0.95\] of the 70 kg reference for a 57 kg subject and 1.10 \[1.04–1.16\] for an 82 kg subject, with AUC at 1.14 and 0.91. All four intervals lie within the 0.80–1.25 reference area that `forestPlot()` shades by default (`ref_area`), so the weight effect, although statistically significant, is not clinically relevant over this weight range. By default `forestPlot()` shows intervals that exclude the uncertainty in the reference value itself (`noVar = TRUE`); the columns of `dfres` hold both versions.
+For the warfarin fit, the plot shows typical CL at 0.88 \[90% CI 0.81–0.95\] of the 70 kg reference for a 57 kg subject and 1.10 \[1.04–1.17\] for an 82 kg subject, with AUC at 1.14 and 0.91. All four intervals lie within the 0.80–1.25 reference area that `forestPlot()` shades by default (`ref_area`), so the weight effect, although statistically significant, is not clinically relevant over this weight range. By default `forestPlot()` shows intervals that exclude the uncertainty in the reference value itself (`noVar = TRUE`); the columns of `dfres` hold both versions.
 
 Additional covariates enter as extra elements in the list given to `createInputForestData()` (a nested list encodes a multi-level categorical covariate as indicator columns), and additional parameters as extra elements in the list returned by the parameter function. `getForestDFSCM()` changes one covariate at a time with the others at their reference values. Its companion `getForestDFemp()` instead uses the subjects in the data, with all their own covariate values, which shows the combined effect of correlated covariates. For models from FREM (@sec-frem), the related `PMXFrem` package produces the corresponding forest plots from the FREM covariance structure.
 
