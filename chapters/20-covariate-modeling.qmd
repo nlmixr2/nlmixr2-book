@@ -634,14 +634,23 @@ The clinical relevance threshold itself is not universal. The conventional ±20%
 
 ### BSV Reduction
 
-The fraction of the original variance explained by a covariate quantifies its contribution to inter-individual variability:
+The fraction of the original variance explained by a covariate quantifies its contribution to inter-individual variability. `bsvReduction()` from **nlmixr2extra** compares every random effect that two fits share. Give it the fit without the covariate first:
 
-``` r
-omega_base <- fit_warf_base$omega["eta.cl", "eta.cl"]
-omega_cov  <- fit_warf_wt$omega["eta.cl", "eta.cl"]
-pct_red    <- (1 - omega_cov / omega_base) * 100
-cat(sprintf("BSV reduction in CL: %.1f%%\n", pct_red))
+```{r}
+#| label: bsv-reduction
+library(nlmixr2extra)
+bsvReduction(fit_warf_base, fit_warf_wt)
 ```
+
+`varBase` and `varFit` are the variances in the two fits, and `reduction` is the percentage of the variance that was removed, not of the standard deviation or the CV%. Weight was only added to CL, so `eta.cl` is the row to read. The other variances are estimated again in the new fit, so they change too. A negative value means that the variance went up.
+
+`bsvReduction()` compares between-occasion variability in the same way (`level` shows which is which). It warns when the variances are not comparable, for example because the fits have a different number of observations.
+
+::: callout-note
+## Development version
+
+At the time of writing, `bsvReduction()` is only in the development version of **nlmixr2extra**, not in the CRAN release (5.2.1). With that release, calculate one random effect at a time, for example `100 * (1 - fit_warf_wt$omega["eta.cl", "eta.cl"] / fit_warf_base$omega["eta.cl", "eta.cl"])`.
+:::
 
 A covariate that explains 20–50% of the prior variance is considered a strong covariate effect; 10–20% is moderate; below 10% the clinical relevance is questionable even if the statistical test is significant. Note that this metric also depends on how informative the data are per subject: with rich data the base model BSV may already be low, leaving little room for covariates to explain.
 
@@ -730,10 +739,8 @@ p_val     <- pchisq(delta_ofv, df = 1, lower.tail = FALSE)
 cat(sprintf("wt on CL:  ΔOFV = %.2f,  p = %.4f\n", delta_ofv, p_val))
 
 # BSV reduction in CL
-omega_base <- fit_warf_base$omega["eta.cl", "eta.cl"]
-omega_wt   <- fit_warf_wt$omega["eta.cl", "eta.cl"]
-cat(sprintf("BSV(CL) reduced by %.1f%%\n",
-            (1 - omega_wt / omega_base) * 100))
+bsvReduction(fit_warf_base, fit_warf_wt) |>
+  filter(eta == "eta.cl")
 ```
 
 The OFV falls by `r sprintf("%.2f", delta_ofv)` (p = `r sprintf("%.3f", p_val)`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
