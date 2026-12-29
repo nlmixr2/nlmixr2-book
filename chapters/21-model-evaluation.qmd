@@ -8,10 +8,10 @@ All three uncertainty methods run natively on **nlmixr2** fits, without NONMEM o
 
 | Method | Function | Package | Availability |
 |------------------------|------------------------|------------------------|------------------------|
-| Bootstrap | `bootstrapFit()` | **nlmixr2extra** | CRAN |
-| Bootstrap (parallel, resumable) | `runBootstrap()` | **nlmixr2boot** | GitHub (`kestrel99/nlmixr2boot`) |
+| Bootstrap (resumable) | `bootstrapFit()` | **nlmixr2extra** | CRAN |
+| Bootstrap (resumable, parallel) | `runBootstrap()` | **nlmixr2boot** | GitHub (`kestrel99/nlmixr2boot`) |
 | SIR | `runSIR()` | **nlmixr2sir** | GitHub (`nlmixr2/nlmixr2sir`) |
-| Likelihood profiling | `profile()` | **nlmixr2extra** | CRAN |
+| Likelihood profiling (@sec-profile-extra) | `profile()` | **nlmixr2extra** | CRAN |
 | Likelihood profiling (omegas, parallel) | `runLLP()` | **nlmixr2llp** | GitHub (`kestrel99/nlmixr2llp`) |
 
 The GitHub packages are under active development and depend on **nlmixr2utils**; install them with, for example, `remotes::install_github(c("nlmixr2/nlmixr2utils", "kestrel99/nlmixr2boot", "nlmixr2/nlmixr2sir", "kestrel99/nlmixr2llp"))`. They follow the corresponding PsN tools closely, so results and diagnostics carry over to readers familiar with PsN.
@@ -98,7 +98,7 @@ The cost is computation: each resample requires a full model fit. For the warfar
 
 ### Implementation with `bootstrapFit()` and `runBootstrap()`
 
-Two implementations are available. `bootstrapFit()` in **nlmixr2extra** (on CRAN) is the original; `runBootstrap()` in **nlmixr2boot** (GitHub) extends it with parallel refits, PsN-style output files and results that leave the original fit's summary untouched. Both resample subjects with replacement, refit the model to each resample, and summarise the fixed-effect and omega estimates. The minimal calls take the fitted model object and the number of resamples:
+Two implementations are available. `bootstrapFit()` in **nlmixr2extra** (on CRAN) builds the bootstrap results into the fit, so printing the fit shows the bootstrap standard errors and confidence intervals. `runBootstrap()` in **nlmixr2boot** (GitHub) adds parallel refits and PsN-style output files, and reports its results in a separate table. Both resample subjects with replacement, refit the model to each resample, and summarise the fixed-effect and omega estimates. The minimal calls take the fitted model object and the number of resamples:
 
 ``` r
 # nlmixr2extra (CRAN)
@@ -109,7 +109,20 @@ library(nlmixr2boot)
 boot_result <- runBootstrap(fit_warf_wt, nboot = 200)
 ```
 
-**`bootstrapFit()`** caches the resampled datasets and fits in a directory named `nlmixr2BootstrapCache_<fit name>_<hash>/` in the working directory, so an interrupted run resumes where it stopped and a later call with a larger `nboot` only fits the missing resamples. It updates the fit in place: the `SE`, `%RSE` and CI columns of `fit_warf_wt$parFixedDf` are replaced by their bootstrap counterparts, and the fit's covariance method is switched to the bootstrap covariance (`fit_warf_wt$covMethod` becomes `"boot200"`).
+**`bootstrapFit()`** caches the resampled datasets and fits in a directory named `nlmixr2BootstrapCache_<fit name>_<hash>/` in the working directory, so an interrupted run resumes where it stopped and a later call with a larger `nboot` only fits the missing resamples (`restart = TRUE` starts again). The resamples are fitted one after another, although each fit still uses the **rxode2** threads.
+
+It also adds the bootstrap results to the fit. The estimates stay the same, but the `SE`, `%RSE` and CI columns of `fit_warf_wt$parFixedDf` are now based on the bootstrap standard errors, and `fit_warf_wt$covMethod` is `"boot200"`. Everything that uses the fit's uncertainty, such as the printed summary or a simulation with parameter uncertainty, then uses the bootstrap without further work. The original results are kept, and `setCov()` switches between the two:
+
+``` r
+cov_orig <- fit_warf_wt$covMethod            # before the bootstrap, e.g. "r,s (full)"
+bootstrapFit(fit_warf_wt, nboot = 200)
+fit_warf_wt                                  # bootstrap SEs and CIs
+
+nlmixr2est::setCov(fit_warf_wt, cov_orig)    # the original SEs and CIs
+nlmixr2est::setCov(fit_warf_wt, "boot200")   # the bootstrap again
+```
+
+The full bootstrap summary is in `fit_warf_wt$bootSummary`. It includes the omegas and the percentile intervals of the fixed effects (`$parFixedDf$confLower` and `$parFixedDf$confUpper`), which can be asymmetric.
 
 **`runBootstrap()`** runs replicates in parallel through the `workers` argument. Each worker also uses multiple **rxode2** threads, and the call stops if `workers` × threads exceeds the number of cores, so set `rxThreads` as well:
 
@@ -145,7 +158,7 @@ For the warfarin model, a single FOCEI refit takes well under a second, and 20 r
 
 The CI bounds are percentile-based by default (`stdErrType = "perc"`). The confidence level is controlled by `ci` (default 0.95); the CIs are reported on the back-transformed scale because that is the clinically interpretable scale for parameters that enter the model via `exp()`. Resampling can be stratified by a covariate with `stratVar`, which keeps the proportion of, for example, each study or sex constant across resamples.
 
-Unlike `bootstrapFit()`, `runBootstrap()` does not alter the existing elements of the fit. With the default `updateFit = TRUE` it adds a single `$bootstrap` list to the fit, holding `summary`, `omegaSummary`, `covMatrix`, `corMatrix`, `bias`, `nboot`, `ci`, `outputDir` and `timestamp`:
+`runBootstrap()` keeps its results next to the fit's own summary instead of in it. With the default `updateFit = TRUE` it adds a single `$bootstrap` list to the fit, holding `summary`, `omegaSummary`, `covMatrix`, `corMatrix`, `bias`, `nboot`, `ci`, `outputDir` and `timestamp`:
 
 ``` r
 # Both of these refer to the same augmented parameter table
@@ -322,6 +335,8 @@ The output of SIR — a set of $m$ plausible parameter vectors drawn from the es
 
 Bootstrap and SIR both produce a *distribution* over parameter space — a collection of parameter vectors that can be used directly for uncertainty-propagated simulation. Log-likelihood profiling (LLP) takes a different approach: it maps the objective function surface along each parameter axis one at a time, and identifies the points where the surface rises by a critical amount above the minimum. The result is a pair of confidence bounds for each parameter, without any assumption about the shape of the likelihood. Profiling has been part of the PsN toolkit since its earliest releases and remains a standard tool for situations where a distributional assumption is undesirable and simulation-based methods are too expensive [@Lindbom2005].
 
+You don't need PsN or an extra package for this: **nlmixr2extra**, which is loaded with **nlmixr2**, has a `profile()` method for fits.
+
 ### The Profile Likelihood and Chi-Square Cutoff
 
 The profile likelihood for parameter $\theta_j$ is obtained by fixing $\theta_j$ at a candidate value $\tilde\theta_j$ and re-estimating all other parameters at their conditional maximum likelihood values:
@@ -335,6 +350,65 @@ $$\Delta\text{OFV}(\tilde\theta_j) = \text{OFV}(\tilde\theta_j) - \text{OFV}(\ha
 where $\hat\theta_j$ is the maximum likelihood estimate. Under standard regularity conditions, $\Delta\text{OFV}$ follows a chi-square distribution with one degree of freedom as sample size grows. The $100(1-\alpha)\%$ profile likelihood confidence interval for $\theta_j$ is therefore the set of values $\tilde\theta_j$ for which $\Delta\text{OFV}(\tilde\theta_j) \leq \chi^2_{1,1-\alpha}$. For a 95% CI the cutoff is $\chi^2_{1,0.95} = 3.84$; for 90% it is 2.71; for 99% it is 6.63 [@venzon_method_1988].
 
 The search is conducted separately on each side of the MLE, so the lower and upper bounds are found independently. This means the CI is naturally asymmetric when the likelihood surface is asymmetric — the method makes no assumption of normality or symmetry in the parameter distribution. The Wald CI, by contrast, forces symmetry because it is simply $\hat\theta_j \pm 1.96 \cdot \text{SE}$.
+
+### Profiling a Fit with `profile()` {#sec-profile-extra}
+
+Give `profile()` the fit and the parameters to profile. Without `which`, it profiles all the fixed effects and residual error parameters:
+
+```{r}
+#| label: llp-profile
+#| message: false
+#| warning: false
+#| results: hide
+prof <- profile(fit_warf_wt, which = c("cov.wt.cl", "tka"))
+```
+
+The result is a data frame with one row for each value that was tried, with the OFV and the estimates of the other parameters. The two rows per parameter with a `profileBound` are the confidence bounds: negative for the lower one and positive for the upper one. The number is the increase in OFV, 3.84 for a 95% interval:
+
+```{r}
+#| label: llp-bounds
+# The value of the profiled parameter in each row
+prof$value <- ifelse(prof$Parameter == "tka", prof$tka, prof$cov.wt.cl)
+
+subset(prof, !is.na(profileBound), c(Parameter, profileBound, value))
+```
+
+Plot the evaluated points to see the shape. Most are near the bounds, because that is where `profile()` searches. The dashed line is what the Wald interval assumes, $\Delta\text{OFV} = ((\theta - \hat\theta) / \text{SE})^2$:
+
+```{r}
+#| label: llp-plot
+#| fig-width: 8
+#| fig-height: 3.5
+prof_pts  <- subset(prof, is.na(profileBound))
+prof_ci   <- subset(prof, !is.na(profileBound))
+pf        <- fit_warf_wt$parFixedDf
+
+prof_pts$dOFV <- prof_pts$OFV - fit_warf_wt$objf
+prof_wald <- do.call(rbind, lapply(split(prof_pts, prof_pts$Parameter), function(d) {
+  x <- seq(min(d$value), max(d$value), length.out = 100)
+  p <- d$Parameter[1]
+  data.frame(Parameter = p, value = x,
+             dOFV = ((x - pf[p, "Estimate"]) / pf[p, "SE"])^2)
+}))
+
+ggplot(prof_pts, aes(value, dOFV)) +
+  geom_line(data = prof_wald, linetype = "dashed", colour = "steelblue") +
+  geom_point() +
+  geom_hline(yintercept = qchisq(0.95, 1), colour = "red") +
+  geom_vline(data = prof_ci, aes(xintercept = value), linetype = "dotted") +
+  facet_wrap(~ Parameter, scales = "free_x") +
+  labs(x = "Parameter value (estimation scale)", y = expression(Delta * "OFV")) +
+  theme_bw()
+```
+
+The dotted lines are the 95% confidence bounds, where the profile reaches 3.84 (red). For `tka`, the points are below the dashed line on the right, so the upper bound is further out than the Wald interval suggests. The next sections describe the search and how to read a profile in more detail.
+
+To calculate the OFV at values that you choose, use `method = "fixed"` with a data frame of the values. With one column per parameter, it can also fix several parameters at once:
+
+``` r
+profile(fit_warf_wt, method = "fixed",
+        which = data.frame(cov.wt.cl = c(0, 0.75, 1)))
+```
 
 ### Algorithm and Search Strategy
 
@@ -378,13 +452,10 @@ The practical niche for LLP is therefore narrow but genuine: it is most useful w
 
 ### Application in the nlmixr2 Ecosystem
 
-Likelihood profiling runs directly on **nlmixr2** fits. **nlmixr2extra** (CRAN) provides a `profile()` method for fits; **nlmixr2llp** (GitHub) provides `runLLP()`, a more complete PsN-style implementation that can also profile diagonal omega elements, runs parameters in parallel, and returns an object with `print()`, `confint()` and `plot()` methods:
+Likelihood profiling runs directly on **nlmixr2** fits. `profile()` from **nlmixr2extra** (CRAN) is shown in @sec-profile-extra. **nlmixr2llp** (GitHub) provides `runLLP()`, a more complete PsN-style implementation that can also profile diagonal omega elements, runs parameters in parallel, and returns an object with `print()`, `confint()` and `plot()` methods:
 
 ``` r
-# nlmixr2extra: profile the weight exponent
-prof <- profile(fit_warf_wt, which = "cov.wt.cl")
-
-# nlmixr2llp: profile two parameters in parallel
+# Profile two parameters in parallel
 library(nlmixr2llp)
 llp <- runLLP(fit_warf_wt, which = c("cov.wt.cl", "tka"),
               control = runLLPControl(workers = 2, rxThreads = 1))
@@ -393,16 +464,16 @@ confint(llp)    # lower and upper bounds as a matrix
 plot(llp)       # ΔOFV profile per parameter with MLE and CI lines
 ```
 
-Loading **nlmixr2llp** replaces the `profile()` method from **nlmixr2extra**. The control arguments correspond to the PsN options described above: `ofvIncrease` (default `qchisq(0.95, 1)` = 3.84), `normq` (1.96, `runLLP()` only), `rseTheta` (30%, used when no standard error is available), `itermax` (10), `ofvtol` (0.005, the tolerance on ΔOFV) and `paramDigits` (3). `profile()` takes them as `control = llpControl(...)`, `runLLP()` as `control = runLLPControl(...)`. `profile()` returns a data frame of every evaluated point, with the two bounds marked in the `profileBound` column.
+Loading **nlmixr2llp** replaces the `profile()` method from **nlmixr2extra**. The control arguments correspond to the PsN options described above: `ofvIncrease` (default `qchisq(0.95, 1)` = 3.84), `normq` (1.96, `runLLP()` only), `rseTheta` (30%, sets the first value that `profile()` tries; `runLLP()` uses it when no standard error is available), `itermax` (10), `ofvtol` (0.005, the tolerance on ΔOFV) and `paramDigits` (3). `profile()` takes them as `control = llpControl(...)`, `runLLP()` as `control = runLLPControl(...)`.
 
-For the warfarin covariate model, profiling two parameters takes under half a minute. The results show both outcomes the method is designed to distinguish:
+For the warfarin covariate model, `runLLP()` takes under half a minute for two parameters on two workers. The results show both outcomes the method is designed to distinguish:
 
 | Parameter | Estimate | Wald 95% CI | Profile 95% CI | Interval ratio |
 |-----------|----------|----------------|----------------|----------------|
 | `cov.wt.cl` | 0.63 | 0.21 to 1.05 | 0.12 to 1.15 | 1.01 |
 | `tka` | −0.57 | −1.05 to −0.10 | −1.00 to 0.02 | 1.38 |
 
-The profile for the weight exponent is nearly symmetric and only slightly wider than the Wald interval, so the Wald approximation is adequate for it. The profile for `tka` is asymmetric — the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio exceeds 1.3. On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹. `profile()` from **nlmixr2extra** gives the same bounds for `cov.wt.cl` (0.12 to 1.15).
+The profile for the weight exponent is nearly symmetric and only slightly wider than the Wald interval, so the Wald approximation is adequate for it. The profile for `tka` is asymmetric — the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio exceeds 1.3. On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹. `profile()` gives the same bounds (@sec-profile-extra).
 
 Because `parFixedDf` already provides Wald CIs for every parameter, a targeted profile is typically restricted to the parameters where the normality assumption is most questionable — boundary-adjacent variance parameters, covariate effects near zero, absorption parameters with high shrinkage, or any parameter for which the Wald and bootstrap CIs disagree substantially. The profile bounds can be used directly in the covariate effect reporting described in @sec-covariate-reporting, replacing or supplementing the Wald intervals without requiring a complete bootstrap. Models also run in NONMEM can be profiled with PsN's `llp` tool via **babelmixr2**.
 
