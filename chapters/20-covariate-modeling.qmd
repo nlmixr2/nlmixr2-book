@@ -587,6 +587,8 @@ p_val     <- pchisq(-delta_ofv, df = 1, lower.tail = FALSE)
 
 The degrees of freedom equal the number of additional parameters: one for a single continuous covariate parameter, two for a categorical covariate with three levels (two dummy parameters).
 
+You don't need to calculate this by hand: `bsvReduction(fit_warf_base, fit_warf_wt)` gives this test together with the change in BSV (@sec-bsv-reduction).
+
 ### Wald Confidence Intervals
 
 The parameter estimate and its standard error from `fit$parFixedDf` yield a Wald confidence interval:
@@ -633,7 +635,7 @@ A regulatory rule of thumb is that a covariate warrants dose-adjustment guidance
 
 The clinical relevance threshold itself is not universal. The conventional ±20% boundary is appropriate for drugs with a moderate therapeutic index, but narrow-therapeutic-index drugs may require a tighter threshold (e.g., ±15%), and drugs with very wide safety margins may permit a broader range. The threshold should be pre-specified in the analysis plan and justified in the clinical pharmacology report.
 
-### BSV Reduction
+### BSV Reduction {#sec-bsv-reduction}
 
 The fraction of the original variance explained by a covariate quantifies its contribution to inter-individual variability. `bsvReduction()` from **nlmixr2extra** compares every random effect that two fits share. Give it the fit without the covariate first:
 
@@ -645,7 +647,9 @@ bsvReduction(fit_warf_base, fit_warf_wt)
 
 `varBase` and `varFit` are the variances in the two fits, and `reduction` is the percentage of the variance that was removed, not of the standard deviation or the CV%. Weight was only added to CL, so `eta.cl` is the row to read. The other variances are estimated again in the new fit, so they change too. A negative value means that the variance went up.
 
-`bsvReduction()` compares between-occasion variability in the same way (`level` shows which is which). It warns when the variances are not comparable, for example because the fits have a different number of observations.
+`deltObjf` is the change in OFV between the fits, so it is the same in every row. It follows `runSCM()`: the second fit minus the first, so a negative value is an improvement. The lines below the table give the OFV of each fit and the p-value of the likelihood ratio test. The test is only valid when one model is nested in the other, which is not checked.
+
+`bsvReduction()` compares between-occasion variability in the same way (`level` shows which is which). It warns when the variances are not comparable, for example because the fits have a different number of observations. There is also a warning, and no $\Delta\text{OFV}$ or p-value, when the OFVs are not the same type, such as FOCEi and the Gaussian quadrature of a SAEM fit; use `setOfv()` to give both fits the same type.
 
 ::: callout-note
 ## Development version
@@ -734,17 +738,13 @@ This section assembles the full forward-selection workflow for the warfarin data
 The ETA(CL) vs weight scatter plot from the exploratory step shows a positive trend: lighter subjects tend to have negative EBEs, meaning that the base model over-predicts their clearance, and heavier subjects the reverse. This motivates testing an allometric weight effect on CL. The covariate model is already defined in @sec-scm; the results are:
 
 ```{r}
-# LRT: wt on CL vs base model
-delta_ofv <- fit_warf_wt$objf - fit_warf_base$objf
-p_val     <- pchisq(-delta_ofv, df = 1, lower.tail = FALSE)
-cat(sprintf("wt on CL:  ΔOFV = %.2f,  p = %.4f\n", delta_ofv, p_val))
-
-# BSV reduction in CL
-bsvReduction(fit_warf_base, fit_warf_wt) |>
+# wt on CL vs base model: BSV reduction in CL and LRT
+wt_on_cl <- bsvReduction(fit_warf_base, fit_warf_wt) |>
   filter(eta == "eta.cl")
+wt_on_cl
 ```
 
-The OFV falls by `r sprintf("%.2f", -delta_ofv)` (p = `r sprintf("%.3f", p_val)`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
+Weight explains `r sprintf("%.0f%%", wt_on_cl$reduction)` of the variance of CL. The OFV falls by `r sprintf("%.2f", -wt_on_cl$deltObjf)` (p = `r sprintf("%.3f", attr(wt_on_cl, "pchisqr"))`) and the estimated exponent is `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "Estimate"])` (SE `r sprintf("%.2f", fit_warf_wt$parFixedDf["cov.wt.cl", "SE"])`), close to the allometric 0.75. The effect passes the forward-selection threshold but not the backward one ($p < 0.01$), and as the SCM in @sec-run-scm showed, weight on V is the stronger effect in these data: once it is in the model, weight on CL does not survive backward elimination.
 
 ## Reporting Covariate Results {#sec-covariate-reporting}
 
