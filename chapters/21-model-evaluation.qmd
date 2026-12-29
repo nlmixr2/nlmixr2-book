@@ -215,7 +215,7 @@ knitr::kable(ci_boot, digits = 3)
 
 All the bounds are on the back-transformed scale (e.g., `exp(tcl)` is clearance in L/h); use `backTransform = FALSE` for the estimation scale. `asymmetry` is the distance from the estimate to the upper bound divided by the distance to the lower bound, so it is 1 for a symmetric interval. A bootstrap interval that is clearly more asymmetric than the Wald interval indicates that the likelihood surface is not well approximated by a quadratic around the estimate, and the bootstrap interval should be preferred for reporting. Here that is the weight exponent `cov.wt.cl`: both bootstraps reach much further down than up. `widthRatio` is the width relative to the first method.
 
-The two bootstraps draw different resamples, so their intervals differ too. With only 100 resamples, the bounds rest on the two or three most extreme estimates on each side.
+The two bootstraps draw different resamples, so their intervals differ too. With only 100 resamples, the bounds rest on the two or three most extreme estimates on each side. More resamples would bring them closer together.
 
 **Visualizing parameter distributions.** The estimates from the individual resamples can be plotted as histograms, with the original estimate as a reference line. The original estimate should sit close to the center of the distribution; a skewed distribution, or one where the estimate falls in the tail, suggests non-Gaussianity that the Wald CI misses.
 
@@ -380,15 +380,17 @@ sir <- runSIR(
 `print(sir)` shows the uncertainty and the diagnostics of each iteration. The main diagnostic is the ΔOFV distribution against the chi-square reference:
 
 ```{r}
-#| label: sir-dofv
+#| label: sir-convergence
 #| message: false
 #| warning: false
 #| fig-width: 7
 #| fig-height: 4.5
-plot(sir, type = "dofv")
+plot(sir, type = "convergence")
 ```
 
-The initial proposal is a multivariate normal built from `fit$cov`, which for a FOCEI fit covers the thetas, the residual error parameters and the omegas together, so the proposal carries their correlations. When the fit has no usable covariance matrix, `runSIR()` stops rather than invent one, and asks for relative standard errors (`rseTheta`, `rseOmega`, `rseSigma`), a covariance matrix (`covmatInput`) or a set of parameter vectors such as bootstrap results (`rawresInput`) in `runSIRControl()`. The same function sets proposal inflation (`thetaInflation`, `omegaInflation`, `sigmaInflation`), the correlation cap (`capCorrelation`, default 0.8), Box-Cox proposal updates (`boxcox = TRUE`) and recovery of an interrupted run from its output directory. The other plot types are `"parameters"` (histograms of the resampled vectors), `"resampling"`, `"convergence"`, `"intervals"` and `"rsecor"`.
+In the first iteration the proposal (red) is far above the reference, because the covariance of the fit draws many vectors that the data don't support. After resampling, the SIR distribution (blue) is close to the reference. In iterations 2 and 3 the proposal and the SIR distribution agree and stay at or just below the reference, so more iterations would change little.
+
+The initial proposal is a multivariate normal built from `fit$cov`, which for a FOCEI fit covers the thetas, the residual error parameters and the omegas together, so the proposal carries their correlations. When the fit has no usable covariance matrix, `runSIR()` stops rather than invent one, and asks for relative standard errors (`rseTheta`, `rseOmega`, `rseSigma`), a covariance matrix (`covmatInput`) or a set of parameter vectors such as bootstrap results (`rawresInput`) in `runSIRControl()`. The same function sets proposal inflation (`thetaInflation`, `omegaInflation`, `sigmaInflation`), the correlation cap (`capCorrelation`, default 0.8), Box-Cox proposal updates (`boxcox = TRUE`) and recovery of an interrupted run from its output directory. The other plot types are `"parameters"` (histograms of the resampled vectors), `"resampling"`, `"dofv"`, `"intervals"` and `"rsecor"`.
 
 For the warfarin covariate model the default five iterations (7,000 objective function evaluations) take about five minutes on four workers. The 95% interval for the weight exponent `cov.wt.cl` was then 0.23–1.05, close to the Wald interval of 0.21–1.05, and the intervals of the other parameters are similarly close to their Wald counterparts. In the last iteration `runSIR()` warned that the effective sample size was about 70 and the proposal efficiency 3.4%, meaning the importance weights rested on relatively few samples; the warning suggests checking `plot(sir, type = "convergence")` before increasing `nSamples` or widening the proposal. This model also illustrates that SIR is not always the cheaper option: with a refit taking well under a second, 200 bootstrap refits on the same four workers take about a minute. The cost advantage of SIR grows with the cost of a single estimation.
 
