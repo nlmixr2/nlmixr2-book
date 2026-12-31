@@ -557,7 +557,7 @@ Likelihood profiling runs directly on **nlmixr2** fits with two functions: `prof
 
 : `profile()` in **nlmixr2extra** and `runLLP()` in **nlmixr2llp** {#tbl-profile-compare}
 
-Both stop when ΔOFV is within `ofvtol` (0.005) of the target, when the value no longer changes within `paramDigits` (3) digits, or after `itermax` (10) fits for each bound. When both find a bound, it is the same one, apart from the last digits.
+Both stop when ΔOFV is within `ofvtol` (0.005) of the target, when the value no longer changes within `paramDigits` (3) digits, or after `itermax` (10) fits for each bound. With suitable settings both give the same bounds, apart from the last digits.
 
 **`runLLP()` finds more of the bounds.** `profile()` doesn't use the standard error, so it starts 1.15 times the estimate away, however precise the estimate is. That is far too wide for a well-estimated log-scale parameter, and the search can use up its 10 fits on the way back. A profile is close to a parabola, so the next values of `runLLP()` are better too. For the warfarin model with the default settings:
 
@@ -570,33 +570,31 @@ Both stop when ΔOFV is within `ofvtol` (0.005) of the target, when the value no
 | `tcl` | 2.5 | No bounds | Both bounds, 5 fits |
 | `tv` | 2.2 | Lower bound only | Both bounds, 4 fits |
 
-Two settings find the missing bounds:
+Other settings find most of the missing bounds:
 
-- **`ofvtol = 0.02`**, for both functions. The objective function of a refit isn't exact; here it varies by almost 0.01, more than the default tolerance of 0.005. The search can then use up its fits right next to the bound, as `runLLP()` does for `prop.sd`. A tolerance of 0.02 is 0.5% of the target, and changes the bounds only in the fourth digit or so.
-- **`rseTheta`**, for `profile()`. About half of the `%RSE` of the parameter starts the search at the Wald interval.
+- **`rseTheta`, for `profile()`.** Set it to 0.6 times the `%RSE` of the parameter. The search then starts just outside the Wald interval, so that the bound usually lies between the first value and the estimate.
+- **`ofvtol = 0.02`, for `runLLP()`.** The objective function of a refit isn't exact; here it varies by almost 0.01, more than the default tolerance of 0.005. The search can then use up its fits right next to the bound, as it does for `prop.sd`. A tolerance of 0.02 is 0.5% of the target and hardly changes the bounds.
 
-For `tv`:
+Don't increase `ofvtol` for `profile()`. When a value it has tried is within the tolerance, `profile()` returns the *next* value of its search as the bound. That is harmless when the bound lies between two values, but not when the search was still moving outward: with `ofvtol = 0.02` and `rseTheta` at half the `%RSE`, the lower bound of `tv` came out as 1.92 instead of 1.97. `profile()` only takes one `rseTheta`, so profile each parameter in its own call:
 
 ```{r}
 #| label: llp-rse
 #| message: false
 #| warning: false
 #| results: hide
-rse_tv  <- fit_warf_wt$parFixedDf["tv", "%RSE"]
-prof_tv <- profile(fit_warf_wt, which = "tv",
-                   control = list(rseTheta = rse_tv / 2, ofvtol = 0.02))
+par_fixed <- fit_warf_wt$parFixedDf
+prof_all <- lapply(rownames(par_fixed), function(par) {
+  profile(fit_warf_wt, which = par,
+          control = list(rseTheta = 0.6 * par_fixed[par, "%RSE"]))
+}) |>
+  dplyr::bind_rows()
 ```
 
-```{r}
-#| label: llp-rse-bounds
-subset(prof_tv, !is.na(profileBound), c(Parameter, profileBound, tv))
-```
-
-**Which one to use.** Both fix a parameter, re-estimate the others, and look for the value where the objective function has risen by 3.84. They measure the same interval, and differ in how they search for it and in what surrounds the search:
+**Which one to use.** Both fix a parameter, re-estimate the others, and look for the value where the objective function has risen by 3.84. They measure the same interval, but search for it differently:
 
 |  | Pros | Cons |
 |----------------|--------------------------------|--------------------------------|
-| `profile()` | No other package needed; can fix several parameters at once at values you choose (`method = "fixed"`) | Often needs `rseTheta` set for each parameter; a missing bound is easy to overlook; no omegas; one parameter at a time; no interval or plot method |
+| `profile()` | No other package needed; can fix several parameters at once at values you choose (`method = "fixed"`) | Often needs `rseTheta` set for each parameter; a missing bound is easy to overlook; a bound can be wrong with a larger `ofvtol`; no omegas; one parameter at a time; no interval or plot method |
 | `runLLP()` | Starts from the standard error, so the defaults usually work; omegas; parallel; `confint()`, `plot()` and a warning for skewed profiles | Two more packages, from GitHub; replaces the `profile()` method when loaded; can still miss a bound with the default tolerance |
 
 : Pros and cons of the two profiling functions {#tbl-profile-pros-cons}
@@ -620,6 +618,16 @@ knitr::kable(confint(llp), digits = 3)    # lower and upper bounds
 #| fig-height: 5.5
 plot(llp)       # ΔOFV profile per parameter with the MLE and the bounds
 ```
+
+`ciCompare()` takes the results of both functions, so you can check one against the other:
+
+```{r}
+#| label: ci-compare-profile
+ciCompare(fit_warf_wt, profile = prof_all, runLLP = llp) |>
+  knitr::kable(digits = 3)
+```
+
+Where both find a bound, they agree. `NA` marks the bound that `profile()` didn't find, the lower one of `add.sd`. `ciCompare()` compares the fixed effects and the residual error; for the omegas use `confint(llp)`.
 
 `print(llp)` adds the interval ratio and the flags. The profile of the weight exponent is nearly symmetric (ratio 1.01) but about 20% wider than the Wald interval, and its lower bound is closer to 0 (0.12 instead of 0.21). The profile for `tka` is asymmetric — the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio is above 1.3 or below 1/1.3 (1.6 for residual error). On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹.
 
