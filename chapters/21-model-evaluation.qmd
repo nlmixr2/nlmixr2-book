@@ -575,7 +575,7 @@ Other settings find most of the missing bounds:
 - **`rseTheta`, for `profile()`.** Set it to 0.6 times the `%RSE` of the parameter. The search then starts just outside the Wald interval, so that the bound usually lies between the first value and the estimate.
 - **`ofvtol = 0.02`, for `runLLP()`.** The objective function of a refit isn't exact; here it varies by almost 0.01, more than the default tolerance of 0.005. The search can then use up its fits right next to the bound, as it does for `prop.sd`. A tolerance of 0.02 is 0.5% of the target and hardly changes the bounds.
 
-Don't increase `ofvtol` for `profile()`. When a value it has tried is within the tolerance, `profile()` returns the *next* value of its search as the bound. That is harmless when the bound lies between two values, but not when the search was still moving outward: with `ofvtol = 0.02` and `rseTheta` at half the `%RSE`, the lower bound of `tv` came out as 1.92 instead of 1.97. `profile()` only takes one `rseTheta`, so profile each parameter in its own call:
+Don't increase `ofvtol` for `profile()`. When a value it has tried is within the tolerance, `profile()` returns the *next* value of its search as the bound. That is harmless when the bound lies between two values, but not when the search was still moving outward, because `profile()` then goes 1.5 times as far as the straight line suggests (`extrapolateExpand`). For example, with `ofvtol = 0.02` and `rseTheta` at half the `%RSE`, the lower bound of `tv` came out as 1.92 instead of 1.97. This is less likely with the default tolerance, but still possible. `runLLP()` also returns its next value, but without that factor, so it stays close to the bound. `profile()` only takes one `rseTheta`, so profile each parameter in its own call:
 
 ```{r}
 #| label: llp-rse
@@ -594,12 +594,12 @@ prof_all <- lapply(rownames(par_fixed), function(par) {
 
 |  | Pros | Cons |
 |----------------|--------------------------------|--------------------------------|
-| `profile()` | No other package needed; can fix several parameters at once at values you choose (`method = "fixed"`) | Often needs `rseTheta` set for each parameter; a missing bound is easy to overlook; a bound can be wrong with a larger `ofvtol`; no omegas; one parameter at a time; no interval or plot method |
+| `profile()` | No other package needed; can fix several parameters at once at values you choose (`method = "fixed"`) | Often needs `rseTheta` set for each parameter; a missing bound is easy to overlook; a bound can be too far out, more often with a larger `ofvtol`; no omegas; one parameter at a time; no interval or plot method |
 | `runLLP()` | Starts from the standard error, so the defaults usually work; omegas; parallel; `confint()`, `plot()` and a warning for skewed profiles | Two more packages, from GitHub; replaces the `profile()` method when loaded; can still miss a bound with the default tolerance |
 
 : Pros and cons of the two profiling functions {#tbl-profile-pros-cons}
 
-`profile()` is enough for a quick check of one or two parameters. Check that each of them has two rows with a `profileBound`. `runLLP()` is more convenient for the whole model, and is the one that profiles omegas. Check `confint()` for `NA`:
+`profile()` is enough for a quick check of one or two parameters. Check that each of them has two rows with a `profileBound`, and that a value was tried just beyond each bound. `runLLP()` is more convenient for the whole model, and is the one that profiles omegas, when you name them in `which`. Check `confint()` for `NA`:
 
 ```{r}
 #| label: run-llp
@@ -627,9 +627,9 @@ ciCompare(fit_warf_wt, profile = prof_all, runLLP = llp) |>
   knitr::kable(digits = 3)
 ```
 
-Where both find a bound, they agree. `NA` marks the bound that `profile()` didn't find, the lower one of `add.sd`. `ciCompare()` compares the fixed effects and the residual error; for the omegas use `confint(llp)`.
+Where both find a bound, they agree. `NA` marks the bound that `profile()` didn't find, the lower one of `add.sd`. `ciCompare()` compares only the fixed effects and the residual error. For an omega, use for example `confint(runLLP(fit_warf_wt, which = "eta.cl"))`.
 
-`print(llp)` adds the interval ratio and the flags. The profile of the weight exponent is nearly symmetric (ratio 1.01) but about 20% wider than the Wald interval, and its lower bound is closer to 0 (0.12 instead of 0.21). The profile for `tka` is asymmetric — the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio is above 1.3 or below 1/1.3 (1.6 for residual error). On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹.
+`print(llp)` adds the interval ratio and the flags. The profile of the weight exponent is nearly symmetric (ratio 1.01) but about 20% wider than the Wald interval, and its lower bound is closer to 0 (0.12 instead of 0.21). The profile for `tka` is asymmetric — on the estimation scale, the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio is above 1.3 or below 1/1.3 (1.6 for residual error). On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹.
 
 Loading **nlmixr2llp** replaces the `profile()` method from **nlmixr2extra**, so `profile()` then does what `runLLP()` does. `profile()` from **nlmixr2extra** takes its settings as `control = list(...)`, with the names of `llpControl()`; `runLLP()` uses `runLLPControl()`. Both have `ofvIncrease` (default `qchisq(0.95, 1)` = 3.84) for the confidence level.
 
