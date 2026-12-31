@@ -112,7 +112,7 @@ The fits are compared only if they have the same observations and the same type 
 At the time of writing, `modelCompare()` is only in the development version of **nlmixr2extra**, not in the CRAN release (5.2.1). With that release, the test is `pchisq(fit_warf_base$objf - fit_warf_wt$objf, df = 1, lower.tail = FALSE)`, and `AIC()` and `BIC()` give the information criteria of each fit.
 :::
 
-A $\Delta\text{OFV}$ of `r sprintf("%.2f", -lrt_wt$deltObjf[2])` ($p$ = `r sprintf("%.3f", lrt_wt$pchisqr[2])`) clears the 3.84 critical value at $\alpha = 0.05$ but not the 6.63 critical value at $\alpha = 0.01$, which is why the stepwise search in @sec-covariate-modeling dropped the effect at its backward elimination step. The forest plot there also placed the effect within the conventional 0.80–1.25 no-effect range over the observed weights. The weight effect is statistically supported, but only modestly, and it is not clinically important in this population.
+A $\Delta\text{OFV}$ of `r sprintf("%.2f", -lrt_wt$deltObjf[2])` ($p$ = `r sprintf("%.3f", lrt_wt$pchisqr[2])`) clears the 3.84 critical value at $\alpha = 0.05$ but not the 6.63 critical value at $\alpha = 0.01$, the threshold of the backward step in the stepwise search of @sec-run-scm. That step tested the effect with weight already on V, where removing it cost even less (5.4), so it was dropped. The forest plot there also placed the effect within the conventional 0.80–1.25 no-effect range over the observed weights. The effect of weight on clearance is statistically supported, but only modestly, and it is not clinically important in this population.
 
 The test applies to any nested comparison. The larger model can also be the reference, which tests what is lost by removing a parameter: `dof` is then negative, a positive `deltObjf` is a worse fit, and the p-value is that of the same test.
 
@@ -132,7 +132,7 @@ bound <- modelCompare(Base = fit_warf_base, "No BSV on ka" = fit_no_ka,
 bound[, c("model", "objf", "deltObjf", "dof", "pchisqr", "boundary", "pBoundary")]
 ```
 
-`boundary` counts the variances that are tested to be zero, and `pBoundary` is the corrected p-value. All three variances are clearly needed. The covariance of CL and V is not on a boundary, so the ordinary p-value applies; at `r sprintf("%.3f", bound$pchisqr[5])` it is borderline.
+`boundary` counts the variances that are tested to be zero, and `pBoundary` is the corrected p-value. All three variances are needed for these data. The additive error is the least certain: it mostly describes four samples that are exactly zero. Without them, removing it from this model raises the OFV by only 2.0 (@sec-selection-workflow shows more about these samples). The covariance of CL and V is not on a boundary, so the ordinary p-value applies; at `r sprintf("%.3f", bound$pchisqr[5])` it is borderline.
 
 With more than one additional variance the mixture depends on the model. `pBoundary` is then `NA`, and `pchisqr` is conservative. It is also `NA` when it is not clear that a variance is tested to be zero, for example when one variance is split into two. The function only looks at variances: other parameters whose null value is the end of their range, such as a lag time or an intercompartmental clearance of zero, are not recognized.
 
@@ -234,9 +234,9 @@ lag_2cpt <- modelCompare("1-cpt + lag" = fit_pos_lag,
                          "2-cpt + lag" = fit_pos_2cpt_lag)
 ```
 
-On its own, the second compartment looks convincing. The lag time does far more with one parameter. Once it is in the model, the second compartment only lowers the OFV by `r sprintf("%.1f", -lag_2cpt$deltObjf[2])` for two parameters ($p$ = `r sprintf("%.3f", lag_2cpt$pchisqr[2])`), and `r if (lag_2cpt$deltBIC[1] == 0) "BIC no longer supports it" else "BIC supports it only weakly"`. Most of what it explained was the delay in absorption. The LRT says that a larger model fits better, not that its extra part is the right one, which is why the diagnostics matter. The examples in this part of the book keep the simpler model without a lag time, to stay focused on covariates; an analysis of these data for its own sake would need to consider it.
+On its own, the second compartment looks convincing. The lag time does far more with one parameter. Once it is in the model, the second compartment only lowers the OFV by `r sprintf("%.1f", -lag_2cpt$deltObjf[2])` for two parameters, instead of `r sprintf("%.1f", -struct$deltObjf[2])` ($p$ = `r sprintf("%.3f", lag_2cpt$pchisqr[2])`), and `r if (lag_2cpt$deltBIC[1] == 0) "BIC no longer supports it" else "BIC supports it only weakly"`. Part of what it explained was the delay in absorption. AIC still prefers the model with both. The p-value is also only approximate, because the clearance `Q` is zero in the smaller model, which is a boundary, and `V2` then has no meaning. The LRT says that a larger model fits better, not that its extra part is the right one, which is why the diagnostics matter. The examples in this part of the book keep the simpler model without a lag time, to stay focused on covariates; an analysis of these data for its own sake would need to consider it.
 
-The residual error model is chosen by examining CWRES plotted against population predictions. CWRES are already scaled by the assumed error model, so constant scatter across the range of predicted concentrations means that the error model is adequate. If an additive model gives a fan that widens at high concentrations, the error model needs a proportional component. For the warfarin dataset the combined model is clearly better than either component alone (@sec-lrt).
+The residual error model is chosen by examining CWRES plotted against population predictions. CWRES are already scaled by the assumed error model, so constant scatter across the range of predicted concentrations means that the error model is adequate. If an additive model gives a fan that widens at high concentrations, the error model needs a proportional component. For the warfarin dataset the combined model has the lowest OFV (@sec-lrt), but whether it needs the additive component depends on the rest of the model. Without the four zero concentrations, removing it raises the OFV by 2.0 in the model without a lag time and by 33 in the model with one. Residual error is therefore worth testing again when the structural model changes.
 
 ### Covariate Selection
 
@@ -303,7 +303,7 @@ The standard weighting scheme uses Akaike weights:
 
 $$w_i = \frac{\exp(-\tfrac{1}{2}\Delta\text{AIC}_i)}{\sum_j \exp(-\tfrac{1}{2}\Delta\text{AIC}_j)}$$
 
-where $\Delta\text{AIC}_i$ is the AIC of model $i$ minus the minimum AIC across all candidates. These weights sum to 1 and can be interpreted as the probability that model $i$ is the best approximating model given the data and the set of candidates considered [@burnham_model_2002]. They are the `wAIC` column of `modelCompare()`: `r sprintf("%.2f", wt_cl_after_v$wAIC[1])` for weight on V alone and `r sprintf("%.2f", wt_cl_after_v$wAIC[2])` for weight on CL and V.
+where $\Delta\text{AIC}_i$ is the AIC of model $i$ minus the minimum AIC across all candidates. These weights sum to 1 and can be interpreted as the probability that model $i$ is the best approximating model given the data and the set of candidates considered [@burnham_model_2002]. They are the `wAIC` column of `modelCompare()`: `r sprintf("%.2f", wt_cl_after_v$wAIC[1])` for weight on V alone and `r sprintf("%.2f", wt_cl_after_v$wAIC[2])` for weight on CL and V. Their $\Delta\text{AIC}$ is above 2, but the smaller model keeps some support.
 
 Model-averaged predictions at a given covariate value and time point are the weighted sum of each model's prediction at that point. Model-averaged parameter estimates are the weighted sum of each model's estimate, though this is only interpretable when the parameters have the same meaning across models — as they do for clearance and volume, but not for structural parameters that exist in some models but not others.
 
@@ -311,7 +311,7 @@ Model averaging is most useful when two competing structural hypotheses have nea
 
 ### Averaging Predictions {#sec-model-average-predictions}
 
-`nlmixr2ModelAverage()` averages the output tables of fits to the same data. Columns that differ between the models, such as `IPRED`, are averaged with the weights; columns that are the same, such as `DV`, are kept:
+`nlmixr2ModelAverage()` averages the output tables of fits to the same data. Columns that differ between the models, such as `IPRED`, are averaged with the weights; columns that are the same, such as `DV`, are kept. Every numeric column is averaged, but only the predictions are useful: averaged residuals or etas have no clear meaning.
 
 ```{r}
 #| label: model-average
@@ -328,7 +328,7 @@ head(avg[, c("ID", "TIME", "DV", "PRED", "IPRED", "CL")])
 
 The weights that were used are in `attr(avg, "weights")`. The function does not check that the likelihoods are comparable, so run `modelCompare()` on the same fits first.
 
-The averaged table describes the data that were fitted. To predict something new, such as another dose or another patient group, use `nlmixr2ModelAverageSim()`. It does not average the predictions: it draws one of the models for each simulated subject, with a probability equal to its weight. The spread of the simulation then includes the uncertainty about the model. Here 1,000 subjects of 50 kg receive a single 100 mg dose:
+The averaged table describes the data that were fitted. To predict something new, such as another dose or another patient group, use `nlmixr2ModelAverageSim()`. It does not average the predictions: it draws one of the models for each simulated subject, with a probability equal to its weight. The spread of the simulation then includes the uncertainty about which model is right, but not that of the parameter estimates. Here 1,000 subjects of 50 kg receive a single 100 mg dose:
 
 ```{r}
 #| label: fig-model-average-sim
@@ -463,7 +463,7 @@ The `raw_results.csv` file can be loaded into R with `read.csv()` and the per-re
 
 ### Comparing Models on Different Data
 
-The OFV is on a scale that depends on both the model and the data, so comparing OFV values from models fitted to different datasets — even slightly different versions of the same dataset — is invalid. This error arises most often when one analyst fits a model before a BLQ exclusion step is finalised, or when two nested models are fitted by different team members who apply slightly different filtering rules. A simple safeguard is to check `nobs(fit)` (the number of observations) and `fit$nsub` (the number of subjects) for every fit being compared and confirm that they match. `modelCompare()` checks both, and the observed values when it can identify them in the data, and does not compare a fit that differs. It cannot tell whether differing records matter otherwise, so keep one analysis dataset for all candidates.
+The OFV is on a scale that depends on both the model and the data, so comparing OFV values from models fitted to different datasets — even slightly different versions of the same dataset — is invalid. This error arises most often when one analyst fits a model before a BLQ exclusion step is finalised, or when two nested models are fitted by different team members who apply slightly different filtering rules. A simple safeguard is to check `nobs(fit)` (the number of observations) and `fit$nsub` (the number of subjects) for every fit being compared and confirm that they match. `modelCompare()` checks both, and the observed values when it can identify them in the data, and does not compare a fit that differs. It does not compare doses, sampling times or covariates, so keep one analysis dataset for all candidates.
 
 ### Comparing Objective Functions Across Estimation Methods
 
