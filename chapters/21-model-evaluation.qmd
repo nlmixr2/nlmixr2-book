@@ -570,12 +570,14 @@ Both stop when ΔOFV is within `ofvtol` (0.005) of the target, when the value no
 | `tcl` | 2.5 | No bounds | Both bounds, 5 fits |
 | `tv` | 2.2 | Lower bound only | Both bounds, 4 fits |
 
-Two settings find the missing bounds:
+Two settings find most of the missing bounds:
 
 - **`rseTheta`, for `profile()`.** Set it to 0.6 times the `%RSE` of the parameter. The search then starts just outside the Wald interval, so that the bound usually lies between the first value and the estimate.
-- **`ofvtol = 0.02`, for both.** The objective function of a refit isn't exact; here it varies by almost 0.01, more than the default tolerance of 0.005. The search can then use up its fits right next to the bound, as `runLLP()` does for `prop.sd`. A tolerance of 0.02 is 0.5% of the target and hardly changes the bounds.
+- **`ofvtol = 0.02`, for both.** The objective function of a refit isn't exact; here it usually varies by almost 0.01, more than the default tolerance of 0.005. The search can then use up its fits right next to the bound, as `runLLP()` does for `prop.sd`. A tolerance of 0.02 is 0.5% of the target and hardly changes the bounds.
 
-With both settings, `profile()` finds all 12 bounds of this model. Use the development version of **nlmixr2extra** for this. In the CRAN version (5.2.1), a larger `ofvtol` can give a bound that is too far out: when a value within the tolerance was found while the search was still moving outward, `profile()` returned the next value of the search, which it had never tried. For this model, the lower bound of `tv` could come out as 1.92 instead of 1.97.
+With both settings, `profile()` finds 11 of the 12 bounds of this model. It misses the lower bound of `add.sd`, because one refit close to the bound gives an OFV that is about 0.08 too low. The straight lines of `profile()` then lead back to almost the same value until the 10 fits are used up. When this happens, start from another `rseTheta` (here 0.4, 0.5 and 0.7 times the `%RSE` all find the bound), or use `runLLP()`.
+
+Use the development version of **nlmixr2extra** with a larger `ofvtol`. In the CRAN version (5.2.1), a larger `ofvtol` can give a bound that is too far out: when a value within the tolerance was found while the search was still moving outward, `profile()` returned the next value of the search, which it had never tried. For this model, the lower bound of `tv` could come out as 1.92 instead of 1.97.
 
 If `profile()` warns that the OFV decreased, it found a better fit than the original one, and its bounds can be wrong. Refit the model from the better estimates and profile it again.
 
@@ -632,7 +634,7 @@ ciCompare(fit_warf_wt, profile = prof_all, runLLP = llp) |>
   knitr::kable(digits = 3)
 ```
 
-The two functions agree closely on every bound. If a bound isn't found, `ciCompare()` shows `NA`. It compares only the fixed effects and the residual error. For an omega, use for example `confint(runLLP(fit_warf_wt, which = "eta.cl"))`.
+Where both find a bound, they agree closely. `NA` marks the bound that `profile()` didn't find, the lower one of `add.sd`. `ciCompare()` compares only the fixed effects and the residual error. For an omega, use for example `confint(runLLP(fit_warf_wt, which = "eta.cl"))`.
 
 `print(llp)` adds the interval ratio and the flags. The profile of the weight exponent is nearly symmetric (ratio 1.01) but about 20% wider than the Wald interval, and its lower bound is closer to 0 (0.12 instead of 0.21). The profile for `tka` is asymmetric — on the estimation scale, the upper half-width is 1.38 times the lower — and its upper bound reaches past zero, where the Wald bound stops at −0.10; `runLLP()` warns when the ratio is above 1.3 or below 1/1.3 (1.6 for residual error). On the natural scale the profile interval for KA is 0.37–1.02 h⁻¹ rather than the Wald 0.35–0.90 h⁻¹.
 
