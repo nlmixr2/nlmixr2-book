@@ -127,7 +127,8 @@ set.seed(123)
 
 results <- lapply(doses, function(dose) {
   ev     <- create_regimen(dose)
-  sim_df <- as.data.frame(rxSolve(mod, ev, omega = omega, nSub = n_patients))
+  sim_df <- rxSolve(mod, ev, omega = omega, nSub = n_patients,
+                    returnType = "data.frame")
 
   # Extract steady-state trough: t = 240 h (24 h after the 10th dose)
   ss <- sim_df[sim_df$time == 240, c("sim.id", "cp")]
@@ -227,8 +228,8 @@ regimens <- list(
 # Simulate each regimen (500 subjects) and extract steady-state metrics
 set.seed(123)
 results_freq <- lapply(names(regimens), function(freq_name) {
-  sim_df <- as.data.frame(rxSolve(mod, regimens[[freq_name]],
-                                  omega = omega, nSub = 500))
+  sim_df <- rxSolve(mod, regimens[[freq_name]],
+                    omega = omega, nSub = 500, returnType = "data.frame")
 
   # Steady-state day: last 24 h of simulation
   ss <- sim_df[sim_df$time >= 216 & sim_df$time <= 240, ]
@@ -291,8 +292,8 @@ ggplot(results_freq_combined, aes(x = regimen, y = fluctuation, fill = regimen))
 # Separate smaller simulation for visualisation
 set.seed(456)
 plot_list <- lapply(names(regimens), function(freq_name) {
-  sim_df <- as.data.frame(rxSolve(mod, regimens[[freq_name]],
-                                  omega = omega, nSub = 100))
+  sim_df <- rxSolve(mod, regimens[[freq_name]],
+                    omega = omega, nSub = 100, returnType = "data.frame")
   ss_df         <- sim_df[sim_df$time >= 216, ]
   ss_df$regimen <- freq_name
   ss_df$time_ss <- ss_df$time - 216
@@ -362,8 +363,10 @@ pop_impaired <- data.frame(
 ```{r}
 #| eval: true
 # Simulate standard 100 mg dose in both populations
-sim_normal   <- as.data.frame(rxSolve(mod_renal, ev_standard, params = pop_normal))
-sim_impaired <- as.data.frame(rxSolve(mod_renal, ev_standard, params = pop_impaired))
+sim_normal   <- rxSolve(mod_renal, ev_standard, params = pop_normal,
+                        returnType = "data.frame")
+sim_impaired <- rxSolve(mod_renal, ev_standard, params = pop_impaired,
+                        returnType = "data.frame")
 
 # Extract AUC over the last dosing interval (216→240 h) per subject
 get_auc_interval <- function(df) {
@@ -391,7 +394,8 @@ cat("Suggested adjusted dose:      ", adjusted_dose, "mg\n")
 # Verify: simulate adjusted dose in impaired population
 ev_adjusted  <- et(amt = adjusted_dose, ii = 24, addl = 9, cmt = "central") |>
                 et(c(216, 240))
-sim_adjusted <- as.data.frame(rxSolve(mod_renal, ev_adjusted, params = pop_impaired))
+sim_adjusted <- rxSolve(mod_renal, ev_adjusted, params = pop_impaired,
+                        returnType = "data.frame")
 auc_adj      <- get_auc_interval(sim_adjusted)
 
 cat("Mean AUC — impaired (", adjusted_dose, "mg): ",
@@ -470,13 +474,15 @@ sim_ped <- lapply(names(age_groups), function(grp) {
   # Fixed 100 mg (dose_adj = 1 for everyone)
   params_f <- data.frame(id = 1:500, wt = wts, dose_adj = 1.0,
                          eta.CL = eta_CL, eta.V = eta_V)
-  sim_f  <- as.data.frame(rxSolve(mod_pediatric, ev_ped, params = params_f))
+  sim_f  <- rxSolve(mod_pediatric, ev_ped, params = params_f,
+                    returnType = "data.frame")
   auc_f  <- get_auc_interval(sim_f)
 
   # Allometric: effective dose = 100 * (wt/70)^0.75 mg
   params_a <- params_f
   params_a$dose_adj <- (wts / 70)^0.75
-  sim_a  <- as.data.frame(rxSolve(mod_pediatric, ev_ped, params = params_a))
+  sim_a  <- rxSolve(mod_pediatric, ev_ped, params = params_a,
+                    returnType = "data.frame")
   auc_a  <- get_auc_interval(sim_a)
 
   rbind(
@@ -518,7 +524,10 @@ The allometric scaling approach above is a simplification. The gold standard for
 This example implements a simplified whole-body PBPK model inspired by the fentanyl PBPK model from @kovar_physiologically-based_2020. The model includes multiple perfusion-limited tissue compartments with physiologically-based blood flows and volumes, CYP3A4 metabolism with age-dependent ontogeny, and scaling of parameters based on body weight and age. Because each subject's dose depends on their weight, the dosing records are built as a data frame with one dose per subject, so each age group is simulated in a single `rxSolve()` call.
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+#| fig-width: 6
+#| fig-height: 4
 # Simplified whole-body PBPK model with pediatric scaling
 # Loosely based on the structure of Kovar et al. (2020) fentanyl PBPK model
 mod_pbpk <- rxode2({
@@ -698,7 +707,7 @@ simulate_population <- function(pop_name, pop_data, dose_mcg_kg) {
   ev <- rbind(doses, obs)
   ev <- ev[order(ev$id, ev$time, -ev$evid), ]
 
-  df <- as.data.frame(rxSolve(mod_pbpk, ev, iCov = covs))
+  df <- rxSolve(mod_pbpk, ev, iCov = covs, returnType = "data.frame")
 
   # Per-subject exposure metrics
   do.call(rbind, lapply(split(df, df$id), function(s) {
@@ -859,8 +868,10 @@ params_ddi$inhibitor <- 1
 ev_ddi <- et(amt = 100, ii = 24, addl = 9, cmt = "central") |>
           et(c(216, 240))
 
-sim_ctrl_df <- as.data.frame(rxSolve(mod_ddi, ev_ddi, params = params_control))
-sim_ddi_df  <- as.data.frame(rxSolve(mod_ddi, ev_ddi, params = params_ddi))
+sim_ctrl_df <- rxSolve(mod_ddi, ev_ddi, params = params_control,
+                       returnType = "data.frame")
+sim_ddi_df  <- rxSolve(mod_ddi, ev_ddi, params = params_ddi,
+                       returnType = "data.frame")
 
 # AUC over the last dosing interval; Cmax/Cmin from the two endpoints
 calc_ddi_metrics <- function(df) {
@@ -915,6 +926,7 @@ ggplot(comparison_ddi, aes(x = scenario, y = auc_ss, fill = scenario)) +
 What sample size is needed for 90% power to detect 25% increase in AUC due to a new formulation?
 
 ```{r}
+#| results: hide
 #| eval: true
 # Model defined once outside the simulation function to avoid recompilation
 mod_trial <- rxode2({
@@ -939,7 +951,8 @@ simulate_trial <- function(n_per_group, auc_ratio, bsv_omega) {
     eta.V        = rnorm(2 * n_per_group, 0, sqrt(bsv_omega))
   )
 
-  df      <- as.data.frame(rxSolve(mod_trial, ev_trial, params = params_all))
+  df      <- rxSolve(mod_trial, ev_trial, params = params_all,
+                     returnType = "data.frame")
   auc_df  <- df[df$time == 48, c("sim.id", "auc")]
   auc_df$group <- ifelse(auc_df$sim.id <= n_per_group, "Reference", "Test")
 
@@ -962,6 +975,10 @@ power_results <- lapply(sample_sizes, function(n) {
 })
 
 power_df <- do.call(rbind, power_results)
+```
+
+```{r}
+#| eval: true
 print(power_df)
 ```
 
@@ -1038,10 +1055,16 @@ ev_pu <- et(amt = 100, ii = 24, addl = 6) |>
 ::: callout-note
 ## Where does `thetaMat` come from?
 
-In a real workflow `thetaMat` comes directly from the fitting software:
+In a real workflow `thetaMat` comes from the fitted model, and you often don't need to extract it:
 
-- **nlmixr2**: `vcov(fit)` (also `fit$cov`) returns the variance-covariance matrix of the fixed effects, and `fit$parFixedDf` lists their standard errors.
-- **NONMEM**: the `.cov` file contains the full variance-covariance matrix.
+- **nlmixr2**: if the fit has a covariance step, simulate from the fit itself and set `nStud`. `rxSolve()` then takes `thetaMat`, `omega`, `dfSub`, and `dfObs` from the fit:
+
+    ``` r
+    rxSolve(fit, ev, nSub = 100, nStud = 200)
+    ```
+
+    See @sec-param-uncertainty for a worked example. You only need to extract the matrix, with `vcov(fit)` or `fit$cov`, to use it with a different model, as in this section, or to change it.
+- **NONMEM**: the `.cov` file contains the full variance-covariance matrix. If you import the run with **nonmem2rx** and the `.cov` file is available, the imported model carries it as `thetaMat`, and `rxSolve()` uses it in the same way.
 - **If unavailable**: a conservative approximation is to assume independent parameters and use `(RSE × estimate)^2` for each diagonal entry, where RSE (relative standard error) is typically 10–30% for well-estimated parameters.
 :::
 
@@ -1050,6 +1073,7 @@ In a real workflow `thetaMat` comes directly from the fitting software:
 Pass `thetaMat` alongside `nSub` (individuals per virtual study) and `nStud` (number of virtual studies):
 
 ```{r}
+#| results: hide
 #| eval: true
 set.seed(2024)
 
@@ -1061,7 +1085,8 @@ sim_pu <- rxSolve(
   nSub     = 100,   # individuals per virtual study
   nStud    = 100,   # virtual studies (each draws new theta)
   dfSub    = 30,    # degrees of freedom for omega scaling
-  dfObs    = 200    # degrees of freedom for sigma scaling
+  dfObs    = 200,   # degrees of freedom for sigma scaling
+  returnType = "data.frame"
 )
 ```
 
@@ -1069,16 +1094,15 @@ sim_pu <- rxSolve(
 
 ### Step 3: Compute and plot prediction intervals
 
-With the solved object in hand, we compute the empirical 5th, 50th, and 95th percentiles directly across all subjects and studies to form the 90% prediction interval:
+With the simulation in hand, we compute the empirical 5th, 50th, and 95th percentiles directly across all subjects and studies to form the 90% prediction interval:
 
 ```{r}
 #| label: fig-param-uncertainty
 #| fig-cap: "90% prediction interval for once-daily 100 mg dosing over 7 days, accounting for both between-subject variability and parameter uncertainty (100 virtual studies × 100 subjects each)."
 #| eval: true
 # Compute quantiles directly from the simulation data (robust to confint format changes)
-df_pu <- as.data.frame(sim_pu)
-plot_ci <- do.call(rbind, lapply(sort(unique(df_pu$time)), function(t) {
-  q <- quantile(df_pu$cp[df_pu$time == t], c(0.05, 0.50, 0.95), names = FALSE)
+plot_ci <- do.call(rbind, lapply(sort(unique(sim_pu$time)), function(t) {
+  q <- quantile(sim_pu$cp[sim_pu$time == t], c(0.05, 0.50, 0.95), names = FALSE)
   data.frame(time = t, lo = q[1], med = q[2], hi = q[3])
 }))
 
@@ -1104,13 +1128,13 @@ The value of propagating parameter uncertainty becomes clear when you compare th
 sim_bsv <- rxSolve(mod_pu, ev_pu,
                    params = theta,
                    omega  = omega,
-                   nSub   = 5000)
+                   nSub   = 5000,
+                   returnType = "data.frame")
 
 # Compute 90% PI quantiles directly from each simulation
-make_pi <- function(sim_obj, label) {
-  df <- as.data.frame(sim_obj)
-  do.call(rbind, lapply(sort(unique(df$time)), function(t) {
-    q <- quantile(df$cp[df$time == t], c(0.05, 0.50, 0.95), names = FALSE)
+make_pi <- function(sim, label) {
+  do.call(rbind, lapply(sort(unique(sim$time)), function(t) {
+    q <- quantile(sim$cp[sim$time == t], c(0.05, 0.50, 0.95), names = FALSE)
     data.frame(time = t, lo = q[1], med = q[2], hi = q[3], source = label)
   }))
 }
@@ -1163,10 +1187,9 @@ par_df_ok <- par_df[par_df$tCL > 0.1 & par_df$tCL < 2.0 &
 cat("Retained", nrow(par_df_ok), "of", nrow(par_df), "parameter draws\n")
 
 # Simulate from the filtered parameter set
-sim_filtered <- rxSolve(mod_pu, ev_pu, params = par_df_ok)
+df_filt <- rxSolve(mod_pu, ev_pu, params = par_df_ok, returnType = "data.frame")
 
 # Compute 90% PI from the filtered simulation
-df_filt <- as.data.frame(sim_filtered)
 pi_filt <- do.call(rbind, lapply(sort(unique(df_filt$time)), function(t) {
   q <- quantile(df_filt$cp[df_filt$time == t], c(0.05, 0.50, 0.95), names = FALSE)
   data.frame(time = t, lo = q[1], med = q[2], hi = q[3])
@@ -1219,7 +1242,7 @@ sim_cbind <- rxSolve(mod_pu_wt, ev_pu, params = pars, omega = omega,
 | `dfSub` | Degrees of freedom for omega scaling (≈ number of subjects in the fit) |
 | `dfObs` | Degrees of freedom for sigma scaling (≈ number of observations in the fit) |
 | `rxCbindStudyIndividual()` | Pairs your own study-level parameter sets with a table of individuals (covariates); simulate with matching `nSub` and `nStud` |
-| `quantile()` on `as.data.frame(sim)$cp` | Computes empirical prediction-interval percentiles directly from the solved object |
+| `quantile()` on `sim$cp` | Computes empirical prediction-interval percentiles directly from the simulation |
 | `rxSimThetaOmega()` | Generates the parameter table so draws can be inspected or filtered |
 
 ## Example 8: Individual Profiles from Empirical Bayes Estimates
@@ -1289,8 +1312,8 @@ ev_ss8 <- et(amt = dose, ii = 24, addl = 6, cmt = "depot") |>
 
 ```{r}
 #| eval: true
-sim_sd8 <- as.data.frame(rxSolve(mod_ebe, ev_sd8, params = ebe_params))
-sim_ss8 <- as.data.frame(rxSolve(mod_ebe, ev_ss8, params = ebe_params))
+sim_sd8 <- rxSolve(mod_ebe, ev_sd8, params = ebe_params, returnType = "data.frame")
+sim_ss8 <- rxSolve(mod_ebe, ev_ss8, params = ebe_params, returnType = "data.frame")
 ```
 
 ### Step 4: Derive Exposure Metrics
@@ -2093,25 +2116,25 @@ ggplot(m8_long, aes(x = day, y = value, fill = day)) +
 
 The case studies in this chapter follow a consistent workflow that reflects established pharmacometric practice. This section distils that workflow into five principles that apply regardless of the specific question being answered.
 
-### 1. Write a Simulation Plan Before Writing Code
+### Write a Simulation Plan Before Writing Code
 
 Every simulation study should begin with a written plan, drafted before any code is run. The plan forces clarity on the question being asked and prevents the results from inadvertently shaping the analysis strategy — a subtle but real source of bias in simulation work.
 
 A good simulation plan mirrors the PICO framework introduced at the start of this chapter: it names the **Population** to be simulated, the **Intervention** (dose, regimen, or formulation) being evaluated, the **Comparator**, and the **Outcome** metric used to judge success. Beyond PICO, the plan should also specify the model to be used and its source (e.g., a Phase 2 popPK fit), the values and justification for the variability parameters (Ω, Σ), the number of virtual subjects and the rationale for that choice, the scenarios to be simulated and why they span the relevant decision space, the statistical summaries and visualisations that will be produced, and the decision rule — the pre-specified criterion that will be used to select a dose, recommend an adjustment, or conclude equivalence. Regulatory submissions that include M&S analyses are expected to be accompanied by a simulation plan or report (see the EMA Guideline on reporting the results of population pharmacokinetic analyses, CHMP/EWP/185990/06), so developing the habit early is worthwhile.
 
-### 2. Document All Inputs and Outputs
+### Document All Inputs and Outputs
 
 Every object that enters the simulation — the model, the variability matrices, the event tables, the random seed — should be recorded alongside the results. This makes the work reproducible by a colleague or a reviewer months or years later, and it makes it straightforward to update the analysis when new data become available. In practice this means using `set.seed()` consistently, saving the key R objects (model, omega, results) to an `.RData` or `.rds` file, and capturing `sessionInfo()` so the exact package versions are known. The examples throughout this chapter set an explicit seed before their random simulations for exactly this reason.
 
-### 3. Validate the Simulation Code
+### Validate the Simulation Code
 
 Before trusting any output, verify the simulator against a case where the answer is already known. For a one-compartment IV model this is straightforward: the analytical solution for a given dose, CL, and V can be computed in a single line of R, and the simulated trough should match it to within numerical precision. For more complex models, partial validation is still possible — for example, confirming that steady state is reached at the expected time, or that the simulated geometric mean AUC matches the ratio dose/CL. Validation is not optional; an error in the event table or an incorrect compartment assignment can produce plausible-looking but wrong results that only become apparent when checked against first principles.
 
-### 4. Conduct a Sensitivity Analysis
+### Conduct a Sensitivity Analysis
 
 The variability parameters used in a simulation are themselves uncertain — they are estimated from a finite dataset, often with appreciable imprecision. A sensitivity analysis reruns the key scenarios under alternative assumptions (e.g., higher or lower BSV, different covariate effect sizes) to determine how robust the conclusions are. If the recommended dose changes when the assumed CV on CL shifts from 30% to 50%, that finding should be reported; if it does not, the robustness of the recommendation is strengthened. Example 7 in this chapter formalises this idea by propagating full parameter uncertainty through the simulation via `thetaMat`, but even a simple three-scenario analysis (low / central / high variability) provides useful information.
 
-### 5. Present Results Clearly
+### Present Results Clearly
 
 Simulation output is only useful if it can be understood by the decision-maker. Favour visualisations that show the full distribution of predicted exposures — boxplots, ribbon plots of percentile bands, and probability-of-target-attainment curves — rather than point estimates alone. Label axes with units, add reference lines for clinically meaningful thresholds (target range, 90% power), and use a consistent theme throughout the report. When combining multiple panels into a single figure, ensure the layout guides the reader's eye from question to answer: for a dose-selection study, pairing the exposure distribution with the PTA curve (as in @fig-dose-boxplot and @fig-pta-curve) makes the basis for the recommendation immediately apparent.
 

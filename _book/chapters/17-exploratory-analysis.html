@@ -105,9 +105,9 @@ div.csl-indent {
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-6b3e281bb7e56b650e08003d3dd84c8f.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-601e9f618acbf38fa0e6b9f215d5a877.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="../site_libs/bootstrap/bootstrap-dark-f87bbfc5d96cabe1ee5cae7a72cba52f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="../site_libs/bootstrap/bootstrap-601e9f618acbf38fa0e6b9f215d5a877.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-f12457d93716cf3ec93ca7eb8aff68e4.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-71e579fe559965a39a2221c2dd2b8542.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-f12457d93716cf3ec93ca7eb8aff68e4.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "sidebar",
   "copy-button": false,
@@ -730,7 +730,10 @@ div.csl-indent {
   <li><a href="#the-dataset" id="toc-the-dataset" class="nav-link active" data-scroll-target="#the-dataset"><span class="header-section-number">17.1</span> The Dataset</a></li>
   <li><a href="#data-map" id="toc-data-map" class="nav-link" data-scroll-target="#data-map"><span class="header-section-number">17.2</span> Data Map</a></li>
   <li><a href="#concentrationtime-profiles" id="toc-concentrationtime-profiles" class="nav-link" data-scroll-target="#concentrationtime-profiles"><span class="header-section-number">17.3</span> Concentration–Time Profiles</a></li>
-  <li><a href="#dose-linearity" id="toc-dose-linearity" class="nav-link" data-scroll-target="#dose-linearity"><span class="header-section-number">17.4</span> Dose Linearity</a></li>
+  <li><a href="#dose-linearity" id="toc-dose-linearity" class="nav-link" data-scroll-target="#dose-linearity"><span class="header-section-number">17.4</span> Dose Linearity</a>
+  <ul class="collapse">
+  <li><a href="#sec-eda-geom-cens" id="toc-sec-eda-geom-cens" class="nav-link" data-scroll-target="#sec-eda-geom-cens"><span class="header-section-number">17.4.1</span> Censoring can look like non-linearity</a></li>
+  </ul></li>
   <li><a href="#data-quality-censored-observations" id="toc-data-quality-censored-observations" class="nav-link" data-scroll-target="#data-quality-censored-observations"><span class="header-section-number">17.5</span> Data Quality: Censored Observations</a></li>
   <li><a href="#covariate-exploration" id="toc-covariate-exploration" class="nav-link" data-scroll-target="#covariate-exploration"><span class="header-section-number">17.6</span> Covariate Exploration</a></li>
   <li><a href="#identifying-outlying-subjects" id="toc-identifying-outlying-subjects" class="nav-link" data-scroll-target="#identifying-outlying-subjects"><span class="header-section-number">17.7</span> Identifying Outlying Subjects</a></li>
@@ -1055,32 +1058,184 @@ div.csl-indent {
 </div>
 </div>
 </div>
-<p>Wide spread of individual dose-normalised lines within a dose group indicates high between-subject variability in exposure per unit dose, which will need to be captured by the omega structure of the model. Systematic separation between dose groups — visible in both the mean and individual spaghetti lines — is strong evidence against dose proportionality.</p>
+<p>Wide spread of individual dose-normalised lines within a dose group indicates high between-subject variability in exposure per unit dose, which will need to be captured by the omega structure of the model. Systematic separation between dose groups — visible in both the mean and individual spaghetti lines — can be evidence against dose proportionality, but first check whether censoring causes it (<a href="#sec-eda-geom-cens" class="quarto-xref"><span>Section 17.4.1</span></a>).</p>
+<section id="sec-eda-geom-cens" class="level3" data-number="17.4.1">
+<h3 data-number="17.4.1" class="anchored" data-anchor-id="sec-eda-geom-cens"><span class="header-section-number">17.4.1</span> Censoring can look like non-linearity</h3>
+<p>In the plots above, the 3 mg curve lies well above the others, and the 10 and 30 mg curves separate from the higher doses at later times. This looks like non-linear pharmacokinetics, but it is caused by censoring. A BLQ record holds the LLOQ of 0.05 ng/mL, whatever the dose. Dividing the same value by a smaller dose gives a larger result: 0.017 at 3 mg, but only 0.00017 at 300 mg.</p>
+<p><code>geom_cens()</code> from <strong>rxode2</strong> shows how much of the data is affected. It shades each censored record from the LLOQ down to the edge of the plot. The shading is almost transparent, so a band gets darker as more subjects are BLQ at that time. The label gives the percentage for the whole panel:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>pct_blq <span class="ot">&lt;-</span> pk_zoom <span class="sc">|&gt;</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(<span class="at">label =</span> <span class="fu">paste0</span>(<span class="fu">round</span>(<span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(CENS)), <span class="st">"% BLQ"</span>),</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>            <span class="at">.by =</span> <span class="fu">c</span>(day_label, TRTACT_low2high))</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(pk_zoom, <span class="fu">aes</span>(<span class="at">x =</span> PROFTIME, <span class="at">y =</span> LIDV)) <span class="sc">+</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>  rxode2<span class="sc">::</span><span class="fu">geom_cens</span>(<span class="fu">aes</span>(<span class="at">cens =</span> CENS), <span class="at">width =</span> <span class="fl">0.008</span>,</span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>                    <span class="at">fill =</span> <span class="st">"tomato"</span>, <span class="at">alpha =</span> <span class="fl">0.04</span>) <span class="sc">+</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_line</span>(<span class="fu">aes</span>(<span class="at">group =</span> ID), <span class="at">colour =</span> <span class="st">"grey60"</span>, <span class="at">linewidth =</span> <span class="fl">0.4</span>, <span class="at">alpha =</span> <span class="fl">0.5</span>) <span class="sc">+</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data =</span> <span class="fu">filter</span>(pk_zoom, CENS <span class="sc">==</span> <span class="dv">0</span>), <span class="at">size =</span> <span class="fl">0.5</span>, <span class="at">colour =</span> <span class="st">"grey40"</span>) <span class="sc">+</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_text</span>(<span class="at">data =</span> pct_blq, <span class="fu">aes</span>(<span class="at">x =</span> <span class="cn">Inf</span>, <span class="at">y =</span> <span class="cn">Inf</span>, <span class="at">label =</span> label),</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>            <span class="at">hjust =</span> <span class="fl">1.1</span>, <span class="at">vjust =</span> <span class="fl">1.5</span>, <span class="at">size =</span> <span class="dv">3</span>) <span class="sc">+</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">expand_limits</span>(<span class="at">y =</span> <span class="fl">0.02</span>) <span class="sc">+</span>   <span class="co"># room for the bands below the LLOQ</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(day_label <span class="sc">~</span> TRTACT_low2high) <span class="sc">+</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>       <span class="at">y =</span> conc_label) <span class="sc">+</span></span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div id="fig-eda-geom-cens" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-eda-geom-cens-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="17-exploratory-analysis_files/figure-html/fig-eda-geom-cens-1.png" class="img-fluid figure-img" width="768">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-eda-geom-cens-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;17.1: Individual profiles with the censored records shaded. A darker band means that more subjects are BLQ at that time.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>More than 90% of the 3 mg records are BLQ, so its curve is little more than the LLOQ divided by the dose. At 10 and 30 mg, most of the records after 8 hours are BLQ. Only the 100 and 300 mg groups show the terminal phase clearly.</p>
+<p>Now draw the dose-normalized plot again without the censored records. Removing them is not enough on its own: when half of the subjects are BLQ, the mean of the others is too high, because only the highest concentrations are left. So the last row also leaves out each combination of dose and time where more than 10% of the subjects are BLQ:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>lin_data <span class="ot">&lt;-</span> pk_zoom <span class="sc">|&gt;</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">dose    =</span> <span class="fu">as.numeric</span>(<span class="fu">as.character</span>(DOSE)),</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>         <span class="at">visit   =</span> <span class="fu">interaction</span>(day_label, PROFTIME),</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>         <span class="at">pct_blq =</span> <span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(CENS), <span class="at">.by =</span> <span class="fu">c</span>(DOSE, PROFDAY, PROFTIME))</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>record_sets <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>  <span class="st">"All records"</span>           <span class="ot">=</span> lin_data,</span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>  <span class="st">"BLQ removed"</span>           <span class="ot">=</span> <span class="fu">filter</span>(lin_data, CENS <span class="sc">==</span> <span class="dv">0</span>),</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>  <span class="st">"At least 90% observed"</span> <span class="ot">=</span> <span class="fu">filter</span>(lin_data, CENS <span class="sc">==</span> <span class="dv">0</span>, pct_blq <span class="sc">&lt;=</span> <span class="dv">10</span>)</span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="fu">bind_rows</span>(record_sets, <span class="at">.id =</span> <span class="st">"records"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">records =</span> <span class="fu">factor</span>(records, <span class="at">levels =</span> <span class="fu">names</span>(record_sets))) <span class="sc">|&gt;</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ggplot</span>(<span class="fu">aes</span>(<span class="at">x =</span> PROFTIME, <span class="at">y =</span> LIDV <span class="sc">/</span> dose, <span class="at">group =</span> DOSE,</span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> TRTACT_high2low)) <span class="sc">+</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_geom_ci</span>(<span class="at">conf_level =</span> <span class="fl">0.95</span>, <span class="at">alpha =</span> <span class="fl">0.5</span>,</span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a>              <span class="at">position =</span> <span class="fu">position_dodge</span>(<span class="at">width =</span> <span class="dv">1</span>)) <span class="sc">+</span></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a>  <span class="fu">coord_cartesian</span>(<span class="at">ylim =</span> <span class="fu">c</span>(<span class="fl">3e-4</span>, <span class="fl">0.03</span>)) <span class="sc">+</span></span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(records <span class="sc">~</span> day_label) <span class="sc">+</span></span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x      =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>       <span class="at">y      =</span> concnorm_label,</span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a>       <span class="at">colour =</span> <span class="st">"Dose"</span>) <span class="sc">+</span></span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div id="fig-eda-dose-normalised-observed" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-eda-dose-normalised-observed-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="17-exploratory-analysis_files/figure-html/fig-eda-dose-normalised-observed-1.png" class="img-fluid figure-img" width="768">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-eda-dose-normalised-observed-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;17.2: Dose-normalized concentrations with all records, without the BLQ records, and only where at least 90% of the subjects are above the LLOQ.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>The very long error bars in the middle row come from times with only a few measurable values. Where nearly all of the subjects are observed, the curves lie close together up to about 2 hours. Later, the 100 mg curve is above the 300 mg curve (1.8 times as high at 12 hours on day 85). This isn’t a trend across all doses, and the exponent of dose below is close to 1, so overall the data are consistent with dose linearity within the range that the assay can measure. The 3 mg group is missing from the last row, because most of its records are BLQ at every time. These data therefore can’t show whether 3 mg follows the same line.</p>
+<p>You can also put a number on this. With linear pharmacokinetics, concentration is proportional to dose, so the exponent of dose is 1. Here the exponent is estimated for the same three sets of records, and once more with all records, treating BLQ as left-censored:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(survival)</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>dose_exponent <span class="ot">&lt;-</span> <span class="cf">function</span>(data, <span class="at">measured =</span> <span class="fu">rep</span>(<span class="cn">TRUE</span>, <span class="fu">nrow</span>(data))) {</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>  data<span class="sc">$</span>visit <span class="ot">&lt;-</span> <span class="fu">droplevels</span>(data<span class="sc">$</span>visit)</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>  fit <span class="ot">&lt;-</span> <span class="fu">survreg</span>(<span class="fu">Surv</span>(<span class="fu">log</span>(LIDV), measured, <span class="at">type =</span> <span class="st">"left"</span>) <span class="sc">~</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>                   <span class="fu">log</span>(dose) <span class="sc">+</span> visit <span class="sc">+</span> <span class="fu">cluster</span>(ID),</span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>                 <span class="at">data =</span> data, <span class="at">dist =</span> <span class="st">"gaussian"</span>)</span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="fu">coef</span>(fit)[<span class="st">"log(dose)"</span>], <span class="fu">confint</span>(fit)[<span class="st">"log(dose)"</span>, ])</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>exponent <span class="ot">&lt;-</span> <span class="fu">rbind</span>(</span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">do.call</span>(rbind, <span class="fu">lapply</span>(record_sets, dose_exponent)),</span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>  <span class="st">"All records, BLQ as censored"</span> <span class="ot">=</span> <span class="fu">dose_exponent</span>(lin_data, lin_data<span class="sc">$</span>CENS <span class="sc">==</span> <span class="dv">0</span>)</span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a><span class="fu">colnames</span>(exponent) <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">"Exponent"</span>, <span class="st">"Lower 95%"</span>, <span class="st">"Upper 95%"</span>)</span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>knitr<span class="sc">::</span><span class="fu">kable</span>(exponent, <span class="at">digits =</span> <span class="dv">2</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<table class="caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;"></th>
+<th style="text-align: right;">Exponent</th>
+<th style="text-align: right;">Lower 95%</th>
+<th style="text-align: right;">Upper 95%</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">All records</td>
+<td style="text-align: right;">0.60</td>
+<td style="text-align: right;">0.56</td>
+<td style="text-align: right;">0.64</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">BLQ removed</td>
+<td style="text-align: right;">0.85</td>
+<td style="text-align: right;">0.80</td>
+<td style="text-align: right;">0.90</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">At least 90% observed</td>
+<td style="text-align: right;">0.97</td>
+<td style="text-align: right;">0.91</td>
+<td style="text-align: right;">1.02</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">All records, BLQ as censored</td>
+<td style="text-align: right;">0.98</td>
+<td style="text-align: right;">0.93</td>
+<td style="text-align: right;">1.02</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<p>With all records, or with only the BLQ records removed, the exponent is clearly below 1, which suggests much more non-linearity than the data support. With the well-observed points only, or when the censoring is part of the analysis, it is close to 1 and the confidence interval includes 1. Without this check, you might add non-linear kinetics to a model that doesn’t need them.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span><code>geom_cens()</code> on a log axis
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Don’t map the <code>limit</code> aesthetic of <code>geom_cens()</code> when the y-axis is logarithmic. In the version used for this book, it is not log-transformed, so the bands end in the wrong place (<a href="https://github.com/nlmixr2/rxode2/issues/3188">rxode2 #3188</a>). If you need a lower limit, give both <code>lower</code> and <code>upper</code> instead of <code>cens</code>.</p>
+</div>
+</div>
+</section>
 </section>
 <section id="data-quality-censored-observations" class="level2" data-number="17.5">
 <h2 data-number="17.5" class="anchored" data-anchor-id="data-quality-censored-observations"><span class="header-section-number">17.5</span> Data Quality: Censored Observations</h2>
 <p>Observations reported as below the lower limit of quantification (BLQ) are flagged with <code>CENS = 1</code> in standard NONMEM-compatible datasets. In <code>case1_pkpd</code> they carry the LLOQ (0.05 ng/mL) as their value, and they are common: most of the 3 mg and 10 mg observations are BLQ. Neither simple way of summarising them is right. Excluding them biases the mean upward, because only the higher concentrations remain; including them at the LLOQ also overstates the true concentrations and flattens the terminal phase at the LLOQ. Both effects are most severe in the late elimination phase at lower dose levels, where BLQ observations cluster. Before modelling it is important to understand how much censoring is present and where it occurs.</p>
 <p>Comparing mean curves computed with all records (BLQ at the LLOQ) and with censored records removed shows how much the summary depends on how they are handled:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>blq_levels <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">"Including BLQ (at LLOQ)"</span>, <span class="st">"BLQ excluded"</span>)</span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>pk_zoom_cens <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(</span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>  pk_zoom <span class="sc">|&gt;</span> <span class="fu">mutate</span>(<span class="at">blq =</span> <span class="st">"Including BLQ (at LLOQ)"</span>),   <span class="co"># every record</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>  pk_zoom <span class="sc">|&gt;</span> <span class="fu">filter</span>(CENS <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span> <span class="fu">mutate</span>(<span class="at">blq =</span> <span class="st">"BLQ excluded"</span>)</span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
-<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">blq =</span> <span class="fu">factor</span>(blq, <span class="at">levels =</span> blq_levels))</span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(pk_zoom_cens,</span>
-<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>       <span class="fu">aes</span>(<span class="at">x =</span> PROFTIME, <span class="at">y =</span> LIDV, <span class="at">group =</span> DOSE, <span class="at">colour =</span> TRTACT_high2low)) <span class="sc">+</span></span>
-<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_geom_ci</span>(<span class="at">conf_level =</span> <span class="fl">0.95</span>) <span class="sc">+</span></span>
-<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
-<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
-<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
-<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(blq <span class="sc">~</span> day_label, <span class="at">scales =</span> <span class="st">"free_y"</span>) <span class="sc">+</span></span>
-<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x      =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
-<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>       <span class="at">y      =</span> conc_label,</span>
-<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>       <span class="at">colour =</span> <span class="st">"Dose"</span>) <span class="sc">+</span></span>
-<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>blq_levels <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">"Including BLQ (at LLOQ)"</span>, <span class="st">"BLQ excluded"</span>)</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>pk_zoom_cens <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(</span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>  pk_zoom <span class="sc">|&gt;</span> <span class="fu">mutate</span>(<span class="at">blq =</span> <span class="st">"Including BLQ (at LLOQ)"</span>),   <span class="co"># every record</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>  pk_zoom <span class="sc">|&gt;</span> <span class="fu">filter</span>(CENS <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span> <span class="fu">mutate</span>(<span class="at">blq =</span> <span class="st">"BLQ excluded"</span>)</span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">blq =</span> <span class="fu">factor</span>(blq, <span class="at">levels =</span> blq_levels))</span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(pk_zoom_cens,</span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>       <span class="fu">aes</span>(<span class="at">x =</span> PROFTIME, <span class="at">y =</span> LIDV, <span class="at">group =</span> DOSE, <span class="at">colour =</span> TRTACT_high2low)) <span class="sc">+</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_geom_ci</span>(<span class="at">conf_level =</span> <span class="fl">0.95</span>) <span class="sc">+</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(blq <span class="sc">~</span> day_label, <span class="at">scales =</span> <span class="st">"free_y"</span>) <span class="sc">+</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x      =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>       <span class="at">y      =</span> conc_label,</span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>       <span class="at">colour =</span> <span class="st">"Dose"</span>) <span class="sc">+</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
@@ -1089,28 +1244,28 @@ div.csl-indent {
 </div>
 </div>
 </div>
-<p>Where the two panels diverge substantially — particularly in the terminal phase at lower dose groups — the modelling strategy must account for censoring explicitly. <strong>nlmixr2</strong> supports the M3 method, which incorporates censored observations into the likelihood as a probability that the true concentration falls below the LLOQ, rather than discarding or substituting them.</p>
+<p>Where the two panels diverge substantially — particularly in the terminal phase at lower dose groups — the modelling strategy must account for censoring explicitly. <strong>nlmixr2</strong> supports the M2, M3, and M4 methods, which account for the censoring in the likelihood rather than discarding or substituting the observations. <a href="15-data-structures.html#sec-censoring" class="quarto-xref"><span>Section 15.11</span></a> describes them and recommends M4 for concentrations.</p>
 </section>
 <section id="covariate-exploration" class="level2" data-number="17.6">
 <h2 data-number="17.6" class="anchored" data-anchor-id="covariate-exploration"><span class="header-section-number">17.6</span> Covariate Exploration</h2>
 <p>Covariate relationships are most efficiently spotted during exploratory analysis rather than during stepwise covariate model building, where statistical thresholds can miss biologically meaningful effects or flag spurious ones. The starting point is a numerical summary of the covariate data itself — distributions, missing values, and group-level differences — before any graphical exploration of covariate–exposure relationships.</p>
 <p><code>dgr_table()</code> from the <strong>pmxTools</strong> package produces a formatted demographics and covariates summary table from a one-row-per-subject dataset. <code>fields</code> is a named vector of column names and the labels to show for them. Continuous variables are summarised as mean (or geometric mean, the default), median in brackets, and range, with the number of missing values in braces when there are any; variables with no more unique values than the <code>cutoff</code> threshold (default 7) are treated as categorical and summarised with counts and percentages. Passing a treatment or dose column as <code>by</code> produces separate columns per group, making between-group covariate balance immediately visible. In <strong>pmxTools</strong> 1.7 the <code>by</code> column must be a character vector, not a factor or a number, and its columns appear in alphabetical order; padding the dose labels with spaces keeps them in dose order.</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Reduce to one row per subject at baseline, with a character dose label</span></span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co"># padded so that alphabetical order is dose order ("  3 mg", " 10 mg", ...)</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>subject_data <span class="ot">&lt;-</span> pk_data <span class="sc">|&gt;</span></span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(ID) <span class="sc">|&gt;</span></span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">slice</span>(<span class="dv">1</span>) <span class="sc">|&gt;</span></span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>() <span class="sc">|&gt;</span></span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">dose_group =</span> <span class="fu">sprintf</span>(<span class="st">"%3d mg"</span>, DOSE))</span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="fu">dgr_table</span>(</span>
-<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>  <span class="at">dat    =</span> subject_data,</span>
-<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>  <span class="at">fields =</span> <span class="fu">c</span>(<span class="at">WEIGHTB =</span> <span class="st">"Baseline weight (kg)"</span>),</span>
-<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">by     =</span> <span class="st">"dose_group"</span>,</span>
-<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>  <span class="at">idvar  =</span> <span class="st">"ID"</span>,</span>
-<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>  <span class="at">mtype  =</span> <span class="st">"mean"</span></span>
-<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Reduce to one row per subject at baseline, with a character dose label</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="co"># padded so that alphabetical order is dose order ("  3 mg", " 10 mg", ...)</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>subject_data <span class="ot">&lt;-</span> pk_data <span class="sc">|&gt;</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(ID) <span class="sc">|&gt;</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">slice</span>(<span class="dv">1</span>) <span class="sc">|&gt;</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>() <span class="sc">|&gt;</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">dose_group =</span> <span class="fu">sprintf</span>(<span class="st">"%3d mg"</span>, DOSE))</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a><span class="fu">dgr_table</span>(</span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>  <span class="at">dat    =</span> subject_data,</span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>  <span class="at">fields =</span> <span class="fu">c</span>(<span class="at">WEIGHTB =</span> <span class="st">"Baseline weight (kg)"</span>),</span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">by     =</span> <span class="st">"dose_group"</span>,</span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>  <span class="at">idvar  =</span> <span class="st">"ID"</span>,</span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>  <span class="at">mtype  =</span> <span class="st">"mean"</span></span>
+<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code># A tibble: 2 × 7
   Variable             `  3 mg`        ` 10 mg` ` 30 mg` `100 mg` `300 mg` Total
@@ -1123,39 +1278,39 @@ div.csl-indent {
 <p>Splitting concentration profiles by a covariate stratum then provides a direct visual test of whether the covariate shifts PK.</p>
 <p>The example below splits subjects into quartiles of baseline body weight, with quartile boundaries computed from one weight observation per individual so that subjects with many rows in the dataset do not disproportionately influence the cut-points. A weight effect on volume of distribution or clearance would produce separated mean curves that are sustained over time.</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co"># One row per subject (guards against multiple WEIGHTB values per ID)</span></span>
-<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>wt_per_subject <span class="ot">&lt;-</span> pk_zoom <span class="sc">|&gt;</span></span>
-<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(ID) <span class="sc">|&gt;</span></span>
-<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(<span class="at">WEIGHTB =</span> <span class="fu">first</span>(WEIGHTB), <span class="at">.groups =</span> <span class="st">"drop"</span>)</span>
-<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>wt_breaks <span class="ot">&lt;-</span> <span class="fu">quantile</span>(wt_per_subject<span class="sc">$</span>WEIGHTB, <span class="at">probs =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="fl">0.25</span>, <span class="fl">0.5</span>, <span class="fl">0.75</span>, <span class="dv">1</span>))</span>
-<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>wt_labels <span class="ot">&lt;-</span> <span class="fu">paste0</span>(</span>
-<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>  <span class="st">"Q"</span>, <span class="dv">1</span><span class="sc">:</span><span class="dv">4</span>, <span class="st">" ("</span>,</span>
-<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">round</span>(wt_breaks[<span class="dv">1</span><span class="sc">:</span><span class="dv">4</span>]), <span class="st">"–"</span>, <span class="fu">round</span>(wt_breaks[<span class="dv">2</span><span class="sc">:</span><span class="dv">5</span>]), <span class="st">" kg)"</span></span>
-<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>wt_per_subject <span class="ot">&lt;-</span> wt_per_subject <span class="sc">|&gt;</span></span>
-<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">weight_q =</span> <span class="fu">cut</span>(WEIGHTB, <span class="at">breaks =</span> wt_breaks,</span>
-<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>                        <span class="at">labels =</span> wt_labels, <span class="at">include.lowest =</span> <span class="cn">TRUE</span>))</span>
-<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>pk_zoom_wt <span class="ot">&lt;-</span> pk_zoom <span class="sc">|&gt;</span></span>
-<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(wt_per_subject <span class="sc">|&gt;</span> <span class="fu">select</span>(ID, weight_q), <span class="at">by =</span> <span class="st">"ID"</span>)</span>
-<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb15-20"><a href="#cb15-20" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(pk_zoom_wt,</span>
-<span id="cb15-21"><a href="#cb15-21" aria-hidden="true" tabindex="-1"></a>       <span class="fu">aes</span>(<span class="at">x      =</span> PROFTIME,</span>
-<span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a>           <span class="at">y      =</span> LIDV,</span>
-<span id="cb15-23"><a href="#cb15-23" aria-hidden="true" tabindex="-1"></a>           <span class="at">group  =</span> weight_q,</span>
-<span id="cb15-24"><a href="#cb15-24" aria-hidden="true" tabindex="-1"></a>           <span class="at">colour =</span> weight_q)) <span class="sc">+</span></span>
-<span id="cb15-25"><a href="#cb15-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_geom_ci</span>(<span class="at">conf_level =</span> <span class="fl">0.95</span>) <span class="sc">+</span></span>
-<span id="cb15-26"><a href="#cb15-26" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
-<span id="cb15-27"><a href="#cb15-27" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
-<span id="cb15-28"><a href="#cb15-28" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
-<span id="cb15-29"><a href="#cb15-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(day_label <span class="sc">~</span> TRTACT_low2high) <span class="sc">+</span></span>
-<span id="cb15-30"><a href="#cb15-30" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x      =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
-<span id="cb15-31"><a href="#cb15-31" aria-hidden="true" tabindex="-1"></a>       <span class="at">y      =</span> conc_label,</span>
-<span id="cb15-32"><a href="#cb15-32" aria-hidden="true" tabindex="-1"></a>       <span class="at">colour =</span> <span class="st">"Weight quartile"</span>) <span class="sc">+</span></span>
-<span id="cb15-33"><a href="#cb15-33" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co"># One row per subject (guards against multiple WEIGHTB values per ID)</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>wt_per_subject <span class="ot">&lt;-</span> pk_zoom <span class="sc">|&gt;</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(ID) <span class="sc">|&gt;</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(<span class="at">WEIGHTB =</span> <span class="fu">first</span>(WEIGHTB), <span class="at">.groups =</span> <span class="st">"drop"</span>)</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>wt_breaks <span class="ot">&lt;-</span> <span class="fu">quantile</span>(wt_per_subject<span class="sc">$</span>WEIGHTB, <span class="at">probs =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="fl">0.25</span>, <span class="fl">0.5</span>, <span class="fl">0.75</span>, <span class="dv">1</span>))</span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>wt_labels <span class="ot">&lt;-</span> <span class="fu">paste0</span>(</span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>  <span class="st">"Q"</span>, <span class="dv">1</span><span class="sc">:</span><span class="dv">4</span>, <span class="st">" ("</span>,</span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">round</span>(wt_breaks[<span class="dv">1</span><span class="sc">:</span><span class="dv">4</span>]), <span class="st">"–"</span>, <span class="fu">round</span>(wt_breaks[<span class="dv">2</span><span class="sc">:</span><span class="dv">5</span>]), <span class="st">" kg)"</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>wt_per_subject <span class="ot">&lt;-</span> wt_per_subject <span class="sc">|&gt;</span></span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">weight_q =</span> <span class="fu">cut</span>(WEIGHTB, <span class="at">breaks =</span> wt_breaks,</span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>                        <span class="at">labels =</span> wt_labels, <span class="at">include.lowest =</span> <span class="cn">TRUE</span>))</span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a>pk_zoom_wt <span class="ot">&lt;-</span> pk_zoom <span class="sc">|&gt;</span></span>
+<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(wt_per_subject <span class="sc">|&gt;</span> <span class="fu">select</span>(ID, weight_q), <span class="at">by =</span> <span class="st">"ID"</span>)</span>
+<span id="cb18-19"><a href="#cb18-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-20"><a href="#cb18-20" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(pk_zoom_wt,</span>
+<span id="cb18-21"><a href="#cb18-21" aria-hidden="true" tabindex="-1"></a>       <span class="fu">aes</span>(<span class="at">x      =</span> PROFTIME,</span>
+<span id="cb18-22"><a href="#cb18-22" aria-hidden="true" tabindex="-1"></a>           <span class="at">y      =</span> LIDV,</span>
+<span id="cb18-23"><a href="#cb18-23" aria-hidden="true" tabindex="-1"></a>           <span class="at">group  =</span> weight_q,</span>
+<span id="cb18-24"><a href="#cb18-24" aria-hidden="true" tabindex="-1"></a>           <span class="at">colour =</span> weight_q)) <span class="sc">+</span></span>
+<span id="cb18-25"><a href="#cb18-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_geom_ci</span>(<span class="at">conf_level =</span> <span class="fl">0.95</span>) <span class="sc">+</span></span>
+<span id="cb18-26"><a href="#cb18-26" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb18-27"><a href="#cb18-27" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
+<span id="cb18-28"><a href="#cb18-28" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
+<span id="cb18-29"><a href="#cb18-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(day_label <span class="sc">~</span> TRTACT_low2high) <span class="sc">+</span></span>
+<span id="cb18-30"><a href="#cb18-30" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x      =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
+<span id="cb18-31"><a href="#cb18-31" aria-hidden="true" tabindex="-1"></a>       <span class="at">y      =</span> conc_label,</span>
+<span id="cb18-32"><a href="#cb18-32" aria-hidden="true" tabindex="-1"></a>       <span class="at">colour =</span> <span class="st">"Weight quartile"</span>) <span class="sc">+</span></span>
+<span id="cb18-33"><a href="#cb18-33" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
@@ -1183,37 +1338,37 @@ div.csl-indent {
 <p>An outlying observation is a single data point that is implausible given the surrounding measurements from the same subject and from other subjects at the same nominal time and dose. It differs from an outlying subject, where the entire concentration–time profile is displaced or shaped differently from the group. A subject can have an outlying profile without containing any single aberrant observation, and conversely a dataset can contain isolated extreme observations embedded in otherwise typical profiles.</p>
 <p>The most direct visual screen is a box plot of concentrations at each nominal time point. The interquartile range and whiskers immediately reveal whether any individual measurement sits far outside the distribution of all observations collected at that time:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>pk_box <span class="ot">&lt;-</span> pk_data <span class="sc">|&gt;</span></span>
-<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(CENS <span class="sc">==</span> <span class="dv">0</span>, PROFDAY <span class="sc">%in%</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">85</span>)) <span class="sc">|&gt;</span></span>
-<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">day_label =</span> <span class="fu">factor</span>(<span class="fu">paste0</span>(<span class="st">"Day "</span>, PROFDAY),</span>
-<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>                            <span class="at">levels =</span> <span class="fu">c</span>(<span class="st">"Day 1"</span>, <span class="st">"Day 85"</span>)))</span>
-<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Identify outliers (outside 1.5 × IQR) per time × dose × day stratum</span></span>
-<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>pk_box <span class="ot">&lt;-</span> pk_box <span class="sc">|&gt;</span></span>
-<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(TRTACT_low2high, day_label, PROFTIME) <span class="sc">|&gt;</span></span>
-<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(</span>
-<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>    <span class="at">q1         =</span> <span class="fu">quantile</span>(LIDV, <span class="fl">0.25</span>),</span>
-<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>    <span class="at">q3         =</span> <span class="fu">quantile</span>(LIDV, <span class="fl">0.75</span>),</span>
-<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>    <span class="at">is_outlier =</span> LIDV <span class="sc">&lt;</span> q1 <span class="sc">-</span> <span class="fl">1.5</span> <span class="sc">*</span> (q3 <span class="sc">-</span> q1) <span class="sc">|</span> LIDV <span class="sc">&gt;</span> q3 <span class="sc">+</span> <span class="fl">1.5</span> <span class="sc">*</span> (q3 <span class="sc">-</span> q1)</span>
-<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
-<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>()</span>
-<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(pk_box, <span class="fu">aes</span>(<span class="at">x =</span> <span class="fu">factor</span>(PROFTIME), <span class="at">y =</span> LIDV)) <span class="sc">+</span></span>
-<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_boxplot</span>(<span class="at">outlier.colour =</span> <span class="cn">NA</span>) <span class="sc">+</span></span>
-<span id="cb16-18"><a href="#cb16-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data  =</span> <span class="fu">filter</span>(pk_box, is_outlier),</span>
-<span id="cb16-19"><a href="#cb16-19" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">size =</span> <span class="dv">2</span>, <span class="at">shape =</span> <span class="dv">17</span>) <span class="sc">+</span></span>
-<span id="cb16-20"><a href="#cb16-20" aria-hidden="true" tabindex="-1"></a>  ggrepel<span class="sc">::</span><span class="fu">geom_text_repel</span>(</span>
-<span id="cb16-21"><a href="#cb16-21" aria-hidden="true" tabindex="-1"></a>    <span class="at">data    =</span> <span class="fu">filter</span>(pk_box, is_outlier),</span>
-<span id="cb16-22"><a href="#cb16-22" aria-hidden="true" tabindex="-1"></a>    <span class="at">mapping =</span> <span class="fu">aes</span>(<span class="at">label =</span> <span class="fu">paste0</span>(<span class="st">"ID "</span>, ID)),</span>
-<span id="cb16-23"><a href="#cb16-23" aria-hidden="true" tabindex="-1"></a>    <span class="at">size    =</span> <span class="fl">2.5</span>,</span>
-<span id="cb16-24"><a href="#cb16-24" aria-hidden="true" tabindex="-1"></a>    <span class="at">colour  =</span> <span class="st">"firebrick"</span>,</span>
-<span id="cb16-25"><a href="#cb16-25" aria-hidden="true" tabindex="-1"></a>    <span class="at">min.segment.length =</span> <span class="dv">0</span></span>
-<span id="cb16-26"><a href="#cb16-26" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb16-27"><a href="#cb16-27" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
-<span id="cb16-28"><a href="#cb16-28" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(day_label <span class="sc">~</span> TRTACT_low2high) <span class="sc">+</span></span>
-<span id="cb16-29"><a href="#cb16-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
-<span id="cb16-30"><a href="#cb16-30" aria-hidden="true" tabindex="-1"></a>       <span class="at">y =</span> conc_label) <span class="sc">+</span></span>
-<span id="cb16-31"><a href="#cb16-31" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>pk_box <span class="ot">&lt;-</span> pk_data <span class="sc">|&gt;</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(CENS <span class="sc">==</span> <span class="dv">0</span>, PROFDAY <span class="sc">%in%</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">85</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">day_label =</span> <span class="fu">factor</span>(<span class="fu">paste0</span>(<span class="st">"Day "</span>, PROFDAY),</span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>                            <span class="at">levels =</span> <span class="fu">c</span>(<span class="st">"Day 1"</span>, <span class="st">"Day 85"</span>)))</span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Identify outliers (outside 1.5 × IQR) per time × dose × day stratum</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>pk_box <span class="ot">&lt;-</span> pk_box <span class="sc">|&gt;</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(TRTACT_low2high, day_label, PROFTIME) <span class="sc">|&gt;</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(</span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a>    <span class="at">q1         =</span> <span class="fu">quantile</span>(LIDV, <span class="fl">0.25</span>),</span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a>    <span class="at">q3         =</span> <span class="fu">quantile</span>(LIDV, <span class="fl">0.75</span>),</span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a>    <span class="at">is_outlier =</span> LIDV <span class="sc">&lt;</span> q1 <span class="sc">-</span> <span class="fl">1.5</span> <span class="sc">*</span> (q3 <span class="sc">-</span> q1) <span class="sc">|</span> LIDV <span class="sc">&gt;</span> q3 <span class="sc">+</span> <span class="fl">1.5</span> <span class="sc">*</span> (q3 <span class="sc">-</span> q1)</span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
+<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>()</span>
+<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(pk_box, <span class="fu">aes</span>(<span class="at">x =</span> <span class="fu">factor</span>(PROFTIME), <span class="at">y =</span> LIDV)) <span class="sc">+</span></span>
+<span id="cb19-17"><a href="#cb19-17" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_boxplot</span>(<span class="at">outlier.colour =</span> <span class="cn">NA</span>) <span class="sc">+</span></span>
+<span id="cb19-18"><a href="#cb19-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data  =</span> <span class="fu">filter</span>(pk_box, is_outlier),</span>
+<span id="cb19-19"><a href="#cb19-19" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">size =</span> <span class="dv">2</span>, <span class="at">shape =</span> <span class="dv">17</span>) <span class="sc">+</span></span>
+<span id="cb19-20"><a href="#cb19-20" aria-hidden="true" tabindex="-1"></a>  ggrepel<span class="sc">::</span><span class="fu">geom_text_repel</span>(</span>
+<span id="cb19-21"><a href="#cb19-21" aria-hidden="true" tabindex="-1"></a>    <span class="at">data    =</span> <span class="fu">filter</span>(pk_box, is_outlier),</span>
+<span id="cb19-22"><a href="#cb19-22" aria-hidden="true" tabindex="-1"></a>    <span class="at">mapping =</span> <span class="fu">aes</span>(<span class="at">label =</span> <span class="fu">paste0</span>(<span class="st">"ID "</span>, ID)),</span>
+<span id="cb19-23"><a href="#cb19-23" aria-hidden="true" tabindex="-1"></a>    <span class="at">size    =</span> <span class="fl">2.5</span>,</span>
+<span id="cb19-24"><a href="#cb19-24" aria-hidden="true" tabindex="-1"></a>    <span class="at">colour  =</span> <span class="st">"firebrick"</span>,</span>
+<span id="cb19-25"><a href="#cb19-25" aria-hidden="true" tabindex="-1"></a>    <span class="at">min.segment.length =</span> <span class="dv">0</span></span>
+<span id="cb19-26"><a href="#cb19-26" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb19-27"><a href="#cb19-27" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb19-28"><a href="#cb19-28" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(day_label <span class="sc">~</span> TRTACT_low2high) <span class="sc">+</span></span>
+<span id="cb19-29"><a href="#cb19-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
+<span id="cb19-30"><a href="#cb19-30" aria-hidden="true" tabindex="-1"></a>       <span class="at">y =</span> conc_label) <span class="sc">+</span></span>
+<span id="cb19-31"><a href="#cb19-31" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
@@ -1225,20 +1380,20 @@ div.csl-indent {
 <p>Points rendered beyond the whiskers are candidates for further investigation. On a log scale a single point that is more than one order of magnitude away from the box is almost always worth querying.</p>
 <p>A complementary numerical screen flags observations that differ from the median concentration in their dose group and nominal time stratum by more than a specified fold threshold. Five-fold is a common starting point for PK data on a log scale:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>outlier_flag <span class="ot">&lt;-</span> pk_data <span class="sc">|&gt;</span></span>
-<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(CENS <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span></span>
-<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(DOSE, NOMTIME) <span class="sc">|&gt;</span></span>
-<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(</span>
-<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">median_conc =</span> <span class="fu">median</span>(LIDV),</span>
-<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">fold_diff   =</span> LIDV <span class="sc">/</span> median_conc</span>
-<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
-<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>() <span class="sc">|&gt;</span></span>
-<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">flagged =</span> fold_diff <span class="sc">&gt;</span> <span class="dv">5</span> <span class="sc">|</span> fold_diff <span class="sc">&lt;</span> <span class="dv">1</span> <span class="sc">/</span> <span class="dv">5</span>)</span>
-<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>outlier_flag <span class="sc">|&gt;</span></span>
-<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(flagged) <span class="sc">|&gt;</span></span>
-<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(ID, NOMTIME, DOSE, LIDV, median_conc, fold_diff) <span class="sc">|&gt;</span></span>
-<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">desc</span>(fold_diff))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a>outlier_flag <span class="ot">&lt;-</span> pk_data <span class="sc">|&gt;</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(CENS <span class="sc">==</span> <span class="dv">0</span>) <span class="sc">|&gt;</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(DOSE, NOMTIME) <span class="sc">|&gt;</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(</span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">median_conc =</span> <span class="fu">median</span>(LIDV),</span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">fold_diff   =</span> LIDV <span class="sc">/</span> median_conc</span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>() <span class="sc">|&gt;</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">flagged =</span> fold_diff <span class="sc">&gt;</span> <span class="dv">5</span> <span class="sc">|</span> fold_diff <span class="sc">&lt;</span> <span class="dv">1</span> <span class="sc">/</span> <span class="dv">5</span>)</span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>outlier_flag <span class="sc">|&gt;</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(flagged) <span class="sc">|&gt;</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(ID, NOMTIME, DOSE, LIDV, median_conc, fold_diff) <span class="sc">|&gt;</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">desc</span>(fold_diff))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code># A tibble: 41 × 6
       ID NOMTIME  DOSE  LIDV median_conc fold_diff
@@ -1258,31 +1413,31 @@ div.csl-indent {
 </div>
 <p>Once flagged, plot those observations in context so that their relationship to surrounding data from the same subject can be assessed. Colouring the flagged points makes them stand out without removing them from the figure:</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>outlier_zoom <span class="ot">&lt;-</span> outlier_flag <span class="sc">|&gt;</span></span>
-<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(PROFDAY <span class="sc">%in%</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">85</span>)) <span class="sc">|&gt;</span></span>
-<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">day_label =</span> <span class="fu">factor</span>(<span class="fu">paste0</span>(<span class="st">"Day "</span>, PROFDAY),</span>
-<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>                            <span class="at">levels =</span> <span class="fu">c</span>(<span class="st">"Day 1"</span>, <span class="st">"Day 85"</span>)))</span>
-<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(outlier_zoom, <span class="fu">aes</span>(<span class="at">x =</span> PROFTIME, <span class="at">y =</span> LIDV)) <span class="sc">+</span></span>
-<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_line</span>(<span class="fu">aes</span>(<span class="at">group =</span> ID), <span class="at">colour =</span> <span class="st">"grey70"</span>, <span class="at">linewidth =</span> <span class="fl">0.3</span>) <span class="sc">+</span></span>
-<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data =</span> <span class="fu">filter</span>(outlier_zoom, <span class="sc">!</span>flagged),</span>
-<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"grey50"</span>, <span class="at">size =</span> <span class="dv">1</span>, <span class="at">alpha =</span> <span class="fl">0.6</span>) <span class="sc">+</span></span>
-<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data =</span> <span class="fu">filter</span>(outlier_zoom, flagged),</span>
-<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">size =</span> <span class="dv">3</span>, <span class="at">shape =</span> <span class="dv">17</span>) <span class="sc">+</span></span>
-<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a>  ggrepel<span class="sc">::</span><span class="fu">geom_text_repel</span>(</span>
-<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a>    <span class="at">data    =</span> <span class="fu">filter</span>(outlier_zoom, flagged),</span>
-<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a>    <span class="at">mapping =</span> <span class="fu">aes</span>(<span class="at">label =</span> <span class="fu">paste0</span>(<span class="st">"ID "</span>, ID)),</span>
-<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a>    <span class="at">size    =</span> <span class="fl">2.5</span>,</span>
-<span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a>    <span class="at">colour  =</span> <span class="st">"firebrick"</span>,</span>
-<span id="cb19-17"><a href="#cb19-17" aria-hidden="true" tabindex="-1"></a>    <span class="at">min.segment.length =</span> <span class="dv">0</span></span>
-<span id="cb19-18"><a href="#cb19-18" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb19-19"><a href="#cb19-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
-<span id="cb19-20"><a href="#cb19-20" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
-<span id="cb19-21"><a href="#cb19-21" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
-<span id="cb19-22"><a href="#cb19-22" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(day_label <span class="sc">~</span> TRTACT_low2high) <span class="sc">+</span></span>
-<span id="cb19-23"><a href="#cb19-23" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x      =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
-<span id="cb19-24"><a href="#cb19-24" aria-hidden="true" tabindex="-1"></a>       <span class="at">y      =</span> conc_label) <span class="sc">+</span></span>
-<span id="cb19-25"><a href="#cb19-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>outlier_zoom <span class="ot">&lt;-</span> outlier_flag <span class="sc">|&gt;</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(PROFDAY <span class="sc">%in%</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">85</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">day_label =</span> <span class="fu">factor</span>(<span class="fu">paste0</span>(<span class="st">"Day "</span>, PROFDAY),</span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>                            <span class="at">levels =</span> <span class="fu">c</span>(<span class="st">"Day 1"</span>, <span class="st">"Day 85"</span>)))</span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(outlier_zoom, <span class="fu">aes</span>(<span class="at">x =</span> PROFTIME, <span class="at">y =</span> LIDV)) <span class="sc">+</span></span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_line</span>(<span class="fu">aes</span>(<span class="at">group =</span> ID), <span class="at">colour =</span> <span class="st">"grey70"</span>, <span class="at">linewidth =</span> <span class="fl">0.3</span>) <span class="sc">+</span></span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data =</span> <span class="fu">filter</span>(outlier_zoom, <span class="sc">!</span>flagged),</span>
+<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"grey50"</span>, <span class="at">size =</span> <span class="dv">1</span>, <span class="at">alpha =</span> <span class="fl">0.6</span>) <span class="sc">+</span></span>
+<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data =</span> <span class="fu">filter</span>(outlier_zoom, flagged),</span>
+<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>             <span class="at">colour =</span> <span class="st">"firebrick"</span>, <span class="at">size =</span> <span class="dv">3</span>, <span class="at">shape =</span> <span class="dv">17</span>) <span class="sc">+</span></span>
+<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a>  ggrepel<span class="sc">::</span><span class="fu">geom_text_repel</span>(</span>
+<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a>    <span class="at">data    =</span> <span class="fu">filter</span>(outlier_zoom, flagged),</span>
+<span id="cb22-14"><a href="#cb22-14" aria-hidden="true" tabindex="-1"></a>    <span class="at">mapping =</span> <span class="fu">aes</span>(<span class="at">label =</span> <span class="fu">paste0</span>(<span class="st">"ID "</span>, ID)),</span>
+<span id="cb22-15"><a href="#cb22-15" aria-hidden="true" tabindex="-1"></a>    <span class="at">size    =</span> <span class="fl">2.5</span>,</span>
+<span id="cb22-16"><a href="#cb22-16" aria-hidden="true" tabindex="-1"></a>    <span class="at">colour  =</span> <span class="st">"firebrick"</span>,</span>
+<span id="cb22-17"><a href="#cb22-17" aria-hidden="true" tabindex="-1"></a>    <span class="at">min.segment.length =</span> <span class="dv">0</span></span>
+<span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb22-19"><a href="#cb22-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_y_log10</span>() <span class="sc">+</span></span>
+<span id="cb22-20"><a href="#cb22-20" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_scale_x_time_units</span>(<span class="at">units_dataset =</span> time_units_dataset,</span>
+<span id="cb22-21"><a href="#cb22-21" aria-hidden="true" tabindex="-1"></a>                         <span class="at">units_plot    =</span> time_units_dataset) <span class="sc">+</span></span>
+<span id="cb22-22"><a href="#cb22-22" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_grid</span>(day_label <span class="sc">~</span> TRTACT_low2high) <span class="sc">+</span></span>
+<span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(<span class="at">x      =</span> <span class="fu">paste0</span>(<span class="st">"Time post dose ("</span>, time_units_dataset, <span class="st">")"</span>),</span>
+<span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a>       <span class="at">y      =</span> conc_label) <span class="sc">+</span></span>
+<span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">xgx_annotate_status</span>(<span class="st">"DRAFT"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output-display">
 <div>
 <figure class="figure">
@@ -1329,7 +1484,7 @@ div.csl-indent {
 <tr class="even">
 <td>Dose proportionality</td>
 <td>Dose-normalised mean profiles</td>
-<td>Separation or collapse across doses</td>
+<td>Separation or collapse across doses; separation caused by BLQ records</td>
 </tr>
 <tr class="odd">
 <td>Between-subject variability</td>
@@ -1338,8 +1493,8 @@ div.csl-indent {
 </tr>
 <tr class="even">
 <td>Censoring burden</td>
-<td>Paired plots with/without BLQ</td>
-<td>Divergence in terminal phase</td>
+<td>Profiles with <code>geom_cens()</code>; paired plots with/without BLQ</td>
+<td>Doses and times that are mostly BLQ; divergence in terminal phase</td>
 </tr>
 <tr class="odd">
 <td>Covariate distributions</td>

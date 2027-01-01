@@ -18,8 +18,12 @@ Simulating from the fit uses all of these consistently. The alternative — hard
 Pass the fit object directly to `rxSolve()`. It uses the final estimates of $\theta$ and $\Omega$ and the residual error model from the fit.
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+#| results: hide
 library(nlmixr2)
+library(ggplot2)
+library(dplyr)
 
 # 1. Fit the model
 one_cmt <- function() {
@@ -30,7 +34,7 @@ one_cmt <- function() {
     eta.ka ~ 0.2
     eta.cl ~ 0.09
     eta.v  ~ 0.04
-    prop.err <- 0.15
+    prop.sd <- 0.15
   })
   model({
     ka <- exp(tka + eta.ka)
@@ -39,20 +43,25 @@ one_cmt <- function() {
     d/dt(depot)   <- -ka * depot
     d/dt(central) <- ka * depot - (cl / v) * central
     cp <- central / v
-    cp ~ prop(prop.err)
+    cp ~ prop(prop.sd)
   })
 }
 
-fit <- nlmixr(one_cmt, theo_sd, est = "focei")
+fit := nlmixr2(one_cmt, theo_sd, est = "focei",
+               control = foceiControl(print = 0))
 ```
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
 # 2. Define a new dosing scenario: 320 mg every 12 hours, 10 doses
 ev_new <- et(amt = 320, ii = 12, addl = 9) |>
   et(seq(0, 120, by = 0.5))
 
-# 3. Simulate 500 virtual subjects from the fitted model
+# 3. Simulate 500 virtual subjects from the fitted model;
+#    the seed makes this and the later simulations reproducible
+set.seed(42)
+rxSetSeed(42)
 sim <- rxSolve(fit, ev_new, nSub = 500)
 
 head(sim)
@@ -72,7 +81,8 @@ Which one to use is discussed in @sec-obs-vs-smooth.
 Set `omega = NA` to fix all ETAs at zero and obtain the typical-subject prediction with no between-subject variability. `sigma = NA` does the same for the residual errors, so that `sim` equals `cp`:
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
 # Typical subject: ETAs and residual errors all fixed at zero
 sim_typical <- rxSolve(fit, ev_new, omega = NA, sigma = NA)
 ```
@@ -84,12 +94,11 @@ This is equivalent to evaluating the model at $\eta = 0$ — the PRED line in NO
 The default `rxSolve(fit, ev, nSub = N)` call samples ETAs from $\hat{\Omega}$, producing the full population distribution of individual trajectories:
 
 ```{r}
-#| eval: false
-sim_pop <- rxSolve(fit, ev_new, nSub = 1000)
+#| message: false
+#| warning: false
+sim_pop <- rxSolve(fit, ev_new, nSub = 1000, returnType = "data.frame")
 
 # Summarise predicted concentration distribution over time
-library(dplyr)
-
 sim_summary <- sim_pop |>
   group_by(time) |>
   summarise(
@@ -101,11 +110,10 @@ sim_summary <- sim_pop |>
 ```
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 #| label: fig-pop-sim
 #| fig-cap: "Simulated population concentration-time profile (1000 subjects, 320 mg every 12 hours). Ribbon: 5th–95th percentile; line: median."
-library(ggplot2)
-
 ggplot(sim_summary, aes(x = time)) +
   geom_ribbon(aes(ymin = p05, ymax = p95), alpha = 0.2) +
   geom_line(aes(y = p50), linewidth = 0.9) +
@@ -118,7 +126,8 @@ ggplot(sim_summary, aes(x = time)) +
 One of the most common uses of post-fit simulation is comparing exposures under alternative dosing regimens. Construct a separate event table for each scenario and call `rxSolve()` once per scenario.
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
 scenarios <- list(
   "160 mg QD"  = et(amt = 160, ii = 24, addl = 4) |> et(seq(0, 120, 0.5)),
   "320 mg QD"  = et(amt = 320, ii = 24, addl = 4) |> et(seq(0, 120, 0.5)),
@@ -126,14 +135,15 @@ scenarios <- list(
 )
 
 sim_scenarios <- lapply(names(scenarios), function(nm) {
-  as.data.frame(rxSolve(fit, scenarios[[nm]], nSub = 500)) |>
+  rxSolve(fit, scenarios[[nm]], nSub = 500, returnType = "data.frame") |>
     mutate(scenario = nm)
 }) |>
   bind_rows()
 ```
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 #| label: fig-scenarios
 #| fig-cap: "Median predicted concentration-time profiles under three dosing scenarios."
 sim_scenarios |>
@@ -156,18 +166,24 @@ The estimates $\hat{\theta}$ and $\hat{\Omega}$ are themselves uncertain. To pro
 
 The omega elements of `fit$thetaMat` are not used for this (a message says so); the inverse-Wishart draw takes their place. A different `thetaMat` can be supplied with the `thetaMat` argument, and the degrees of freedom with `dfSub` and `dfObs`. With `nStud = 1`, the default, the final estimates are used without uncertainty.
 
+The thetas can only be drawn if the fit has a covariance matrix. Without one, such as after `covMethod = ""` or a failed covariance step, every study uses the same thetas, and a warning says so. (The CRAN release of **nlmixr2est**, 7.2.1, says instead that `thetaMat` is used, so check there that `fit$cov` is not `NULL`.) If the covariance step was skipped, `setCov(fit, "r,s")` adds the matrix without refitting. If it failed, `setCov()` may fail too, so look for the cause first (@sec-faq-covariance).
+
 ```{r}
-#| eval: false
+#| results: hide
+#| message: false
+#| warning: false
 # 200 studies × 200 subjects per study = 40 000 simulated profiles
 n_sub <- 200
-sim_uncertainty <- rxSolve(fit, ev_new, nStud = 200, nSub = n_sub)
+sim_uncertainty <- rxSolve(fit, ev_new, nStud = 200, nSub = n_sub,
+                           returnType = "data.frame")
 ```
 
 In the output, `sim.id` numbers the simulated subjects consecutively across studies, from 1 to `nStud * nSub`, with the `nSub` subjects of each study together. There is no separate study column, so derive one from `sim.id`. Then summarise in two steps: first within each study, then across studies:
 
 ```{r}
-#| eval: false
-sim_uncertainty <- as.data.frame(sim_uncertainty) |>
+#| message: false
+#| warning: false
+sim_uncertainty <- sim_uncertainty |>
   mutate(study = (sim.id - 1) %/% n_sub + 1)
 
 # Step 1: within-study median at each time
@@ -187,7 +203,8 @@ across_study <- within_study |>
 ```
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 #| label: fig-uncertainty
 #| fig-cap: "Predicted median concentration with 95% confidence interval from parameter uncertainty (200 simulated studies)."
 ggplot(across_study, aes(x = time)) +
@@ -214,48 +231,215 @@ A prediction interval for individual patients needs BSV; a confidence interval f
 
 When the model contains covariate effects, simulated subjects need covariate values. Covariates that are constant within a subject can be passed to `rxSolve()` in the `params` data frame, with one row per simulated subject and `nSub` equal to the number of rows; the covariate relationships in the `model()` block are then applied to each subject. Time-varying covariates belong in the event table, as columns of a data set with one record per subject and time.
 
-The warfarin model with a power function of weight on clearance from @sec-covariate-modeling (`fit_warf_wt`, with covariate `wt`) illustrates this:
+The warfarin model with a power function of weight on clearance from @sec-covariate-modeling (`fit_warf_wt`, with covariate `wt`) illustrates this. It is repeated here:
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+warf <- subset(nlmixr2data::warfarin, dvid == "cp")
+
+warf_wt_cl <- function() {
+  ini({
+    tka    <- log(1.15)
+    tcl    <- log(0.135)
+    tv     <- log(8.1)
+    cov.wt.cl <- 0.75
+    eta.ka ~ 0.45
+    eta.cl ~ 0.25
+    eta.v  ~ 0.25
+    prop.sd <- 0.15
+    add.sd  <- 0.08
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    CL <- exp(tcl + cov.wt.cl * log(wt / 70) + eta.cl)
+    V  <- exp(tv  + eta.v)
+    linCmt() ~ add(add.sd) + prop(prop.sd)
+  })
+}
+
+fit_warf_wt := nlmixr2(warf_wt_cl, warf, est = "focei",
+                       control = foceiControl(print = 0))
+```
+
+```{r}
+#| message: false
+#| warning: false
 # A covariate population: weight drawn from a normal distribution
 set.seed(42)
+rxSetSeed(42)
 n <- 500
 cov_pop <- data.frame(wt = pmax(rnorm(n, mean = 70, sd = 15), 40))  # floor at 40 kg
 
 ev_warf <- et(amt = 100) |> et(seq(0, 120, by = 1))
 
-sim_cov <- rxSolve(fit_warf_wt, ev_warf, params = cov_pop, nSub = n)
+sim_cov <- rxSolve(fit_warf_wt, ev_warf, params = cov_pop, nSub = n,
+                   returnType = "data.frame")
 ```
 
 The output does not contain the covariate itself, but `sim.id` follows the row order of `params`, so the covariates can be joined back:
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 # AUC(0-120) per simulated subject, by the trapezoidal rule
 trapz <- function(x, y) sum(diff(x) * (head(y, -1) + tail(y, -1)) / 2)
 
-auc_cov <- as.data.frame(sim_cov) |>
+auc_cov <- sim_cov |>
   group_by(sim.id) |>
   summarise(auc = trapz(time, ipredSim), .groups = "drop") |>
   mutate(wt = cov_pop$wt[sim.id])
+
+ggplot(auc_cov, aes(x = wt, y = auc)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess", formula = y ~ x) +
+  labs(x = "Body weight (kg)", y = "AUC(0-120) (mg·h/L)") +
+  theme_bw()
 ```
 
-Plotting `auc` against `wt` shows the covariate's impact on the exposure distribution. The weight model names its endpoint differently, so the individual prediction is taken from `ipredSim`, which every simulation from a fit contains.
+The plot shows the covariate's impact on the exposure distribution. The weight model names its endpoint differently, so the individual prediction is taken from `ipredSim`, which every simulation from a fit contains.
+
+## Simulating from a Model Average {#sec-sim-model-average}
+
+The simulations so far take the chosen model as the right one. When two models describe the data about equally well but predict differently, choosing one of them hides that uncertainty. Model averaging keeps both and weights them by how well they fit. @sec-model-average-predictions describes the weights; here the model average is used for a new dosing scenario.
+
+Does the volume of distribution depend on body weight in the theophylline data? Fit the model with a weight effect on volume and compare it with the base model:
+
+```{r}
+#| label: model-average-fit
+#| message: false
+#| warning: false
+#| results: hide
+fit_wt_v := nlmixr2(
+  one_cmt |>
+    model(v <- exp(tv + wt.v * log(WT / 70) + eta.v)) |>
+    ini(wt.v = 1),
+  theo_sd, est = "focei", control = foceiControl(print = 0))
+```
+
+```{r}
+#| include: false
+# the text area of the PDF is narrower
+old_width <- options(width = if (knitr::is_latex_output()) 68 else 90)
+```
+
+```{r}
+#| label: model-average-compare
+nlmixr2extra::modelCompare(Base = fit, "WT on V" = fit_wt_v)
+```
+
+```{r}
+#| include: false
+options(old_width)
+```
+
+The data don't settle it: the likelihood ratio test isn't significant at 5%, but the AIC is slightly lower with the weight effect. `nlmixr2ModelAverageSim()`, from **nlmixr2est** and loaded with **nlmixr2**, simulates from both. It draws one of the models for each simulated subject, with a probability equal to its weight, and then that subject's random effects from the same model. The event table has to supply the covariates of all the models. Here it is for patients of 55 kg, about the lowest weight in the study:
+
+```{r}
+#| label: model-average-sim
+#| message: false
+#| warning: false
+models <- list(Base = fit, "WT on V" = fit_wt_v)
+
+ev_55 <- as.data.frame(ev_new)
+ev_55$WT <- 55
+
+sim_avg <- nlmixr2ModelAverageSim(models, ev_55, weights = "aic",
+                                  nSub = 1000, seed = 42)
+
+# Model weights, and the share of the subjects drawn from each model
+attr(sim_avg, "weights")
+prop.table(table(sim_avg$model[!duplicated(sim_avg$sim.id)]))
+```
+
+`model` is the model drawn for the subject, `ipred` the individual prediction, `sim` the simulated observation, and `pred` the prediction with all ETAs at zero. Use all the rows together for the model average, and `model` to see how much the models differ:
+
+```{r}
+#| label: fig-sim-model-average
+#| fig-width: 6
+#| fig-height: 3.5
+#| fig-cap: "Last dosing interval for patients of 55 kg (320 mg every 12 hours). Ribbon: 5th–95th percentile of the model average; solid line: its median; dashed lines: median of the subjects drawn from each model. Without residual error."
+last_dose <- subset(sim_avg, time >= 108)
+
+ggplot(last_dose, aes(time, ipred)) +
+  stat_summary(geom = "ribbon", alpha = 0.25,
+               fun.min = \(x) quantile(x, 0.05),
+               fun.max = \(x) quantile(x, 0.95)) +
+  stat_summary(geom = "line", fun = median, linewidth = 0.9) +
+  stat_summary(aes(colour = model), geom = "line", fun = median,
+               linetype = "dashed") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", colour = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+The two models predict nearly the same here: their medians differ by about 0.5 mg/L at the trough, much less than the patients differ from each other. The choice of model then matters little for this scenario, which is useful to know in itself.
+
+**Adding parameter uncertainty.** `nlmixr2ModelAverageSim()` always uses the final estimates, and stops if you set `nStud` or `thetaMat`. To include both kinds of uncertainty, simulate whole studies with `rxSolve()` as in @sec-param-uncertainty, and divide the studies over the models by their weights:
+
+```{r}
+#| label: model-average-studies
+#| message: false
+#| warning: false
+#| results: hide
+n_stud <- round(200 * attr(sim_avg, "weights"))   # studies per model
+
+trough <- lapply(names(models), function(m) {
+  rxSolve(models[[m]], ev_55, nStud = n_stud[[m]], nSub = n_sub,
+          returnType = "data.frame") |>
+    filter(time == 120) |>
+    mutate(model = m, study = (sim.id - 1) %/% n_sub + 1)
+}) |>
+  bind_rows() |>
+  group_by(model, study) |>
+  summarise(median = median(cp), .groups = "drop")
+```
+
+```{r}
+#| label: model-average-ci
+bind_rows(trough, mutate(trough, model = "Model average")) |>
+  group_by(model) |>
+  summarise(studies = n(),
+            lower   = quantile(median, 0.025),
+            mid     = median(median),
+            upper   = quantile(median, 0.975)) |>
+  knitr::kable(digits = 2, caption = "Median trough (mg/L) before the next dose for patients of 55 kg, with the 95% interval across studies.")
+```
+
+The interval for the model average covers the uncertainty of the estimates and of the choice between these two models. It treats the weights as known, although they are estimated from the same data, here from only 12 subjects. When a weight is small, increase the total number of studies or leave that model out: a model that gets one study is simulated without parameter uncertainty (@sec-param-uncertainty), and `rxSolve()` stops with an error for zero studies.
+
+::: callout-note
+## Development version
+
+At the time of writing, `nlmixr2ModelAverageSim()` is only in the development version of **nlmixr2est**, and `modelCompare()` only in that of **nlmixr2extra**. With the CRAN releases, calculate the weights from `AIC()` and divide the studies over the models as above, which only needs `rxSolve()`:
+
+``` r
+aic    <- sapply(models, AIC)
+weight <- exp(-(aic - min(aic)) / 2)
+n_stud <- round(200 * weight / sum(weight))
+```
+:::
+
+Two points to check before averaging:
+
+- **The fits must be comparable**: the same data and the same type of objective function. `nlmixr2ModelAverageSim()` doesn't check this. `modelCompare()` warns about a different number of observations or subjects, other observed values, or another type of objective function, but not about different doses or covariates.
+- **Averaging only covers the models in the list.** Neither model here has an absorption lag, and adding one to the base model lowers its AIC by 45. Averaging can't correct for something that all the candidates leave out, so improve the candidates first. They are kept simple here to show the method.
 
 ## EBE-Based Individual Simulation {#sec-ebe-simulation}
 
 Empirical Bayes estimates (EBEs, or post-hoc ETAs) are individual-specific random effects estimated during fitting. Use them to simulate the trajectories of the actual study subjects under a new dosing regimen. To draw smooth individual curves for the original doses, against each subject's observed data, use `augPred()` instead (@sec-augpred).
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
 # EBEs: one row per subject, with an ID column and one column per ETA
 ebe_params <- fit$eta
 head(ebe_params)
 ```
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
 # Simulate the study subjects on a new regimen using their own EBEs
 ev_q12 <- et(amt = 160, ii = 12, addl = 13) |>
   et(seq(0, 168, by = 0.5))
@@ -266,8 +450,10 @@ sim_ebe <- rxSolve(fit, ev_q12, params = ebe_params, nSub = nrow(ebe_params))
 Because `params` supplies a value for every ETA, `rxSolve()` uses those values instead of sampling new ones; `nSub` must equal the number of rows. A warning that the multi-subject simulation is "without 'omega'" is expected here. Do not add `omega = NA`, which would set the ETAs back to zero. Each simulated subject's trajectory reflects their own estimated pharmacokinetic characteristics, and `sim.id` follows the row order of `fit$eta`. Subjects with high shrinkage have EBEs close to zero, so their simulated profiles are close to the typical one.
 
 ```{r}
-#| eval: false
+#| fig-width: 6
+#| fig-height: 3.5
 #| label: fig-ebe-spaghetti
+#| warning: false
 #| fig-cap: "Individual concentration-time profiles under a new 160 mg BID regimen, predicted using EBEs from the original study data."
 ggplot(sim_ebe, aes(x = time, y = cp, group = sim.id)) +
   geom_line(alpha = 0.3, linewidth = 0.4) +
@@ -281,29 +467,32 @@ ggplot(sim_ebe, aes(x = time, y = cp, group = sim.id)) +
 Every simulation from a fit contains both the smooth individual prediction and a simulated observation. The endpoint variable (`cp` here) and `ipredSim` are the individual predictions without residual error; `sim` adds a residual error drawn from the fitted residual error model:
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+rxSetSeed(42)
 sim_obs <- rxSolve(fit, ev_new, nSub = 200)
 
 # Smooth individual predictions (no residual noise)
-sim_obs$cp
+head(sim_obs$cp)
 
 # Simulated observations (residual noise included -- use for VPCs)
-sim_obs$sim
+head(sim_obs$sim)
 ```
 
-Use the smooth predictions for plotting concentration-time profiles and for computing exposure metrics (AUC, $C_{\max}$, $C_{\min}$). Use simulated observations (with noise) when generating visual predictive checks (VPC), because the observed data also contains residual noise. `sigma = NA` removes the residual error, so that `sim` equals the prediction.
+Use the smooth predictions for plotting concentration-time profiles and for computing exposure metrics (AUC, $C_{\max}$, $C_{\min}$). Use simulated observations (with noise) when generating visual predictive checks (VPC), because the observed data also contains residual noise. `sigma = NA` removes the residual error, so that `sim` equals the prediction. (In the CRAN release of **nlmixr2est**, 7.2.1, this works only for a single study.)
 
 ## Computing Exposure Metrics {#sec-exposure-metrics}
 
 `rxSolve()` output is a regular data frame; compute any exposure metric with standard **dplyr** operations.
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
 # AUC, Cmax and Ctrough over the last dosing interval (108-120 h, 10th dose),
 # by which time the 12-hourly regimen is close to steady state
 trapz <- function(x, y) sum(diff(x) * (head(y, -1) + tail(y, -1)) / 2)
 
-metrics <- as.data.frame(sim_pop) |>
+metrics <- sim_pop |>
   filter(time >= 108, time <= 120) |>
   group_by(sim.id) |>
   summarise(
@@ -327,7 +516,8 @@ metrics |>
 A VPC overlays the distribution of simulated observations on the observed data to assess model adequacy. It needs many replicates of the original study design: the same subjects, doses, covariates and sampling times, with new random effects and residual errors. `vpcSim()` produces these from a fit:
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
 # 500 replicates of the original study
 sim_vpc <- vpcSim(fit, n = 500)
 
@@ -338,7 +528,10 @@ head(sim_vpc)
 The rows of each replicate are in the same order as the observations in the original data. Because sampling times differ between subjects, percentiles are computed within time bins rather than at each exact time. `vpcPlot(fit, n = 500)` does the simulation, binning and plotting in one call, as described in @sec-vpc. To build the plot from the simulations yourself, pass them, with the observed data, to the **vpc** package:
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+#| fig-width: 6
+#| fig-height: 3.5
 #| label: fig-vpc
 #| fig-cap: "Visual predictive check of the theophylline model: observed percentiles with simulation-based confidence intervals."
 obs <- as.data.frame(theo_sd) |> filter(EVID == 0)
@@ -371,7 +564,6 @@ library(tidyvpc)
 
 ```{r}
 #| label: tidyvpc-setup
-#| cache: true
 #| results: hide
 #| message: false
 
@@ -395,7 +587,7 @@ vpc_model <- function() {
     cp ~ add(add.sd)
   })
 }
-vpc_fit <- nlmixr2(vpc_model, theo_vpc, est = "focei",
+vpc_fit := nlmixr2(vpc_model, theo_vpc, est = "focei",
                    control = foceiControl(print = 0))
 
 set.seed(42)
@@ -507,6 +699,7 @@ plot(vpc_cens, censoring.type = "blq")
 | Population distribution | `rxSolve(fit, ev, nSub = N)` |
 | Typical subject only | `rxSolve(fit, ev, omega = NA, sigma = NA)` |
 | Propagate parameter uncertainty | Add `nStud = M` (uses `fit$thetaMat` automatically) |
+| Include model uncertainty | `nlmixr2ModelAverageSim(list(fit1, fit2), ev, nSub = N)` |
 | Specific covariate profile | `params = data.frame(wt = ...)`, `nSub = nrow(params)` |
 | EBE-based individual prediction | `params = fit$eta`, `nSub = nrow(fit$eta)` |
 | Smooth curves (no noise) | Use the endpoint (`cp`) or `ipredSim` |

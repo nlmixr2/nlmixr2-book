@@ -87,17 +87,17 @@ params_5 <- data.frame(
   V  = rlnorm(5, log(80),  0.15)
 )
 
-sim_5 <- rxSolve(model_1cmt, params_5, ev_dense)
-head(as.data.frame(sim_5))
+sim_5 <- rxSolve(model_1cmt, params_5, ev_dense, returnType = "data.frame")
+head(sim_5)
 ```
 
-The output data frame uses `sim.id` as the subject identifier regardless of what the input `params` column was named.
+By default, `rxSolve()` returns a solved object that can be printed, plotted and updated. When you only need the values, `returnType = "data.frame"` returns a plain data frame directly. The output uses `sim.id` as the subject identifier regardless of what the input `params` column was named.
 
 ```{r}
 #| label: fig-sim5subj
 #| fig-cap: "Simulated concentration–time profiles for five subjects on a 100 mg once-daily regimen. Parameters were drawn from log-normal distributions representing typical PK variability. The log scale makes the terminal elimination phase linear."
 #| eval: true
-ggplot(as.data.frame(sim_5), aes(x = time, y = cp, colour = factor(sim.id))) +
+ggplot(sim_5, aes(x = time, y = cp, colour = factor(sim.id))) +
   geom_line(linewidth = 0.8) +
   scale_y_log10() +
   annotation_logticks(side = "l") +
@@ -151,9 +151,8 @@ The `eta` terms are zero-mean normal random effects whose variances are specifie
 #| fig-height: 4
 #| eval: true
 set.seed(42)
-sim_pop <- as.data.frame(
-  rxSolve(model_with_var, ev_dense, nSub = 30, omega = omega, sigma = sigma)
-)
+sim_pop <- rxSolve(model_with_var, ev_dense, nSub = 30, omega = omega, sigma = sigma,
+                   returnType = "data.frame")
 
 p_true <- ggplot(sim_pop, aes(x = time, y = cp, group = sim.id)) +
   geom_line(alpha = 0.35, linewidth = 0.5) +
@@ -198,9 +197,8 @@ obs_times <- c(0.5, 1, 2, 4, 8, 12, 24, 48, 72, 96, 120, 144, 168)
 ev_est    <- et(amt = 100, ii = 24, addl = 6) |> et(obs_times)
 
 set.seed(42)
-sim_est <- as.data.frame(
-  rxSolve(model_with_var, ev_est, nSub = 30, omega = omega, sigma = sigma)
-)
+sim_est <- rxSolve(model_with_var, ev_est, nSub = 30, omega = omega, sigma = sigma,
+                   returnType = "data.frame")
 
 # Build observation records
 pk_obs <- data.frame(
@@ -285,7 +283,8 @@ The `~` operator in the model block declares the residual error model. `prop(pro
 ```{r}
 #| label: ch03-fit-saem
 #| eval: true
-fit_saem <- nlmixr(
+#| output: false
+fit_saem := nlmixr(
   pk_model,
   data    = full_data,
   est     = "saem",
@@ -297,9 +296,14 @@ fit_saem <- nlmixr(
 # adds CWRES and the FOCEi OFV at the SAEM estimates instead, so both fits
 # below are compared on the same objective function.
 fit_saem <- addCwres(fit_saem)
+```
 
+The `:=` operator, from **nlmixr2save**, works like `<-` but also saves the fit to a file. When the same code runs again with the same model, data and options, the saved fit is loaded instead of being estimated again ([the preface](../index.qmd#sec-why-save-fits)).
+
+```{r}
+#| label: ch03-print-saem
+#| eval: true
 print(fit_saem)
-
 ```
 
 The printed fit starts with the objective function value (OFV), AIC, BIC, and log-likelihood, followed by the population parameter table (also available as `$parFixed`). For each parameter it shows the estimate on the scale it was defined in the model (here, log scale for `tka`, `tCL`, and `tV`), its standard error and relative standard error (`%RSE`), the back-transformed estimate with a 95% confidence interval, the between-subject variability expressed as a coefficient of variation (`BSV(CV%)`), and the η-shrinkage. Compare the back-transformed estimates to the true values we used to simulate the data, with `ka` ≈ 1.0, `CL` ≈ 10, `V` ≈ 80, BSV ≈ 30%/20%/15% (variances 0.09/0.04/0.0225, available in `$omega`), and `prop.sd` ≈ 0.2. With 30 subjects and this sampling schedule, estimates will differ from the generating values because of sampling variability and numerical estimation. Assessing bias requires fitting repeated simulated datasets and examining systematic deviations from the generating values.
@@ -311,13 +315,18 @@ FOCEi (First-Order Conditional Estimation with Interaction) is widely used in co
 ```{r}
 #| label: ch03-fit-focei
 #| eval: true
-fit_focei <- nlmixr(
+#| output: false
+fit_focei := nlmixr(
   pk_model,
   data    = full_data,
   est     = "focei",
   control = foceiControl(print = 0, outerOpt = "bobyqa")
 )
+```
 
+```{r}
+#| label: ch03-print-focei
+#| eval: true
 print(fit_focei)
 ```
 
@@ -400,7 +409,7 @@ One of the key uses of a fitted population model is forward simulation: using th
 #| fig-cap: "Underlying concentration–time profiles for 150 mg Q12h over 7 days, simulated at the fixed FOCEi population parameter estimates. The solid line shows the median across 100 simulated subjects. The ribbon spans the pointwise 5th–95th percentiles of underlying individual concentrations and represents between-subject variability. Residual error and parameter uncertainty are excluded from the plotted summaries."
 #| eval: true
 alt_dosing <- et(amt = 150, ii = 12, addl = 13) |> et(seq(0, 168, by = 1))
-sim_alt    <- as.data.frame(rxSolve(fit_focei, alt_dosing, nSub = 100))
+sim_alt    <- rxSolve(fit_focei, alt_dosing, nSub = 100, returnType = "data.frame")
 
 ggplot(sim_alt, aes(x = time, y = cp)) +
   stat_summary(

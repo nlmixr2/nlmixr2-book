@@ -12,7 +12,7 @@ A fit that finishes without an error can still be a poor one. **nlmixr2** does n
 | `fit$message` | How the optimiser stopped, for example `"Normal exit from bobyqa"` |
 | `fit$covMethod` | How the covariance matrix was obtained (`"r,s"`, `"r"`, `"s"`, …), or empty if it failed |
 | `fit$parFixedDf` | Estimates with standard errors, %RSE and shrinkage |
-| `fit$conditionNumberCov` | Condition number of the covariance matrix; large values mean poorly identified parameters |
+| `fit$conditionNumberCor` | Condition number of the correlation matrix of the estimates; values above about 1000 mean poorly identified parameters |
 
 A two-compartment model with random effects on every parameter, fitted to the theophylline data, which has no information about a peripheral compartment, shows what an over-parameterised fit looks like:
 
@@ -34,20 +34,20 @@ two_cmt <- function() {
     linCmt() ~ add(add.sd)
   })
 }
-fit2 <- nlmixr2(two_cmt, theo_sd, est = "focei", control = foceiControl(print = 0))
+fit2 := nlmixr2(two_cmt, theo_sd, est = "focei", control = foceiControl(print = 0))
 
 fit2$message
 fit2$warnings
 fit2$covMethod
-fit2$conditionNumberCov
+fit2$conditionNumberCor
 fit2$parFixedDf[, c("Estimate", "%RSE", "BSV(CV%)", "Shrink(SD)%")]
 ```
 
-The optimiser reports a normal exit, yet the full covariance matrix could not be used, the relative standard errors of the clearance and peripheral parameters run to thousands of percent, the condition number is enormous, and the shrinkage of `eta.vp` is near 100%. Each of these on its own says that the data cannot support the model; together they are unambiguous. The remedy is a simpler model, not different estimation settings.
+The optimiser reports a normal exit, yet the full covariance matrix could not be used, the relative standard errors of the clearance and peripheral parameters run to tens of thousands of percent or more, the condition number is enormous, and the shrinkage of `eta.vp` is near 100%. Each of these on its own says that the data cannot support the model; together they are unambiguous. The remedy is a simpler model, not different estimation settings.
 
 When a model fails outright, work from something that runs towards what does not:
 
-1.  **Check the data** as **rxode2** reads it: `etTrans(data, model)` and the checks in @sec-data-validation.
+1.  **Check the data** as **rxode2** reads it: `rxSolve(model, data, addDosing = TRUE)` and the other checks in @sec-data-validation.
 2.  **Evaluate the model at its initial estimates** without estimating: `nlmixr2(model, data, est = "focei", control = foceiControl(maxOuterIterations = 0))`, and plot the predictions against the data (@sec-initial-estimates). Predictions that are nowhere near the observations point to wrong units, a dose in the wrong compartment, or poor initial estimates.
 3.  **Simplify**: remove covariates, use a diagonal omega, remove random effects that the data are unlikely to support, then add them back one at a time.
 4.  **Fit a known case**: if the model structure is standard, fit it to a dataset from **nlmixr2data** first, to separate a model problem from a data problem.
@@ -104,7 +104,8 @@ These errors stop the fit before estimation starts. The model can be checked on 
 | `add covariate 'CRCL'` followed by `Assertion on '.newNames' failed: Names must include the elements {'TIME','CRCL'}, but is missing elements {'CRCL'}` | The model uses a name that is neither defined in the model nor a column of the data. Either the column is missing or the name is misspelled—`centr` for `central` produces the same error. Data columns are matched ignoring case, so `crcl` in the data does match `CRCL` in the model. |
 | `the following parameter(s) were in the ini block but not in the model block: tq` | Every parameter in `ini()` must be used in `model()`. Remove it, or use it. |
 | `NaNs produced`, then `Assertion on 'tcl' failed: Contains missing values` | An initial estimate is not finite, typically `log()` of zero or a negative number. |
-| `the 'tcl' piping lower, estimate, and/or upper estimate is in the wrong order` | The initial estimate is outside its bounds, as in `c(2, 1, 5)`. |
+| `the 'tcl' piping lower, estimate, and/or upper estimate is in the wrong order` | An initial estimate given with a pipe is outside its bounds, as in `ini(tcl = c(2, 1, 5))`. |
+| `estimate and bounds need to be re-ordered: 'tcl'`, then `lotri syntax errors above` | The same mistake in the model's own `ini({})` block. Put the values in the order lower, estimate, upper. The CRAN release of **lotri** (1.0.5) doesn't check this (@sec-validate-bounds). |
 | `lotri syntax error` … `number named variables and lower triangular matrix size do not match` | Bounds were given for an eta (`eta.cl ~ c(0, 0.1, 1)`), or a block has the wrong number of values. Etas take a variance only; a block of *n* etas takes *n*(*n*+1)/2 values. |
 | `NaN while evaluating initial objective function` | The model cannot be evaluated at the initial estimates for some subject: a division by zero, a negative value under `log()` or `sqrt()`, or an ODE system that fails to solve. Evaluate the model at the initial estimates (above) to find where. |
 | `NaN in prediction; Consider: relax atol & rtol; change initials; change seed; change structural model` | The ODE solver failed during estimation, usually because a parameter has wandered to an extreme value. Better initial estimates, bounds on parameters that must stay in a range, or a different solver (@sec-solver-settings) help. |
@@ -133,7 +134,7 @@ The FOCEi family records warnings in `fit$warnings`. Some describe routine event
 
 **Relaxing the convergence criterion.** `foceiControl(sigdig = 2)` (the default is 3) stops sooner. It is useful for quick exploratory fits and bootstraps, but final estimates should be obtained with the default.
 
-**SAEM traces have not settled.** Plot the fit (`plot(fit_saem)` shows the parameter traces) and check that each parameter is flat by the end of the burn-in phase. If not, lengthen the phases—`saemControl(nBurn = 500, nEm = 500)`; the defaults are 200 and 300—or increase the number of Markov chains, `nmc` (default 3). `nu`, a vector of three integers, is the number of transitions of each of the three Metropolis–Hastings kernels per iteration (default `c(2, 2, 2)`); it rarely needs changing. Traces that drift steadily, or end at extreme values, usually reflect the model, not the settings. Running SAEM with two different seeds is a quick stability check (@sec-convergence-diagnostics).
+**SAEM traces have not settled.** Plot the parameter traces with `traceplot(fit_saem)` and check that each parameter is flat by the end of the burn-in phase. If not, lengthen the phases—`saemControl(nBurn = 500, nEm = 500)`; the defaults are 200 and 300—or increase the number of Markov chains, `nmc` (by default 1 to 3, depending on the data). `nu`, a vector of three integers, is the number of transitions of each of the three Metropolis–Hastings kernels per iteration (default `c(2, 2, 2)`); it rarely needs changing. Traces that drift steadily, or end at extreme values, usually reflect the model, not the settings. Running SAEM with two different seeds, set with `saemControl(seed = )`, is a quick stability check (@sec-convergence-diagnostics).
 
 **Parameters at or near their bounds.** A bound that the estimate sits on is either too tight or a sign that the model is over-parameterised. A variance estimated near zero means that the data do not support that random effect; remove it rather than fixing it at a small value.
 
@@ -141,7 +142,7 @@ The FOCEi family records warnings in `fit$warnings`. Some describe routine event
 
 **nlmixr2** tries the sandwich estimator `"r,s"` first and falls back to `"r"` or `"s"` alone when one of the matrices is not positive definite, recording the reason in `fit$warnings`:
 
-- `full R matrix non-positive definite; using s (full)`: the Hessian could not be used, so the standard errors come from the gradient cross-product only.
+- `full R matrix non-positive definite; using s (full)`, or in newer versions `"r,s (full)" needs a positive-definite R; using "s (full)"`: the Hessian could not be used, so the standard errors come from the gradient cross-product only.
 - `R matrix non-positive definite but corrected by R = sqrtm(R%*%R)`: the Hessian was made positive definite. The standard errors are approximate.
 - `covariance step failed` and `"r,s" not usable (R not PD; S not PD); no covariance`: no standard errors at all.
 
@@ -157,7 +158,7 @@ The FOCEi family records warnings in `fit$warnings`. Some describe routine event
 - Use several threads for the ODE solving within a fit (@sec-rxthreads). The future framework runs *separate* fits in parallel (@sec-parallel-fits); setting a `future::plan()` does not speed up a single fit.
 - Loosen the solver tolerances only with care, since tolerances that are too loose make the gradients noisy and convergence harder (@sec-solver-settings).
 
-**R runs out of memory.** Large simulations are the usual cause, since `rxSolve()` keeps every variable for every subject and time. Simulate only the times that are needed, keep only the needed columns, and for many studies simulate in batches and summarise each batch before the next (@sec-parallel-sims). Fit objects are also large, because they contain the data and the compiled models; save them to disk with `saveFit()` and keep only the ones in use in the session. `memory.limit()` no longer exists in current versions of R.
+**R runs out of memory.** Large simulations are the usual cause, since `rxSolve()` keeps every variable for every subject and time. Simulate only the times that are needed, keep only the needed columns, and if the results are still too large but the event table fits, add the `file` argument so that `rxSolve()` solves in chunks and keeps the results on disk, where **arrow** or DuckDB can summarize them (@sec-solve-on-disk). For many studies, you can also simulate in batches and summarize each batch before the next (@sec-parallel-sims). Fit objects are also large, because they contain the data and the compiled models; save them to disk with `saveFit()` and keep only the ones in use in the session. `memory.limit()` no longer exists in current versions of R.
 
 ## Diagnostics and Evaluation {#sec-diagnostic-issues}
 
@@ -176,7 +177,7 @@ The FOCEi family records warnings in `fit$warnings`. Some describe routine event
 ```{r}
 #| eval: false
 library(dplyr)
-as.data.frame(fit) |>
+fit |>
   summarise(rmse = sqrt(mean((DV - IPRED)^2)), .by = ID) |>
   arrange(desc(rmse)) |>
   head()
@@ -192,9 +193,9 @@ Errors in dose times, units or sample times are the most common reason. If the p
 
 ## Model Comparison {#sec-model-selection-issues}
 
-**OFV differences that do not make sense.** OFVs are comparable only when they are computed in the same way (@sec-model-comparison). `fit$ofvType` gives the type of each: `"focei"` for a FOCEi fit, `"foce"` for FOCE, and for a SAEM fit an OFV calculated afterwards by Gaussian quadrature (`"gauss3_1.6"`). Put SAEM fits on the FOCEi objective with `setOfv(fit, "focei")` before comparing them with FOCEi fits. The two models must also have been fitted to exactly the same observations.
+**OFV differences that do not make sense.** OFVs are comparable only when they are computed in the same way (@sec-model-comparison). `fit$ofvType` gives the type of each: `"focei"` for a FOCEi fit and `"foce"` for FOCE. For a SAEM fit, it is `"FOCEi"` if CWRES were added, and otherwise `"gauss3_1.6"` once an OFV has been calculated by Gaussian quadrature. Put SAEM fits on the FOCEi objective with `setOfv(fit, "focei")` before comparing them with FOCEi fits. The two models must also have been fitted to exactly the same observations.
 
-**The likelihood ratio test.** It applies only to nested models; the degrees of freedom are the number of parameters, fixed effects, variances and residual error parameters together, that differ between them. A difference of 3.84 corresponds to *p* = 0.05 for one parameter. For non-nested models use AIC or BIC (`AIC(fit)`, `BIC(fit)`), and weigh the statistical evidence together with diagnostic plots, VPCs and the plausibility of the estimates (@sec-selection-workflow).
+**The likelihood ratio test.** It applies only to nested models; the degrees of freedom are the number of parameters, fixed effects, variances and residual error parameters together, that differ between them. A difference of 3.84 corresponds to *p* = 0.05 for one parameter. `modelCompare(fit1, fit2)` calculates the test, and AIC and BIC for models that are not nested (@sec-lrt). Weigh the statistical evidence together with diagnostic plots, VPCs and the plausibility of the estimates (@sec-selection-workflow).
 
 ## Frequently Asked Questions {#sec-faq}
 
@@ -202,7 +203,7 @@ Errors in dose times, units or sample times are the most common reason. If the p
 
 **Can I use my NONMEM or Monolix models?** **nonmem2rx** and **monolix2rx** translate NONMEM control streams and Monolix projects to rxode2/nlmixr2 models, and can check the translation against the original software's predictions. **babelmixr2** works the other way, running **nlmixr2** models in NONMEM or Monolix (@sec-babelmixr2).
 
-**Which estimation method should I use?** FOCEi is the default for continuous data and gives standard errors and an OFV directly. SAEM is more robust for complex models, such as ODE models with many random effects, and is often a good way to get estimates to start FOCEi from. FOCE differs from FOCEi in leaving out the interaction between the random effects and the residual error, which matters when the error model is proportional. @sec-estimation-methods compares the methods.
+**Which estimation method should I use?** Start with FOCEi or SAEM. For simple models with continuous data, FOCEi is usually faster and just as accurate. For complex models, SAEM is often more stable. If a fit looks doubtful, run both. FOCE differs from FOCEi in leaving out the interaction between the random effects and the residual error, which matters when the error model is proportional. @sec-choosing-method compares the methods and cites the studies behind this advice.
 
 **How many subjects and samples do I need?** It depends on the model and the design: a few well-timed samples per subject can support a model that many poorly timed ones cannot. Optimal design (@sec-optimal-design) and stochastic simulation and estimation (@sec-sse) answer the question for a particular model.
 
@@ -223,9 +224,9 @@ Before asking, reduce the problem to a **minimal reproducible example**: the sma
 ## Summary {#sec-troubleshooting-summary}
 
 - **rxode2 compiles every model**, so a working compiler—on Windows, the Rtools that matches the R version, found before any other toolchain—is needed to use it, not only to install it. Crashes are almost always mismatched compiled code: rebuild with `update.packages(checkBuilt = TRUE)`, keep **rxode2** and **nlmixr2est** in step, and restart R after updating.
-- **Read the fit, not just the absence of an error**: `fit$warnings`, `fit$message`, `fit$covMethod`, the %RSE and shrinkage in `fit$parFixedDf`, and `fit$conditionNumberCov`.
+- **Read the fit, not just the absence of an error**: `fit$warnings`, `fit$message`, `fit$covMethod`, the %RSE and shrinkage in `fit$parFixedDf`, and `fit$conditionNumberCor`.
 - **Errors before estimation** are usually a name used in the model that is not in the data, an `ini()` parameter not used in the model, or an initial estimate that is not finite or not within its bounds.
-- **Silent data problems** show as warnings in the fit—doses to a compartment that does not exist—or as wrong predictions at times shared by a dose and an observation; check the data with `etTrans()`.
+- **Silent data problems** show as warnings in the fit—doses to a compartment that does not exist—or as wrong predictions at times shared by a dose and an observation; check the data with `rxSolve(model, data, addDosing = TRUE)` (@sec-data-validation).
 - **Convergence and covariance problems** almost always mean that the model asks more of the data than they can give. Start from better estimates and simplify before changing optimiser settings.
 - **Compare OFVs only of the same type**, using `setOfv()` for SAEM fits.
 - **Ask for help with a minimal reproducible example**, in the discussions for questions and in the right package's issue tracker for bugs.

@@ -272,7 +272,112 @@ ggplot(pk_zoom,
   xgx_annotate_status("DRAFT")
 ```
 
-Wide spread of individual dose-normalised lines within a dose group indicates high between-subject variability in exposure per unit dose, which will need to be captured by the omega structure of the model. Systematic separation between dose groups — visible in both the mean and individual spaghetti lines — is strong evidence against dose proportionality.
+Wide spread of individual dose-normalised lines within a dose group indicates high between-subject variability in exposure per unit dose, which will need to be captured by the omega structure of the model. Systematic separation between dose groups — visible in both the mean and individual spaghetti lines — can be evidence against dose proportionality, but first check whether censoring causes it (@sec-eda-geom-cens).
+
+### Censoring can look like non-linearity {#sec-eda-geom-cens}
+
+In the plots above, the 3 mg curve lies well above the others, and the 10 and 30 mg curves separate from the higher doses at later times. This looks like non-linear pharmacokinetics, but it is caused by censoring. A BLQ record holds the LLOQ of 0.05 ng/mL, whatever the dose. Dividing the same value by a smaller dose gives a larger result: 0.017 at 3 mg, but only 0.00017 at 300 mg.
+
+`geom_cens()` from **rxode2** shows how much of the data is affected. It shades each censored record from the LLOQ down to the edge of the plot. The shading is almost transparent, so a band gets darker as more subjects are BLQ at that time. The label gives the percentage for the whole panel:
+
+```{r}
+#| eval: true
+#| label: fig-eda-geom-cens
+#| fig-cap: "Individual profiles with the censored records shaded. A darker band means that more subjects are BLQ at that time."
+#| fig-width: 8
+#| fig-height: 5
+pct_blq <- pk_zoom |>
+  summarise(label = paste0(round(100 * mean(CENS)), "% BLQ"),
+            .by = c(day_label, TRTACT_low2high))
+
+ggplot(pk_zoom, aes(x = PROFTIME, y = LIDV)) +
+  rxode2::geom_cens(aes(cens = CENS), width = 0.008,
+                    fill = "tomato", alpha = 0.04) +
+  geom_line(aes(group = ID), colour = "grey60", linewidth = 0.4, alpha = 0.5) +
+  geom_point(data = filter(pk_zoom, CENS == 0), size = 0.5, colour = "grey40") +
+  geom_text(data = pct_blq, aes(x = Inf, y = Inf, label = label),
+            hjust = 1.1, vjust = 1.5, size = 3) +
+  expand_limits(y = 0.02) +   # room for the bands below the LLOQ
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  facet_grid(day_label ~ TRTACT_low2high) +
+  labs(x = paste0("Time post dose (", time_units_dataset, ")"),
+       y = conc_label) +
+  xgx_annotate_status("DRAFT")
+```
+
+More than 90% of the 3 mg records are BLQ, so its curve is little more than the LLOQ divided by the dose. At 10 and 30 mg, most of the records after 8 hours are BLQ. Only the 100 and 300 mg groups show the terminal phase clearly.
+
+Now draw the dose-normalized plot again without the censored records. Removing them is not enough on its own: when half of the subjects are BLQ, the mean of the others is too high, because only the highest concentrations are left. So the last row also leaves out each combination of dose and time where more than 10% of the subjects are BLQ:
+
+```{r}
+#| eval: true
+#| label: fig-eda-dose-normalised-observed
+#| warning: false
+#| fig-cap: "Dose-normalized concentrations with all records, without the BLQ records, and only where at least 90% of the subjects are above the LLOQ."
+#| fig-width: 8
+#| fig-height: 8
+lin_data <- pk_zoom |>
+  mutate(dose    = as.numeric(as.character(DOSE)),
+         visit   = interaction(day_label, PROFTIME),
+         pct_blq = 100 * mean(CENS), .by = c(DOSE, PROFDAY, PROFTIME))
+
+record_sets <- list(
+  "All records"           = lin_data,
+  "BLQ removed"           = filter(lin_data, CENS == 0),
+  "At least 90% observed" = filter(lin_data, CENS == 0, pct_blq <= 10)
+)
+
+bind_rows(record_sets, .id = "records") |>
+  mutate(records = factor(records, levels = names(record_sets))) |>
+  ggplot(aes(x = PROFTIME, y = LIDV / dose, group = DOSE,
+             colour = TRTACT_high2low)) +
+  xgx_geom_ci(conf_level = 0.95, alpha = 0.5,
+              position = position_dodge(width = 1)) +
+  xgx_scale_y_log10() +
+  xgx_scale_x_time_units(units_dataset = time_units_dataset,
+                         units_plot    = time_units_dataset) +
+  coord_cartesian(ylim = c(3e-4, 0.03)) +
+  facet_grid(records ~ day_label) +
+  labs(x      = paste0("Time post dose (", time_units_dataset, ")"),
+       y      = concnorm_label,
+       colour = "Dose") +
+  xgx_annotate_status("DRAFT")
+```
+
+The very long error bars in the middle row come from times with only a few measurable values. Where nearly all of the subjects are observed, the curves lie close together up to about 2 hours. Later, the 100 mg curve is above the 300 mg curve (1.8 times as high at 12 hours on day 85). This isn't a trend across all doses, and the exponent of dose below is close to 1, so overall the data are consistent with dose linearity within the range that the assay can measure. The 3 mg group is missing from the last row, because most of its records are BLQ at every time. These data therefore can't show whether 3 mg follows the same line.
+
+You can also put a number on this. With linear pharmacokinetics, concentration is proportional to dose, so the exponent of dose is 1. Here the exponent is estimated for the same three sets of records, and once more with all records, treating BLQ as left-censored:
+
+```{r}
+#| eval: true
+#| label: ch17-dose-exponent
+library(survival)
+
+dose_exponent <- function(data, measured = rep(TRUE, nrow(data))) {
+  data$visit <- droplevels(data$visit)
+  fit <- survreg(Surv(log(LIDV), measured, type = "left") ~
+                   log(dose) + visit + cluster(ID),
+                 data = data, dist = "gaussian")
+  c(coef(fit)["log(dose)"], confint(fit)["log(dose)", ])
+}
+
+exponent <- rbind(
+  do.call(rbind, lapply(record_sets, dose_exponent)),
+  "All records, BLQ as censored" = dose_exponent(lin_data, lin_data$CENS == 0)
+)
+colnames(exponent) <- c("Exponent", "Lower 95%", "Upper 95%")
+knitr::kable(exponent, digits = 2)
+```
+
+With all records, or with only the BLQ records removed, the exponent is clearly below 1, which suggests much more non-linearity than the data support. With the well-observed points only, or when the censoring is part of the analysis, it is close to 1 and the confidence interval includes 1. Without this check, you might add non-linear kinetics to a model that doesn't need them.
+
+::: callout-note
+## `geom_cens()` on a log axis
+
+Don't map the `limit` aesthetic of `geom_cens()` when the y-axis is logarithmic. In the version used for this book, it is not log-transformed, so the bands end in the wrong place ([rxode2 #3188](https://github.com/nlmixr2/rxode2/issues/3188)). If you need a lower limit, give both `lower` and `upper` instead of `cens`.
+:::
 
 ## Data Quality: Censored Observations
 
@@ -303,7 +408,7 @@ ggplot(pk_zoom_cens,
   xgx_annotate_status("DRAFT")
 ```
 
-Where the two panels diverge substantially — particularly in the terminal phase at lower dose groups — the modelling strategy must account for censoring explicitly. **nlmixr2** supports the M3 method, which incorporates censored observations into the likelihood as a probability that the true concentration falls below the LLOQ, rather than discarding or substituting them.
+Where the two panels diverge substantially — particularly in the terminal phase at lower dose groups — the modelling strategy must account for censoring explicitly. **nlmixr2** supports the M2, M3, and M4 methods, which account for the censoring in the likelihood rather than discarding or substituting the observations. @sec-censoring describes them and recommends M4 for concentrations.
 
 ## Covariate Exploration
 
@@ -495,9 +600,9 @@ A thorough exploratory analysis before model building should establish the follo
 | Data completeness | Subject and observation counts by group | Missing dose groups, very unequal group sizes |
 | Data structure | Data map (event plot by individual) | Missing doses, irregular sampling, short follow-up, misaligned PK/PD |
 | Compartmental structure | Log-linear mean profile | Number of phases; curvature; lag time |
-| Dose proportionality | Dose-normalised mean profiles | Separation or collapse across doses |
+| Dose proportionality | Dose-normalised mean profiles | Separation or collapse across doses; separation caused by BLQ records |
 | Between-subject variability | Spaghetti plots by dose group | Spread of individuals; bimodal patterns |
-| Censoring burden | Paired plots with/without BLQ | Divergence in terminal phase |
+| Censoring burden | Profiles with `geom_cens()`; paired plots with/without BLQ | Doses and times that are mostly BLQ; divergence in terminal phase |
 | Covariate distributions | `dgr_table()` summary | Imbalance across dose groups; missing values |
 | Covariate effects | Mean profiles stratified by covariate | Sustained separation across time points |
 | Outlying subjects | Individual profiles | Uniform offset; unusual terminal slope |

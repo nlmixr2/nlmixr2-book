@@ -65,7 +65,7 @@ one_compartment <- function() {
     eta.cl ~ 0.2
     eta.v  ~ 0.1
 
-    prop.err <- 0.1
+    prop.sd <- 0.1
   })
   model({
     ka <- exp(tka + eta.ka)
@@ -76,7 +76,7 @@ one_compartment <- function() {
     d/dt(center) <-  ka * depot - cl / v * center
 
     cp <- center / v
-    cp ~ prop(prop.err)
+    cp ~ prop(prop.sd)
   })
 }
 
@@ -386,7 +386,10 @@ res[res$failed, ]
 **nonmem2rx** is the inbound NONMEM translator. It can read a NONMEM control stream, listing file, XML file, or other run-related file and build an **rxode2** model object. When output files are available, it can update the model with final estimates and compare **rxode2** predictions with NONMEM `PRED`, `IPRED`, and residual outputs.
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+#| fig-width: 6
+#| fig-height: 3.5
 library(nonmem2rx)
 
 ctl <- system.file("mods/cpt/runODE032.ctl", package = "nonmem2rx")
@@ -462,7 +465,7 @@ run032_nlmixr <- function() {
     lvc <- 4.19814911033061
     lq  <- 1.38003493562413
     lvp <- 3.87657341967489
-    prop.err <- c(0, 0.196446108190896, 1)
+    prop.sd <- c(0, 0.196446108190896, 1)
 
     eta.cl ~ 0.101251418415006
     eta.vc ~ 0.0993872449483344
@@ -482,7 +485,7 @@ run032_nlmixr <- function() {
     d/dt(PERI)    <- q / vc * CENTRAL - q / vp * PERI
 
     cp <- CENTRAL / vc
-    cp ~ prop(prop.err)
+    cp ~ prop(prop.sd)
   })
 }
 
@@ -491,12 +494,6 @@ fit_from_nm <- as.nlmixr2(checked)
 ```
 
 `as.nonmem2rx()`, from **nonmem2rx**, checks the user-supplied **nlmixr2** model against the imported NONMEM object: it renames the imported ETAs and covariance matrix to the new names and validates the new model against the NONMEM predictions, stopping if they do not match. `as.nlmixr2()`, from **babelmixr2**, then converts the checked object into an **nlmixr2**-style fit object without re-estimating anything, making it available to downstream tools such as `vpcPlot()`, `augPred()`, `addCwres()`, and reporting packages.
-
-::: callout-warning
-## as.nonmem2rx() can send the model to a language model
-
-When `as.nonmem2rx()` is given a model without a residual error specification (either on its own, or as the model to check), it does not simply stop: by default (`useLLM = TRUE`) it asks a large language model, through the **ellmer** package, to propose the error model. It uses the provider in `options(nonmem2rx.llmProvider = )`, or otherwise the first one for which an API key is set in the environment (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`), and sends it the model. For confidential models, set `options(nonmem2rx.useLLM = FALSE)`, and always supply a model with an explicit residual error model when you want a deterministic result.
-:::
 
 Because **nonmem2rx** preserves imported run information, translated objects are also useful for simulation. For example, after importing a NONMEM model, an event table can be solved with `rxSolve()`:
 
@@ -513,12 +510,33 @@ sim <- rxSolve(nm_rx, ev)
 
 If the NONMEM covariance information was imported, the object can also support uncertainty-aware simulation workflows. The exact details depend on what files were available from the original run: `.xml`, `.ext`, `.cov`, `.phi`, `.lst`, and table files all carry different parts of the model history.
 
+#### Finishing the Conversion with a Language Model {#sec-nonmem-llm}
+
+Often the residual error model is the only piece missing between an imported run and a full **nlmixr2** fit. Instead of writing it by hand, you can let a large language model propose it through the **ellmer** package. Give `as.nonmem2rx()` the imported model on its own, with an **ellmer** chat object for the provider you want to use:
+
+```{r}
+#| eval: false
+checked <- as.nonmem2rx(nm_rx, chat = ellmer::chat_anthropic())
+fit_from_nm <- as.nlmixr2(checked)
+```
+
+The language model is given the translated model and returns a complete copy with a residual error model added. Each proposal is run and its population predictions are compared with NONMEM's, with up to `maxAttempts` tries (3 by default). That check does not test the residual error model or its value. Before you use the fit, compare the error model with the `$ERROR` block, and the parameter values with the NONMEM estimates.
+
+::: callout-warning
+## as.nonmem2rx() uses a language model by default
+
+No `chat` argument is needed for this to happen. When the model has no residual error specification (either on its own, or as the model to check), the default `useLLM = TRUE` sends the translated model, with the NONMEM `$PK`, `$PRED` and `$ERROR` code, to a language model. It uses the provider in `options(nonmem2rx.llmProvider = )`, or otherwise the first one for which an API key is set in the environment (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`). For confidential models, set `options(nonmem2rx.useLLM = FALSE)`, and always supply a model with an explicit residual error model when you want a deterministic result.
+:::
+
 ## Reading Monolix Projects with monolix2rx
 
 **monolix2rx** is the inbound Monolix translator. It reads MLXTRAN project files and model files, converts the model to **rxode2** syntax, imports final estimates and covariance information when available, and compares **rxode2** predictions with Monolix outputs.
 
 ```{r}
-#| eval: false
+#| message: false
+#| warning: false
+#| fig-width: 6
+#| fig-height: 3.5
 library(monolix2rx)
 
 pkg_theo <- system.file("theo", package = "monolix2rx")

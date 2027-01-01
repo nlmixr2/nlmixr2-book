@@ -53,6 +53,12 @@ The two versions differ more than usual. At the time of writing, CRAN has versio
 
 Because names in the library models have changed, a script written against one version may need different endpoint or compartment names with the other. Look the names up from the model (`$predDf$var` for endpoints, `$state` for compartments) rather than typing them from memory. **nlmixr2shiny** (@sec-nlmixr2shiny) requires the development version.
 
+### Where the Piping Functions Live {#sec-nlmixr2lib-moved}
+
+The model-building functions that change a model with a pipe, such as `addEta()`, `addTransit()`, `addIndirect()`, `convertMM()`, and `pkTrans()`, started in **nlmixr2lib**. They have moved to **rxode2**, where new ones are now added, so they work on any model without **nlmixr2lib**. **nlmixr2lib** remains the home of the model database, the Markov functions, and the tools for building a model library.
+
+The move is in the development version of **rxode2**. With the CRAN release (5.1.8), the functions still come from **nlmixr2lib**, which for now keeps its own copies. The calls in this chapter are the same either way.
+
 ## The Model Database
 
 The central object is `modeldb`, a data frame describing the models known to the package. It is generated from files under the package's `inst/modeldb` directory. Each row records the model name, description, fixed-effect parameters, dependent variable definitions, whether the model uses `linCmt()`, whether it is algebraic, expected dosing compartments, declared dependencies, and the source file. The development version adds the name of the model's vignette, a short label, and a category (`specificDrugs`, `ddmore`, or `other`).
@@ -313,7 +319,7 @@ readModelDb("PK_1cmt") |>
 
 ## Compartment Properties
 
-**rxode2** supports compartment properties such as bioavailability, lag time, modeled duration, modeled rate, and initial compartment value. **nlmixr2lib** wraps these through `addCmtProp()` and a set of convenience functions.
+**rxode2** supports compartment properties such as bioavailability, lag time, modeled duration, modeled rate, and initial compartment value. The piping functions wrap these through `addCmtProp()` and a set of convenience functions.
 
 ```{r}
 #| eval: false
@@ -338,7 +344,7 @@ readModelDb("PK_3cmt_des") |>
 
 These helpers are most useful when the structural model is right but the administration process needs to be tested. A common sequence is to start with a simple extravascular model, then compare lag time, bioavailability, duration, and rate variants while keeping the rest of the model unchanged.
 
-## Absorption Models
+## Absorption Models {#sec-nlmixr2lib-absorption}
 
 `addDepot()` converts an intravenous or infusion model to first-order extravascular absorption by adding a depot compartment. `removeDepot()` performs the opposite conversion when a model already contains first-order absorption.
 
@@ -351,7 +357,7 @@ readModelDb("PK_1cmt_des") |>
   removeDepot()
 ```
 
-Transit absorption is handled by `addTransit()` and `removeTransit()`. The implementation treats the original depot as the first point in the absorption chain, then adds the requested number of transit compartments before drug reaches the central compartment.
+Transit absorption is handled by `addTransit()` and `removeTransit()`. `addTransit()` treats the original depot as the first point in the absorption chain, then adds the requested number of transit compartments before drug reaches the central compartment.
 
 ```{r}
 #| eval: false
@@ -391,6 +397,19 @@ readModelDb("PK_1cmt_des") |>
 ```
 
 `addSecondAbsorption()` splits each dose between two depots, with the fraction `f1` going to the first, for double-absorption models; `convertAbsSequential()` and `convertAbsForceLongerDelay()` reparameterize those models to match Monolix's sequential and ordered-delay forms. `removeZeroOrderAbs()` and `removePeriph()` undo the corresponding changes.
+
+The development version of **rxode2** also has functions that **nlmixr2lib** never had:
+
+```{r}
+#| eval: false
+# Development version of rxode2 only
+readModelDb("PK_1cmt_des") |>
+  addTransitAnalytic()       # transit() with a mean transit time and a rate
+
+readModelDb("PK_1cmt_des") |>
+  addTransit(3) |>
+  convertTransitMtt()        # estimate the mean transit time instead of ktr
+```
 
 Together, these functions make absorption model comparison more compact. The modeling question remains the same: does the data support a more complex absorption process? The advantage is that the variants can be generated with explicit, reproducible calls.
 
@@ -823,7 +842,7 @@ For shared libraries, the useful discipline is to treat models like package code
 
 ## Low-Level Model Editing
 
-Most users should start with the higher-level functions, but the package also includes low-level helpers. `searchReplace()` replaces text within a model function. It can be useful for small, deliberate substitutions, especially in generated or library models.
+Most users should start with the higher-level functions, but there are also low-level helpers. `searchReplace()` replaces text within a model function. It can be useful for small, deliberate substitutions, especially in generated or library models.
 
 ```{r}
 #| eval: false
@@ -879,6 +898,6 @@ The healthiest workflow is a hybrid one. Use the library to get moving, use the 
 
 ## Summary
 
-**nlmixr2lib** gives the **nlmixr2** ecosystem a reusable layer above raw model syntax. It provides a curated model database through `modeldb`, `modellib()`, and `readModelDb()`; common modifiers such as `addEta()`, `addResErr()`, `addDepot()`, `addTransit()`, `addWeibullAbs()`, `pkTrans()`, and `convertMM()`; PD construction tools including direct, effect-compartment, indirect-response, baseline, and effect-shape helpers; therapeutic-area and literature models; and extension points for custom model libraries. The development version adds thousands of literature models, more absorption and distribution helpers, Markov model generators, and a convention checker, and renames some compartments and endpoints to snake_case.
+**nlmixr2lib** gives the **nlmixr2** ecosystem a reusable layer above raw model syntax. It provides a curated model database through `modeldb`, `modellib()`, and `readModelDb()`, along with extension points for custom model libraries. The piping functions used with it, now in **rxode2**, include common modifiers such as `addEta()`, `addResErr()`, `addDepot()`, `addTransit()`, `addWeibullAbs()`, `pkTrans()`, and `convertMM()`; PD construction tools including direct, effect-compartment, indirect-response, baseline, and effect-shape helpers. The development version adds thousands of literature models, more absorption and distribution helpers, Markov model generators, and a convention checker, and renames some compartments and endpoints to snake_case.
 
 The package is most valuable when its outputs remain visible. Treat its functions as readable model-building steps, not as magic. If each transformation corresponds to a modeling question, **nlmixr2lib** becomes a tidy way to compare assumptions while staying inside the standard **nlmixr2** workflow.

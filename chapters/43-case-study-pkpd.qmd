@@ -26,8 +26,6 @@ suppressPackageStartupMessages({
   library(nlmixr2lib)
   library(rxode2)
 })
-
-set.seed(20260611)
 ```
 
 ## The Model {#sec-pkpd-model}
@@ -77,8 +75,13 @@ The simulated study follows the published design:
 
 The covariates are drawn independently of each other, which real patients are not (CRCL falls with age, for example). That does not matter for this exercise.
 
+Two seeds make the simulation reproducible: `set.seed()` for R's own functions, such as `rnorm()` and `sample()`, and `rxSetSeed()` for the random effects and residual errors that `rxSolve()` draws. Without `rxSetSeed()`, **rxode2** takes its seeds from R's random numbers, and the values it draws for a given `set.seed()` can change between **rxode2** versions.
+
 ```{r}
 #| label: pkpd-simulate-study
+
+set.seed(20260611)
+rxSetSeed(20260611)
 
 n_pat <- 187
 
@@ -133,7 +136,7 @@ riva_data <- bind_rows(
   arrange(ID, TIME, desc(EVID)) |>
   select(ID, TIME, EVID, AMT, DVID, DV, DOSE, AGE, CRCL, ALT)
 
-kable(head(riva_data, 11))
+kable(head(filter(riva_data, ID == ID[DVID %in% 2][1]), 11))
 ```
 
 `CMT = 3` and `CMT = 4` in the simulation output are the compartment numbers **rxode2** gives the two endpoints (after `depot` and `central`); the code converts them to `DVID` values. The fitting data have no `CMT` column at all: doses go to the first compartment, the depot, by default, and `DVID` selects the endpoint for each observation. Leaving `CMT` out also matters for `vpcPlot()`, which stratifies a multiple-endpoint fit by the data's `CMT` column if there is one and by `DVID` otherwise. With a `CMT` column that is empty on observation records, the observations would end up in a separate panel from the simulations.
@@ -215,24 +218,27 @@ riva_start <- riva_true |>
   )
 ```
 
-Two of these starting values matter more than they appear to.
+Two of these starting values deserve a comment.
 
-- **The covariate exponents start at 0.1, not 0.** With all three starting at exactly 0 (no covariate effect), FOCEi left them there in this example, so the fit reported no covariate effects at all. A small non-zero start lets them move.
-- **The variance of the PT baseline ETA starts at 1e-4.** The true value is tiny (a CV of 0.24%), and when it starts at 0.01 the fit stops at a local minimum about 27 points worse than a fit started from the true values. Variances near zero are hard for the optimiser, so it helps to start them near the size you expect.
+- **The covariate exponents start at 0.1, not 0.** An exponent of exactly 0 means no covariate effect, and a small non-zero start gives the optimizer a direction to move in. Here a fit started from 0 found the same effects, but stopped with an OFV about 2 points higher.
+- **The variance of the PT baseline ETA starts at 1e-4.** The true value is tiny (a CV of 0.24%), and variances near zero are hard for the optimizer, so it helps to start them near the size you expect. In this example a start of 0.01 gave practically the same OFV.
 
-Comparing fits from different starting values is a quick way to find problems like these in a real analysis.
+Comparing fits from different starting values is a quick way to check that a result does not depend on where the fit started.
+
 One call to `nlmixr()` fits the PK and PD parts together. Each observation contributes to the likelihood through its own endpoint, selected by `DVID`:
 
 ```{r}
 #| label: pkpd-fit
 
-fit_riva <- nlmixr(
+fit_riva := nlmixr(
   riva_start, riva_data, est = "focei",
   control = foceiControl(print = 0)
 )
 
 fit_riva$objf
 ```
+
+If you run this fit yourself, you may see solver messages (`IDID=-3`, `solve error`). They come from the optimization, which tried parameter values for which the equations of a few subjects could not be solved. The final estimates give finite predictions for every observation. Messages like these need attention when they persist at the final estimates.
 
 ### Parameter Estimates
 
@@ -271,7 +277,7 @@ data.frame(
   kable(digits = 5)
 ```
 
-The fixed effects are recovered closely, which is what a design with 187 patients and a direct linear effect should achieve. The table shows confidence intervals rather than the `%RSE` column, because for the log-scale parameters `%RSE` divides the standard error by the log of the estimate and is not a relative error of the parameter. The covariate exponents are the least precise, with standard errors of `r round(min(fit_riva$parFixedDf[c("e_age_vc", "e_crcl_cl", "e_alt_slope"), "SE"]), 2)` to `r round(max(fit_riva$parFixedDf[c("e_age_vc", "e_crcl_cl", "e_alt_slope"), "SE"]), 2)` for exponents whose true values are between 0.2 and 0.27 in absolute size. The structural parameters are well determined: the standard error of log ka is `r round(fit_riva$parFixedDf["lka", "SE"], 3)`, roughly a `r round(100 * fit_riva$parFixedDf["lka", "SE"])`% CV, even though most samples are taken after absorption is complete.
+Most fixed effects are recovered closely, which is what a design with 187 patients and a direct linear effect should achieve. Among the structural parameters, the absorption rate constant is the furthest from its true value, because few samples are taken during absorption. The table shows confidence intervals rather than the `%RSE` column, because for the log-scale parameters `%RSE` divides the standard error by the log of the estimate and is not a relative error of the parameter. After ka, the covariate exponents are the least precise, with standard errors of `r round(min(fit_riva$parFixedDf[c("e_age_vc", "e_crcl_cl", "e_alt_slope"), "SE"]), 2)` to `r round(max(fit_riva$parFixedDf[c("e_age_vc", "e_crcl_cl", "e_alt_slope"), "SE"]), 2)` for exponents whose true values are between 0.2 and 0.27 in absolute size. The other structural parameters are well determined. The standard error of log ka is `r round(fit_riva$parFixedDf["lka", "SE"], 3)`, roughly a `r round(100 * fit_riva$parFixedDf["lka", "SE"])`% CV.
 
 The random effects are harder. The published variance for the PT baseline is tiny (a CV of 0.24%), far smaller than the 6.7% residual error on PT, so the data contain almost no information about it, and its estimate is unreliable. Its shrinkage shows this:
 
@@ -323,6 +329,7 @@ p_cwres
 
 ```{r}
 #| label: pkpd-vpc
+#| results: hide
 #| fig-cap: "Visual predictive check by endpoint, against time after dose."
 
 vpcPlot(fit_riva, n = 200, idv = "tad", scales = "free_y",
@@ -363,7 +370,7 @@ riva_emax <- function() {
   })
 }
 
-fit_emax <- nlmixr(riva_emax, riva_data, est = "focei",
+fit_emax := nlmixr(riva_emax, riva_data, est = "focei",
                    control = foceiControl(print = 0))
 max_conc <- max(riva_data$DV[riva_data$DVID == 1], na.rm = TRUE)
 
@@ -424,6 +431,8 @@ simulate_scenario <- function(dose, crcl, n = 500) {
     mutate(dose = dose, CRCL = crcl)
 }
 
+set.seed(20260612)
+rxSetSeed(20260612)
 dose_sims <- bind_rows(Map(simulate_scenario, scenarios$dose, scenarios$CRCL))
 
 dose_summary <- dose_sims |>
@@ -475,7 +484,7 @@ This chapter fitted a joint PK/PD model from **nlmixr2lib** to a simulated study
 
 1. The library model `Ren_2026_rivaroxaban` (development version) declares concentration and PT as two endpoints in one model. `DVID` in the data selects the endpoint for each observation, in the order the endpoints appear in the model.
 2. The study design followed the publication: sparse steady-state sampling in 187 patients, with PT missing for some samples.
-3. A single `nlmixr()` call estimated the PK and PD parameters together. The fixed effects were recovered well; the very small PT baseline variance was not, which a real analysis would fix or remove.
+3. A single `nlmixr()` call estimated the PK and PD parameters together. Most fixed effects were recovered well; the very small PT baseline variance was not, which a real analysis would fix or remove.
 4. Diagnostics were split by endpoint, using the `CMT` column of the fit data, and `vpcPlot()` stratified the VPC by endpoint automatically.
 5. An Emax alternative did not improve on the linear model, consistent with the publication. The flattening seen in the exploratory plot came from measurement error in the concentrations, not from the concentration-response relationship.
 6. Simulations from the fit reproduced the published conclusion on dosing in renal impairment.

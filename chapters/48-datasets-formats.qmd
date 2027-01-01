@@ -25,7 +25,7 @@ Columns are matched by name, ignoring case, so `TIME`, `time` and `Time` are the
 | `DUR` | Numeric | Infusion duration, as an alternative to `RATE` | Bolus doses |
 | `II` | Numeric | Dosing interval, for `ADDL` and `SS` | |
 | `ADDL` | Integer | Number of additional doses after this one, every `II` | |
-| `SS` | 0, 1, 2 | Steady-state dose (@sec-datasets-ss) | |
+| `SS` | 0, 1, 2, 3 | Steady-state dose (@sec-datasets-ss) | |
 | `DVID` | Number or name | Endpoint of an observation in a model with several (@sec-datasets-endpoints) | `CMT` is used |
 | `CENS` | -1, 0, 1 | Censoring: `1` left-censored (below the limit), `-1` right-censored | No censoring |
 | `LIMIT` | Numeric | The other bound of a censored observation (@sec-datasets-censoring) | Censored to −∞ or +∞ |
@@ -59,7 +59,7 @@ minimal
 | 6 | Multiply | The amount in `CMT` is multiplied by `AMT` |
 | 7 | Phantom dose | Recorded for `transit()`, `dose()` and `tad()`, but not added to any compartment |
 
-Internally **rxode2** combines `EVID`, `CMT` and the infusion type into one code. These codes appear in datasets created by **rxode2**—`theo_sd` uses `EVID = 101`, a bolus into compartment 1—and are accepted as input, but there is no reason to write them by hand.
+Internally **rxode2** combines `EVID`, `CMT` and the infusion type into one code. These classic event codes appear in datasets created by **rxode2**—`theo_sd` uses `EVID = 101`, a bolus into compartment 1—and are accepted as input, but there is no reason to write them by hand. For the low-level details, see the vignette on [classic **rxode2** events](https://nlmixr2.github.io/rxode2/articles/rxode2-events-classic.html).
 
 ## Dose Records {#sec-datasets-doses}
 
@@ -116,6 +116,10 @@ rxSolve(pk1, bid, returnType = "data.frame")
 
 These concentrations agree with those from 20 days of explicit dosing. The combined steady state holds from the `SS = 2` record onwards: between 0 and 12 hours the evening doses have not been added yet, so observations should not be placed there.
 
+A constant infusion already at steady state is a special case: `AMT = 0`, `SS = 1`, a positive `RATE`, and no `II`. The infusion stops at that record, so add an ordinary infusion record if it continued (@sec-steady-state).
+
+`SS = 3`, from NONMEM, is like `SS = 1`, but the search for steady state starts from the amounts already in the compartments. By default **rxode2** does this for `SS = 1` too, so the two give the same result; the `ssReset` option of `rxSolve()` makes `SS = 1` start from the initial conditions, as in NONMEM. `SS = 3` needs the development version of **rxode2** (5.1.8.9000); version 5.1.8 treats it as an ordinary dose, without a warning.
+
 ### Turning Compartments Off and Resetting
 
 A compartment can be emptied and switched off with an `EVID = 2` record whose `CMT` is the negative compartment—`-1`, or `"-depot"` with names. A later dose into the compartment turns it on again. Here the unabsorbed drug is removed at 2 hours, as when a patient vomits after an oral dose:
@@ -131,7 +135,7 @@ off <- data.frame(
 rxSolve(pk1, off, returnType = "data.frame")[, c("time", "depot", "central")]
 ```
 
-`EVID = 3` resets every compartment to its initial value, which is what a washout between the periods of a crossover study amounts to; `EVID = 4` resets and doses in one record. Time is not reset, so the times after a reset continue from those before it.
+`EVID = 3` resets every compartment to its initial value, which is what a washout between the periods of a crossover study amounts to; `EVID = 4` resets and doses in one record. The times after a reset can either continue from those before it or start again, for example from 0 in each period; the reset record is what allows time to go back within a subject (@sec-event-tables).
 
 ## Observation Records {#sec-datasets-observations}
 
@@ -155,7 +159,7 @@ Numbering by position ties the data to the order of the error lines in the model
 
 ### Censored Observations {#sec-datasets-censoring}
 
-Observations below the limit of quantification are coded with `CENS` and `DV`, following Monolix, rather than with a flag column. A left-censored record has `CENS = 1` and `DV` equal to the limit (the M3 method); a right-censored record has `CENS = -1` and `DV` equal to the upper limit. An optional `LIMIT` column gives the other bound of the interval in which the true value lies—`LIMIT = 0` for a concentration, which cannot be negative, gives the M4 method. A column named `BLQ` has no special meaning: it is read as a covariate. @sec-censoring explains the methods and when to use each.
+Observations below the limit of quantification are coded with `CENS` and `DV`, following Monolix, rather than with a flag column. A left-censored record has `CENS = 1` and `DV` equal to the limit (the M3 method); a right-censored record has `CENS = -1` and `DV` equal to the upper limit. An optional `LIMIT` column gives the other bound of the interval in which the true value lies—`LIMIT = 0` for a concentration, which cannot be negative, gives the M4 method, the one we recommend for concentrations. A column named `BLQ` has no special meaning: it is read as a covariate. @sec-censoring explains the methods and when to use each.
 
 ```{r}
 blq <- data.frame(
@@ -227,15 +231,15 @@ crcl <- data.frame(
 )
 ```
 
-Between records the value is carried forward (`covsInterpolation = "locf"`); `"nocb"`, NONMEM's convention, `"linear"` and `"midpoint"` can be chosen with `rxControl()`, for example `foceiControl(rxControl = rxControl(covsInterpolation = "nocb"))`.
+Between records the value is carried forward (`covsInterpolation = "locf"`); `"nocb"`, NONMEM's convention, `"linear"`, `"midpoint"`, `"spline"` and `"pchip"` can be chosen with `rxControl()`, for example `foceiControl(rxControl = rxControl(covsInterpolation = "nocb"))`.
 
-Missing covariate values are filled within each subject: an `NA` takes the last earlier value, and `NA`s before the first value take that first value. A subject whose covariate is `NA` on every row gets 0, which is almost never right; **nlmixr2** warns, and the warning is kept in `fit$warnings`. Impute missing covariates deliberately before fitting rather than relying on these rules.
+Missing covariate values are filled within each subject: an `NA` takes the last earlier value, or the next later one with `"nocb"`. If there is no value on that side, it takes the nearest one on the other side. `"spline"` and `"pchip"` interpolate across the gap instead. A subject whose covariate is `NA` on every row gets 0, which is almost never right; **nlmixr2** warns, and the warning is kept in `fit$warnings`. Impute missing covariates deliberately before fitting rather than relying on these rules.
 
 The fit output includes the covariates used by the model. Other columns, such as a study or dose group identifier needed for plots, are kept with `nlmixr2(..., table = tableControl(keep = c("STUDY", "DOSEGRP")))`.
 
 ## Checking a Dataset {#sec-data-validation}
 
-The fastest check of how **rxode2** reads a dataset is to look at it after translation. `etTrans()` returns the records as the solver will see them, sorted, with doses and observations in their final order and the internal `EVID` codes:
+The fastest check of how **rxode2** reads a dataset is to solve the model with it. With `addDosing = TRUE`, `rxSolve()` returns every record, doses included, in the order in which they were processed. `omega = NA` leaves out the between-subject variability, and `keep = "DV"` puts the observed values next to the predictions:
 
 ```{r}
 #| message: false
@@ -256,7 +260,8 @@ check <- data.frame(
   DV   = c(NA, 5, NA, 1, NA),
   EVID = c(1, 0, 0, 0, 1)
 )
-as.data.frame(etTrans(check, one_cmt()))
+rxSolve(one_cmt, check, addDosing = TRUE, omega = NA, keep = "DV",
+        returnType = "data.frame")[, c("time", "evid", "amt", "DV", "cp")]
 ```
 
 The output shows both problems in this small dataset: the observation with a missing `DV` has become `EVID = 2`, and the sample at 24 hours now follows the dose.
@@ -422,4 +427,4 @@ The **nlmixr2data** package, loaded with **nlmixr2**, contains the datasets used
 - **Observations with `DV = NA` or `MDV = 1`** are kept in the output but not fitted. Multiple endpoints are identified by `DVID` (name or position) or by `CMT` naming the endpoint; censoring uses `CENS` and `LIMIT`, not a BLQ flag.
 - **Records at the same time are processed as resets, doses, then observations**, so a trough sample at the dose time is read as post-dose. Give pre-dose samples a time just before the dose.
 - **Covariates** are carried forward between records and filled within each subject when missing; a covariate missing for a whole subject becomes 0. Add `EVID = 2` rows for covariate changes between other records.
-- **Build times from actual dates and times**, keep the source identifiers, check the translated data with `etTrans()` and plots, and use `ADPPK` where CDISC data are available.
+- **Build times from actual dates and times**, keep the source identifiers, check how the data are read with `rxSolve(..., addDosing = TRUE)` and plots, and use `ADPPK` where CDISC data are available.

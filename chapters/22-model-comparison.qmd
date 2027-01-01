@@ -2,11 +2,82 @@
 
 @sec-model-evaluation established that the covariate model passes a battery of evaluation checks — bootstrap, SIR and likelihood-profile intervals for its parameters, external predictive error, and posterior predictive checks on AUC and $C_\text{max}$. What it left open is the prior question that evaluation cannot settle: of all the plausible models considered during development, which should be carried forward? Model selection is the process of making that choice in a principled and reproducible way, using criteria that balance goodness of fit against model complexity.
 
-This chapter covers the two main branches of the problem. For nested models — where one model is a restricted version of another — the likelihood ratio test (LRT) provides a formal hypothesis test with known asymptotic properties. For non-nested models, or when a complexity-penalised summary of fit is needed across many candidates simultaneously, the Akaike and Bayesian information criteria (AIC and BIC) can be compared across any models estimated from the same data. A third approach, stochastic simulation and estimation (SSE), addresses a different question entirely: not which model fits the observed data better, but how reliably a planned comparison would succeed under a given study design. Throughout, `fit_warf_base` refers to the warfarin one-compartment model without covariates, `fit_warf_wt` to the covariate model with a power function of weight on clearance, and `warf` to the concentration observation dataset from @sec-covariate-modeling.
+This chapter covers the two main branches of the problem. For nested models — where one model is a restricted version of another — the likelihood ratio test (LRT) provides a formal hypothesis test with known asymptotic properties. For non-nested models, or when a complexity-penalised summary of fit is needed across many candidates simultaneously, the Akaike and Bayesian information criteria (AIC and BIC) can be compared across any models estimated from the same data. A third approach, stochastic simulation and estimation (SSE), addresses a different question entirely: not which model fits the observed data better, but how reliably a planned comparison would succeed under a given study design. 
+
+Most of the numbers in this chapter come from one function: `modelCompare()` from **nlmixr2extra** takes two or more fits and tabulates the OFV, the likelihood ratio test, AIC, BIC and Akaike weights.
+
+Throughout, `fit_warf_base` refers to the warfarin one-compartment model without covariates, `fit_warf_wt` to the covariate model with a power function of weight on clearance, and `warf` to the concentration observation dataset from @sec-covariate-modeling. They are fitted again here, together with the other candidates that this chapter compares. Each candidate changes the base model by piping:
+
+```{r}
+#| label: output-width
+#| include: false
+# keep the comparison tables on one line in HTML, and on the page in the PDF
+options(width = if (knitr::is_latex_output()) 68 else 90)
+```
+
+```{r}
+#| label: candidate-fits
+#| results: hide
+#| message: false
+#| warning: false
+library(nlmixr2)
+library(nlmixr2extra)
+library(ggplot2)
+
+warf <- subset(nlmixr2data::warfarin, dvid == "cp")
+
+base_warf <- function() {
+  ini({
+    tka    <- log(1.15)
+    tcl    <- log(0.135)
+    tv     <- log(8.1)
+    eta.ka ~ 0.45
+    eta.cl ~ 0.25
+    eta.v  ~ 0.25
+    prop.sd <- 0.15
+    add.sd  <- 0.08
+  })
+  model({
+    ka <- exp(tka + eta.ka)
+    CL <- exp(tcl + eta.cl)
+    V  <- exp(tv  + eta.v)
+    linCmt() ~ add(add.sd) + prop(prop.sd)
+  })
+}
+
+ctl <- foceiControl(print = 0)
+fit_warf_base := nlmixr2(base_warf, warf, est = "focei", control = ctl)
+
+# Covariates: weight on CL, on V, and on both
+warf_wt_cl <- base_warf |>
+  model(CL <- exp(tcl + cov.wt.cl * log(wt / 70) + eta.cl)) |>
+  ini(cov.wt.cl = 0.75)
+warf_wt_v <- base_warf |>
+  model(V <- exp(tv + cov.wt.v * log(wt / 70) + eta.v)) |>
+  ini(cov.wt.v = 1)
+warf_wt_both <- warf_wt_cl |>
+  model(V <- exp(tv + cov.wt.v * log(wt / 70) + eta.v)) |>
+  ini(cov.wt.v = 1)
+fit_warf_wt := nlmixr2(warf_wt_cl, warf, est = "focei", control = ctl)
+fit_wt_v    := nlmixr2(warf_wt_v, warf, est = "focei", control = ctl)
+fit_wt_both := nlmixr2(warf_wt_both, warf, est = "focei", control = ctl)
+
+# Residual error: additive or proportional alone
+warf_add  <- base_warf |> model(linCmt() ~ add(add.sd)) |> ini(add.sd = 0.8)
+warf_prop <- base_warf |> model(linCmt() ~ prop(prop.sd))
+fit_add  := nlmixr2(warf_add, warf, est = "focei", control = ctl)
+fit_prop := nlmixr2(warf_prop, warf, est = "focei", control = ctl)
+
+# Random effects: none on ka, or CL and V correlated
+warf_no_ka <- base_warf |> model(ka <- exp(tka))
+warf_block <- base_warf |> ini(eta.cl + eta.v ~ c(0.25, 0.01, 0.25))
+fit_no_ka := nlmixr2(warf_no_ka, warf, est = "focei", control = ctl)
+fit_block := nlmixr2(warf_block, warf, est = "focei", control = ctl)
+```
 
 ## Nested and Non-Nested Models {#sec-model-types-comparison}
 
-Two models are nested when one can be obtained from the other by fixing one or more parameters to specific values — most commonly zero. The weight model and the base model are nested: setting `dCLdWT = 0` in the covariate model recovers the base model exactly. Similarly, a two-compartment model is nested within a three-compartment model by setting the additional inter-compartmental clearance to zero, and a diagonal omega matrix is nested within a full block matrix by fixing all off-diagonal elements to zero. Nesting creates a natural test statistic: if the more complex model is not a meaningful improvement, the parameter being freed from its fixed value should estimate close to that value, and the reduction in objective function should be small relative to what is expected by chance.
+Two models are nested when one can be obtained from the other by fixing one or more parameters to specific values — most commonly zero. The weight model and the base model are nested: setting `cov.wt.cl = 0` in the covariate model recovers the base model exactly. Similarly, a two-compartment model is nested within a three-compartment model by setting the additional inter-compartmental clearance to zero, and a diagonal omega matrix is nested within a full block matrix by fixing all off-diagonal elements to zero. Nesting creates a natural test statistic: if the more complex model is not a meaningful improvement, the parameter being freed from its fixed value should estimate close to that value, and the reduction in objective function should be small relative to what is expected by chance.
 
 Models that cannot be obtained from each other by parameter fixing are non-nested. A one-compartment model with Michaelis-Menten elimination and a two-compartment model with linear elimination have different structural forms; neither is a special case of the other. Comparing these models requires a criterion that evaluates each model's fit relative to its own complexity without assuming a common unrestricted alternative.
 
@@ -20,40 +91,56 @@ $$\Delta\text{OFV} = \text{OFV}_\text{simple} - \text{OFV}_\text{complex}$$
 
 This quantity is non-negative when both models are correctly estimated, because the more complex model has at least as much freedom to fit the data. Under the null hypothesis, $\Delta\text{OFV}$ follows a $\chi^2$ distribution with degrees of freedom equal to the number of parameters being freed. The null is rejected — and the more complex model preferred — when $\Delta\text{OFV}$ exceeds the critical value $\chi^2_{\alpha, \text{df}}$. At $\alpha = 0.05$, the critical values are 3.84 for one degree of freedom, 5.99 for two, 7.81 for three, and 11.07 for five.
 
-For the warfarin covariate model, the base and covariate models differ by one parameter (`dCLdWT`), so the critical value is 3.84. The test reduces to asking whether the objective function dropped by more than 3.84 when the weight effect was added — the same test reported in @sec-covariate-modeling, where the observed reduction was 5.87 OFV units.
+For the warfarin covariate model, the base and covariate models differ by one parameter (`cov.wt.cl`), so the critical value is 3.84. The test reduces to asking whether the objective function dropped by more than 3.84 when the weight effect was added — the same test reported in @sec-covariate-modeling, where the observed reduction was 5.73 OFV units.
 
 ### Implementation
 
-Extracting the LRT comparison from two **nlmixr2** fits is straightforward. The OFV is available as `$objf` on any fitted model object:
+`modelCompare()` calculates the test for two or more fits. The first fit is the reference:
 
-``` r
-delta_ofv <- fit_warf_base$objf - fit_warf_wt$objf
-df        <- 1
-p_value   <- pchisq(delta_ofv, df = df, lower.tail = FALSE)
-
-data.frame(
-  OFV_base  = fit_warf_base$objf,
-  OFV_cov   = fit_warf_wt$objf,
-  delta_OFV = delta_ofv,
-  df        = df,
-  p_value   = p_value
-)
+```{r}
+#| label: lrt-wt
+lrt_wt <- modelCompare(Base = fit_warf_base, "WT on CL" = fit_warf_wt)
+lrt_wt
 ```
 
-For the warfarin models this gives $\Delta\text{OFV} = 423.65 - 417.79 = 5.87$ and $p = 0.015$. The result places the earlier covariate test in the broader model comparison framework. A $\Delta\text{OFV}$ of 5.87 clears the 3.84 critical value at $\alpha = 0.05$ but not the 6.63 critical value at $\alpha = 0.01$, which is why the stepwise search in @sec-covariate-modeling dropped the effect at its backward elimination step. The forest plot there also placed the effect within the conventional 0.80–1.25 no-effect range over the observed weights. The weight effect is statistically supported, but only modestly, and it is not clinically important in this population.
+- `objf` is the OFV and `nPar` the number of estimated parameters, including the variances and residual errors.
+- `deltObjf` is the change from the reference: the model minus the reference, as in `runSCM()` and `bsvReduction()`. An improvement is therefore *negative*, the opposite sign of $\Delta\text{OFV}$ in the formula above.
+- `dof` is the change in the number of parameters and `pchisqr` the p-value of the LRT.
+- The other columns are the information criteria (@sec-information-criteria).
 
-The test generalises to any nested comparison. For a structural comparison of one against two compartments — where the additional parameters are inter-compartmental clearance $Q$ and peripheral volume $V_2$ — the degrees of freedom are 2:
+The fits are compared only if they have the same observations and the same type of OFV. Otherwise there is a warning, and that fit is left out of the comparison. Nesting is not checked: the function will test two models that are not nested, so that is yours to verify.
 
-``` r
-delta_ofv_struct <- fit_1cpt$objf - fit_2cpt$objf
-p_struct <- pchisq(delta_ofv_struct, df = 2, lower.tail = FALSE)
-```
+`bsvReduction()` (@sec-bsv-reduction) gives the same test for two fits, together with the change in the variance of each random effect. Use it when the question is what a covariate explains, and `modelCompare()` to choose between models.
+
+::: callout-note
+## Development version
+
+At the time of writing, `modelCompare()` is only in the development version of **nlmixr2extra**, not in the CRAN release (5.2.1). With that release, the test is `pchisq(fit_warf_base$objf - fit_warf_wt$objf, df = 1, lower.tail = FALSE)`, and `AIC()` and `BIC()` give the information criteria of each fit.
+:::
+
+A $\Delta\text{OFV}$ of `r sprintf("%.2f", -lrt_wt$deltObjf[2])` ($p$ = `r sprintf("%.3f", lrt_wt$pchisqr[2])`) clears the 3.84 critical value at $\alpha = 0.05$ but not the 6.63 critical value at $\alpha = 0.01$, the threshold of the backward step in the stepwise search of @sec-run-scm. That step tested the effect with weight already on V, where removing it cost even less (5.4), so it was dropped. The forest plot in @sec-covariate-modeling also placed the effect within the conventional 0.80–1.25 no-effect range over the observed weights. The effect of weight on clearance is statistically supported, but only modestly, and it is not clinically important in this population.
+
+The test applies to any nested comparison. The larger model can also be the reference, which tests what is lost by removing a parameter: `dof` is then negative, a positive `deltObjf` is a worse fit, and the p-value is that of the same test.
 
 ### Boundary Parameters
 
-The chi-square approximation breaks down when the null hypothesis places a parameter on the boundary of its allowable range. The most common case in population pharmacokinetics is testing whether a variance component is zero. A variance cannot be negative, so fixing it to zero places the null hypothesis at the boundary of the parameter space. Under these conditions the asymptotic null distribution of $\Delta\text{OFV}$ is a 50:50 mixture of a point mass at zero and a $\chi^2_1$ distribution, and the correct critical value at $\alpha = 0.05$ is 2.71 rather than 3.84 [@self_asymptotic_1987].
+The chi-square approximation breaks down when the null hypothesis places a parameter on the boundary of its allowable range. The most common case in population pharmacokinetics is testing whether a variance component is zero. A variance cannot be negative, so fixing it to zero places the null hypothesis at the boundary of the parameter space. Under these conditions the asymptotic null distribution of $\Delta\text{OFV}$ is a 50:50 mixture of a point mass at zero and a $\chi^2_1$ distribution, and the correct critical value at $\alpha = 0.05$ is 2.71 rather than 3.84 [@self_asymptotic_1987]. When the variance is added together with its covariances, the mixture is of the two chi-square distributions with that many degrees of freedom and one less [@stram_variance_1994].
 
-Concretely: when testing whether between-subject variability in a parameter is supported by the data — comparing a model with `eta.ka ~ 0.2` against one where the term is absent — a $\Delta\text{OFV}$ of 3.5 would be non-significant at the standard critical value but significant at the boundary-corrected value. The distinction matters most when between-subject variability on a secondary parameter is borderline, or when testing whether a diagonal omega can be simplified by removing a single variance term. The practical recommendation is to apply the boundary correction whenever any variance component is being added or removed, and to use the standard 3.84 critical value only for fixed-effect parameters that are clearly in the interior of their allowable range.
+Concretely: when testing whether between-subject variability in a parameter is supported by the data — comparing a model with `eta.ka ~ 0.2` against one where the term is absent — a $\Delta\text{OFV}$ of 3.5 would be non-significant at the standard critical value but significant at the boundary-corrected value. The distinction matters most when between-subject variability on a secondary parameter is borderline, or when testing whether a diagonal omega can be simplified by removing a single variance term. Without the correction the p-value is too large, so the test keeps too few variances.
+
+`modelCompare()` applies the correction. Here the base model is the reference, and each of the other models has one variance less: the between-subject variability of ka, or one of the two residual errors. The last model adds a covariance instead:
+
+```{r}
+#| label: lrt-boundary
+bound <- modelCompare(Base = fit_warf_base, "No BSV on ka" = fit_no_ka,
+                      "Additive only" = fit_add, "Proportional only" = fit_prop,
+                      "CL-V covariance" = fit_block)
+bound[, c("model", "objf", "deltObjf", "dof", "pchisqr", "boundary", "pBoundary")]
+```
+
+`boundary` counts the variances that are tested to be zero, and `pBoundary` is the corrected p-value. All three variances are needed for these data. The additive error is the least certain: it mostly describes four samples that are exactly zero. Without them, removing it from this model raises the OFV by only 2.0 (@sec-selection-workflow shows more about these samples). The covariance of CL and V is not on a boundary, so the ordinary p-value applies; at `r sprintf("%.3f", bound$pchisqr[5])` it is borderline.
+
+With more than one additional variance the mixture depends on the model. `pBoundary` is then `NA`, and `pchisqr` is conservative. It is also `NA` when it is not clear that a variance is tested to be zero, for example when one variance is split into two. The function only looks at variances: other parameters whose null value is the end of their range, such as a lag time or an intercompartmental clearance of zero, are not recognized.
 
 ### Assumptions and Limitations
 
@@ -71,32 +158,16 @@ $$\text{AIC} = -2\log L + 2p$$
 
 where $\log L$ is the maximised log-likelihood and $p$ is the number of estimated parameters. The $2p$ penalty discourages overfitting by charging each additional parameter a cost of two OFV units. The model with the lowest AIC is preferred; only differences in AIC are interpretable, not absolute values. A $\Delta\text{AIC}$ of less than two between two models indicates substantial support for both; differences between two and seven constitute moderate evidence for the lower-AIC model; differences above ten are strong evidence [@burnham_model_2002].
 
-Because the two warfarin models differ by exactly one parameter, the LRT and AIC agree on direction whenever $\Delta\text{OFV}$ exceeds 3.84 (which implies $\Delta\text{AIC} = \Delta\text{OFV} - 2 > 1.84$). The two approaches can diverge when comparing models that differ by more parameters: the AIC penalty scales linearly with the number of parameters, while the LRT's critical value grows more slowly, meaning AIC can favour a more parsimonious model in high-dimensional comparisons where the LRT would still reject the simpler model.
+In the table above, `deltAIC` is $\Delta\text{AIC}$, the difference from the lowest AIC in the set. When two models differ by one parameter, $\Delta\text{AIC} = \Delta\text{OFV} - 2$, so AIC already prefers the larger model at a $\Delta\text{OFV}$ of 2, where the LRT needs 3.84. For more parameters the order reverses: the AIC penalty is 2 per parameter, while the critical value of the LRT grows more slowly, and from eight additional parameters on it is the lower of the two.
 
-`AIC()`, `BIC()`, `logLik()` and `nobs()` all work on **nlmixr2** fit objects, and `fit$objDf` tabulates the OFV, AIC, BIC and log-likelihood together. **nlmixr2**'s OFV, like NONMEM's, omits the constant $n \log(2\pi)$ from $-2\log L$, while `AIC()` and `BIC()` include it. For the 251 warfarin observations, `AIC()` is therefore $\text{OFV} + 461.3 + 2p$ rather than $\text{OFV} + 2p$. The constant is the same for every model fitted to the same data, so it cancels in $\Delta\text{AIC}$; only the absolute values are affected.
+AIC can rank models that are not nested, such as the additive and the proportional error model. They have the same number of parameters, so there is no LRT:
 
-The number of estimated parameters, including the omega and residual error parameters, is the `df` attribute of `logLik()`. `length(fit$parFixed)` counts the columns of the parameter table, not the parameters:
-
-``` r
-library(dplyr)
-
-npar <- function(fit) attr(logLik(fit), "df")
-
-comparison <- data.frame(
-  Model = c("Base", "Weight on CL"),
-  OFV   = c(fit_warf_base$objf, fit_warf_wt$objf),
-  nPar  = c(npar(fit_warf_base), npar(fit_warf_wt)),
-  AIC   = c(AIC(fit_warf_base), AIC(fit_warf_wt)),
-  BIC   = c(BIC(fit_warf_base), BIC(fit_warf_wt))
-) |>
-  mutate(deltaAIC = AIC - min(AIC),
-         deltaBIC = BIC - min(BIC))
+```{r}
+#| label: aic-error
+modelCompare(Additive = fit_add, Proportional = fit_prop)
 ```
 
-| Model | OFV | nPar | AIC | BIC | $\Delta$AIC | $\Delta$BIC |
-|---|---|---|---|---|---|---|
-| Base | 423.65 | 8 | 900.96 | 929.17 | 3.87 | 0.34 |
-| Weight on CL | 417.79 | 9 | 897.09 | 928.82 | 0 | 0 |
+`AIC()`, `BIC()`, `logLik()` and `nobs()` all work on **nlmixr2** fit objects, and `fit$objDf` tabulates the OFV, AIC, BIC and log-likelihood together. **nlmixr2**'s OFV, like NONMEM's, omits the constant $n \log(2\pi)$ from $-2\log L$, while `AIC()` and `BIC()` include it. For the 251 warfarin observations, `AIC()` is therefore $\text{OFV} + 461.3 + 2p$ rather than $\text{OFV} + 2p$. The constant is the same for every model fitted to the same data, so it cancels in $\Delta\text{AIC}$; only the absolute values are affected.
 
 ### Bayesian Information Criterion
 
@@ -110,7 +181,16 @@ The warfarin data have 32 subjects and 251 concentration observations, so $\log(
 
 ### When the Two Criteria Disagree
 
-AIC and BIC agree when a model is clearly better or clearly worse; they disagree in the intermediate zone where a modest OFV improvement from adding parameters falls between the two thresholds. The warfarin weight effect is close to this zone. Its OFV reduction of 5.87 is well above the AIC penalty of 2 ($\Delta\text{AIC} = 3.87$, moderate support), but only just above the BIC penalty of 5.53 ($\Delta\text{BIC} = 0.34$, essentially no preference). In population pharmacokinetics, this pattern arises frequently with secondary compartments (a two-compartment model with only marginally biphasic data may reduce AIC but not BIC relative to a one-compartment model), with covariate effects explaining a modest fraction of between-subject variability, and with block omega structures where correlations are present but not large.
+AIC and BIC agree when a model is clearly better or clearly worse. They disagree when the OFV improvement falls between the two penalties. Adding weight on CL to the base model comes close: the reduction of `r sprintf("%.2f", -lrt_wt$deltObjf[2])` is well above the AIC penalty of 2, but only just above the BIC penalty of 5.53. Once weight is on V, the criteria do disagree about weight on CL:
+
+```{r}
+#| label: aic-bic-disagree
+wt_cl_after_v <- modelCompare("WT on V" = fit_wt_v,
+                              "WT on CL, V" = fit_wt_both)
+wt_cl_after_v
+```
+
+AIC prefers the model with both effects ($\Delta\text{AIC}$ = `r sprintf("%.1f", wt_cl_after_v$deltAIC[1])` for the smaller model), and BIC gives a very slight preference to the model with weight on V alone. The stepwise search in @sec-run-scm came to the same result as BIC, because its backward step also asks for more than 3.84.
 
 When the two criteria point in different directions, the decision should not rest on either criterion alone. Diagnostics — VPC, CWRES patterns, and parameter precision — should be examined for both candidates. If the diagnostics are similar, biological plausibility and the intended use of the model should determine the choice. A model used primarily for simulation-based dose optimisation may reasonably favour AIC; a model intended to support a mechanistic claim about covariate structure may appropriately apply the more conservative BIC threshold.
 
@@ -122,7 +202,47 @@ Model selection in practice is rarely a single pairwise comparison. A typical po
 
 The base model — the structural and stochastic model without covariates — is developed first. The structural comparison is typically driven by visual inspection of concentration-time profiles and confirmed by LRT or AIC. A log-scale spaghetti plot is the most direct diagnostic: if individual profiles show a single exponential decline, a one-compartment model is supported; if distinct fast and slow phases are visible, particularly in intravenous data, two or more compartments are warranted. In either case, the formal LRT result is usually confirmatory rather than decisive — when the data clearly show biphasic kinetics, the two-compartment model will produce a $\Delta\text{OFV}$ far above any reasonable critical value; when the profiles are equivocal, the $\Delta\text{OFV}$ will be borderline and diagnostics and parameter precision will carry more weight than the test statistic alone.
 
-For the warfarin data, single-phase terminal decline on the log scale supports a one-compartment structure. The residual error model is chosen by examining CWRES plotted against population predictions. CWRES are already scaled by the assumed error model, so constant scatter across the range of predicted concentrations means that the error model is adequate. If an additive model gives a fan that widens at high concentrations, the error model needs a proportional component. For the warfarin dataset, where concentrations span roughly one order of magnitude, the difference between a proportional and a combined error model is small and can reasonably be decided by AIC.
+The warfarin data show how a significant test can point to the wrong part of a model. A second compartment lowers the OFV of the base model, but so does an absorption lag time. Four samples at 0.5 hours are exactly zero. With a lag time the prediction there can be zero too, and the additive error then shrinks towards zero, which lowers the OFV without a better model. These samples are left out here for all four models:
+
+```{r}
+#| label: structural-fits
+#| results: hide
+#| message: false
+#| warning: false
+warf_pos <- subset(warf, evid != 0 | dv > 0)
+
+warf_2cpt <- base_warf |>
+  model({
+    Q  <- exp(tq)
+    V2 <- exp(tv2)
+  }, append = V) |>
+  ini(tq = log(0.05), tv2 = log(2))
+warf_lag <- base_warf |>
+  model(alag(depot) <- exp(tlag), append = V) |>
+  ini(tlag = log(0.5))
+warf_2cpt_lag <- warf_2cpt |>
+  model(alag(depot) <- exp(tlag), append = V2) |>
+  ini(tlag = log(0.5))
+
+fit_pos_1cpt     := nlmixr2(base_warf, warf_pos, est = "focei", control = ctl)
+fit_pos_2cpt     := nlmixr2(warf_2cpt, warf_pos, est = "focei", control = ctl)
+fit_pos_lag      := nlmixr2(warf_lag, warf_pos, est = "focei", control = ctl)
+fit_pos_2cpt_lag := nlmixr2(warf_2cpt_lag, warf_pos, est = "focei", control = ctl)
+```
+
+```{r}
+#| label: structural-compare
+struct <- modelCompare("1-cpt" = fit_pos_1cpt, "2-cpt" = fit_pos_2cpt,
+                       "1-cpt + lag" = fit_pos_lag,
+                       "2-cpt + lag" = fit_pos_2cpt_lag)
+struct
+lag_2cpt <- modelCompare("1-cpt + lag" = fit_pos_lag,
+                         "2-cpt + lag" = fit_pos_2cpt_lag)
+```
+
+On its own, the second compartment looks convincing. The lag time does far more with one parameter. Once it is in the model, the second compartment only lowers the OFV by `r sprintf("%.1f", -lag_2cpt$deltObjf[2])` for two parameters ($p$ = `r sprintf("%.3f", lag_2cpt$pchisqr[2])`), down from `r sprintf("%.1f", -struct$deltObjf[2])`, and `r if (lag_2cpt$deltBIC[1] == 0) "BIC no longer supports it" else "BIC supports it only weakly"`. Part of what it explained was the delay in absorption. AIC still prefers the model with both. The p-value is also only approximate, because the clearance `Q` is zero in the smaller model, which is a boundary, and `V2` then has no meaning. The LRT says that a larger model fits better, not that its extra part is the right one, which is why the diagnostics matter. The examples in this part of the book keep the simpler model without a lag time, to stay focused on covariates; an analysis of these data for its own sake would need to consider it.
+
+The residual error model is chosen by examining CWRES plotted against population predictions. CWRES are already scaled by the assumed error model, so constant scatter across the range of predicted concentrations means that the error model is adequate. If an additive model gives a fan that widens at high concentrations, the error model needs a proportional component. For the warfarin dataset the combined model has the lowest OFV (@sec-lrt), but whether it needs the additive component depends on the rest of the model. Without the four zero concentrations, removing it raises the OFV by 2.0 in the model without a lag time and by 33 in the model with one. Residual error is therefore worth testing again when the structural model changes.
 
 ### Covariate Selection
 
@@ -132,25 +252,30 @@ When many covariates are screened simultaneously, the multiple testing problem i
 
 ### Building the Comparison Table
 
-Throughout model development, a model selection table serves as the primary documentation of the decision process. At a minimum it should contain the model descriptor, the OFV, the number of estimated parameters, AIC, and $\Delta\text{OFV}$ relative to the reference model for each stage:
+Throughout model development, a model selection table serves as the primary documentation of the decision process. At a minimum it should contain the model descriptor, the OFV, the number of estimated parameters, AIC, and $\Delta\text{OFV}$ relative to the reference model for each stage. `modelCompare()` returns all of these as a data frame, so the table for a report only needs a choice of columns. It also accepts a named list of fits:
 
-``` r
-model_table <- data.frame(
-  Model = c("Base (1-cpt)", "2-cpt", "Base + WT on CL", "Base + WT on CL/V"),
-  OFV   = c(fit_warf_base$objf, fit_2cpt$objf,
-            fit_warf_wt$objf, fit_wt_both$objf),
-  nPar  = c(length(fit_warf_base$parFixed),   length(fit_2cpt$parFixed),
-            length(fit_warf_wt$parFixed), length(fit_wt_both$parFixed)),
-  AIC   = c(AIC(fit_warf_base), AIC(fit_2cpt),
-            AIC(fit_warf_wt), AIC(fit_wt_both))
-) |>
-  mutate(
-    deltaOFV = OFV - OFV[1],
-    deltaAIC = AIC - min(AIC)
-  )
+```{r}
+#| label: tbl-model-selection
+#| tbl-cap: "Candidate models for warfarin, compared with the base model"
+candidates <- list(
+  "Base"               = fit_warf_base,
+  "CL-V covariance"    = fit_block,
+  "Weight on CL"       = fit_warf_wt,
+  "Weight on V"        = fit_wt_v,
+  "Weight on CL and V" = fit_wt_both
+)
+selection <- modelCompare(candidates)
+knitr::kable(
+  as.data.frame(selection)[, c("model", "objf", "nPar", "deltObjf", "dof",
+                               "deltAIC", "deltBIC")],
+  digits = 2,
+  col.names = c("Model", "OFV", "Parameters", "ΔOFV", "df", "ΔAIC", "ΔBIC")
+)
 ```
 
-Reporting both $\Delta\text{OFV}$ and $\Delta\text{AIC}$ makes explicit when a significant LRT result is partly consumed by the complexity penalty. A model with $\Delta\text{OFV} = 8$ and two additional parameters has $\Delta\text{AIC} = 4$ — a moderate rather than strong AIC preference — even though the LRT is clearly significant at $\alpha = 0.05$.
+`ref` changes the reference model by name or number, for example `ref = "Weight on V"` once that model is the one to beat.
+
+Reporting both $\Delta\text{OFV}$ and $\Delta\text{AIC}$ makes explicit when a significant LRT result is partly consumed by the complexity penalty. A model with a $\Delta\text{OFV}$ of 8 and two additional parameters has a $\Delta\text{AIC}$ of 4, a moderate rather than strong AIC preference, even though the LRT is significant at $\alpha = 0.05$.
 
 The **xpose.xtras** package keeps candidate models together as an `xpose_set` that records which model was derived from which. It gives $\Delta\text{OFV}$, AIC and BIC along the model lineage, a table of OFVs and parameter estimates across the set, and shark plots showing which individuals drive a change in OFV (@sec-xpose-xtras).
 
@@ -168,7 +293,7 @@ The search over compartments, elimination, random effects and residual error mod
 
 The residual error model shapes how the model handles the relationship between prediction magnitude and measurement scatter, and is best selected by the combination of AIC and the CWRES-versus-PRED diagnostic. In raw residuals ($\text{DV} - \text{PRED}$), additive error gives constant scatter across predictions. Proportional error gives a fan that widens with PRED. Combined error gives a floor of constant scatter at low concentrations, where the additive component dominates, and a widening fan at high concentrations, where the proportional component dominates. Under the correct error model, CWRES scatter is uniform across PRED.
 
-For drugs measured across a wide dynamic range — several orders of magnitude between the lowest and highest concentrations — proportional or combined error is almost always required. For drugs with a narrow concentration range, additive error may be adequate and the simpler parameterisation is preferable. Additive and proportional error models are not nested in each other, so they are compared by AIC. Each is nested within the combined model, which reduces to it when the other standard deviation is fixed to zero. That null value lies on the boundary of the parameter space, so the LRT against the combined model uses the boundary-corrected critical value of 2.71 described above.
+For drugs measured across a wide dynamic range — several orders of magnitude between the lowest and highest concentrations — proportional or combined error is almost always required. For drugs with a narrow concentration range, additive error may be adequate and the simpler parameterisation is preferable. Additive and proportional error models are not nested in each other, so they are compared by AIC. Each is nested within the combined model, which reduces to it when the other standard deviation is fixed to zero. That null value lies on the boundary of the parameter space, so the LRT against the combined model uses the boundary-corrected critical value of 2.71 (`pBoundary`), as shown in @sec-lrt.
 
 ### Random Effects Structure
 
@@ -184,19 +309,57 @@ The standard weighting scheme uses Akaike weights:
 
 $$w_i = \frac{\exp(-\tfrac{1}{2}\Delta\text{AIC}_i)}{\sum_j \exp(-\tfrac{1}{2}\Delta\text{AIC}_j)}$$
 
-where $\Delta\text{AIC}_i$ is the AIC of model $i$ minus the minimum AIC across all candidates. These weights sum to 1 and can be interpreted as the probability that model $i$ is the best approximating model given the data and the set of candidates considered [@burnham_model_2002]:
-
-``` r
-aic_vals  <- sapply(model_list, AIC)
-delta_aic <- aic_vals - min(aic_vals)
-weights   <- exp(-0.5 * delta_aic) / sum(exp(-0.5 * delta_aic))
-```
+where $\Delta\text{AIC}_i$ is the AIC of model $i$ minus the minimum AIC across all candidates. These weights sum to 1 and can be interpreted as the probability that model $i$ is the best approximating model given the data and the set of candidates considered [@burnham_model_2002]. They are the `wAIC` column of `modelCompare()`: `r sprintf("%.2f", wt_cl_after_v$wAIC[1])` for weight on V alone and `r sprintf("%.2f", wt_cl_after_v$wAIC[2])` for weight on CL and V. Their $\Delta\text{AIC}$ is above 2, but the smaller model keeps some support.
 
 Model-averaged predictions at a given covariate value and time point are the weighted sum of each model's prediction at that point. Model-averaged parameter estimates are the weighted sum of each model's estimate, though this is only interpretable when the parameters have the same meaning across models — as they do for clearance and volume, but not for structural parameters that exist in some models but not others.
 
 Model averaging is most useful when two competing structural hypotheses have nearly equal AIC support and the downstream inference depends on the prediction rather than on parameter interpretation. For regulatory submissions where a single model must be declared, a sensitivity analysis using both models to show that dosing conclusions are robust to the model choice achieves the same epistemic goal with less methodological complexity. Model averaging is not appropriate when the models represent fundamentally different mechanistic hypotheses — a model with target-mediated drug disposition and a linear two-compartment model are scientifically distinct, not merely different parameterisations of the same phenomenon, and averaging their predictions obscures rather than conveys uncertainty.
 
-For predictions, `xpose.xtras::modavg_xpdb()` (experimental) averages columns such as `IPRED` across the models of an `xpose_set`, by model averaging or model selection [@Uster2021], with weights based on OFV, AIC or residuals, either per individual or for the whole dataset (@sec-xpose-xtras).
+### Averaging Predictions {#sec-model-average-predictions}
+
+`nlmixr2ModelAverage()` averages the output tables of fits to the same data. Columns that differ between the models, such as `IPRED`, are averaged with the weights; columns that are the same, such as `DV`, are kept. Every numeric column that differs is averaged, but only the predictions are useful: averaged residuals or etas have no clear meaning.
+
+```{r}
+#| label: model-average
+wt_models <- list("WT on V" = fit_wt_v, "WT on CL, V" = fit_wt_both)
+avg <- nlmixr2ModelAverage(wt_models, weights = "aic")
+head(avg[, c("ID", "TIME", "DV", "PRED", "IPRED", "CL")])
+```
+
+`weights` can be:
+
+- `"aic"` or `"bic"`: Akaike-type weights from `AIC()` or `BIC()`, the same for every subject
+- `"obji"`: separate weights for each subject, from the subject's contribution to the OFV. They have no penalty for the number of parameters.
+- your own numbers: one per model, or a matrix with one row per subject
+
+The weights that were used are in `attr(avg, "weights")`. The function does not check that the likelihoods are comparable, so run `modelCompare()` on the same fits first.
+
+The averaged table describes the data that were fitted. To predict something new, such as another dose or another patient group, use `nlmixr2ModelAverageSim()`. It does not average the predictions: it draws one of the models for each simulated subject, with a probability equal to its weight. The spread of the simulation then includes the uncertainty about which model is right, but not that of the parameter estimates. Here 1,000 subjects of 50 kg receive a single 100 mg dose:
+
+```{r}
+#| label: fig-model-average-sim
+#| fig-cap: "Simulated warfarin concentrations for 50 kg subjects after 100 mg, with a model drawn for each subject by its Akaike weight. Median and 90% prediction interval without residual error."
+#| fig-width: 7
+#| fig-height: 4
+ev <- as.data.frame(et(amt = 100) |> et(seq(0, 120, by = 2)))
+ev$wt <- 50
+sim <- nlmixr2ModelAverageSim(wt_models, ev, weights = "aic", nSub = 1000, seed = 42)
+
+# Share of the subjects simulated from each model
+prop.table(table(sim$model[!duplicated(sim$sim.id)]))
+
+ggplot(sim, aes(time, ipred)) +
+  stat_summary(geom = "ribbon", alpha = 0.3, fill = "steelblue",
+               fun.min = \(x) quantile(x, 0.05),
+               fun.max = \(x) quantile(x, 0.95)) +
+  stat_summary(geom = "line", fun = median, color = "steelblue") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)") +
+  theme_bw()
+```
+
+The models are combined into one **rxode2** model for this, which `nlmixr2ModelAverageModel()` returns if you want to simulate it yourself. @sec-sim-model-average shows a dosing scenario, and how to add the uncertainty of the parameter estimates. All three functions are part of **nlmixr2est** and loaded with **nlmixr2**, but at the time of writing only in the development version, not in the CRAN release (7.2.1).
+
+`xpose.xtras::modavg_xpdb()` (experimental) also averages columns such as `IPRED` across the models of an `xpose_set`, by model averaging or model selection [@Uster2021], with weights based on OFV, AIC or residuals, either per individual or for the whole dataset (@sec-xpose-xtras).
 
 ## Stochastic Simulation and Estimation {#sec-sse}
 
@@ -275,7 +438,7 @@ plotSSEPpePower(sse_power)
 
 As with `runBootstrap()`, `workers` sets the number of parallel R processes and `rxThreads` the **rxode2** threads in each. Their product should not exceed the number of available cores. Results are written to `outputDir` as each replicate finishes, so an interrupted run can be resumed. Adding `restart = TRUE` starts it again from scratch.
 
-With 200 replicates, the LRT detected the weight effect in 123 (61.5%; 95% CI 54.4–68.3%). The PPE non-centrality parameter was 5.33 (95% CI 4.71–5.97), which predicts a power of 63.6% for 32 subjects and about 47 subjects for 80% power. The run took about 45 seconds on four workers. Even though the effect was detected in the observed data, a study of this size would miss it about 40% of the time. This is in line with the modest $\Delta\text{OFV}$ of 5.87.
+With 200 replicates, the LRT detected the weight effect in 123 (61.5%; 95% CI 54.4–68.3%). The PPE non-centrality parameter was 5.33 (95% CI 4.71–5.97), which predicts a power of 63.6% for 32 subjects and about 47 subjects for 80% power. The run took about 45 seconds on four workers. Even though the effect was detected in the observed data, a study of this size would miss it about 40% of the time. This is in line with the modest $\Delta\text{OFV}$ of 5.73.
 
 The type I error rate is checked by swapping the roles of the two models: simulate from the base model and test whether the weight model fits significantly better.
 
@@ -306,11 +469,11 @@ The `raw_results.csv` file can be loaded into R with `read.csv()` and the per-re
 
 ### Comparing Models on Different Data
 
-The OFV is on a scale that depends on both the model and the data, so comparing OFV values from models fitted to different datasets — even slightly different versions of the same dataset — is invalid. This error arises most often when one analyst fits a model before a BLQ exclusion step is finalised, or when two nested models are fitted by different team members who apply slightly different filtering rules. A simple safeguard is to check `nobs(fit)` (the number of observations) and `fit$nsub` (the number of subjects) for every fit being compared and confirm that they match.
+The OFV is on a scale that depends on both the model and the data, so comparing OFV values from models fitted to different datasets — even slightly different versions of the same dataset — is invalid. This error arises most often when one analyst fits a model before a BLQ exclusion step is finalised, or when two nested models are fitted by different team members who apply slightly different filtering rules. A simple safeguard is to check `nobs(fit)` (the number of observations) and `fit$nsub` (the number of subjects) for every fit being compared and confirm that they match. `modelCompare()` checks both, and the observed values when it can identify them in the data, and does not compare a fit that differs. It does not compare doses, sampling times or covariates, so keep one analysis dataset for all candidates.
 
 ### Comparing Objective Functions Across Estimation Methods
 
-OFVs are comparable only when they were computed in the same way. FOCEi, FOCE, Laplace and FO each approximate the likelihood differently, so the OFV of a FOCEi fit cannot be compared with that of a FOCE fit of the same model, or with an FO fit. SAEM does not compute a likelihood while it estimates. The OFV that **nlmixr2** reports for a SAEM fit is calculated afterwards by Gaussian quadrature, by default. `fit$objDf` shows the method in the row name, such as `gauss3_1.6`. For the theophylline one-compartment model, this gave 123.0 for a SAEM fit; the same fit re-evaluated by FOCEi gave 116.8. `fit$ofvType` gives the type of the active OFV. When models fitted with different methods must be compared, `setOfv(fit, "focei")` adds a FOCEi objective function to a SAEM fit and makes it the active one. `addCwres(fit)` does the same as a side effect, so a SAEM fit's OFV changes after CWRES are added. Even then, the comparison is between different parameter estimates evaluated under one approximation, not between two maximised likelihoods. It is better to fit all candidates with the same method.
+OFVs are comparable only when they were computed in the same way. FOCEi, FOCE, Laplace and FO each approximate the likelihood differently, so the OFV of a FOCEi fit cannot be compared with that of a FOCE fit of the same model, or with an FO fit. SAEM does not compute a likelihood while it estimates. If you ask for the OFV of a SAEM fit without CWRES, **nlmixr2** calculates it by Gaussian quadrature. `fit$objDf` shows the method in the row name, such as `gauss3_1.6`. For the theophylline one-compartment model, this gave 123.0 for a SAEM fit; the same fit re-evaluated by FOCEi gave 116.8. `fit$ofvType` gives the type of the active OFV. `modelCompare()` compares `ofvType` and leaves out a fit with another type. When models fitted with different methods must be compared, `setOfv(fit, "focei")` adds a FOCEi objective function to a SAEM fit and makes it the active one. `addCwres(fit)` does the same as a side effect, so a SAEM fit's OFV changes after CWRES are added. Even then, the comparison is between different parameter estimates evaluated under one approximation, not between two maximised likelihoods. It is better to fit all candidates with the same method.
 
 ### Over-Reliance on Statistical Significance
 
@@ -326,12 +489,12 @@ A model can achieve the lowest AIC in a comparison table while still being the w
 
 ## Summary
 
-Model selection in population pharmacokinetics rests on a clear hierarchy of methods matched to the structural relationship between models. The LRT is the primary tool for nested comparisons: it has the highest statistical power and exploits the asymptotic chi-square distribution of the OFV difference, with the boundary correction applied when variance components are at issue. AIC and BIC extend comparison to non-nested models and to simultaneous ranking across many candidates, with AIC favoured for prediction-oriented applications and BIC for parsimony-oriented model identification. Model averaging offers a principled response when AIC support is nearly equal across candidates, though it is most useful for predictions rather than parameter inference. SSE closes the loop between model selection and study design, providing simulation-based power estimates and parameter recovery assessments that asymptotic theory cannot supply.
+Model selection in population pharmacokinetics rests on a clear hierarchy of methods matched to the structural relationship between models. The LRT is the primary tool for nested comparisons: it has the highest statistical power and exploits the asymptotic chi-square distribution of the OFV difference, with the boundary correction applied when variance components are at issue. AIC and BIC extend comparison to non-nested models and to simultaneous ranking across many candidates, with AIC favoured for prediction-oriented applications and BIC for parsimony-oriented model identification. Model averaging offers a principled response when AIC support is nearly equal across candidates, though it is most useful for predictions rather than parameter inference; `nlmixr2ModelAverage()` and `nlmixr2ModelAverageSim()` do this for fits. SSE closes the loop between model selection and study design, providing simulation-based power estimates and parameter recovery assessments that asymptotic theory cannot supply.
 
 Practical thresholds for the warfarin analysis and comparable single-dose oral pharmacokinetic studies:
 
 - A $\Delta\text{OFV}$ above 3.84 for a single additional fixed-effect parameter supports inclusion at $\alpha = 0.05$; above 6.63 it survives the backward elimination step at $\alpha = 0.01$.
-- A variance component or covariance should be compared against the boundary-corrected critical value of 2.71, not 3.84.
+- A single variance is compared against the boundary-corrected critical value of 2.71, not 3.84 (`pBoundary` in `modelCompare()`). A covariance is not on a boundary and uses 3.84.
 - A $\Delta\text{AIC}$ below 2 indicates that both models are plausibly supported by the data and that diagnostics and biological considerations should determine the choice.
 - Bootstrap success rates below 80% in @sec-model-evaluation signal that the model may not be reliably identified; in this setting, both the LRT and AIC comparisons should be interpreted with caution because the model's identifiability under the design is in question.
 
