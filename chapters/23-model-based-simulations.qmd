@@ -322,7 +322,7 @@ fit_wt_v := nlmixr2(
 nlmixr2extra::modelCompare("No weight effect" = fit, "Weight on V" = fit_wt_v)
 ```
 
-The data don't settle it: the likelihood ratio test isn't significant at 5%, but the AIC is slightly lower with the weight effect. `nlmixr2ModelAverageSim()`, from **nlmixr2est** and loaded with **nlmixr2**, simulates from both. It draws one of the models for each simulated subject, with a probability equal to its weight, and then that subject's random effects from the same model. The event table has to supply the covariates of all the models. Here it is for patients of 55 kg, the lowest weight in the study:
+The data don't settle it: the likelihood ratio test isn't significant at 5%, but the AIC is slightly lower with the weight effect. `nlmixr2ModelAverageSim()`, from **nlmixr2est** and loaded with **nlmixr2**, simulates from both. It draws one of the models for each simulated subject, with a probability equal to its weight, and then that subject's random effects from the same model. The event table has to supply the covariates of all the models. Here it is for patients of 55 kg, about the lowest weight in the study:
 
 ```{r}
 #| label: model-average-sim
@@ -346,7 +346,7 @@ prop.table(table(sim_avg$model[!duplicated(sim_avg$sim.id)]))  # share drawn
 #| label: fig-sim-model-average
 #| fig-width: 6
 #| fig-height: 3.5
-#| fig-cap: "Last dosing interval for patients of 55 kg (320 mg every 12 hours). Ribbon: 5th–95th percentile of the model average; solid line: its median; dashed lines: median of the subjects drawn from each model."
+#| fig-cap: "Last dosing interval for patients of 55 kg (320 mg every 12 hours). Ribbon: 5th–95th percentile of the model average; solid line: its median; dashed lines: median of the subjects drawn from each model. Without residual error."
 last_dose <- subset(sim_avg, time >= 108)
 
 ggplot(last_dose, aes(time, ipred)) +
@@ -392,17 +392,23 @@ bind_rows(trough, mutate(trough, model = "Model average")) |>
   knitr::kable(digits = 2, caption = "Median trough (mg/L) before the next dose for patients of 55 kg, with the 95% interval across studies.")
 ```
 
-The interval for the model average covers the uncertainty of the estimates and of the choice between these two models. A model that gets only one study is simulated without parameter uncertainty (@sec-param-uncertainty), so increase the total when a weight is small.
+The interval for the model average covers the uncertainty of the estimates and of the choice between these two models. It treats the weights as known, although they are estimated from the same data, here from only 12 subjects. When a weight is small, increase the total number of studies or leave that model out: a model that gets one study is simulated without parameter uncertainty (@sec-param-uncertainty), and `rxSolve()` stops with an error for zero studies.
 
 ::: callout-note
 ## Development version
 
-At the time of writing, `nlmixr2ModelAverageSim()` is only in the development version of **nlmixr2est**, and `modelCompare()` only in that of **nlmixr2extra**. With the CRAN releases, calculate the weights from `AIC()` (@sec-model-comparison) and divide the studies over the models as above; that only needs `rxSolve()`.
+At the time of writing, `nlmixr2ModelAverageSim()` is only in the development version of **nlmixr2est**, and `modelCompare()` only in that of **nlmixr2extra**. With the CRAN releases, calculate the weights from `AIC()` and divide the studies over the models as above, which only needs `rxSolve()`:
+
+``` r
+aic    <- sapply(models, AIC)
+weight <- exp(-(aic - min(aic)) / 2)
+n_stud <- round(200 * weight / sum(weight))
+```
 :::
 
 Two points to check before averaging:
 
-- **The fits must be comparable**: the same data and the same type of objective function. `nlmixr2ModelAverageSim()` doesn't check this, but `modelCompare()` does.
+- **The fits must be comparable**: the same data and the same type of objective function. `nlmixr2ModelAverageSim()` doesn't check this. `modelCompare()` warns about a different number of observations or subjects, other observed values, or another type of objective function, but not about different doses or covariates.
 - **Averaging only covers the models in the list.** Neither model here has an absorption lag, and adding one to the base model lowers its AIC by 45. Averaging can't correct for something that all the candidates leave out, so improve the candidates first. They are kept simple here to show the method.
 
 ## EBE-Based Individual Simulation {#sec-ebe-simulation}
