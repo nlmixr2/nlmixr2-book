@@ -299,6 +299,112 @@ ggplot(auc_cov, aes(x = wt, y = auc)) +
 
 The plot shows the covariate's impact on the exposure distribution. The weight model names its endpoint differently, so the individual prediction is taken from `ipredSim`, which every simulation from a fit contains.
 
+## Simulating from a Model Average {#sec-sim-model-average}
+
+The simulations so far take the chosen model as the right one. When two models describe the data about equally well but predict differently, choosing one of them hides that uncertainty. Model averaging keeps both and weights them by how well they fit. @sec-model-average-predictions describes the weights; here the model average is used for a new dosing scenario.
+
+Does the volume of distribution depend on body weight in the theophylline data? Fit the model with a weight effect on volume and compare it with the base model:
+
+```{r}
+#| label: model-average-fit
+#| message: false
+#| warning: false
+#| results: hide
+fit_wt_v := nlmixr2(
+  one_cmt |>
+    model(v <- exp(tv + wt.v * log(WT / 70) + eta.v)) |>
+    ini(wt.v = 1),
+  theo_sd, est = "focei", control = foceiControl(print = 0))
+```
+
+```{r}
+#| label: model-average-compare
+nlmixr2extra::modelCompare("No weight effect" = fit, "Weight on V" = fit_wt_v)
+```
+
+The data don't settle it: the likelihood ratio test isn't significant at 5%, but the AIC is slightly lower with the weight effect. `nlmixr2ModelAverageSim()`, from **nlmixr2est** and loaded with **nlmixr2**, simulates from both. It draws one of the models for each simulated subject, with a probability equal to its weight, and then that subject's random effects from the same model. The event table has to supply the covariates of all the models. Here it is for patients of 55 kg, the lowest weight in the study:
+
+```{r}
+#| label: model-average-sim
+#| message: false
+#| warning: false
+models <- list("No weight effect" = fit, "Weight on V" = fit_wt_v)
+
+ev_55 <- as.data.frame(ev_new)
+ev_55$WT <- 55
+
+sim_avg <- nlmixr2ModelAverageSim(models, ev_55, weights = "aic",
+                                  nSub = 1000, seed = 42)
+
+attr(sim_avg, "weights")                                 # model weights
+prop.table(table(sim_avg$model[!duplicated(sim_avg$sim.id)]))  # share drawn
+```
+
+`model` is the model drawn for the subject, `ipred` the individual prediction, `sim` the simulated observation, and `pred` the prediction with all ETAs at zero. Use all the rows together for the model average, and `model` to see how much the models differ:
+
+```{r}
+#| label: fig-sim-model-average
+#| fig-width: 6
+#| fig-height: 3.5
+#| fig-cap: "Last dosing interval for patients of 55 kg (320 mg every 12 hours). Ribbon: 5th–95th percentile of the model average; solid line: its median; dashed lines: median of the subjects drawn from each model."
+last_dose <- subset(sim_avg, time >= 108)
+
+ggplot(last_dose, aes(time, ipred)) +
+  stat_summary(geom = "ribbon", alpha = 0.25,
+               fun.min = \(x) quantile(x, 0.05),
+               fun.max = \(x) quantile(x, 0.95)) +
+  stat_summary(geom = "line", fun = median, linewidth = 0.9) +
+  stat_summary(aes(colour = model), geom = "line", fun = median,
+               linetype = "dashed") +
+  labs(x = "Time (h)", y = "Concentration (mg/L)", colour = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+**Adding parameter uncertainty.** `nlmixr2ModelAverageSim()` always uses the final estimates, and stops if you set `nStud` or `thetaMat`. To include both kinds of uncertainty, simulate whole studies with `rxSolve()` as in @sec-param-uncertainty, and divide the studies over the models by their weights:
+
+```{r}
+#| label: model-average-studies
+#| message: false
+#| warning: false
+#| results: hide
+n_stud <- round(200 * attr(sim_avg, "weights"))   # studies per model
+
+trough <- lapply(names(models), function(m) {
+  rxSolve(models[[m]], ev_55, nStud = n_stud[[m]], nSub = n_sub,
+          returnType = "data.frame") |>
+    filter(time == 120) |>
+    mutate(model = m, study = (sim.id - 1) %/% n_sub + 1)
+}) |>
+  bind_rows() |>
+  group_by(model, study) |>
+  summarise(median = median(cp), .groups = "drop")
+```
+
+```{r}
+#| label: model-average-ci
+bind_rows(trough, mutate(trough, model = "Model average")) |>
+  group_by(model) |>
+  summarise(studies = n(),
+            lower   = quantile(median, 0.025),
+            mid     = median(median),
+            upper   = quantile(median, 0.975)) |>
+  knitr::kable(digits = 2, caption = "Median trough (mg/L) before the next dose for patients of 55 kg, with the 95% interval across studies.")
+```
+
+The interval for the model average covers the uncertainty of the estimates and of the choice between these two models. A model that gets only one study is simulated without parameter uncertainty (@sec-param-uncertainty), so increase the total when a weight is small.
+
+::: callout-note
+## Development version
+
+At the time of writing, `nlmixr2ModelAverageSim()` is only in the development version of **nlmixr2est**, and `modelCompare()` only in that of **nlmixr2extra**. With the CRAN releases, calculate the weights from `AIC()` (@sec-model-comparison) and divide the studies over the models as above; that only needs `rxSolve()`.
+:::
+
+Two points to check before averaging:
+
+- **The fits must be comparable**: the same data and the same type of objective function. `nlmixr2ModelAverageSim()` doesn't check this, but `modelCompare()` does.
+- **Averaging only covers the models in the list.** Neither model here has an absorption lag, and adding one to the base model lowers its AIC by 45. Averaging can't correct for something that all the candidates leave out, so improve the candidates first. They are kept simple here to show the method.
+
 ## EBE-Based Individual Simulation {#sec-ebe-simulation}
 
 Empirical Bayes estimates (EBEs, or post-hoc ETAs) are individual-specific random effects estimated during fitting. Use them to simulate the trajectories of the actual study subjects under a new dosing regimen. To draw smooth individual curves for the original doses, against each subject's observed data, use `augPred()` instead (@sec-augpred).
@@ -573,6 +679,7 @@ plot(vpc_cens, censoring.type = "blq")
 | Population distribution | `rxSolve(fit, ev, nSub = N)` |
 | Typical subject only | `rxSolve(fit, ev, omega = NA, sigma = NA)` |
 | Propagate parameter uncertainty | Add `nStud = M` (uses `fit$thetaMat` automatically) |
+| Include model uncertainty | `nlmixr2ModelAverageSim(list(fit1, fit2), ev, nSub = N)` |
 | Specific covariate profile | `params = data.frame(wt = ...)`, `nSub = nrow(params)` |
 | EBE-based individual prediction | `params = fit$eta`, `nSub = nrow(fit$eta)` |
 | Smooth curves (no noise) | Use the endpoint (`cp`) or `ipredSim` |
