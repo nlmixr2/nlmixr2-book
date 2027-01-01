@@ -318,8 +318,19 @@ fit_wt_v := nlmixr2(
 ```
 
 ```{r}
+#| include: false
+# the text area of the PDF is narrower
+old_width <- options(width = if (knitr::is_latex_output()) 68 else 90)
+```
+
+```{r}
 #| label: model-average-compare
-nlmixr2extra::modelCompare("No weight effect" = fit, "Weight on V" = fit_wt_v)
+nlmixr2extra::modelCompare(Base = fit, "WT on V" = fit_wt_v)
+```
+
+```{r}
+#| include: false
+options(old_width)
 ```
 
 The data don't settle it: the likelihood ratio test isn't significant at 5%, but the AIC is slightly lower with the weight effect. `nlmixr2ModelAverageSim()`, from **nlmixr2est** and loaded with **nlmixr2**, simulates from both. It draws one of the models for each simulated subject, with a probability equal to its weight, and then that subject's random effects from the same model. The event table has to supply the covariates of all the models. Here it is for patients of 55 kg, about the lowest weight in the study:
@@ -328,7 +339,7 @@ The data don't settle it: the likelihood ratio test isn't significant at 5%, but
 #| label: model-average-sim
 #| message: false
 #| warning: false
-models <- list("No weight effect" = fit, "Weight on V" = fit_wt_v)
+models <- list(Base = fit, "WT on V" = fit_wt_v)
 
 ev_55 <- as.data.frame(ev_new)
 ev_55$WT <- 55
@@ -336,8 +347,9 @@ ev_55$WT <- 55
 sim_avg <- nlmixr2ModelAverageSim(models, ev_55, weights = "aic",
                                   nSub = 1000, seed = 42)
 
-attr(sim_avg, "weights")                                 # model weights
-prop.table(table(sim_avg$model[!duplicated(sim_avg$sim.id)]))  # share drawn
+# Model weights, and the share of the subjects drawn from each model
+attr(sim_avg, "weights")
+prop.table(table(sim_avg$model[!duplicated(sim_avg$sim.id)]))
 ```
 
 `model` is the model drawn for the subject, `ipred` the individual prediction, `sim` the simulated observation, and `pred` the prediction with all ETAs at zero. Use all the rows together for the model average, and `model` to see how much the models differ:
@@ -360,6 +372,8 @@ ggplot(last_dose, aes(time, ipred)) +
   theme_bw() +
   theme(legend.position = "bottom")
 ```
+
+The two models predict nearly the same here: their medians differ by about 0.5 mg/L at the trough, much less than the patients differ from each other. The choice of model then matters little for this scenario, which is useful to know in itself.
 
 **Adding parameter uncertainty.** `nlmixr2ModelAverageSim()` always uses the final estimates, and stops if you set `nStud` or `thetaMat`. To include both kinds of uncertainty, simulate whole studies with `rxSolve()` as in @sec-param-uncertainty, and divide the studies over the models by their weights:
 
